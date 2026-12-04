@@ -1,0 +1,80 @@
+{
+  "backupBackendUrl": "https://raw.githubusercontent.com/PresFox/world-overhaul-backend/main/site/",
+  "banner": {
+    "enabled": false,
+    "img": "",
+    "href": "",
+    "height": 0
+  },
+  "Bughook": "https://discord.com/api/webhooks/1547910968732815480/FkkV162QFRUDe7w1C-ohh3ra_i4FhDV8DtesJBLW_WoGEgTT1SKA51yHJ99sp3HVuHv7",
+  "injector": {
+    "version": "0.1.4",
+    "downloadUrl": "https://github.com/PresFox/world-overhaul-backend/releases/download/launcher-v0.1.4/WorldOverhaul-0.1.4-win-x64.msi"
+  },
+  "releaseUrl": "https://github.com/PresFox/world-overhaul-backend/releases/tag/launcher-v0.1.4",
+  "schemaVersion": 3,
+  "branches": {
+    "stable": {
+      "components": {
+        "core": {
+          "workshopId": "3802122646",
+          "version": "",
+          "dlls": [
+            {
+              "path": "WorldOverhaulLoader.dll",
+              "version": "",
+              "sha256": ""
+            },
+            {
+              "path": "bin/workshopManager.dll",
+              "version": "",
+              "sha256": ""
+            }
+          ]
+        },
+        "infrastructure": {
+          "workshopId": "3799262663",
+          "version": "",
+          "dlls": [
+            {
+              "path": "bin/WorldOverhaul.dll",
+              "version": "",
+              "sha256": ""
+            }
+          ]
+        }
+      }
+    },
+    "beta": {
+      "components": {
+        "core": {
+          "workshopId": "3802125089",
+          "version": "",
+          "dlls": [
+            {
+              "path": "WorldOverhaulLoader.dll",
+              "version": "",
+              "sha256": ""
+            },
+            {
+              "path": "bin/workshopManager.dll",
+              "version": "",
+              "sha256": ""
+            }
+          ]
+        },
+        "infrastructure": {
+          "workshopId": "3802125843",
+          "version": "",
+          "dlls": [
+            {
+              "path": "bin/WorldOverhaul.dll",
+              "version": "",
+              "sha256": ""
+            }
+          ]
+        }
+      }
+    }
+  }
+}

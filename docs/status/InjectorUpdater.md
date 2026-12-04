@@ -1,0 +1,53 @@
+## Launcher settings relocation (2026-11-16)
+
+appendSetting targets config/launcher/settings.ini exclusively. Its section
+must be empty and value must be an explicit string (empty allowed); token keys
+and null presence flags are rejected. Keys are ASCII letters/digits/underscores
+starting with a letter, matched without case and written lowercase. Additions
+use key=value, retaining existing values, comments, BOM and newline style.
+Copy/remove still cannot replace settings wholesale.
+
+Before an append can create the new file, the updater carries forward existing
+root injector.ini (or the earlier config/gui_injector/injector.ini fallback).
+It converts tokens/flags once, retains the source untouched, and installs the
+converted file with a no-overwrite move so existing new settings always win.
+Legacy and destination paths retain link-free validation. This prevents the
+updater from hiding existing choices with a newly appended defaults file.
+
+Isolated RelWithDebInfo build (version 0.3.8) passed 139 native self-checks,
+including path ownership, append format, migration, existing-file precedence,
+source byte preservation and nested settings creation. Static Win32-only CRT
+dependencies verified. Build command: build-updater.ps1 -Configuration
+RelWithDebInfo -Version 0.3.8, BuildRoot
+WorldOverhaul_build/launcher-settings-20261116/updater-build and OutputRoot
+WorldOverhaul_build/launcher-settings-20261116/updater-output. EXE/PDB are under
+updater-build/RelWithDebInfo. No deployment, launcher/game launch or publication.
+
+## Read-only update destinations (2026-10-13)
+
+CopyFileReplace and atomic settings/receipt writes now share read-only-aware replacement. They clear only READONLY, preserve other destination attributes, make copied read-only source payloads writable, and restore the original destination attributes if replacement fails. Cleanup preserves the original Win32 error. Failed read-only removal also restores original attributes. No ACL or installation-wide attribute changes.
+
+Validation: Release and test-hook builds passed 127 self-checks; 85 isolated Windows process checks passed (including duplicate launchers). Tests cover read-only sources/destinations, hidden flag preservation, atomic settings writes, locked-file failure/content/attribute restoration and removal. Release artifact: WorldOverhaul_build/updater-readonly-output/worldoverhaul_updater.exe, temporary version 0.3.8. Publication must stamp a newer three-part release version so existing 0.3.8 launchers refresh it. No deployment/publication or live Wine/Proton validation.
+
+## Additional launcher instances (2026-10-13)
+
+After verified parent handoff and exit, the updater revalidates the package, enumerates launcher processes, matches the full executable path to this installation, terminates matching extra instances and waits for exit before applying files. Other installations remain untouched. Process inspection/termination failures abort before file replacement. Toolhelp and process handles are shared by Windows and Wine/Proton within the active prefix; no wineserver shutdown or host-wide process killing. The initiating parent still exits normally under the existing handshake.
+
+Validation: test-hook RelWithDebInfo build, 115 self-checks and 85 Windows isolated process checks passed, including an extra launcher holding a destination DLL and an unrelated installation left running. No live Wine/Proton validation, installation deployment or Workshop publication.
+
+# Injector updater status
+
+## Direct Workshop updates (2026-10-10)
+
+- Independent native static-CRT updater; existing CLI, structured ready handshake and success receipt remain compatible.
+- Verifies manifest digest, declared payloads/hashes, version/baseline, parent identity and safe paths before readiness. Waits for the parent to exit, then repeats package verification and applies copy/remove/appendSetting directly in manifest order from Workshop.
+- Source and destination hashes checked around every copy. Receipt is written last only on complete success; then launcher restarts.
+- No staging, backup, rollback or journal recovery. Old transaction.json and work/backups are ignored and preserved. A failed/partial update can be retried directly. Exit 7 is apply failure. Shipping updater displays the exact failed operation/error after parent exit.
+- Existing launcher-only manifest schema and cache/root/reparse boundaries retained. Updater is an extra unlisted Workshop root file, refreshed separately by launcher FileVersion comparison. Launcher manifests cannot copy/remove the updater; native updater has no updater-package hash gate or self replacement.
+- Validation: optimized RelWithDebInfo self-tests (115 checks) and isolated process fixtures (79 checks), all passed (parent-held DLL, stale journal, interrupted retry, changed package, timeout, identity, hash, junction and restart cases). Build/test artifacts under WorldOverhaul_build/updater-unlisted; no runtime deployment or live game test.
+
+2026-10-11 diagnostic Wine updater: optional INJECTOR_UPDATER_DIAGNOSTICS CMake flag adds before/after verification/hash/copy/write-probe traces, immediate log flushes, and an unhandled Windows exception filter recording code/address/RIP/RSP to the active log. Diagnostic logging is file-only (no stderr writes after launcher handoff), intentionally testing output-stream lifetime as a possible factor, not a confirmed cause. Normal builds retain stderr behavior. Test hooks OFF. RelWithDebInfo version 0.3.8 build passed 115 self-checks. Tester ZIP at diagnostics/updater-wine-20261011/updater-wine-diagnostic.zip; matching EXE/PDB retained beside it. EXE SHA256 5577c7e9d62e5591e1cf5d0b64e8fe9f7084566c4258070904196881c4082e01. No deployment, release package change or Wine execution. External kills/hangs are not caught; Wine stderr is not captured by this build.
+2026-10-11 manual Wine script now detects one open launcher's installation from PE mappings, prefix from its environment, and runner preferring the process executable/preloader over inherited WINELOADER. Retains selected runtime environment only, refuses ambiguity/inaccessibility. Updated diagnostic ZIP; bash syntax and Linux proc fixtures passed under Ubuntu WSL. No live Wine or tester installation execution.
+
+Manual script revision 2: corrects inherited protontricks wrapper priority and WINELOADER routing, logs every stage and helper exit/stdout with Wine diagnostics instead of silent set-e exit. Supplied as manual-updater-test-v2.zip. Bash syntax plus Linux proc/ambiguity and helper-failure fixtures passed (2 tests). Tester observation proves old script stopped before updater invocation; Wine root cause remains unconfirmed.
+Manual script revision 3: one valid host context no longer vetoed by an inaccessible additional mapping (tester /steamapps path). Logs ignored candidates; multiple usable contexts still rejected and Windows helper identity checks retained. Linux fixture regression and bash syntax pass. No live Proton validation.

@@ -1,0 +1,382 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using WorldOverhaul.BuildingEditor.Formats.Convert;
+
+namespace WorldOverhaul.BuildingEditor.Sources;
+
+/// <summary>The four places the Open dialog lists buildings from.</summary>
+public enum BuildingSource { Editor, Wip, Native, Workshop }
+
+/// <summary>One building the dialog can open. Native locations carry a synthesised render config
+/// (the buildingtypes.ini block) instead of a renderconfig.ini path; every other source points at
+/// the object folder.</summary>
+public sealed record BuildingLocation(
+    BuildingSource Source, string Name, string Detail, string Folder, string IniPath, string? RenderConfigPath,
+    IReadOnlyList<string>? RenderConfigLines, string MediaRoot, string? WorkshopRoot, bool Writable, bool Openable, double Modified, string? Disabled)
+{
+    /// <summary>A new document that has not yet been saved to the editor's building catalogue.</summary>
+    public bool IsNew { get; internal init; }
+    // Installed DLC packages can refer to materials shared with sibling buildings.
+    internal string? DlcBuildingMaterialRoot { get; init; }
+}
+
+/// <summary>One page of <see cref="BuildingSources.List"/>: the entries, the total after search,
+/// and the offset/limit the slice came from.</summary>
+public sealed record BuildingPage(IReadOnlyList<BuildingLocation> Entries, int Total, int Offset, int Limit);
+
+/// <summary>The web tool's natural order: lower-cased, split on digit runs (kept as numbers), so
+/// "b2" sorts before "b10" and case does not matter. Equal keys keep their input order.</summary>
+public sealed class NaturalComparer : IComparer<string>
+{
+    public static readonly NaturalComparer Instance = new();
+
+    public int Compare(string? x, string? y)
+    {
+        if (ReferenceEquals(x, y)) return 0;
+        if (x == null) return -1;
+        if (y == null) return 1;
+        var a = BuildingSources.NaturalKey(x).ToList();
+        var b = BuildingSources.NaturalKey(y).ToList();
+        int n = Math.Min(a.Count, b.Count);
+        for (int i = 0; i < n; i++)
+        {
+            int c = ComparePart(a[i], b[i]);
+            if (c != 0) return c;
+        }
+        return a.Count.CompareTo(b.Count);
+    }
+
+    static int ComparePart(object x, object y)
+    {
+        if (x is long xi && y is long yi) return xi.CompareTo(yi);
+        if (x is string xs && y is string ys) return string.CompareOrdinal(xs, ys);
+        return x is long ? -1 : 1;   // numbers sort before text in the mixed case Python would reject
+    }
+}
+
+/// <summary>
+/// Lists buildings from the four sources the Open dialog shows, with the web tool's rules: natural
+/// sort, 60 per page, substring search over name and detail, newest first for editor and WIP, and a
+/// five-minute cache for native and workshop. Editor and WIP are rescanned every call.
+/// </summary>
+public sealed class BuildingSources
+{
+    const int PageLimitDefault = 60;
+    const int PageLimitMax = 500;
+    const long TtlMs = 300_000;
+
+    static readonly Regex TypeRegex = new(@"^\$TYPE\s+(\S+)", RegexOptions.Compiled);
+    static readonly Regex ModelRegex = new(@"^MODEL\s+(\S+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    readonly string _gameRoot;
+    readonly string _mediaRoot;
+    readonly string _workshopCachePath;
+    readonly string? _workshopContentRoot;
+    readonly Func<IReadOnlyList<WorkshopInventoryItem>?>? _workshopItems;
+    readonly object _lock = new();
+    readonly Dictionary<BuildingSource, ((double A, double B) Signature, long AtMs, IReadOnlyList<BuildingLocation> Entries)> _cache = new();
+
+    public BuildingSources(string gameRoot, string? workshopCachePath = null, string? workshopContentRoot = null)
+        : this(new EditorEnvironment(gameRoot, null, null, workshopCachePath), workshopContentRoot)
+    {
+    }
+
+    public BuildingSources(EditorEnvironment environment, string? workshopContentRoot = null)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ArgumentException.ThrowIfNullOrEmpty(environment.GameRoot);
+        _gameRoot = Path.GetFullPath(environment.GameRoot);
+        _mediaRoot = GameRoot.MediaRoot(_gameRoot);
+        _workshopCachePath = environment.WorkshopCachePath ?? Path.Combine(_gameRoot, "WorldOverhaul", "cache", "gui_injector", "workshop_inventory.json");
+        _workshopContentRoot = workshopContentRoot
+            ?? (GameRoot.SteamAppsRoot(_gameRoot) is { } steamapps ? Path.Combine(steamapps, "workshop", "content", "784150") : null);
+        _workshopItems = environment.WorkshopItems;
+    }
+
+    /// <summary>One page of a source: search runs over the sorted list, then the slice is taken.</summary>
+    public BuildingPage List(BuildingSource source, string query, int offset, int limit = PageLimitDefault)
+    {
+        limit = Math.Clamp(limit, 1, PageLimitMax);
+        offset = Math.Max(0, offset);
+        string q = (query ?? "").Trim().ToLowerInvariant();
+        IEnumerable<BuildingLocation> filtered = All(source);
+        if (q.Length > 0)
+            filtered = filtered.Where(e => e.Name.ToLowerInvariant().Contains(q) || (e.Detail ?? "").ToLowerInvariant().Contains(q));
+        var list = filtered.ToList();
+        return new BuildingPage(list.Skip(offset).Take(limit).ToList(), list.Count, offset, limit);
+    }
+
+    /// <summary>The whole sorted list for a source; native and workshop are cached for five minutes.</summary>
+    public IReadOnlyList<BuildingLocation> All(BuildingSource source) => source switch
+    {
+        BuildingSource.Editor => ListEditor(),
+        BuildingSource.Wip => ListWip(),
+        BuildingSource.Native => Cached(source, NativeSignature(), ListNative),
+        BuildingSource.Workshop => Cached(source, WorkshopSignature(), ListWorkshop),
+        _ => throw new ArgumentOutOfRangeException(nameof(source)),
+    };
+
+    /// <summary>The eyebrow/path texts under the four source buttons; workshop adds the cache state.</summary>
+    public string SourceHint(BuildingSource source) => source switch
+    {
+        BuildingSource.Editor => "BUILDING EDITOR\nmedia_soviet / buildingeditor / userbuildings",
+        BuildingSource.Wip => "WORKSHOP WIP\nmedia_soviet / workshop_wip",
+        BuildingSource.Native => "NATIVE GAME\nmedia_soviet / buildings_types · models from buildings / buildingtypes.ini",
+        BuildingSource.Workshop => "WORKSHOP\nsteamapps / workshop / content / 784150 · building items only"
+            + (WorkshopUsesCache() ? " · from the launcher's Steam list" : " · folder scan: refresh the launcher's Workshop page to use the Steam list"),
+        _ => throw new ArgumentOutOfRangeException(nameof(source)),
+    };
+
+    /// <summary>Drops the native/workshop caches so the next call rescans.</summary>
+    public void Invalidate()
+    {
+        lock (_lock) _cache.Clear();
+    }
+
+    /// <summary>The web tool's natural key: the text lower-cased and split on digit runs, kept as
+    /// numbers (so they compare by value, not lexicographically).</summary>
+    public static IEnumerable<object> NaturalKey(string text)
+    {
+        var lower = (text ?? "").ToLowerInvariant();
+        int start = 0;
+        for (int i = 0; i < lower.Length; i++)
+        {
+            if (lower[i] is >= '0' and <= '9')
+            {
+                yield return lower[start..i];
+                int j = i;
+                while (j < lower.Length && lower[j] is >= '0' and <= '9') j++;
+                string digits = lower[i..j];
+                yield return long.TryParse(digits, out var n) ? (object)n : digits;
+                start = j;
+                i = j - 1;
+            }
+        }
+        yield return lower[start..];
+    }
+
+    IReadOnlyList<BuildingLocation> ListEditor()
+    {
+        string root = Path.Combine(_mediaRoot, "buildingeditor", "userbuildings");
+        var entries = new List<BuildingLocation>();
+        if (!Directory.Exists(root)) return entries;
+        foreach (string folder in Directory.EnumerateDirectories(root))
+        {
+            double modified = Mtime(Path.Combine(folder, "final.nmf"), false);
+            if (modified == 0) modified = Mtime(folder, true);
+            entries.Add(FolderLocation(BuildingSource.Editor, folder, Path.GetFileName(folder), "", modified));
+        }
+        return SortByRecent(entries);
+    }
+
+    IReadOnlyList<BuildingLocation> ListWip()
+    {
+        string root = Path.Combine(_mediaRoot, "workshop_wip");
+        var entries = new List<BuildingLocation>();
+        if (!Directory.Exists(root)) return entries;
+        foreach (string folder in Directory.EnumerateDirectories(root))
+        {
+            var config = ReadWorkshopConfig(folder);
+            double configMtime = config != null ? Mtime(Path.Combine(folder, "workshopconfig.ini"), false) : 0;
+            if (config != null && config.Objects.Count > 0)
+            {
+                string title = !string.IsNullOrEmpty(config.ItemName) ? config.ItemName : Path.GetFileName(folder);
+                foreach (string obj in config.Objects)
+                {
+                    string name = !string.IsNullOrEmpty(config.ItemName) && config.Objects.Count == 1 ? title : $"{title} / {obj}";
+                    entries.Add(FolderLocation(BuildingSource.Wip, Path.Combine(folder, obj), name, $"{Path.GetFileName(folder)} / {obj}", configMtime));
+                }
+            }
+            else
+            {
+                entries.Add(FolderLocation(BuildingSource.Wip, folder, Path.GetFileName(folder), config?.ItemName ?? "", Mtime(folder, true)));
+            }
+        }
+        return SortByRecent(entries);
+    }
+
+    IReadOnlyList<BuildingLocation> ListNative()
+    {
+        string buildingTypes = Path.Combine(_mediaRoot, "buildings", "buildingtypes.ini");
+        string typesDir = Path.Combine(_mediaRoot, "buildings_types");
+        var blocks = ReadNativeCatalogue(buildingTypes);
+        var entries = new List<BuildingLocation>();
+        if (!Directory.Exists(typesDir)) return entries;
+        foreach (string ini in Directory.EnumerateFiles(typesDir, "*.ini"))
+        {
+            string stem = Path.GetFileNameWithoutExtension(ini);
+            var block = blocks.TryGetValue(stem.ToLowerInvariant(), out var b) ? b : null;
+            string model = FirstModel(block);
+            const string noBlock = "no $TYPE block in buildingtypes.ini";
+            string? disabled = model.Length > 0 ? null : block == null ? noBlock : "no MODEL line in buildingtypes.ini";
+            bool graphOnly = model.Length == 0 && BuildingStore.HasGraphForViewing(ini);
+            string detail = graphOnly ? "Vehicle graph" : model.Length > 0 ? model : noBlock;
+            var lines = new List<string> { $"# Generated by the Building Editor from media_soviet/buildings/buildingtypes.ini ($TYPE {stem}); it is not a file on disk." };
+            if (block != null) lines.AddRange(block);
+            entries.Add(new BuildingLocation(BuildingSource.Native, stem, detail, _mediaRoot, ini, null, lines,
+                _mediaRoot, null, false, model.Length > 0 || graphOnly, Mtime(ini, false), graphOnly ? null : disabled));
+        }
+        return SortByName(entries);
+    }
+
+    IReadOnlyList<BuildingLocation> ListWorkshop()
+    {
+        var entries = new List<BuildingLocation>();
+        var inventory = ReadWorkshopCache();
+        if (inventory != null)
+        {
+            foreach (var item in inventory)
+            {
+                if (!WorkshopInventory.IsInstalled(item.State)) continue;
+                if (string.IsNullOrWhiteSpace(item.Folder) || !Directory.Exists(item.Folder)) continue;
+                var config = ReadWorkshopConfig(item.Folder);
+                if (config == null || !config.IsBuilding) continue;
+                AddWorkshopEntries(entries, item.Folder, config);
+            }
+        }
+        else if (_workshopContentRoot is { } root && Directory.Exists(root))
+        {
+            foreach (string folder in Directory.EnumerateDirectories(root))
+            {
+                var config = ReadWorkshopConfig(folder);
+                if (config == null || !config.IsBuilding) continue;
+                AddWorkshopEntries(entries, folder, config);
+            }
+        }
+        return SortByName(entries);
+    }
+
+    void AddWorkshopEntries(List<BuildingLocation> entries, string folder, WorkshopConfig config)
+    {
+        double configMtime = Mtime(Path.Combine(folder, "workshopconfig.ini"), false);
+        if (config.Objects.Count > 0)
+        {
+            string title = !string.IsNullOrEmpty(config.ItemName) ? config.ItemName : Path.GetFileName(folder);
+            foreach (string obj in config.Objects)
+            {
+                string name = !string.IsNullOrEmpty(config.ItemName) && config.Objects.Count == 1 ? title : $"{title} / {obj}";
+                entries.Add(FolderLocation(BuildingSource.Workshop, Path.Combine(folder, obj), name, $"{Path.GetFileName(folder)} / {obj}", configMtime));
+            }
+        }
+        else
+        {
+            entries.Add(FolderLocation(BuildingSource.Workshop, folder, Path.GetFileName(folder), config.ItemName ?? "", Mtime(folder, true)));
+        }
+    }
+
+    BuildingLocation FolderLocation(BuildingSource source, string folder, string name, string detail, double modified)
+    {
+        string renderConfigPath = Path.Combine(folder, "renderconfig.ini");
+        bool writable = BuildingStore.TargetOf(folder, _gameRoot) == SaveTarget.Writable;
+        // A writable folder with no renderconfig but exactly one model file (OBJ, glTF or GLB)
+        // "converts on open": the load turns the model into the NMF/MTL/DDS set first, so it is
+        // listed as openable and tagged.
+        bool convertsOnOpen = !File.Exists(renderConfigPath) && writable && ModelConverter.SingleConvertibleModel(folder) != null;
+        string iniPath = Path.Combine(folder, "building.ini");
+        bool openable = File.Exists(renderConfigPath) || convertsOnOpen || BuildingStore.HasGraphForViewing(iniPath);
+        string shownDetail = convertsOnOpen
+            ? (string.IsNullOrEmpty(detail) ? "converts on open" : detail + " · converts on open")
+            : detail;
+        return new BuildingLocation(source, name, shownDetail, folder, iniPath, renderConfigPath, null,
+            _mediaRoot, _workshopContentRoot, writable, openable, modified, openable ? null : "no renderconfig.ini");
+    }
+
+    static IReadOnlyList<BuildingLocation> SortByRecent(IEnumerable<BuildingLocation> e) =>
+        e.OrderByDescending(x => x.Modified).ThenBy(x => x.Name, NaturalComparer.Instance).ToList();
+
+    static IReadOnlyList<BuildingLocation> SortByName(IEnumerable<BuildingLocation> e) =>
+        e.OrderBy(x => x.Name, NaturalComparer.Instance).ThenBy(x => x.Detail ?? "", NaturalComparer.Instance).ToList();
+
+    IReadOnlyList<BuildingLocation> Cached(BuildingSource source, (double A, double B) signature, Func<IReadOnlyList<BuildingLocation>> build)
+    {
+        long now = Environment.TickCount64;
+        lock (_lock)
+        {
+            if (_cache.TryGetValue(source, out var hit) && hit.Signature.Equals(signature) && now - hit.AtMs < TtlMs)
+                return hit.Entries;
+        }
+        var entries = build();
+        lock (_lock) _cache[source] = (signature, now, entries);
+        return entries;
+    }
+
+    (double, double) NativeSignature() => (Mtime(Path.Combine(_mediaRoot, "buildings", "buildingtypes.ini"), false),
+        Mtime(Path.Combine(_mediaRoot, "buildings_types"), true));
+
+    (double, double) WorkshopSignature() => (Mtime(_workshopCachePath, false), Mtime(_workshopContentRoot ?? "", true));
+
+    static double Mtime(string path, bool directory)
+    {
+        try
+        {
+            var dt = directory ? Directory.GetLastWriteTimeUtc(path) : File.GetLastWriteTimeUtc(path);
+            return (dt - DateTime.UnixEpoch).TotalSeconds;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return 0;
+        }
+    }
+
+    IReadOnlyList<WorkshopInventoryItem>? ReadWorkshopCache()
+    {
+        var provided = _workshopItems?.Invoke();
+        if (provided != null) return provided;
+        try { return WorkshopInventory.ReadCache(_workshopCachePath); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or JsonException)
+        {
+            EditorLog.Write($"workshop cache {_workshopCachePath}: {ex.Message}");
+            return null;
+        }
+    }
+
+    bool WorkshopUsesCache() => ReadWorkshopCache() != null;
+
+    WorkshopConfig? ReadWorkshopConfig(string folder)
+    {
+        string path = Path.Combine(folder, "workshopconfig.ini");
+        try { return WorkshopConfigParser.Read(path); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            EditorLog.Write($"{path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    static Dictionary<string, List<string>> ReadNativeCatalogue(string path)
+    {
+        var blocks = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(path)) return blocks;
+        List<string>? current = null;
+        foreach (string raw in File.ReadAllLines(path))
+        {
+            string line = raw.Trim();
+            if (line.Length == 0) continue;
+            var match = TypeRegex.Match(line);
+            if (match.Success)
+            {
+                if (!blocks.TryGetValue(match.Groups[1].Value, out current))
+                {
+                    current = new List<string>();
+                    blocks[match.Groups[1].Value] = current;
+                }
+                continue;
+            }
+            if (current == null) continue;
+            if (line.Equals("END", StringComparison.OrdinalIgnoreCase)) { current = null; continue; }
+            current.Add(line);
+        }
+        return blocks;
+    }
+
+    static string FirstModel(List<string>? block)
+    {
+        if (block == null) return "";
+        foreach (string line in block)
+        {
+            var match = ModelRegex.Match(line);
+            if (match.Success) return match.Groups[1].Value;
+        }
+        return "";
+    }
+}

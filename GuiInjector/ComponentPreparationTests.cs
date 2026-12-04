@@ -1,0 +1,181 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace WorldOverhaul.Injector;
+
+internal static class ComponentPreparationTests
+{
+    private static void Check(bool condition,string message) { if (!condition) throw new Exception(message); }
+    private static void Reject(Action action)
+    {
+        try { action(); } catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException or JsonException) { return; }
+        throw new Exception("Invalid preparation accepted.");
+    }
+    internal static void Run(string root)
+    {
+        root = Path.Combine(root,"preparation");
+        string package = Path.Combine(root,"package"), runtime = Path.Combine(root,"runtime");
+        void Write(string folder,string path,string value) => Configuration.SaveAtomic(Configuration.Within(folder,path),value);
+        static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        Write(package,"payload/defs/edited.ini","default"); Write(package,"payload/defs/new.ini","new default"); Write(package,"payload/core.dll","release 2");
+        Write(runtime,"config/example/edited.ini","user custom"); Write(runtime,"bin/core.dll","release 1"); Write(runtime,"vfx/old/a.txt","old"); Write(runtime,"vfx/keep.txt","untouched");
+        var operations = new List<ManifestOperation>
+        {
+            new("copy-only","config/example","payload/defs",null,[new("edited.ini",Hash("default")),new("new.ini",Hash("new default"))]),
+            new("update","bin/core.dll","payload/core.dll",Hash("release 2"),null),
+            new("remove","vfx/old",null,null,null)
+        };
+        var manifest = new ComponentManifest(42,"2.0",operations);
+        var packages = new[]{new ComponentPackage(package,manifest)};
+        var plan = ComponentInstaller.Inspect(runtime,packages);
+        Check(!InjectorConfiguration.Parse("#is_dev=1\n").IsDev && InjectorConfiguration.Parse("is_dev=1\n").IsDev,"Development presence flag parsing failed");
+        Write(runtime,"config/launcher/settings.ini","is_dev=1\n");
+        plan.Apply(_=>{},CancellationToken.None);plan.Apply(_=>{},CancellationToken.None,overwriteCopyOnly:true);
+        Check(File.ReadAllText(Path.Combine(runtime,"config/example/edited.ini"))=="user custom" && File.ReadAllText(Path.Combine(runtime,"bin/core.dll"))=="release 1" && File.Exists(Path.Combine(runtime,"vfx/old/a.txt")) && !File.Exists(Path.Combine(runtime,"config/example/new.ini")),"Development mode mutated manifest files");
+        Check(RequiredPreparation.Packages(new InjectorSettings { IsDev=true, RequiredWorkshopMods=ImmutableDictionary<ulong,RequiredWorkshopType>.Empty.Add(42,RequiredWorkshopType.Component) },new(SteamInventory.AppId,"fixture",[])).Count==0,"Development mode required a published component manifest");
+        Write(runtime,"config/launcher/settings.ini","#is_dev=1\n");
+        const string roadState = "state/infrastructure/roads/type_ids.state";
+        Write(runtime,roadState,"obsolete IDs");
+        Write(runtime,"state/infrastructure/roads/keep.state","keep");
+        Write(package,"payload/type_ids.state","new IDs");
+        var stateUpdate = ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[new("update",roadState,"payload/type_ids.state",Hash("new IDs"),null)]))]);
+        stateUpdate.Apply(_=>{},CancellationToken.None);
+        stateUpdate.Apply(_=>{},CancellationToken.None);
+        Check(File.ReadAllText(Path.Combine(runtime,roadState))=="new IDs" && File.ReadAllText(Path.Combine(runtime,"state/infrastructure/roads/keep.state"))=="keep","Road state update affected unrelated state.");
+        foreach (string resetPath in new[]{"config/infrastructure/roads","config/infrastructure/road_bridges","vfx/infrastructure","config/other","src","logs","state/test"})
+        {
+            Write(runtime,resetPath+"/edited.ini","custom");
+            Write(runtime,resetPath+"/obsolete/sub.ini","obsolete");
+            Write(runtime,"config/infrastructure/rails/keep.ini","keep");
+            var resetOps = new List<ManifestOperation> {
+                new("remove",resetPath,null,null,null),
+                new("copy-only",resetPath,"payload/defs",null,[new("edited.ini",Hash("default")),new("new.ini",Hash("new default"))]) };
+            var reset = ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",resetOps))]);
+            Write(package,"payload/defs/new.ini","corrupt");
+            Reject(()=>reset.Apply(_=>{},CancellationToken.None));
+            Check(File.Exists(Path.Combine(runtime,resetPath+"/obsolete/sub.ini")),"Reset deleted before payload verification.");
+            Write(package,"payload/defs/new.ini","new default");
+            reset.Apply(_=>{},CancellationToken.None);
+            reset.Apply(_=>{},CancellationToken.None);
+            reset.Verify();
+            Check(File.ReadAllText(Path.Combine(runtime,resetPath+"/edited.ini"))=="default" && !Directory.Exists(Path.Combine(runtime,resetPath+"/obsolete")) && File.ReadAllText(Path.Combine(runtime,"config/infrastructure/rails/keep.ini"))=="keep","Directory reset failed or affected adjacent definitions.");
+            ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[resetOps[0]]))]);
+            Reject(()=>ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",resetOps.AsEnumerable().Reverse().ToList()))]));
+        }
+        plan.Apply(_ => {},CancellationToken.None); plan.Apply(_ => {},CancellationToken.None);
+        Check(File.ReadAllText(Path.Combine(runtime,"config/example/edited.ini")) == "user custom","Definition overwritten.");
+        Check(File.ReadAllText(Path.Combine(runtime,"config/example/new.ini")) == "new default" && File.ReadAllText(Path.Combine(runtime,"bin/core.dll")) == "release 2","Missing definitions/update failed.");
+        Check(!Directory.Exists(Path.Combine(runtime,"vfx/old")) && File.Exists(Path.Combine(runtime,"vfx/keep.txt")),"Removal affected unrelated files.");
+        string controlRoot = Path.Combine(root,"managed-config");
+        Write(controlRoot,"config/infrastructure/settings.ini","edited control");
+        Write(controlRoot,"config/gui/edited.ini","edited GUI");
+        Write(controlRoot,"config/gui/local.ini","unlisted GUI");
+        Write(controlRoot,"config/definitions/edited.ini","user definition");
+        var controls = ComponentInstaller.Inspect(controlRoot,[new(package,new(42,"2.0",[
+            new("update","config/infrastructure/settings.ini","payload/defs/edited.ini",Hash("default"),null),
+            new("update","config/gui","payload/defs",null,[new("edited.ini",Hash("default")),new("new.ini",Hash("new default"))]),
+            new("copy-only","config/definitions","payload/defs",null,[new("edited.ini",Hash("default")),new("new.ini",Hash("new default"))])]))]);
+        controls.Apply(_ => {},CancellationToken.None); controls.Verify();
+        Check(File.ReadAllText(Path.Combine(controlRoot,"config/infrastructure/settings.ini")) == "default" &&
+            File.ReadAllText(Path.Combine(controlRoot,"config/gui/edited.ini")) == "default" &&
+            File.ReadAllText(Path.Combine(controlRoot,"config/gui/new.ini")) == "new default" &&
+            File.ReadAllText(Path.Combine(controlRoot,"config/gui/local.ini")) == "unlisted GUI" &&
+            File.ReadAllText(Path.Combine(controlRoot,"config/definitions/edited.ini")) == "user definition",
+            "Managed config updates failed or overwrote unrelated/copy-only definitions.");
+        foreach (string action in new[]{"update","copy-only","remove"})
+            PackagePaths.Destination("configuration.ini",action);
+        Console.WriteLine("PASS: explicit config file/directory updates during normal preparation; copy-only edits/unlisted files retained; root configuration.ini permitted.");
+        Reject(() => ComponentInstaller.Inspect(runtime,packages.Concat(packages)));
+        foreach (string destination in new[]{"../escape","C:/escape","config/../escape","bin/CON.dll","bin/x:ads","cache","CACHE/test"})
+            Reject(() => ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[new("update",destination,"payload/core.dll",Hash("release 2"),null)]))]));
+        foreach(string action in new[]{"copy-only","update","remove"})foreach(string cachePath in new[]{"cache","Cache/nested/file"})Reject(()=>PackagePaths.Destination(cachePath,action));
+        Write(package,"payload/empty.ini","# test settings\n");
+        foreach(string path in new[]{"config/launcher/settings.ini","navigation.ini","configuration.ini","wo_packages.ini",".metadata","src/test","logs/test","state/x.state","bin/workshopManager.dll"}) {
+            var inside=ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[new("update",path,"payload/empty.ini",Hash("# test settings\n"),null)]))]);
+            inside.Apply(_=>{},CancellationToken.None);inside.Verify();
+            var remove=ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[new("remove",path,null,null,null)]))]);
+            remove.Apply(_=>{},CancellationToken.None);remove.Verify();
+        }
+        Write(package,"payload/core.dll","corrupt"); Write(runtime,"vfx/old/a.txt","old");
+        Reject(() => plan.Apply(_ => {},CancellationToken.None));
+        Check(File.Exists(Path.Combine(runtime,"vfx/old/a.txt")) && File.ReadAllText(Path.Combine(runtime,"bin/core.dll")) == "release 2","Corruption mutated runtime before validation.");
+        Write(package,"payload/core.dll","release 2");
+        Reject(() => plan.Apply(_ => {},new CancellationToken(true)));
+        Check(File.Exists(Path.Combine(runtime,"vfx/old/a.txt")),"Cancellation applied removal.");
+        Write(runtime,"bin/core.dll","release 1");
+        using (var locked = File.Open(Path.Combine(runtime,"bin/core.dll"),FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            Reject(() => plan.Apply(_ => {},CancellationToken.None));
+        plan.Apply(_ => {},CancellationToken.None);
+        var partialRuntime = Path.Combine(root,"interrupted");
+        var partialPlan = ComponentInstaller.Inspect(partialRuntime,packages);
+        Reject(() => partialPlan.Apply(message => { if (message.StartsWith("Installing")) throw new IOException("Simulated interruption"); },CancellationToken.None));
+        partialPlan.Apply(_ => {},CancellationToken.None); partialPlan.Verify();
+        // Explicit refresh restores both directory and single-file defaults, for this run only.
+        string refreshRoot = Path.Combine(root,"refresh");
+        var refreshOperations = new List<ManifestOperation>(operations)
+        {
+            new("copy-only","config/single.ini","payload/defs/edited.ini",Hash("default"),null)
+        };
+        var refresh = ComponentInstaller.Inspect(refreshRoot,[new(package,new(42,"2.0",refreshOperations))]);
+        Write(refreshRoot,"config/example/edited.ini","custom"); Write(refreshRoot,"config/single.ini","custom single");
+        Write(refreshRoot,"config/example/local.ini","unlisted"); Write(refreshRoot,"bin/core.dll","old");
+        Write(refreshRoot,"vfx/old/a.txt","obsolete");
+        Reject(() => refresh.Apply(_ => {},new CancellationToken(true),overwriteCopyOnly:true));
+        Write(package,"payload/core.dll","corrupt");
+        Reject(() => refresh.Apply(_ => {},CancellationToken.None,overwriteCopyOnly:true));
+        Write(package,"payload/core.dll","release 2");
+        using (var locked = File.Open(Path.Combine(refreshRoot,"config/single.ini"),FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            Reject(() => refresh.Apply(_ => {},CancellationToken.None,overwriteCopyOnly:true));
+        Check(File.ReadAllText(Path.Combine(refreshRoot,"config/example/edited.ini")) == "custom" &&
+            File.ReadAllText(Path.Combine(refreshRoot,"bin/core.dll")) == "old" && File.Exists(Path.Combine(refreshRoot,"vfx/old/a.txt")),
+            "Rejected refresh changed runtime files.");
+        refresh.Apply(_ => {},CancellationToken.None,overwriteCopyOnly:true); refresh.Verify(verifyCopyOnly:true);
+        Check(File.ReadAllText(Path.Combine(refreshRoot,"config/example/edited.ini")) == "default" &&
+            File.ReadAllText(Path.Combine(refreshRoot,"config/single.ini")) == "default" &&
+            File.ReadAllText(Path.Combine(refreshRoot,"config/example/local.ini")) == "unlisted" &&
+            File.ReadAllText(Path.Combine(refreshRoot,"bin/core.dll")) == "release 2" && !Directory.Exists(Path.Combine(refreshRoot,"vfx/old")),
+            "Refresh failed to restore defaults, update/remove, or preserve unlisted files.");
+        Write(refreshRoot,"config/single.ini","edited again");
+        refresh.Apply(_ => {},CancellationToken.None); refresh.Verify();
+        Check(File.ReadAllText(Path.Combine(refreshRoot,"config/single.ini")) == "edited again","Refresh override leaked into normal preparation.");
+        Reject(() => refresh.Verify(verifyCopyOnly:true));
+        Console.WriteLine("PASS: one-shot force refresh of directory/single copy-only files, normal edit preservation, strict verification, corruption/lock/cancellation before mutation, and unlisted-file preservation.");
+        Write(package,"manifest.json",JsonSerializer.Serialize(new { schemaVersion = 1, workshopId = "42",version = "2.0", operations = new[]{new {operation = "update",source = "payload/core.dll", destination = "bin/core.dll",sha256 = Hash("release 2")}} }));
+        Check(ComponentManifest.Read(package,42,"2.0").Operations.Count == 1,"Manifest parse failed.");
+        Reject(() => ComponentManifest.Read(package,42,"1.0")); Reject(() => ComponentManifest.Read(package,43,"2.0"));
+        string content = Path.Combine(root,"content");
+        Write(content,"workshopconfig.ini","$ITEM_ID 43\n$ITEM_NAME \"Content test\"\n$ITEM_TYPE WORKSHOP_ITEMTYPE_VEHICLE\n");
+        var settings = InjectorConfiguration.Parse("required_workshop_id=42 COMPONENT 2.0\nrequired_workshop_id=43 CONTENT");
+        var inventory = new SteamResult(SteamInventory.AppId,"test",[new(42,5,package,0,0,0,0),new(43,5,content,0,0,0,0)]);
+        Check(RequiredPreparation.Packages(settings,inventory).Count == 1,"Content required a manifest or became a component package.");
+        foreach (uint state in new uint[]{0,1,4,7,13,21,37})
+        {
+            Check(!SteamInventory.Current(state),"Noncurrent Steam state was ready.");
+            Reject(() => RequiredPreparation.Packages(settings,inventory with { Items = [inventory.Items[0],inventory.Items[1] with { State = state }] }));
+        }
+        Write(runtime,"config/workshopmanager/workshop_manager.ini","$ENABLED 0\n$MODE WHITELIST\n$LOAD_WORKSHOP_WIP 1\n$WORKSHOP_ID 43\n$WORKSHOP_ID 99\n");
+        RequiredPreparation.SyncRequiredContent(runtime,settings);
+        var whitelist = Configuration.ReadWorkshop(File.ReadAllText(Path.Combine(runtime,"config/workshopmanager/workshop_manager.ini")));
+        Check(!whitelist.Enabled && whitelist.LoadWorkshopWip && whitelist.Ids.SequenceEqual(new ulong[]{99}) && whitelist.RequiredContentIds.SetEquals(new ulong[]{43}),"Required content was not separated from optional IDs or changed WIP/native gates.");
+        string policyPath = Path.Combine(runtime,"config/workshopmanager/workshop_manager.ini");
+        var policyTime = File.GetLastWriteTimeUtc(policyPath);
+        RequiredPreparation.SyncRequiredContent(runtime,settings);
+        Check(File.GetLastWriteTimeUtc(policyPath) == policyTime,"Unchanged required policy was rewritten.");
+        RequiredPreparation.SyncRequiredContent(runtime,settings with { RequiredWorkshopMods = ImmutableDictionary<ulong,RequiredWorkshopType>.Empty });
+        var cleared = Configuration.ReadWorkshop(File.ReadAllText(policyPath));
+        Check(cleared.RequiredContentIds.Count == 0 && cleared.Ids.SequenceEqual(new ulong[]{99}) && cleared.LoadWorkshopWip && !cleared.Enabled,"Removed requirements remained or changed optional/WIP policy.");
+        Check(!File.Exists(Path.Combine(content,"manifest.json")),"Content folder mutated.");
+        int pumps = 0, requests = 0;
+        DownloadCompletion.Wait(42,() => { requests++; return true; },() => pumps++,() => pumps == 2 ? 1 : null,() => pumps >= 4,() => pumps > 6,() => {},() => {});
+        Check(pumps == 4 && requests == 1,"Download did not wait for both callback and current installed state.");
+        pumps = 0;
+        Reject(() => DownloadCompletion.Wait(42,() => true,() => pumps++,() => null,() => true,() => pumps >= 3,() => {},() => {}));
+        Check(pumps == 3,"Installed state without download callback was treated as success.");
+        Reject(() => DownloadCompletion.Wait(42,() => false,() => {},() => null,() => true,() => false,() => {},() => {}));
+        Reject(() => DownloadCompletion.Wait(42,() => true,() => {},() => 9,() => true,() => false,() => {},() => {}));
+        Console.WriteLine("PASS: download request rejection, failed callback, callback-before-install, installed-without-callback timeout, and one request per attempt (fake Steam).");
+        Console.WriteLine("PASS: manifest version/ID, copy-only preservation and new defaults, hashed updates, explicit removal, conflicts, paths, corruption, locks, cancellation, interrupted retry, content without manifest and disabled whitelist gate.");
+    }
+}

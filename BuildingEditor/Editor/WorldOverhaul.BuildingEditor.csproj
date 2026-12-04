@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>WorldOverhaul.BuildingEditor</AssemblyName>
+    <RootNamespace>WorldOverhaul.BuildingEditor</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Keeps the net8.0/win-x64 target in packages.lock.json for RID-less restores (dotnet run
+         / dotnet build of the App or the launcher) as well as the win-x64 publishes, so the lock
+         file stops flipping between the two shapes. -->
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="../../NativeSupport/buildingGraph/win-x64/buildingGraph.dll" Link="buildingGraph.dll"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <PackageReference Include="Avalonia" Version="11.3.21" />
+    <PackageReference Include="Avalonia.Headless" Version="11.3.21" />
+    <PackageReference Include="SharpGLTF.Core" Version="1.0.7" />
+  </ItemGroup>
+  <!--
+    The building.ini schema (building_ini_tokens.json) and requirements
+    (building_ini_requirements.json) are embedded so the self-test and the published single-file
+    exe have them without the game root. They are copies of the files the schema generators write
+    into tools\building_schema (run generate_token_schema.py, then generate_requirements.py, then
+    copy both JSONs here; compare_embedded.py there reports when this copy is stale). LogicalName
+    keeps the resource name stable.
+  -->
+  <ItemGroup>
+    <EmbeddedResource Include="assets\building_editor\building_ini_tokens.json" LogicalName="building_editor.building_ini_tokens.json" />
+    <EmbeddedResource Include="assets\building_editor\building_ini_requirements.json" LogicalName="building_editor.building_ini_requirements.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="assets\icons\**\*.png" />
+    <AvaloniaResource Include="assets\icons\**\*.ico" />
+    <AvaloniaResource Include="assets\building_editor\islands\*.jpg" />
+  </ItemGroup>
+</Project>

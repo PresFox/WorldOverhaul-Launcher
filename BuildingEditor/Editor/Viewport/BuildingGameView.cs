@@ -1,0 +1,372 @@
+using System.Numerics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
+
+namespace WorldOverhaul.BuildingEditor.Viewport;
+
+/// <summary>The building editor owns camera and input. C3D renders its current scene into a
+/// shared frame so Avalonia can composite the editing controls directly over the building.</summary>
+internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewport, Action<string> setStatus) : IAsyncDisposable
+{
+    readonly CancellationTokenSource lifetime = new();
+    readonly List<Action<WriteableBitmap?>> screenshots = [];
+    readonly LinkedList<TerrainDab> terrainDabs = new();
+    readonly HashSet<NativeViewerTerrainPreset> terrainResets = [];
+    NativeViewerClient? client;
+    BuildingFrameStream? frames;
+    BuildingNativeScene? staging;
+    readonly BuildingEditorSurfaces surfaces = new(gameRoot);
+    bool nativeUnderground;
+    NativeViewerTerrainPreset nativeTerrain;
+    PixelSize nativeSize;
+    float siteElevation;
+    float nativeHour = 12;
+    NativeViewerSeason nativeSeason = NativeViewerSeason.SummerFall;
+    GeometryState? loaded;
+    IReadOnlyList<NativeViewerModelInstance> localModels = [];
+    float? loadedElevation;
+    FrameState? presented;
+    GeometryState? rejected;
+    Task running = Task.CompletedTask;
+    float hour = 12;
+    NativeViewerSeason season = NativeViewerSeason.Spring;
+    NativeViewerTerrainPreset terrain = NativeViewerTerrainPreset.BuildingPlain;
+    bool pending, scheduled, failed, disposed, hasReportedReady;
+
+    sealed record GeometryState(BuildingScene? Main, BuildingScene? Underground, float Cut, bool Wire);
+    sealed record FrameState(GeometryState Model, bool Grid, bool Underground, NativeViewerCamera Camera,
+        PixelSize Pixels, float Hour, NativeViewerSeason Season, NativeViewerTerrainPreset Terrain, float SiteElevation,
+        OverlayBatch? Overlay, Bounds3 GuideBounds);
+    sealed record TerrainDab(FrameState Frame, float X, float Y, float Radius, float Depth);
+
+    public WriteableBitmap? Bitmap => presented is { } frame &&
+        ReferenceEquals(frame.Model.Main?.Building, viewport.Scene?.Building) ? frames?.Bitmap : null;
+    public Matrix4x4? DisplayedProjection { get; private set; }
+
+    public Ray? DisplayedPickRay(Vector2 uv)
+    {
+        if (presented is not { } frame) return null;
+        var localEye = frame.Camera with { Y = frame.Camera.Y - frame.SiteElevation };
+        return ViewportCamera.GamePickRay(localEye, uv, (float)frame.Pixels.Width / frame.Pixels.Height);
+    }
+
+    public void SetTerrain(NativeViewerTerrainPreset value)
+    {
+        if (value != terrain) viewport.CancelTerrainStroke();
+        terrain = value;
+        Invalidate();
+    }
+
+    public void DiscardTerrainDabs() => terrainDabs.Clear();
+
+    public void ResetTerrainEdits()
+    {
+        terrainDabs.Clear();
+        terrainResets.Add(terrain);
+        Invalidate();
+    }
+
+    public void ResetAllTerrainEdits()
+    {
+        terrainDabs.Clear();
+        terrainResets.UnionWith([NativeViewerTerrainPreset.BuildingPlain,
+            NativeViewerTerrainPreset.BuildingCoast, NativeViewerTerrainPreset.BuildingMountains,
+            NativeViewerTerrainPreset.BuildingBorder]);
+        Invalidate();
+    }
+
+    bool CanDig(FrameState frame) => viewport.TerrainDigEnabled && !disposed && !failed &&
+        !frame.Underground && !viewport.ShowUnderground && frame.Terrain == terrain &&
+        frame.Pixels == ViewSize() && frame.Camera == viewport.Camera.ToNativeCamera(siteElevation) &&
+        ReferenceEquals(frame.Model.Main?.Building, viewport.Scene?.Building);
+
+    public bool QueueTerrainDab(Point position, float radius, float depth)
+    {
+        if (presented is not { } frame || !CanDig(frame)) return false;
+        var size = viewport.Bounds.Size;
+        if (!(position.X >= 0 && position.X < size.Width && position.Y >= 0 && position.Y < size.Height)) return false;
+        // C3D raycasts physical client pixels. Avalonia pointer coordinates are logical and
+        // the displayed render target can also be capped below the window's physical size.
+        float x = Math.Min(frame.Pixels.Width - 1, (float)(position.X * frame.Pixels.Width / size.Width));
+        float y = Math.Min(frame.Pixels.Height - 1, (float)(position.Y * frame.Pixels.Height / size.Height));
+        // Keep the start and the latest cursor position when input outpaces heightfield uploads.
+        if (terrainDabs.Count == 4) terrainDabs.RemoveLast();
+        terrainDabs.AddLast(new TerrainDab(frame, x, y, radius, depth));
+        Invalidate();
+        return true;
+    }
+
+    async Task<bool> ApplyTerrainEditsAsync(NativeViewerClient ready, FrameState state, CancellationToken token)
+    {
+        if (state.Terrain != terrain) return false;
+        bool changed = false;
+        if (terrainResets.Remove(state.Terrain))
+        {
+            await ready.ResetTerrainEditsAsync(token);
+            changed = true;
+        }
+        while (terrainDabs.First is { Value: var dab })
+        {
+            terrainDabs.RemoveFirst();
+            // Input may have arrived while the helper was changing the model, camera, or size.
+            if (!CanDig(dab.Frame) || state.Terrain != dab.Frame.Terrain || state.Pixels != dab.Frame.Pixels ||
+                state.Camera != dab.Frame.Camera || state.Underground ||
+                !ReferenceEquals(state.Model.Main?.Building, dab.Frame.Model.Main?.Building)) continue;
+            var reply = await ready.DigTerrainAsync(dab.X, dab.Y, dab.Radius, dab.Depth, token);
+            changed |= reply.GetProperty("changed").GetBoolean();
+            if (terrainDabs.Count > 0) pending = true;
+            break;
+        }
+        return changed;
+    }
+
+    public void SetLighting(float time, NativeViewerSeason value)
+    {
+        hour = time;
+        season = value;
+        Invalidate();
+    }
+
+    public void RequestScreenshot(Action<WriteableBitmap?> callback)
+    {
+        if (disposed || failed) { callback(null); return; }
+        screenshots.Add(callback);
+        Invalidate();
+    }
+
+    public void Invalidate()
+    {
+        if (disposed || failed) return;
+        pending = true;
+        if (scheduled) return;
+        scheduled = true;
+        // Coalesce scene, tool, camera and size changes made during the same UI update.
+        Dispatcher.UIThread.Post(() => { if (!disposed) running = UpdateAsync(); }, DispatcherPriority.Render);
+    }
+
+    PixelSize ViewSize()
+    {
+        var scale = TopLevel.GetTopLevel(viewport)?.RenderScaling ?? 1;
+        var size = viewport.Bounds.Size;
+        return new PixelSize(Math.Clamp((int)Math.Round(size.Width * scale), 16, 8192),
+            Math.Clamp((int)Math.Round(size.Height * scale), 16, 8192));
+    }
+
+    FrameState ReadState(PixelSize pixels)
+    {
+        var geometry = new GeometryState(viewport.Scene, viewport.ShowUnderground ? viewport.UndergroundScene : null,
+            viewport.CutHeight, viewport.Wireframe);
+        return new FrameState(geometry, viewport.ShowGrid, viewport.ShowUnderground, viewport.Camera.ToNativeCamera(siteElevation),
+            pixels, hour, season, terrain, siteElevation, viewport.DisplayedOverlay,
+            (viewport.VisibleScene?.ViewBounds ?? Bounds3.Empty).Union(viewport.RoutingBounds));
+    }
+
+    async Task UpdateAsync()
+    {
+        var token = lifetime.Token;
+        try
+        {
+            while (pending && !disposed)
+            {
+                pending = false;
+                if (viewport.Bounds.Width <= 0 || viewport.Bounds.Height <= 0) continue;
+                var requestedTerrain = terrain;
+                var pixels = ViewSize();
+                bool terrainChanged = false;
+                if (client == null)
+                {
+                    setStatus("Starting game renderer…");
+                    client = await NativeViewerClient.StartAsync(new NativeViewerOptions(
+                        NativeViewerLocator.Resolve(gameRoot), gameRoot, Width: pixels.Width, Height: pixels.Height,
+                        Hidden: true, CameraMode: NativeViewerCameraMode.Off, Terrain: requestedTerrain,
+                        ContentRoot: Path.Combine(gameRoot, "WorldOverhaul"), TimeOfDay: 12), token);
+                    siteElevation = (await client.GetStateAsync(token)).GetProperty("groundElevation").GetSingle();
+                    nativeTerrain = requestedTerrain;
+                    nativeSize = pixels;
+                    client.Diagnostic += text => EditorLog.Write("C3D: " + text);
+                }
+                else if (nativeTerrain != requestedTerrain)
+                {
+                    var result = await client.SetTerrainPresetAsync(requestedTerrain, token);
+                    siteElevation = result.GetProperty("groundElevation").GetSingle();
+                    nativeTerrain = requestedTerrain;
+                    terrainChanged = true;
+                }
+                // A newer selection may have arrived while the native heightfield was rebuilding.
+                if (terrain != nativeTerrain) continue;
+                var state = ReadState(pixels);
+                if (rejected == state.Model) { DeliverScreenshots(false); continue; }
+                var projection = viewport.Camera.ViewProjection((float)state.Pixels.Width / state.Pixels.Height);
+                bool sceneChanged = terrainChanged || state != presented;
+                if (sceneChanged)
+                {
+                    if (frames == null || frames.Width != state.Pixels.Width || frames.Height != state.Pixels.Height)
+                        await ResizeAsync(client, state.Pixels, token);
+                    if (loaded != state.Model || loadedElevation != siteElevation)
+                    {
+                        try { await LoadModelAsync(client, state.Model, token); }
+                        catch (Exception error) when (!token.IsCancellationRequested &&
+                            error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                        {
+                            rejected = state.Model;
+                            presented = null;
+                            DisplayedProjection = null;
+                            viewport.NativeFramePresented();
+                            EditorLog.WriteException("Displaying the building model", error);
+                            setStatus("Could not display building · " + error.Message);
+                            DeliverScreenshots(false);
+                            continue;
+                        }
+                    }
+                    await surfaces.UpdateAsync(client, state.GuideBounds, state.Grid, state.Overlay, siteElevation, token);
+                    if (state.Underground != nativeUnderground)
+                    {
+                        await client.SetUndergroundAsync(state.Underground, token);
+                        nativeUnderground = state.Underground;
+                    }
+                    if (state.Hour != nativeHour)
+                    {
+                        await client.SetTimeOfDayAsync(state.Hour, token);
+                        nativeHour = state.Hour;
+                    }
+                    if (state.Season != nativeSeason)
+                    {
+                        await client.SetSeasonAsync(state.Season, token);
+                        nativeSeason = state.Season;
+                    }
+                    await client.SetEditorCameraAsync(state.Camera, token);
+                }
+                bool dug = await ApplyTerrainEditsAsync(client, state, token);
+                if (sceneChanged || dug)
+                {
+                    if (!await frames!.CaptureAsync(client, token)) return;
+                    presented = state;
+                    DisplayedProjection = projection;
+                    if (!hasReportedReady)
+                    {
+                        EditorLog.Write("Building viewport displayed a C3D frame.");
+                        hasReportedReady = true;
+                    }
+                    setStatus("C3D game renderer");
+                }
+                viewport.NativeFramePresented();
+                if (!pending) DeliverScreenshots(true);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            if (disposed) return;
+            failed = true;
+            presented = null;
+            viewport.NativeFramePresented();
+            EditorLog.WriteException("Building game renderer", error);
+            setStatus("Game renderer unavailable · " + error.Message);
+            DeliverScreenshots(false);
+            // Schedule the dialog separately so its owner can finish closing and release the renderer.
+            _ = NativeViewerViewport.WarnAndCloseEditorAsync(viewport, error, token);
+        }
+        finally { scheduled = false; }
+    }
+
+    async Task ResizeAsync(NativeViewerClient ready, PixelSize pixels, CancellationToken token)
+    {
+        var next = new BuildingFrameStream(pixels.Width, pixels.Height);
+        try
+        {
+            if (nativeSize != pixels)
+            {
+                await ready.ResizeAsync(pixels.Width, pixels.Height, token);
+                nativeSize = pixels;
+            }
+            await next.ConfigureAsync(ready, token);
+        }
+        catch { next.Dispose(); throw; }
+        frames?.Dispose();
+        frames = next;
+    }
+
+    async Task LoadModelAsync(NativeViewerClient ready, GeometryState geometry, CancellationToken token)
+    {
+        // A transformed BuildingScene retains the LoadedBuilding owning the document.
+        // A reopen or reimport gets a new owner, including for the same file path.
+        var reuse = staging != null && ReferenceEquals(geometry.Main?.Building, loaded?.Main?.Building);
+        var next = reuse ? staging : geometry.Main == null ? null : new BuildingNativeScene();
+        try
+        {
+            var models = localModels;
+            if (geometry != loaded)
+                models = !geometry.Wire && geometry.Main is { } scene
+                    ? await Task.Run(() => next!.Stage(scene, geometry.Underground, geometry.Cut), token) : [];
+            // Keep the exact current NMF (including an unsaved transform or cut) on a terrain
+            // change. Only its world placement changes. Picking and camera orbit stay local.
+            var placed = models.Select(m => m with { Position = m.Position with { Y = m.Position.Y + siteElevation } });
+            await ready.ReplaceModelInstancesAsync(placed, token);
+            next?.Commit(models);
+            if (!reuse) staging?.Dispose();
+            staging = next;
+            loaded = geometry;
+            localModels = models;
+            loadedElevation = siteElevation;
+            rejected = null;
+        }
+        catch
+        {
+            if (!reuse) next?.Dispose();
+            throw;
+        }
+    }
+
+    void DeliverScreenshots(bool success)
+    {
+        if (screenshots.Count == 0) return;
+        var callbacks = screenshots.ToArray();
+        screenshots.Clear();
+        foreach (var callback in callbacks)
+        {
+            WriteableBitmap? image = null;
+            try { if (success && Bitmap != null) image = CaptureWithOverlays(); }
+            catch (Exception error) { EditorLog.WriteException("Capturing building viewport", error); }
+            callback(image);
+        }
+    }
+
+    WriteableBitmap CaptureWithOverlays()
+    {
+        var size = presented!.Pixels;
+        var dpi = new Avalonia.Vector(96 * size.Width / viewport.Bounds.Width, 96 * size.Height / viewport.Bounds.Height);
+        using var rendered = new RenderTargetBitmap(size, dpi);
+        using (var context = rendered.CreateDrawingContext()) viewport.DrawNativeFrame(context);
+        var result = new WriteableBitmap(size, dpi, PixelFormat.Bgra8888, AlphaFormat.Premul);
+        try
+        {
+            using var target = result.Lock();
+            rendered.CopyPixels(target, AlphaFormat.Premul);
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
+    Task? shutdown;
+    public ValueTask DisposeAsync() => new(shutdown ??= StopAsync());
+
+    async Task StopAsync()
+    {
+        disposed = true;
+        lifetime.Cancel();
+        viewport.ReleaseNativeEditorOverlays();
+        DeliverScreenshots(false);
+
+        try
+        {
+            await running;
+            if (client != null) await client.DisposeAsync();
+        }
+        catch (Exception error) { EditorLog.WriteException("Closing building game renderer", error); }
+        finally { frames?.Dispose(); staging?.Dispose(); surfaces.Dispose(); lifetime.Dispose(); }
+    }
+}

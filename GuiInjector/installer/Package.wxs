@@ -1,0 +1,159 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="WorldOverhaul" Manufacturer="WorldOverhaul" Version="$(var.Version)"
+           ProductCode="$(var.ProductCode)" UpgradeCode="725BA8DC-E299-43E5-B52C-651064806222" Scope="perMachine" Language="1033" InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer WorldOverhaul installer is already installed." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Property Id="REBOOT" Value="ReallySuppress" />
+    <?if $(var.CleanRelease) = 1 ?>
+    <Property Id="CLEANRELEASE" Value="1" />
+    <Property Id="REINSTALLMODE" Value="amus" />
+    <?endif?>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch WorldOverhaul" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="GAMEEXE" Secure="yes" />
+    <!-- UI-only: set by BrowseGame when the file picker returned a selection. It is
+         read exclusively by GameDlg control events. Declared like the other session
+         flags so it exists in the Property table. -->
+    <Property Id="BROWSESELECTED" Secure="yes" />
+    <Property Id="HELPERGAME" Secure="yes" />
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <Property Id="LEGACYLAUNCHERSETTINGS" Secure="yes" />
+    <Property Id="WINEDETECTED" Secure="yes" />
+    <Property Id="DESKTOPSHORTCUT" Secure="yes" />
+    <!-- Steam library integration is optional, per user and never required for a
+         successful installation. ADDSTEAM defaults to checked; the remaining
+         properties carry the detected candidates/targets and the close-retry
+         state between the wizard and the immediate custom actions. -->
+    <Property Id="ADDSTEAM" Secure="yes" Value="1" />
+    <Property Id="STEAMGAMECOUNT" Secure="yes" />
+    <Property Id="STEAMGAME1" Secure="yes" />
+    <Property Id="STEAMGAME2" Secure="yes" />
+    <Property Id="STEAMGAME3" Secure="yes" />
+    <Property Id="STEAMGAME4" Secure="yes" />
+    <Property Id="STEAMGAME5" Secure="yes" />
+    <Property Id="STEAMGAME6" Secure="yes" />
+    <Property Id="STEAMGAME7" Secure="yes" />
+    <Property Id="STEAMGAME8" Secure="yes" />
+    <Property Id="STEAMGAMEOVERFLOW" Secure="yes" />
+    <Property Id="STEAMGAMECHOICE" Secure="yes" />
+    <!-- Set by DetectSteam when exactly one path is resolved (a lone detected
+         installation or the previously registered game). The wizard then reviews
+         that path directly and the setup page keeps a Change button. -->
+    <Property Id="STEAMDIRECTREVIEW" Secure="yes" />
+    <Property Id="STEAMTARGETCOUNT" Secure="yes" />
+    <Property Id="STEAMTARGETCHOICE" Secure="yes" />
+    <Property Id="STEAMTARGETINFO" Secure="yes" />
+    <Property Id="STEAMNEEDSACCOUNT" Secure="yes" />
+    <Property Id="STEAMROOT" Secure="yes" />
+    <Property Id="STEAMACCOUNT" Secure="yes" />
+    <Property Id="STEAMRUNNING" Secure="yes" />
+    <Property Id="STEAMMESSAGE" Secure="yes" />
+    <Property Id="STEAMTARGETLABEL1" Secure="yes" />
+    <Property Id="STEAMTARGETLABEL2" Secure="yes" />
+    <Property Id="STEAMTARGETLABEL3" Secure="yes" />
+    <Property Id="STEAMTARGETLABEL4" Secure="yes" />
+    <Property Id="STEAMTARGETROOT1" Secure="yes" />
+    <Property Id="STEAMTARGETROOT2" Secure="yes" />
+    <Property Id="STEAMTARGETROOT3" Secure="yes" />
+    <Property Id="STEAMTARGETROOT4" Secure="yes" />
+    <Property Id="STEAMTARGETACCOUNT1" Secure="yes" />
+    <Property Id="STEAMTARGETACCOUNT2" Secure="yes" />
+    <Property Id="STEAMTARGETACCOUNT3" Secure="yes" />
+    <Property Id="STEAMTARGETACCOUNT4" Secure="yes" />
+    <Property Id="STEAMTARGETLABEL5" Secure="yes" />
+    <Property Id="STEAMTARGETLABEL6" Secure="yes" />
+    <Property Id="STEAMTARGETLABEL7" Secure="yes" />
+    <Property Id="STEAMTARGETLABEL8" Secure="yes" />
+    <Property Id="STEAMTARGETROOT5" Secure="yes" />
+    <Property Id="STEAMTARGETROOT6" Secure="yes" />
+    <Property Id="STEAMTARGETROOT7" Secure="yes" />
+    <Property Id="STEAMTARGETROOT8" Secure="yes" />
+    <Property Id="STEAMTARGETACCOUNT5" Secure="yes" />
+    <Property Id="STEAMTARGETACCOUNT6" Secure="yes" />
+    <Property Id="STEAMTARGETACCOUNT7" Secure="yes" />
+    <Property Id="STEAMTARGETACCOUNT8" Secure="yes" />
+    <Property Id="STEAMTARGETOVERFLOW" Secure="yes" />
+    <!-- Session state for the post-transaction Steam steps: whether setup closed
+         the client, whether the catalogue write happened, and whether the client
+         is running again with a signed-in profile before the launcher may start. -->
+    <Property Id="STEAMCLOSEDBYINSTALLER" Secure="yes" />
+    <Property Id="STEAMNEEDSRESTART" Secure="yes" />
+    <Property Id="STEAMREGISTERED" Secure="yes" />
+    <Property Id="STEAMREADY" Secure="yes" />
+    <Property Id="STEAMLAUNCHALLOWED" Secure="yes" />
+    <Property Id="STEAMCLEANUPNEEDED" Secure="yes" />
+    <Property Id="MENUSHORTCUT" Secure="yes" />
+    <Property Id="CHOICESINITIALIZED" Secure="yes" />
+    <Property Id="PREVIOUSDESKTOP" Secure="yes"><RegistrySearch Id="PreviousDesktop" Root="HKLM" Key="Software\WorldOverhaul\Installer" Name="DesktopShortcut" Type="raw" Bitness="always64" /></Property>
+    <Property Id="PREVIOUSMENU" Secure="yes"><RegistrySearch Id="PreviousMenu" Root="HKLM" Key="Software\WorldOverhaul\Installer" Name="MenuShortcut" Type="raw" Bitness="always64" /></Property>
+    <Property Id="REGISTEREDGAME" Secure="yes">
+      <RegistrySearch Id="PreviousGame" Root="HKLM" Key="Software\WorldOverhaul\Installer" Name="GameExe" Type="raw" Bitness="always64" />
+    </Property>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="WorldOverhaul" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="MenuFolder" Name="WorldOverhaul" />
+    </StandardDirectory>
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="Registration" Guid="BC499FC6-21F9-47AA-A86E-21B889F8BACB" Bitness="always64">
+        <RegistryValue Root="HKLM" Key="Software\WorldOverhaul\Installer" Name="GameExe" Value="[GAMEEXE]" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\WorldOverhaul\Installer" Name="InstallDir" Value="[INSTALLFOLDER]" Type="string" />
+      </Component>
+      <Component Id="DesktopLink" Guid="22C83E60-9523-49D8-A886-179F02DF8B80" Bitness="always64" Condition="DESKTOPSHORTCUT = 1 AND NOT WINEDETECTED">
+        <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="WorldOverhaul" Target="[INSTALLFOLDER]worldOverhaul.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKLM" Key="Software\WorldOverhaul\Installer" Name="DesktopShortcut" Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+      <Component Id="MenuLink" Guid="A325AE68-6B56-47E9-BEC3-4B50F2B9D3C3" Bitness="always64" Condition="MENUSHORTCUT = 1 AND NOT WINEDETECTED">
+        <Shortcut Id="MenuShortcut" Directory="MenuFolder" Name="WorldOverhaul" Target="[INSTALLFOLDER]worldOverhaul.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveMenuFolder" Directory="MenuFolder" On="uninstall" />
+        <RegistryValue Root="HKLM" Key="Software\WorldOverhaul\Installer" Name="MenuShortcut" Value="1" Type="integer" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <Feature Id="Main" Title="WorldOverhaul" Level="1">
+      <ComponentGroupRef Id="Payload" />
+      <ComponentRef Id="Registration" /><ComponentRef Id="DesktopLink" /><ComponentRef Id="MenuLink" />
+    </Feature>
+    <Binary Id="InstallerActions" SourceFile="$(var.Actions)" />
+    <CustomAction Id="InitializeInstaller" BinaryRef="InstallerActions" DllEntry="InitializeInstaller" Execute="immediate" Return="check" />
+    <CustomAction Id="BrowseGame" BinaryRef="InstallerActions" DllEntry="BrowseGame" Execute="immediate" Return="check" />
+    <CustomAction Id="ValidateSelection" BinaryRef="InstallerActions" DllEntry="ValidateSelection" Execute="immediate" Return="check" />
+    <CustomAction Id="ValidateInstallation" BinaryRef="InstallerActions" DllEntry="ValidateInstallation" Execute="immediate" Return="check" />
+    <!-- Steam library actions are immediate and file-less: they run as the
+         unelevated interactive user, refuse elevated/SYSTEM sessions, never fail
+         the installation, and never write while Steam is running. -->
+    <CustomAction Id="DetectSteam" BinaryRef="InstallerActions" DllEntry="DetectSteam" Execute="immediate" Return="ignore" />
+    <CustomAction Id="ApplySteamSelection" BinaryRef="InstallerActions" DllEntry="ApplySteamSelection" Execute="immediate" Return="ignore" />
+    <CustomAction Id="ApplySteamTarget" BinaryRef="InstallerActions" DllEntry="ApplySteamTarget" Execute="immediate" Return="ignore" />
+    <CustomAction Id="PrepareSteamClose" BinaryRef="InstallerActions" DllEntry="PrepareSteamClose" Execute="immediate" Return="ignore" />
+    <CustomAction Id="ForceCloseSteam" BinaryRef="InstallerActions" DllEntry="ForceCloseSteam" Execute="immediate" Return="ignore" />
+    <CustomAction Id="RegisterSteamShortcut" BinaryRef="InstallerActions" DllEntry="RegisterSteamShortcut" Execute="immediate" Return="ignore" />
+    <CustomAction Id="RemoveSteamShortcut" BinaryRef="InstallerActions" DllEntry="RemoveSteamShortcut" Execute="immediate" Return="ignore" />
+    <CustomAction Id="RemoveSteamShortcutInteractive" BinaryRef="InstallerActions" DllEntry="RemoveSteamShortcutInteractive" Execute="immediate" Return="ignore" />
+    <!-- Runs after the catalogue write on the successful exit dialog: Steam is
+         started again and its signed-in profile is confirmed before the launcher
+         may start. Never scheduled in the execute sequence. -->
+    <CustomAction Id="RestartSteam" BinaryRef="InstallerActions" DllEntry="RestartSteam" Execute="immediate" Return="ignore" />
+    <CustomAction Id="RetrySteamIntegration" BinaryRef="InstallerActions" DllEntry="RetrySteamIntegration" Execute="immediate" Return="ignore" />
+    <?if $(var.CleanRelease) = 1 ?>
+    <CustomAction Id="CleanWorldOverhaul" BinaryRef="InstallerActions" DllEntry="CleanWorldOverhaul" Execute="deferred" Impersonate="no" Return="check" />
+    <?endif?>
+    <!-- UI-only: after the successful transaction, never in InstallExecuteSequence. -->
+    <CustomAction Id="LaunchWorldOverhaul" BinaryRef="InstallerActions" DllEntry="LaunchWorldOverhaul" Execute="immediate" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="InitializeInstaller" After="AppSearch" />
+      <Custom Action="ValidateInstallation" Before="InstallValidate" Condition="NOT (REMOVE ~= &quot;ALL&quot;)" />
+      <?if $(var.CleanRelease) = 1 ?>
+      <!-- Validation sets this action's data from the game path. The destructive
+           action is absent in normal builds, upgrades' old-product uninstalls,
+           maintenance/repair, and administrative extraction. -->
+      <Custom Action="CleanWorldOverhaul" Before="CreateFolders" Condition="NOT Installed AND NOT (REMOVE ~= &quot;ALL&quot;)" />
+      <?endif?>
+    </InstallExecuteSequence>
+    <UIRef Id="WorldOverhaulUI" />
+  </Package>
+</Wix>

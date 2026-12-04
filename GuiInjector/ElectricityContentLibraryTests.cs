@@ -1,0 +1,169 @@
+using System.Numerics;
+using System.Text.Json.Nodes;
+namespace WorldOverhaul.Injector;
+internal static class ElectricityContentLibraryTests
+{
+    internal static int Run(string runtime)
+    {
+        string fixture = Path.Combine(Path.GetTempPath(), "wo-electricity-" + Guid.NewGuid().ToString("N"), "WorldOverhaul");
+        string target = Path.Combine(fixture, "vfx/infrastructure/content/electricity"); Directory.CreateDirectory(target);
+        string original = Path.Combine(runtime, "vfx/infrastructure/content/electricity/electricity.json");
+        string catalogue = Path.Combine(target, "electricity.json");
+        string sourceFolder = Path.GetDirectoryName(original)!;
+        foreach (string path in Directory.EnumerateFiles(sourceFolder, "*", SearchOption.AllDirectories)) {
+            string destination = Configuration.Within(target, Path.GetRelativePath(sourceFolder, path));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!); File.Copy(path, destination);
+        }
+        var library = new ElectricityContentLibrary(fixture);
+        var entries = library.Load();
+        Require(entries.Any(e => e.Category == "overhead") && entries.Any(e => e.Category == "underground"), "Both categories");
+        foreach (var e in entries) {
+            var draft = library.Edit(e);
+            Require(JsonNode.DeepEquals(e.Data, draft.Prepared()), "No-op data preservation " + e.Id);
+            foreach (string role in draft.Roles) { _ = draft.Asset(role); _ = draft.MaterialPath(role); _ = draft.MaterialText(role); }
+        }
+        byte[] beforeNoOp = File.ReadAllBytes(catalogue);
+        library.Save(library.Edit(entries[0]));
+        Require(File.ReadAllBytes(catalogue).AsSpan().SequenceEqual(beforeNoOp), "Unchanged save preserves bytes");
+        Require(entries.Where(e => e.Source.Equals("Native", StringComparison.OrdinalIgnoreCase)).All(e => e.IsNative), "Native classification");
+        Require(entries.Where(e => !e.Source.Equals("Native", StringComparison.OrdinalIgnoreCase)).All(e => !e.IsNative), "Third-party source classification");
+        foreach (var e in entries) library.Edit(e).ValidateAssets();
+        foreach(string id in new[]{"overhead_pylon_15","overhead_pylon_16"}) {
+            var fallback = library.Edit(library.Load().Single(e=>e.Id==id));
+            fallback.Name += " - fallback test";
+            var savedFallback=library.Save(fallback);
+            var reopenedFallback=library.Edit(savedFallback);
+            Require(reopenedFallback.Name==fallback.Name,"Native first-material fallback save/reopen "+id);
+            Require(reopenedFallback.Data["materials"]!.ToJsonString()==fallback.Entry.Data["materials"]!.ToJsonString(),"Fallback keeps authored material "+id);
+        }
+        var native = entries.First(e => e.IsNative);
+        int countBefore = library.Load().Count;
+        byte[] cancelledBytes = File.ReadAllBytes(catalogue);
+        var cancelledCopy = library.CopyDraft(native);
+        Require(cancelledCopy.IsNew && !cancelledCopy.RequiresSharedSaveConfirmation && cancelledCopy.Data["id"] == null, "Copy stays unsaved and needs no shared warning");
+        Require(File.ReadAllBytes(catalogue).AsSpan().SequenceEqual(cancelledBytes) && library.Load().Count == countBefore, "Cancelled copy creates nothing");
+        var copy = library.CopyDraft(native); copy.Name = "Independent fixture";
+        var copyResult = library.Save(copy);
+        Require(copyResult.Id != native.Id && !copyResult.IsNative && copyResult.Folder != native.Folder, "Fresh copy identity and assets");
+        foreach (var asset in copy.OriginalAssets.Keys) Require(File.ReadAllBytes(copy.Local(asset)).AsSpan().SequenceEqual(File.ReadAllBytes(Configuration.Within(copyResult.Folder, asset))), "Independent asset bytes " + asset);
+        Require(library.Load().Single(e => e.Id == native.Id).Data.ToJsonString() == native.Data.ToJsonString(), "Native source unchanged");
+        Require(JsonNode.Parse(File.ReadAllText(catalogue))!["eraSupported"]!.GetValue<int>() == 0 && copyResult.Data["era"] == null, "Flat copy stays flat");
+        Reject(() => library.Save(cancelledCopy), "Concurrent copy detects catalogue conflict");
+        var collision = library.CopyDraft(library.Load().First()); collision.Name = "Collision fixture";
+        var projected = (JsonObject)collision.Data.DeepClone();
+        var currentItems = JsonNode.Parse(File.ReadAllText(catalogue))!["electricity"]!.AsArray();
+        string collisionFolder = Configuration.Within(target, CatalogueIdentity.AssignNew(projected, currentItems, collision.Name, collision.Entry.Category));
+        Directory.CreateDirectory(collisionFolder);
+        Reject(() => library.Save(collision), "Destination collision rejects");
+        Require(library.Load().Count == countBefore + 1, "Rejected copy leaves catalogue unchanged");
+        Directory.Delete(collisionFolder);
+        var variantSource = library.Load().First(e => e.Data["variants"] is JsonArray);
+        var variantDraft = library.Edit(variantSource);
+        string variantId = variantDraft.Data["variants"]![0]!["id"]!.GetValue<string>();
+        string variantRole = variantDraft.Roles.First();
+        string defaultMaterial = variantDraft.Data["materials"]!.ToJsonString();
+        string otherVariant = variantDraft.Data["variants"]![1]!.ToJsonString();
+        library.ImportMaterial(variantDraft, variantRole, variantDraft.MaterialPath(variantRole, variantId), variantId);
+        CheckPreviewReferences(variantDraft,variantRole,Path.Combine(Path.GetDirectoryName(fixture)!,"media_soviet"),variantId);
+        variantDraft.Data["diameter_m"] = .75;
+        variantDraft.Owner(variantId)["construction_phases"]!.AsArray().Add(new JsonObject{["phase"]="SOVIET_CONSTRUCTION_WIRE_LAYING",["cost"]=new JsonObject{["workers"]=2.5},["amount_basis"]="length",["unknown_fixture"]=true});
+        var variantSaved = library.Save(variantDraft); var variantRead = library.Edit(variantSaved);
+        Require(variantRead.Data["materials"]!.ToJsonString() == defaultMaterial, "Variant edit preserves default");
+        Require(variantRead.Data["variants"]![1]!.ToJsonString() == otherVariant, "Variant edit preserves other variant");
+        Require(variantRead.Owner(variantId)["construction_phases"]!.AsArray().Last()!["unknown_fixture"]!.GetValue<bool>(), "Recipe unknown metadata roundtrip");
+        Require(variantRead.Data["diameter_m"]!.GetValue<double>() == .75 && variantRead.Data["era"] == null, "Diameter roundtrip without era expansion");
+        variantRead.Owner(variantId)["construction_phases"] = new JsonArray();
+        var emptySaved = library.Save(variantRead);
+        Require(library.Edit(emptySaved).Owner(variantId)["construction_phases"]!.AsArray().Count == 0, "Empty construction recipe roundtrip");
+        var slotCandidate = library.Load().SelectMany(e => library.Edit(e).Roles.Select(r => (Entry:e, Role:r)))
+            .First(candidate => WorldOverhaul.BuildingEditor.Formats.NmfReader.Read(File.ReadAllBytes(library.Edit(candidate.Entry).Asset(candidate.Role)), "fixture").Meshes.SelectMany(m=>m.Ranges).Any(r=>r.MaterialIndex>0));
+        var fallbackDraft=library.Edit(library.Load().Single(e=>e.Id==native.Id));
+        string fallbackMaterial=fallbackDraft.MaterialText(fallbackDraft.Roles.First());
+        library.ImportModel(fallbackDraft,fallbackDraft.Roles.First(),library.Edit(slotCandidate.Entry).Asset(slotCandidate.Role));
+        var fallbackSaved=library.Save(fallbackDraft);
+        var fallbackReopened=library.Edit(fallbackSaved);
+        Require(fallbackReopened.MaterialText(fallbackReopened.Roles.First())==fallbackMaterial,"Fewer MTL definitions than NMF names remains valid");
+        Require(File.Exists(fallbackReopened.Asset(fallbackReopened.Roles.First())),"Fallback imported model published");
+        var invalid = library.Edit(library.Load().First()); invalid.Data["model_extent_factor"] = -1;
+        Reject(() => library.Save(invalid), "Invalid extent rejects");
+        Reject(() => ElectricityContentLibrary.ValidateTexture(new byte[128], "invalid.dds"), "Invalid DDS rejects");
+        var entry = library.Load().First(e => e.Data["wire_endpoint_order"] is JsonArray);
+        var changed = library.Edit(entry); var untouched = library.Load().Where(e => e.Id != entry.Id).ToDictionary(e => e.Id, e => e.Data.ToJsonString());
+        var originalCosts = changed.Data["construction_phases"]?.ToJsonString();
+        string originalIdentity = changed.Data["id"]!.ToJsonString();
+        string originalPreview = changed.Data["preview"]!.ToJsonString();
+        var first = changed.Attachments[0]; changed.MovePoint(0, changed.Attachments.Count - 1);
+        Require(changed.Attachments[^1] == first, "Point moved");
+        var order = changed.Data["wire_endpoint_order"]!.AsArray().Select(n => n!.GetValue<int>()).ToArray();
+        Require(order.Distinct().Count() == changed.Attachments.Count, "Order maintained after move");
+        changed.RemovePoint(0); changed.AddPoint(new(1, 2, 3)); changed.SetPoint(0, new(4, 5, 6)); changed.WireReference = new(7, 8, 9); changed.Name = "Changed fixture";
+        library.Save(changed);
+        var reopened = library.Edit(library.Load().Single(e => e.Id == entry.Id));
+        Require(reopened.Name == changed.Name && reopened.Attachments.SequenceEqual(changed.Attachments) && reopened.WireReference == changed.WireReference, "Roundtrip points/name/reference");
+        Require(reopened.Data["construction_phases"]?.ToJsonString() == originalCosts, "Preserved construction");
+        Require(reopened.Data["id"]!.ToJsonString() == originalIdentity && reopened.Entry.Id == entry.Id, "Numeric identity preserved");
+        Require(reopened.Data["preview"]!.ToJsonString() == originalPreview, "Authored preview preserved");
+        foreach (var e in library.Load().Where(e => e.Id != entry.Id)) Require(e.Data.ToJsonString() == untouched[e.Id], "Preserved other entry " + e.Id);
+        try { library.Save(changed); throw new Exception("Expected stale conflict"); } catch (IOException) { }
+        reopened.SetPoint(0, new(float.NaN, 0, 0));
+        try { library.Save(reopened); throw new Exception("Expected finite validation"); } catch (IOException) { }
+        try { reopened.Local("../escaped.nmf"); throw new Exception("Expected path rejection"); } catch (InvalidDataException) { }
+        var sourceLibrary = new ElectricityContentLibrary(runtime);
+        var source = sourceLibrary.Edit(sourceLibrary.Load().First(e => e.Category == "overhead"));
+        var imported = library.Edit(library.Load().Single(e => e.Id == source.Entry.Id));
+        string importRole = source.Roles.First();
+        library.ImportModel(imported, importRole, source.Asset(importRole));
+        library.ImportMaterial(imported, importRole, source.MaterialPath(importRole));
+        string privateMedia=Path.Combine(Path.GetDirectoryName(fixture)!,"media_soviet");Directory.CreateDirectory(privateMedia);
+        string sourceMedia=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(runtime))!,"media_soviet");
+        File.Copy(Path.Combine(sourceMedia,"blankbump.dds"),Path.Combine(privateMedia,"blankbump.dds"));
+        string importFolder=Path.Combine(Path.GetDirectoryName(fixture)!,"external-mtl");Directory.CreateDirectory(importFolder);
+        File.Copy(Path.Combine(sourceMedia,"blankspecular.dds"),Path.Combine(importFolder,"blankbump.dds"));
+        byte[] nativeTexture=File.ReadAllBytes(Path.Combine(privateMedia,"blankbump.dds"));
+        byte[] localTexture=File.ReadAllBytes(Path.Combine(importFolder,"blankbump.dds"));
+        Require(!nativeTexture.AsSpan().SequenceEqual(localTexture),"Texture-root fixture distinguishes native/local");
+        string mixedMaterial=Path.Combine(importFolder,"mixed.mtl");
+        File.WriteAllText(mixedMaterial,"; preserve comment\n$SUBMATERIAL first\n$TEXTURE_MTL 0 blankbump.dds\n$TEXTURE 2 blankbump.dds\n$SPECULARPOWER 7\n$END\n");
+        byte[] mixedSourceBefore=File.ReadAllBytes(mixedMaterial);
+        library.ImportMaterial(imported,importRole,mixedMaterial);
+        CheckPreviewReferences(imported,importRole,privateMedia);
+        Require(File.ReadAllBytes(mixedMaterial).AsSpan().SequenceEqual(mixedSourceBefore),"Preview import never rewrites source MTL");
+        Require(File.ReadAllBytes(Path.Combine(privateMedia,"blankbump.dds")).AsSpan().SequenceEqual(nativeTexture)&&File.ReadAllBytes(Path.Combine(importFolder,"blankbump.dds")).AsSpan().SequenceEqual(localTexture),"Preview import never rewrites source textures");
+        Require(imported.MaterialText(importRole).Contains("$TEXTURE 2 blankbump.dds"),"Draft preview retains native-root semantics");
+        string storedMaterial=imported.Data["materials"]![importRole]!["material"]!.GetValue<string>();
+        string storedDirectory=Path.GetDirectoryName(storedMaterial)!.Replace('\\','/');
+        Require(imported.PendingAssets[storedDirectory+"/texture_0.dds"].AsSpan().SequenceEqual(localTexture),"MTL texture resolved beside selected material");
+        Require(imported.PendingAssets[storedDirectory+"/texture_1.dds"].AsSpan().SequenceEqual(nativeTexture),"Native texture resolved from selected installation");
+        var savedImport = library.Save(imported); var loadedImport = library.Edit(savedImport);
+        CheckPreviewReferences(loadedImport,importRole,privateMedia);
+        Require(File.Exists(loadedImport.Asset(importRole)) && File.Exists(loadedImport.MaterialPath(importRole)), "Imported assets committed");
+        Require(loadedImport.MaterialText(importRole).Contains("_MTL"), "Imported material uses local textures");
+        Require(loadedImport.MaterialText(importRole).Contains("; preserve comment")&&loadedImport.MaterialText(importRole).Contains("$SPECULARPOWER 7"),"Imported material preserves comments/directives");
+        Require(loadedImport.Data["materials"]![importRole]!["material_definition"] == null, "MTL remains authoritative");
+        Require(loadedImport.Data["variants"]?.ToJsonString() == imported.Entry.Data["variants"]?.ToJsonString(), "Preserved variants");
+        string changedMaterial = loadedImport.MaterialPath(importRole);
+        File.AppendAllText(changedMaterial, "\n; changed externally\n");
+        try { library.Save(loadedImport); throw new Exception("Expected external MTL conflict"); } catch (IOException) { }
+        var missing = library.Edit(library.Load().Single(e => e.Id == savedImport.Id));
+        File.Delete(missing.Asset(importRole));
+        try { library.Save(missing); throw new Exception("Expected missing asset rejection"); } catch (IOException) { }
+        Console.WriteLine($"Electricity catalogue data tests passed: {entries.Count} entries; fixture {fixture}");
+        return 0;
+    }
+    static void CheckPreviewReferences(ElectricityContentDraft draft,string role,string media,string? variant=null)
+    {
+        string materialPath=draft.MaterialPath(role,variant);
+        string text=draft.MaterialText(role,variant);
+        int references=0;
+        foreach(System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(text,@"(?im)^\s*\$(TEXTURE_MTL|TEXTURE_NOMIP_MTL|TEXTURE_MTL_NOMIP|TEXTURE|TEXTURE_NOMIP)\s+\d+\s+([^\r\n]+)")){
+            string token=match.Groups[1].Value;
+            string relative=match.Groups[2].Value.Trim().Trim('"');
+            string path=Configuration.Within(token.Contains("MTL",StringComparison.OrdinalIgnoreCase)?Path.GetDirectoryName(materialPath)!:media,relative);
+            Require(File.Exists(path),"Preview material reference resolves from matching root: "+path);
+            ElectricityContentLibrary.ValidateTexture(File.ReadAllBytes(path),path);references++;
+        }
+        Require(references>0,"Preview material has texture references");
+    }
+    static void Reject(Action action, string message) { try { action(); } catch (IOException) { return; } throw new Exception(message); }
+    static void Require(bool value, string message) { if (!value) throw new Exception(message); }
+}

@@ -1,0 +1,261 @@
+cmake_minimum_required(VERSION 3.25)
+project(WorldOverhaulNativeViewer LANGUAGES C CXX RC)
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  message(FATAL_ERROR "NativeViewer requires a Windows x64 toolchain (also runnable under Wine).")
+endif()
+set(ROAD_PREVIEW_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../NativeSupport/infrastructure")
+set(TREE_CATALOGUE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../NativeSupport/core")
+set(ENHANCED_VISUALS_SOURCES enhanced_visuals.cpp enhanced_weather.cpp ${TREE_CATALOGUE_ROOT}/assets/enhanced_visuals_table.cpp)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../NativeSupport/content.cmake")
+# Launcher-owned CPU geometry, imported from the production crosswalk path.
+# The viewer has no game graph/runtime or sibling-source dependency.
+include(FetchContent)
+set(CLIPPER2_UTILS OFF CACHE BOOL "" FORCE)
+set(CLIPPER2_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(CLIPPER2_TESTS OFF CACHE BOOL "" FORCE)
+set(CLIPPER2_USINGZ OFF CACHE STRING "" FORCE)
+FetchContent_Declare(WorldOverhaulClipper2
+  GIT_REPOSITORY https://github.com/AngusJohnson/Clipper2.git
+  GIT_TAG ef88ee97c0e759792e43a2b2d8072def6c9244e8 SOURCE_SUBDIR CPP)
+FetchContent_MakeAvailable(WorldOverhaulClipper2)
+FetchContent_Declare(WorldOverhaulTess
+  GIT_REPOSITORY https://github.com/memononen/libtess2.git
+  GIT_TAG 8dbd6483e920311a58c9af10a10beb278efebc36
+  PATCH_COMMAND ${CMAKE_COMMAND} -DTESS_SOURCE=<SOURCE_DIR>
+    -P ${ROAD_PREVIEW_ROOT}/cmake/tess_precision.cmake
+  SOURCE_SUBDIR source_only)
+FetchContent_MakeAvailable(WorldOverhaulTess)
+add_library(native_viewer_tess STATIC
+  ${worldoverhaultess_SOURCE_DIR}/Source/bucketalloc.c ${worldoverhaultess_SOURCE_DIR}/Source/dict.c
+  ${worldoverhaultess_SOURCE_DIR}/Source/geom.c ${worldoverhaultess_SOURCE_DIR}/Source/mesh.c
+  ${worldoverhaultess_SOURCE_DIR}/Source/priorityq.c ${worldoverhaultess_SOURCE_DIR}/Source/sweep.c
+  ${worldoverhaultess_SOURCE_DIR}/Source/tess.c)
+target_include_directories(native_viewer_tess SYSTEM PUBLIC ${worldoverhaultess_SOURCE_DIR}/Include)
+add_library(native_viewer_crossing_geometry STATIC
+  ${ROAD_PREVIEW_ROOT}/rendering/road_crossing_preview.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/junctions/managed_surface_triangulation.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/network/managed_segment_tail.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/network/managed_endpoint_tail.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/network/managed_lane_policy.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/junctions/managed_junction.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/junctions/managed_junction_geometry.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/junctions/managed_junction_approach_geometry.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/junctions/managed_junction_priority.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/tools/lane_attachment_selector.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/managed_road_cuts.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/network_model.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/junction_derivation.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/turn_allocation.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/derived_junction_adapter.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/lane_alignment.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/core/seam_origin.cpp
+  ${ROAD_PREVIEW_ROOT}/router/network/graph_only_content.cpp
+  ${ROAD_PREVIEW_ROOT}/router/network/managed_segment_traffic.cpp
+  ${ROAD_PREVIEW_ROOT}/router/network/managed_traffic_graph.cpp
+  ${ROAD_PREVIEW_ROOT}/router/navigation/navigation_reclamation.cpp
+  ${ROAD_PREVIEW_ROOT}/router/navigation/navigation_reclamation_steps.cpp
+  ${ROAD_PREVIEW_ROOT}/router/navigation/navigation_reclamation_input.cpp
+  ${ROAD_PREVIEW_ROOT}/router/navigation/traffic_navigation_sections.cpp
+  ${ROAD_PREVIEW_ROOT}/router/network/managed_preview_geometry.cpp
+  ${ROAD_PREVIEW_ROOT}/rendering/c3d_geometry_cpu.cpp
+  ${ROAD_PREVIEW_ROOT}/rendering/road_markings.cpp
+  ${ROAD_PREVIEW_ROOT}/rendering/junction_signal_visuals.cpp
+  ${ROAD_PREVIEW_ROOT}/rendering/managed_junction_priority_visuals.cpp)
+target_include_directories(native_viewer_crossing_geometry PRIVATE ${ROAD_PREVIEW_ROOT})
+target_compile_features(native_viewer_crossing_geometry PRIVATE cxx_std_20)
+target_compile_options(native_viewer_crossing_geometry PRIVATE /Gy /utf-8)
+target_compile_definitions(native_viewer_crossing_geometry PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(native_viewer_crossing_geometry PUBLIC Clipper2 native_viewer_tess)
+set_target_properties(native_viewer_crossing_geometry native_viewer_tess Clipper2 PROPERTIES
+  MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(ROAD_PREVIEW_SOURCES road_preview.cpp road_crossing_preview.cpp road_junction_topology.cpp road_junction_controls.cpp road_junction_mesh_parts.cpp
+  citizen_preview.cpp vehicle_preview.cpp
+  ${TREE_CATALOGUE_ROOT}/citizens/looks_data.cpp
+  ${TREE_CATALOGUE_ROOT}/citizens/looks_pick.cpp
+  ${TREE_CATALOGUE_ROOT}/citizens/rig_check.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/road_geometry_probe.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/core/builder_constants_core.cpp)
+set(TREE_CATALOGUE_SOURCES tree_catalogue.cpp forest_layer.cpp
+  ${TREE_CATALOGUE_ROOT}/assets/tree_types_composer.cpp
+  ${TREE_CATALOGUE_ROOT}/assets/asset_paths.cpp
+  ${TREE_CATALOGUE_ROOT}/json.cpp)
+set(RAIL_PREVIEW_SOURCES rail_preview.cpp rail_structure_preview.cpp bridge_preview.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/families/rail/rail_geometry.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/families/rail/rail_metro_walls_core.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/families/rail/rail_structure.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/structure_plan.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/structure_records.cpp)
+add_executable(WorldOverhaulNativeViewer WIN32 main.cpp frame_stream.cpp footpath_photo.cpp road_layer.cpp orbit_cursor.cpp ${ROAD_PREVIEW_SOURCES} ${RAIL_PREVIEW_SOURCES} ${TREE_CATALOGUE_SOURCES} billboard_layer.cpp camera_controller.cpp engine_host.cpp native_shadow.cpp native_water.cpp terrain_cache.cpp terrain_preset.cpp terrain_scene.cpp command_server.cpp ../InjectorUpdater/src/json.cpp)
+target_sources(WorldOverhaulNativeViewer PRIVATE ${ENHANCED_VISUALS_SOURCES} terrain_border.cpp road_comparison.cpp surface_sheet_capture.cpp surface_sheet_model.cpp surface_sheet_image.cpp surface_sheet_texture.cpp capture_png.cpp)
+target_sources(WorldOverhaulNativeViewer PRIVATE capture_metadata.cpp capture_light.cpp capture_weather.cpp capture_material.cpp sheet_detail_facts.cpp)
+target_sources(WorldOverhaulNativeViewer PRIVATE comparison_identity.cpp comparison_light.cpp comparison_material.cpp)
+# fxc is a Windows SDK build tool. Embed its output so installed viewers need only the effect bytes.
+if(CMAKE_HOST_WIN32)
+  cmake_host_system_information(RESULT windows_kits_root QUERY WINDOWS_REGISTRY
+    "HKLM/SOFTWARE/Microsoft/Windows Kits/Installed Roots" VALUE KitsRoot10 VIEW BOTH)
+  if(windows_kits_root)
+    file(TO_CMAKE_PATH "${windows_kits_root}" windows_kits_root)
+    file(GLOB windows_sdk_bins LIST_DIRECTORIES true "${windows_kits_root}/bin/10.*")
+    list(SORT windows_sdk_bins COMPARE NATURAL ORDER DESCENDING)
+  endif()
+endif()
+get_filename_component(rc_compiler_dir "${CMAKE_RC_COMPILER}" DIRECTORY)
+find_program(NATIVE_VIEWER_FXC NAMES fxc.exe
+  HINTS "${rc_compiler_dir}" ENV WindowsSdkVerBinPath
+        "${windows_kits_root}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}" ${windows_sdk_bins}
+  PATH_SUFFIXES x64
+  DOC "Windows SDK shader compiler for NativeViewer effects" REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+set(road_effect_source "${CMAKE_CURRENT_SOURCE_DIR}/assets/world_overhaul_road.ini")
+set(road_effect_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
+set(road_effect_header "${road_effect_dir}/viewer_road_effect.h")
+add_custom_command(OUTPUT "${road_effect_header}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${road_effect_dir}"
+  COMMAND "${NATIVE_VIEWER_FXC}" /nologo /T fx_5_0 /Fh "${road_effect_header}" /Vn viewer_road_effect "${road_effect_source}"
+  MAIN_DEPENDENCY "${road_effect_source}"
+  DEPENDS "${NATIVE_VIEWER_FXC}"
+  COMMENT "Compiling WorldOverhaul road effect"
+  VERBATIM)
+target_sources(WorldOverhaulNativeViewer PRIVATE road_shader.cpp "${road_effect_header}")
+target_include_directories(WorldOverhaulNativeViewer PRIVATE "${road_effect_dir}")
+configure_file(surface_sheet_assets.rc.in surface_sheet_assets.rc @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/surface_sheet_assets.rc" PROPERTIES
+  OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/testcube.nmf")
+target_sources(WorldOverhaulNativeViewer PRIVATE surface_sheet_cube_asset.cpp "${CMAKE_CURRENT_BINARY_DIR}/surface_sheet_assets.rc")
+target_include_directories(WorldOverhaulNativeViewer PRIVATE ${TREE_CATALOGUE_ROOT} ../InjectorUpdater/src ${ROAD_PREVIEW_ROOT})
+set_target_properties(WorldOverhaulNativeViewer PROPERTIES
+  OUTPUT_NAME "WorldOverhaul.NativeViewer"
+  CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES
+  MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+target_compile_definitions(WorldOverhaulNativeViewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(WorldOverhaulNativeViewer PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/utf-8;/Gy>")
+target_link_options(WorldOverhaulNativeViewer PRIVATE /OPT:REF)
+target_link_libraries(WorldOverhaulNativeViewer PRIVATE user32 shell32 ole32 gdi32 d3dcompiler windowscodecs shlwapi native_viewer_crossing_geometry launcher_content)
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(native_viewer_graphics_settings_tests tests/graphics_settings_test.cpp)
+  target_include_directories(native_viewer_graphics_settings_tests PRIVATE .)
+  target_compile_features(native_viewer_graphics_settings_tests PRIVATE cxx_std_20)
+  add_test(NAME native_viewer_graphics_settings COMMAND native_viewer_graphics_settings_tests)
+  add_executable(native_viewer_enhanced_visuals_tests tests/enhanced_visuals_test.cpp ${ENHANCED_VISUALS_SOURCES})
+  target_include_directories(native_viewer_enhanced_visuals_tests PRIVATE . ${TREE_CATALOGUE_ROOT})
+  target_compile_features(native_viewer_enhanced_visuals_tests PRIVATE cxx_std_20)
+  target_compile_definitions(native_viewer_enhanced_visuals_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(native_viewer_enhanced_visuals_tests PRIVATE /utf-8)
+  add_test(NAME native_viewer_enhanced_visuals COMMAND native_viewer_enhanced_visuals_tests)
+  add_executable(native_viewer_camera_tests tests/camera_policy_test.cpp camera_controller.cpp)
+  target_include_directories(native_viewer_camera_tests PRIVATE .)
+  target_compile_features(native_viewer_camera_tests PRIVATE cxx_std_20)
+  target_compile_options(native_viewer_camera_tests PRIVATE /UNDEBUG /utf-8)
+  add_test(NAME native_viewer_camera COMMAND native_viewer_camera_tests)
+  add_executable(native_viewer_time_tests tests/time_of_day_test.cpp)
+  target_include_directories(native_viewer_time_tests PRIVATE .)
+  target_compile_features(native_viewer_time_tests PRIVATE cxx_std_20)
+  target_compile_options(native_viewer_time_tests PRIVATE /utf-8)
+  add_test(NAME native_viewer_time COMMAND native_viewer_time_tests)
+  add_executable(native_viewer_terrain_preset_tests tests/terrain_preset_test.cpp)
+  target_include_directories(native_viewer_terrain_preset_tests PRIVATE .)
+  target_compile_features(native_viewer_terrain_preset_tests PRIVATE cxx_std_20)
+  target_compile_options(native_viewer_terrain_preset_tests PRIVATE /UNDEBUG /utf-8)
+  add_test(NAME native_viewer_terrain_preset COMMAND native_viewer_terrain_preset_tests)
+  add_executable(native_viewer_fog_tests tests/fog_policy_test.cpp)
+  target_include_directories(native_viewer_fog_tests PRIVATE .)
+  target_compile_features(native_viewer_fog_tests PRIVATE cxx_std_20)
+  target_compile_options(native_viewer_fog_tests PRIVATE /UNDEBUG /utf-8)
+  add_test(NAME native_viewer_fog COMMAND native_viewer_fog_tests)
+  add_executable(native_viewer_texture_staging_tests tests/native_texture_staging_test.cpp)
+  target_include_directories(native_viewer_texture_staging_tests PRIVATE .)
+  target_compile_features(native_viewer_texture_staging_tests PRIVATE cxx_std_20)
+  target_compile_options(native_viewer_texture_staging_tests PRIVATE /utf-8)
+  add_test(NAME native_viewer_texture_staging COMMAND native_viewer_texture_staging_tests)
+
+add_executable(native_viewer_road_tests tests/road_preview_test.cpp ${ROAD_PREVIEW_SOURCES})
+target_include_directories(native_viewer_road_tests PRIVATE . ${ROAD_PREVIEW_ROOT} ${TREE_CATALOGUE_ROOT})
+target_compile_features(native_viewer_road_tests PRIVATE cxx_std_20)
+target_compile_definitions(native_viewer_road_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(native_viewer_road_tests PRIVATE /utf-8)
+target_sources(native_viewer_road_tests PRIVATE ${TREE_CATALOGUE_ROOT}/json.cpp ${TREE_CATALOGUE_ROOT}/assets/asset_paths.cpp)
+target_compile_options(native_viewer_road_tests PRIVATE /Gy)
+target_link_options(native_viewer_road_tests PRIVATE /OPT:REF)
+target_link_libraries(native_viewer_road_tests PRIVATE native_viewer_crossing_geometry launcher_content)
+set_target_properties(native_viewer_road_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+add_test(NAME native_viewer_road COMMAND native_viewer_road_tests)
+
+add_executable(native_viewer_rail_profile_names_tests tests/rail_profile_names_test.cpp)
+target_compile_features(native_viewer_rail_profile_names_tests PRIVATE cxx_std_20)
+target_compile_definitions(native_viewer_rail_profile_names_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(native_viewer_rail_profile_names_tests PRIVATE /utf-8)
+target_link_options(native_viewer_rail_profile_names_tests PRIVATE /OPT:REF)
+target_link_libraries(native_viewer_rail_profile_names_tests PRIVATE launcher_content)
+set_target_properties(native_viewer_rail_profile_names_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_test(NAME native_viewer_rail_profile_names COMMAND native_viewer_rail_profile_names_tests)
+
+add_executable(native_viewer_crossing_tests tests/road_crossing_preview_test.cpp road_crossing_preview.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/road_geometry_probe.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/core/builder_constants_core.cpp)
+target_include_directories(native_viewer_crossing_tests PRIVATE . ${ROAD_PREVIEW_ROOT})
+target_compile_features(native_viewer_crossing_tests PRIVATE cxx_std_20)
+target_compile_definitions(native_viewer_crossing_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(native_viewer_crossing_tests PRIVATE /Gy /UNDEBUG /utf-8)
+target_link_options(native_viewer_crossing_tests PRIVATE /OPT:REF)
+target_link_libraries(native_viewer_crossing_tests PRIVATE native_viewer_crossing_geometry)
+set_target_properties(native_viewer_crossing_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_test(NAME native_viewer_crossings COMMAND native_viewer_crossing_tests)
+
+add_executable(native_viewer_junction_tests tests/road_junction_topology_test.cpp road_junction_topology.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/road_geometry_probe.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/core/builder_constants_core.cpp)
+target_include_directories(native_viewer_junction_tests PRIVATE . ${ROAD_PREVIEW_ROOT})
+target_compile_features(native_viewer_junction_tests PRIVATE cxx_std_20)
+target_compile_definitions(native_viewer_junction_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(native_viewer_junction_tests PRIVATE /Gy /UNDEBUG /utf-8)
+target_link_options(native_viewer_junction_tests PRIVATE /OPT:REF)
+target_link_libraries(native_viewer_junction_tests PRIVATE native_viewer_crossing_geometry launcher_content)
+set_target_properties(native_viewer_junction_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_test(NAME native_viewer_junctions COMMAND native_viewer_junction_tests)
+
+add_executable(native_viewer_junction_controls_tests tests/road_junction_controls_test.cpp road_junction_mesh_parts.cpp)
+target_include_directories(native_viewer_junction_controls_tests PRIVATE . ${ROAD_PREVIEW_ROOT})
+target_compile_features(native_viewer_junction_controls_tests PRIVATE cxx_std_20)
+target_compile_definitions(native_viewer_junction_controls_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(native_viewer_junction_controls_tests PRIVATE /UNDEBUG /utf-8)
+add_test(NAME native_viewer_junction_controls COMMAND native_viewer_junction_controls_tests)
+
+add_executable(native_viewer_citizen_tests tests/citizen_preview_test.cpp citizen_preview.cpp
+  ${TREE_CATALOGUE_ROOT}/citizens/looks_data.cpp ${TREE_CATALOGUE_ROOT}/citizens/looks_pick.cpp
+  ${TREE_CATALOGUE_ROOT}/citizens/rig_check.cpp ${TREE_CATALOGUE_ROOT}/json.cpp
+  ${TREE_CATALOGUE_ROOT}/assets/asset_paths.cpp)
+target_include_directories(native_viewer_citizen_tests PRIVATE . ${TREE_CATALOGUE_ROOT})
+target_compile_features(native_viewer_citizen_tests PRIVATE cxx_std_20)
+target_compile_options(native_viewer_citizen_tests PRIVATE /Gy /utf-8)
+target_link_options(native_viewer_citizen_tests PRIVATE /OPT:REF)
+
+add_executable(native_viewer_vehicle_tests tests/vehicle_preview_test.cpp vehicle_preview.cpp)
+target_include_directories(native_viewer_vehicle_tests PRIVATE .)
+target_compile_features(native_viewer_vehicle_tests PRIVATE cxx_std_20)
+target_compile_options(native_viewer_vehicle_tests PRIVATE /utf-8)
+add_test(NAME native_viewer_vehicles COMMAND native_viewer_vehicle_tests)
+
+add_executable(native_viewer_tree_catalogue_tests tests/tree_catalogue_test.cpp tree_catalogue.cpp
+  ${TREE_CATALOGUE_ROOT}/assets/tree_types_composer.cpp
+  ${TREE_CATALOGUE_ROOT}/assets/asset_paths.cpp
+  ${TREE_CATALOGUE_ROOT}/json.cpp)
+target_include_directories(native_viewer_tree_catalogue_tests PRIVATE . ${TREE_CATALOGUE_ROOT})
+target_compile_features(native_viewer_tree_catalogue_tests PRIVATE cxx_std_20)
+target_compile_definitions(native_viewer_tree_catalogue_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(native_viewer_tree_catalogue_tests PRIVATE /utf-8)
+set(NATIVE_VIEWER_TEST_GAME_ROOT "" CACHE PATH "Explicit isolated game fixture root for asset-backed NativeViewer tests")
+if(NATIVE_VIEWER_TEST_GAME_ROOT)
+  if(NOT IS_DIRECTORY "${NATIVE_VIEWER_TEST_GAME_ROOT}/media_soviet" OR
+     NOT IS_DIRECTORY "${NATIVE_VIEWER_TEST_GAME_ROOT}/WorldOverhaul")
+    message(FATAL_ERROR "NATIVE_VIEWER_TEST_GAME_ROOT must contain media_soviet and WorldOverhaul")
+  endif()
+  add_test(NAME native_viewer_citizens COMMAND native_viewer_citizen_tests
+    "${NATIVE_VIEWER_TEST_GAME_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/citizen-test-fixture")
+  add_test(NAME native_viewer_tree_catalogue COMMAND native_viewer_tree_catalogue_tests "${NATIVE_VIEWER_TEST_GAME_ROOT}")
+  add_test(NAME native_viewer_vehicle_catalogue COMMAND native_viewer_vehicle_tests "${NATIVE_VIEWER_TEST_GAME_ROOT}")
+else()
+  message(STATUS "NativeViewer asset-backed tests omitted: set NATIVE_VIEWER_TEST_GAME_ROOT to an isolated game fixture root")
+endif()
+endif() # BUILD_TESTING

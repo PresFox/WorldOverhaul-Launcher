@@ -1,0 +1,7 @@
+{
+  "description": "Licence notice accompanying the one-time owned source copies. Builds do not read the origin.",
+  "source": "WorldOverhaul/src_experimental/main/LICENSE",
+  "sourceRevision": "fd847f61be70cc0e1389a4628754d30700ee1af6",
+  "sha256": "2402492BE00396A826FC2ADF5CA5C61397EF00D77380A1274E3500D870DC8F8A",
+  "destination": "NativeSupport/LICENSE"
+}

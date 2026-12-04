@@ -1,0 +1,70 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Version>0.1.8</Version>
+    <Product>WorldOverhaul</Product>
+    <Company>WorldOverhaul</Company>
+    <AssemblyTitle>WorldOverhaul</AssemblyTitle>
+    <Description>WorldOverhaul launcher for Workers &amp; Resources: Soviet Republic</Description>
+    <ApplicationIcon>world-overhaul-icon.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>WorldOverhaul.Injector</AssemblyName>
+    <RootNamespace>WorldOverhaul.Injector</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <DebugType>portable</DebugType>
+    <DefinitionValidatorBuildDir Condition="'$(DefinitionValidatorBuildDir)' == ''">$(MSBuildProjectDirectory)/../artifacts/GuiInjector/native-validator</DefinitionValidatorBuildDir>
+    <NativeViewerBuildDir Condition="'$(NativeViewerBuildDir)' == ''">$(MSBuildProjectDirectory)/../artifacts/GuiInjector/native-viewer</NativeViewerBuildDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="../NativeSupport/LICENSE" Link="WorldOverhaul.NativeSupport.LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="../InjectorUpdater/tools/manual-wine/detect-wine.py" LogicalName="UpdaterWineDetection" />
+    <EmbeddedResource Include="updater-systemd.py" LogicalName="UpdaterSystemd" />
+    <PackageReference Include="Avalonia" Version="11.3.21" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.21" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.21" />
+    <PackageReference Include="Avalonia.Headless" Version="11.3.21" />
+    <AvaloniaResource Include="Resources\**" />
+    <AvaloniaResource Include="assets\**" />
+    <AvaloniaResource Include="world-overhaul-icon.ico" />
+    <Content Include="$(DefinitionValidatorBuildDir)/$(Configuration)/WorldOverhaul.DefinitionValidator.exe" Link="WorldOverhaul.DefinitionValidator.exe" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(DefinitionValidatorBuildDir)/$(Configuration)/WorldOverhaul.CoreValidator.exe" Link="WorldOverhaul.CoreValidator.exe" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(NativeViewerBuildDir)/$(Configuration)/WorldOverhaul.NativeViewer.exe" Link="WorldOverhaul.NativeViewer.exe" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(NativeViewerBuildDir)/$(Configuration)/WorldOverhaul.NativeViewer.pdb" Link="WorldOverhaul.NativeViewer.pdb" CopyToPublishDirectory="PreserveNewest" Condition="'$(Configuration)' != 'Release'" />
+    <ProjectReference Include="..\BuildingEditor\Editor\WorldOverhaul.BuildingEditor.csproj" />
+  </ItemGroup>
+  <Target Name="BuildDefinitionValidator" BeforeTargets="ComputeFilesToPublish">
+    <Exec Command="cmake -S &quot;$(MSBuildProjectDirectory)/native&quot; -B &quot;$(DefinitionValidatorBuildDir)&quot; -A x64" />
+    <Exec Command="cmake --build &quot;$(DefinitionValidatorBuildDir)&quot; --config $(Configuration) --target WorldOverhaulDefinitionValidator WorldOverhaulCoreValidator" />
+  </Target>
+  <Target Name="BuildNativeViewer" BeforeTargets="ComputeFilesToPublish">
+    <Exec Command="cmake -S &quot;$(MSBuildProjectDirectory)/../NativeViewer&quot; -B &quot;$(NativeViewerBuildDir)&quot; -A x64 -DBUILD_TESTING=OFF" />
+    <Exec Command="cmake --build &quot;$(NativeViewerBuildDir)&quot; --config $(Configuration) --target WorldOverhaulNativeViewer --parallel 4" />
+  </Target>
+  <!-- Use the SDK's normal apphost with a relative managed entry point. All
+       runtime dependencies stay beside that entry point in include/. -->
+  <Target Name="ArrangeInjectorPublishLayout" AfterTargets="ComputeFilesToPublish"
+          Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(SelfContained)' == 'true'">
+    <Error Condition="'$(PublishSingleFile)' == 'true'" Text="The injector include layout requires folder publishing." />
+    <ItemGroup>
+      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.RelativePath)' != '$(AssemblyName).exe'">
+        <RelativePath>include/%(ResolvedFileToPublish.RelativePath)</RelativePath>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.RelativePath)' == '$(AssemblyName).exe'">
+        <RelativePath>worldOverhaul.exe</RelativePath>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+  <Target Name="CreateInjectorPublishHost" AfterTargets="Publish"
+          Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(SelfContained)' == 'true'">
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(PublishDir)worldOverhaul.exe"
+                   AppBinaryName="include/$(AssemblyName).dll"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="true" />
+  </Target>
+</Project>

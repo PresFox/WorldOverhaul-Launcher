@@ -1,0 +1,36 @@
+# Native CMake and Visual Studio outputs
+/build/
+/artifacts/
+*.exe
+*.dll
+!/NativeSupport/buildingGraph/win-x64/buildingGraph.dll
+*.lib
+*.exp
+*.pdb
+*.obj
+*.ilk
+*.tlog
+*.msi
+*.wixpdb
+
+# .NET outputs
+**/bin/
+**/obj/
+
+# Editor and OS files
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
+
+# Python caches, test scratch and runtime output
+__pycache__/
+*.pyc
+**/test-work/
+**/logs/
+**/cache/
+**/state/
+*.log
+*.dmp

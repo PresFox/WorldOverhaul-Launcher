@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "importedAt": "2026-11-08",
+  "purpose": "Launcher-owned authored defaults and version-resource helper. Independent maintained copies; originals are not build inputs.",
+  "files": [
+    {
+      "source": "WorldOverhaul/src/cmake/version_resource.cmake",
+      "destination": "cmake/version_resource.cmake",
+      "sha256": "38c34ad9ca94881ffa901c770858a68752c2e5cd7c667c6965a03b0d14ba6a95"
+    },
+    {
+      "source": "WorldOverhaul/release/guiinjector/injector.ini",
+      "destination": "GuiInjector/distribution/injector.ini",
+      "sha256": "6d96488575e7f9b686bf921fa4c920fb1a2cefc8ebe3c6b64629572ece87fca0"
+    },
+    {
+      "source": "WorldOverhaul/release/guiinjector/navigation.ini",
+      "destination": "GuiInjector/distribution/navigation.ini",
+      "sha256": "43a6faf89fe9666ae51dcdba92cbb29310b4d4f96b7330358e323dede805e611"
+    },
+    {
+      "source": "WorldOverhaul/release/guiinjector/launcher-baseline.json",
+      "destination": "GuiInjector/distribution/launcher-baseline.json",
+      "sha256": "790f5e3f4d40520a7c8bbf84af942920e85d09c7cca132ce1992d177f0ea4645"
+    }
+  ]
+}

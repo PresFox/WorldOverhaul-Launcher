@@ -1,0 +1,91 @@
+namespace WorldOverhaul.Injector;
+
+public sealed partial class MainWindow
+{
+    private bool choosingCatalogueDefinition;
+
+    private async Task CreateCatalogueDefinition(
+        string root, IReadOnlyList<string> families, string route, Action refresh)
+    {
+        if (busy)
+        {
+            SetStatus("Wait for installation preparation to finish before creating a definition.");
+            return;
+        }
+        if (choosingCatalogueDefinition || families.Count == 0) return;
+
+        choosingCatalogueDefinition = true;
+        try
+        {
+            var types = families.Distinct(StringComparer.Ordinal).ToArray();
+            // Search and property filters affect the cards, not the set of templates
+            // the user can copy within the selected definition families.
+            var candidates = await Task.Run(() => types.SelectMany(family =>
+                InfrastructureDefinitions.Read(root, family)
+                    .Where(definition => definition.Error == null)
+                    .Select(definition => (Family: family, Definition: definition))).ToArray(),
+                lifetime.Token);
+            if (lifetime.IsCancellationRequested || currentPage != route || leaveDefinitionEditor != null || busy) return;
+
+            var templates = candidates.Select(item => new ContentTemplate(
+                item.Definition.Path, item.Definition.Name, item.Definition.Icon, item.Family,
+                DefinitionDirectory: Path.GetDirectoryName(item.Definition.Path)!)).ToArray();
+            string noun = types.Length == 1 ? InfrastructureCreation.Noun(types[0]) : "definition";
+            var blankTypes = types.Length == 1 ? null : types.Select(family =>
+            {
+                string label = InfrastructureCreation.Noun(family);
+                return (Id: family, Name: char.ToUpperInvariant(label[0]) + label[1..]);
+            }).ToArray();
+            var chooser = new NewContentDialog(noun, templates, blankTypes: blankTypes) { Icon = Icon };
+            var choice = await chooser.ShowDialog<NewContentChoice?>(this);
+            if (choice == null || lifetime.IsCancellationRequested || currentPage != route) return;
+
+            if (choice.TemplateId == null)
+            {
+                string family = types.Length == 1 ? types[0] : choice.PropType;
+                DefinitionDraft draft;
+                if (family == "road_bridges")
+                {
+                    var catalogue = new RoadCatalogue(RuntimeRoot);
+                    var bridge = await new NewBridgeDialog(catalogue)
+                        .ShowDialog<NewBridgeDialog.Selection?>(this);
+                    if (bridge == null) return;
+                    draft = BridgeCreation.New(root, catalogue, bridge.Type, bridge.Name);
+                }
+                else
+                {
+                    draft = InfrastructureCreation.Empty(root, family);
+                }
+                await EditInfrastructure(root, family, draft.Source, draft, returnRoute: route);
+                return;
+            }
+
+            var template = candidates.Single(item => item.Definition.Path == choice.TemplateId);
+            string? created = null;
+            await RunOperation(async () =>
+            {
+                var token = operationCancellation?.Token ?? lifetime.Token;
+                created = await Task.Run(() =>
+                    InfrastructureCopy.Create(root, template.Family, template.Definition, token), token);
+                SetStatus("Created " + Path.GetFileName(Path.GetDirectoryName(created)) +
+                    ". Available on the next game launch.");
+            });
+            if (created == null || lifetime.IsCancellationRequested || currentPage != route) return;
+
+            refresh();
+            var copy = InfrastructureDefinitions.Parse(created, File.ReadAllText(created), template.Family);
+            if (copy != null)
+                await EditInfrastructure(root, template.Family, copy, returnRoute: route);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            log.WriteException("Could not create definition", ex);
+            SetStatus(ex.Message);
+        }
+        finally
+        {
+            choosingCatalogueDefinition = false;
+        }
+    }
+}

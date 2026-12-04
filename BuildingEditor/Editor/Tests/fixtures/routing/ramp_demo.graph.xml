@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<buildingGraph format="1" building="ramp_demo" source="authored">
+  <levels>
+    <level id="ground" height="0" clearance="4.2"/>
+    <level id="deck" height="4.5"/>
+  </levels>
+  <doors>
+    <door index="0" use="both" x="16" y="0" z="0" dirX="1" dirZ="0" level="ground"/>
+  </doors>
+  <places>
+    <place id="service.0" node="upper-stop" arrival="flip" departure="noflip" facingX="1" facingZ="0" entryDoors="0">
+      <stop x="-9" y="4.5" z="5"/>
+      <turn x="-4" y="4.5" z="5"/>
+    </place>
+  </places>
+  <nodes>
+    <node id="in" role="door-in" door="0" level="ground" x="16" y="0" z="2"/>
+    <node id="hold" role="wait" capacity="2" level="ground" x="9" y="0" z="5"/>
+    <node id="landing" role="point" level="deck" x="-4" y="4.5" z="5"/>
+    <node id="upper-stop" role="place" place="service.0" level="deck" x="-9" y="4.5" z="5"/>
+    <node id="out" role="door-out" door="0" level="ground" x="16" y="0" z="-2"/>
+  </nodes>
+  <lanes>
+    <lane id="enter" from="in" to="hold"/>
+    <lane id="climb" from="hold" to="landing" width="3.2" speed="2" vehicles="bus truck" clearance="4.1">
+      <point x="2.5" y="2.25" z="5"/>
+    </lane>
+    <lane id="arrive" from="landing" to="upper-stop"/>
+    <lane id="descend" from="upper-stop" to="out" width="3.2" speed="2">
+      <point x="-8" y="4.5" z="-5"/>
+      <point x="-2" y="3" z="-5"/>
+      <point x="9" y="0" z="-5"/>
+    </lane>
+  </lanes>
+</buildingGraph>

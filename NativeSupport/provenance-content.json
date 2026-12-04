@@ -1,0 +1,73 @@
+{
+  "source_repository": "WorldOverhaul experimental",
+  "source_revision": "fd847f61be70cc0e1389a4628754d30700ee1af6",
+  "captured_utc": "2026-11-08T11:59:50.1756922Z",
+  "policy": "One-time launcher-owned snapshot. No automatic source synchronization. Working-tree bytes are identified by per-file hashes; revision alone does not identify uncommitted changes.",
+  "files": [
+    {
+      "source": "infrastructure/registry/infrastructure_registry.h",
+      "destination": "NativeSupport/infrastructure/registry/infrastructure_registry.h",
+      "source_sha256": "96f1d87167b8650c0ac6cd6f9660e4332a3dcf159d93a99385a3ecaf051c363e"
+    },
+    {
+      "source": "infrastructure/registry/infrastructure_registry.cpp",
+      "destination": "NativeSupport/infrastructure/registry/infrastructure_registry.cpp",
+      "source_sha256": "181e701614dfbd9df743c99e417119ebc9c15cc923e3c7eaf9d0af3d953252d5"
+    },
+    {
+      "source": "infrastructure/registry/family_profile_parser.inl",
+      "destination": "NativeSupport/infrastructure/registry/family_profile_parser.inl",
+      "source_sha256": "a2eb7a4f1710344916a3efc2a6b935f0fd920f0f0ff9e8477954eecec10f5ad6"
+    },
+    {
+      "source": "infrastructure/registry/external_domain_schema.inl",
+      "destination": "NativeSupport/infrastructure/registry/external_domain_schema.inl",
+      "source_sha256": "8a50461464453dbe5a6b58ade2c4c1fbd3de806a9ab1a917a72802c6e081303b"
+    },
+    {
+      "source": "infrastructure/registry/external_domain_assets.inl",
+      "destination": "NativeSupport/infrastructure/registry/external_domain_assets.inl",
+      "source_sha256": "e6fb46af3ba7d49ab8f3678a70357d88d4cd17d47ea05891750bef42ce19f078"
+    },
+    {
+      "source": "infrastructure/registry/catalogue_definition_binding.inl",
+      "destination": "NativeSupport/infrastructure/registry/catalogue_definition_binding.inl",
+      "source_sha256": "4ec66e215a2660a8d6d60eb2568dc2c5e14dfac4729a247948e33ebb7bcffbfb"
+    },
+    {
+      "source": "infrastructure/registry/assets/catalogue_asset_registry.cpp",
+      "destination": "NativeSupport/infrastructure/registry/assets/catalogue_asset_registry.cpp",
+      "source_sha256": "e667d6f0a7df0a25e221646bdc48925d929c86d0a7acfc5591e935c7afc8e506"
+    },
+    {
+      "source": "infrastructure/registry/assets/catalogue_asset_registry.h",
+      "destination": "NativeSupport/infrastructure/registry/assets/catalogue_asset_registry.h",
+      "source_sha256": "ebe255272229edb2b236b2d543591bcc2ae64cccd3b73f9b360db3f471609c74"
+    },
+    {
+      "source": "infrastructure/registry/assets/catalogue_asset_selection.h",
+      "destination": "NativeSupport/infrastructure/registry/assets/catalogue_asset_selection.h",
+      "source_sha256": "cae09afb948f1304053ec997ed80324397bec8b5fc127b4feba89837265fb5b8"
+    },
+    {
+      "source": "core/construction_registry.cpp",
+      "destination": "NativeSupport/core/construction_registry.cpp",
+      "source_sha256": "66f66970a056e16d11201f9ff212aa4fd0b8eb8deb5760d4e0abac89a708224d"
+    },
+    {
+      "source": "core/construction_registry.h",
+      "destination": "NativeSupport/core/construction_registry.h",
+      "source_sha256": "35447a61ffe89347dc83f2aabc1f1b42559c6fafdcb47f9004a06a50227ad118"
+    },
+    {
+      "source": "core/persistent_ledger.cpp",
+      "destination": "NativeSupport/core/persistent_ledger.cpp",
+      "source_sha256": "6eca3805985c972685f0f5fc12de155f225e98a57dd048e2499647df6bbadf13"
+    },
+    {
+      "source": "core/persistent_ledger.h",
+      "destination": "NativeSupport/core/persistent_ledger.h",
+      "source_sha256": "d2b6de7e46d3e296a8dd002935e89f2a8ebb6a3d69193378b539187b046f3806"
+    }
+  ]
+}

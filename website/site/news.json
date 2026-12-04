@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "release-20260911T155257Z-65b2da7e",
+      "title": "Hotfix 1",
+      "publishedAt": "2026-09-11T15:52:57.457586+00:00",
+      "summary": "Yes, that was fast!"
+    },
+    {
+      "id": "release-20260911T144939Z-debea9bd",
+      "title": "Small update to the installer",
+      "publishedAt": "2026-09-11T14:49:39.914098+00:00",
+      "summary": "This is the first full official release, build with a tool to make everything work together, let's hope that it works!"
+    },
+    {
+      "id": "release-20260911T142124Z-2d9e6b5a",
+      "title": "Alpha update via the releaser",
+      "publishedAt": "2026-09-11T14:21:24.069806+00:00",
+      "summary": "This is the first full official release, build with a tool to make everything work together, let's hope that it works!"
+    },
+    {
+      "id": "pre-alpha-testing-begins",
+      "title": "WorldOverhaul pre-alpha testing begins",
+      "publishedAt": "2026-09-11T11:15:00Z",
+      "summary": "Welcome to the WorldOverhaul pre-alpha test phase! We are opening up this early build to test the launcher, components and their integration with Workers & Resources: Soviet Republic.\n\nThis is an unfinished development build. Many functions may not work properly yet, some features are incomplete, and you may encounter crashes, visual issues or unexpected behaviour. Updates may change how components and settings work. Please use a separate test installation and back up any saves you care about.\n\nIf something goes wrong, use the launcher's Bug report page. Tell us what happened, what you expected, and how to reproduce the issue. Screenshots and the included game logs help us investigate.\n\nThank you for helping us test WorldOverhaul and shape its development!"
+    }
+  ]
+}

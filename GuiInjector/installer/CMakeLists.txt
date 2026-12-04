@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.24)
+project(WorldOverhaulInstaller LANGUAGES CXX)
+option(WO_CLEAN_RELEASE "Build an installer that clears the existing runtime tree" OFF)
+add_library(InstallerActions SHARED actions.cpp steam_vdf.cpp steam_integration.cpp)
+if(WO_CLEAN_RELEASE)
+    target_sources(InstallerActions PRIVATE clean_release.cpp)
+    target_compile_definitions(InstallerActions PRIVATE WO_CLEAN_RELEASE=1)
+endif()
+target_compile_features(InstallerActions PRIVATE cxx_std_17)
+target_compile_definitions(InstallerActions PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+set_property(TARGET InstallerActions PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
+target_link_libraries(InstallerActions PRIVATE msi comdlg32 shell32 advapi32 bcrypt)
+
+# Explicit offline target, never included in the MSI or normal action build.
+add_executable(CleanReleaseTests EXCLUDE_FROM_ALL test_clean_release.cpp clean_release.cpp)
+target_compile_features(CleanReleaseTests PRIVATE cxx_std_17)
+target_compile_definitions(CleanReleaseTests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+set_property(TARGET CleanReleaseTests PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
+
+# Offline Steam catalogue/discovery/transaction tests against synthetic fixtures.
+add_executable(SteamIntegrationTests EXCLUDE_FROM_ALL test_steam_integration.cpp steam_vdf.cpp steam_integration.cpp)
+target_compile_features(SteamIntegrationTests PRIVATE cxx_std_17)
+target_compile_definitions(SteamIntegrationTests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+set_property(TARGET SteamIntegrationTests PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
+target_link_libraries(SteamIntegrationTests PRIVATE advapi32 bcrypt)

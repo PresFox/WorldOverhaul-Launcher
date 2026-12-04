@@ -1,0 +1,655 @@
+{
+  "format_version": 1,
+  "source_repository": "WorldOverhaul/src_experimental/main",
+  "source_revision": "fd847f61be70cc0e1389a4628754d30700ee1af6",
+  "source_working_tree": "dirty; per-file SHA-256 is authoritative",
+  "imported_utc": "2026-11-08",
+  "purpose": "Launcher-owned offline geometry and appearance support; no build-time synchronization or sibling-tree fallback.",
+  "files": [
+    {
+      "path": "core/assets/asset_paths.cpp",
+      "source_path": "core/assets/asset_paths.cpp",
+      "source_sha256": "257a41bd2133e4f91f7032a88959bea59f9a30b7f13aabb87a71a2f58b7eb7e5",
+      "owned_sha256": "257a41bd2133e4f91f7032a88959bea59f9a30b7f13aabb87a71a2f58b7eb7e5"
+    },
+    {
+      "path": "core/assets/asset_paths.h",
+      "source_path": "core/assets/asset_paths.h",
+      "source_sha256": "8d4e9f4352dac56bca96cda0e66137ca3e7d55fe28ce68dc1dd7e84108345567",
+      "owned_sha256": "8d4e9f4352dac56bca96cda0e66137ca3e7d55fe28ce68dc1dd7e84108345567"
+    },
+    {
+      "path": "core/assets/tree_types_composer.cpp",
+      "source_path": "core/assets/tree_types_composer.cpp",
+      "source_sha256": "10f6ce31f9aca6a365a88ce3a0577d811cc9b0da2b75dfcbe51fda7d26dd2e56",
+      "owned_sha256": "02d224c70c6d5defcd7c3cb3cb2436bbfe68af072a9dffb61edf08e1c2ac906e",
+      "adaptation": "Use reader-local failure severity 2 instead of Loader logging header."
+    },
+    {
+      "path": "core/assets/tree_types_composer.h",
+      "source_path": "core/assets/tree_types_composer.h",
+      "source_sha256": "7f1835e10931592ac8e8550aac59ce236f7e97e9d0a57687562a90c012e5b4c0",
+      "owned_sha256": "7f1835e10931592ac8e8550aac59ce236f7e97e9d0a57687562a90c012e5b4c0"
+    },
+    {
+      "path": "core/citizens/looks_data.cpp",
+      "source_path": "core/citizens/looks_data.cpp",
+      "source_sha256": "9915e4dbe94a0c2c89d25a9e5adb1df88070b34bd3494abb52c722c8fdad21ea",
+      "owned_sha256": "9915e4dbe94a0c2c89d25a9e5adb1df88070b34bd3494abb52c722c8fdad21ea"
+    },
+    {
+      "path": "core/citizens/looks_data.h",
+      "source_path": "core/citizens/looks_data.h",
+      "source_sha256": "029f961b16b32ad09e825963dc1ad4b812a33e22d644b34fb4d2edbf974171d5",
+      "owned_sha256": "029f961b16b32ad09e825963dc1ad4b812a33e22d644b34fb4d2edbf974171d5"
+    },
+    {
+      "path": "core/citizens/looks_pick.cpp",
+      "source_path": "core/citizens/looks_pick.cpp",
+      "source_sha256": "82872e16f57ae4d3cd9c1fe6ae49d712cf1084d23675da592f3c321c40a4a9f1",
+      "owned_sha256": "82872e16f57ae4d3cd9c1fe6ae49d712cf1084d23675da592f3c321c40a4a9f1"
+    },
+    {
+      "path": "core/citizens/looks_pick.h",
+      "source_path": "core/citizens/looks_pick.h",
+      "source_sha256": "1343498ada5ffbc132b1961a1e158ab751f2970025bf00533d944d8a57127241",
+      "owned_sha256": "1343498ada5ffbc132b1961a1e158ab751f2970025bf00533d944d8a57127241"
+    },
+    {
+      "path": "core/citizens/rig_check.cpp",
+      "source_path": "core/citizens/rig_check.cpp",
+      "source_sha256": "04f9949cb16c963ec3a074aaaab7d5be15d6f601f58d44e8ab61b1a7ac3ebd74",
+      "owned_sha256": "04f9949cb16c963ec3a074aaaab7d5be15d6f601f58d44e8ab61b1a7ac3ebd74"
+    },
+    {
+      "path": "core/citizens/rig_check.h",
+      "source_path": "core/citizens/rig_check.h",
+      "source_sha256": "f0184cf8756a829efffcd78498652924a1ef31c280cade0bbb6dfead90a8ebef",
+      "owned_sha256": "f0184cf8756a829efffcd78498652924a1ef31c280cade0bbb6dfead90a8ebef"
+    },
+    {
+      "path": "core/json.cpp",
+      "source_path": "core/json.cpp",
+      "source_sha256": "44ddd04495a0b25e08d39d3e8ba7419568ab30e10ab80d9b14278588fae2da7e",
+      "owned_sha256": "44ddd04495a0b25e08d39d3e8ba7419568ab30e10ab80d9b14278588fae2da7e"
+    },
+    {
+      "path": "core/json.h",
+      "source_path": "core/json.h",
+      "source_sha256": "44cb1df1f920155c9e2ce43fa1a121b37ae62b76651662d2520421143943750e",
+      "owned_sha256": "44cb1df1f920155c9e2ce43fa1a121b37ae62b76651662d2520421143943750e"
+    },
+    {
+      "path": "infrastructure/builder/core/builder_constant_keys.inl",
+      "source_path": "infrastructure/builder/core/builder_constant_keys.inl",
+      "source_sha256": "7ddeb06e4929d84b8487e0e23f2e31c5ce7fa450525b186c49696e4f501f6155",
+      "owned_sha256": "7ddeb06e4929d84b8487e0e23f2e31c5ce7fa450525b186c49696e4f501f6155"
+    },
+    {
+      "path": "infrastructure/builder/core/builder_constants.h",
+      "source_path": "infrastructure/builder/core/builder_constants.h",
+      "source_sha256": "6661e1bba713e4a69c2be61493b98b54de2ea49159e0b9390e1896f38c25c880",
+      "owned_sha256": "6661e1bba713e4a69c2be61493b98b54de2ea49159e0b9390e1896f38c25c880"
+    },
+    {
+      "path": "infrastructure/builder/core/builder_constants_core.cpp",
+      "source_path": "infrastructure/builder/core/builder_constants_core.cpp",
+      "source_sha256": "837d93a9d8d2eb246c333923d7a49f4bdfb451377328a16969f4246ddb6183a9",
+      "owned_sha256": "837d93a9d8d2eb246c333923d7a49f4bdfb451377328a16969f4246ddb6183a9"
+    },
+    {
+      "path": "infrastructure/builder/core/builder_constants_defaults.inl",
+      "source_path": "infrastructure/builder/core/builder_constants_defaults.inl",
+      "source_sha256": "8daa4a639efd6fe93cb085d858c27d78ee84cdce4c5a6dab45892913867c15e4",
+      "owned_sha256": "8daa4a639efd6fe93cb085d858c27d78ee84cdce4c5a6dab45892913867c15e4"
+    },
+    {
+      "path": "infrastructure/builder/core/builder_types.h",
+      "source_path": "infrastructure/builder/core/builder_types.h",
+      "source_sha256": "07d211fd5a7a79a720945c60d4fc2335a4cb9525f2bfe1e40dc8db7c240d159f",
+      "owned_sha256": "07d211fd5a7a79a720945c60d4fc2335a4cb9525f2bfe1e40dc8db7c240d159f"
+    },
+    {
+      "path": "infrastructure/builder/core/registry.h",
+      "source_path": "infrastructure/builder/core/registry.h",
+      "source_sha256": "e8e8cbcb84cf5d6848a660d939fa9acd67052a1e44161cd8eed12dbf551de58c",
+      "owned_sha256": "e8e8cbcb84cf5d6848a660d939fa9acd67052a1e44161cd8eed12dbf551de58c"
+    },
+    {
+      "path": "infrastructure/builder/core/seam_origin.cpp",
+      "source_path": "infrastructure/builder/core/seam_origin.cpp",
+      "source_sha256": "03b28dc42b80ff1050d3c09954a73a6471692dcb6b9d6320102725c56164bf05",
+      "owned_sha256": "03b28dc42b80ff1050d3c09954a73a6471692dcb6b9d6320102725c56164bf05"
+    },
+    {
+      "path": "infrastructure/builder/core/seam_origin.h",
+      "source_path": "infrastructure/builder/core/seam_origin.h",
+      "source_sha256": "d60772189b2d9f01574fa79313b2b21e5442dfd763ba5265165736078f7ad721",
+      "owned_sha256": "d60772189b2d9f01574fa79313b2b21e5442dfd763ba5265165736078f7ad721"
+    },
+    {
+      "path": "infrastructure/builder/junctions/managed_junction.cpp",
+      "source_path": "infrastructure/builder/junctions/managed_junction.cpp",
+      "source_sha256": "82dd742d22cbb9986845a066902a810373aa7251a372bc95f0f65fd9559e95ad",
+      "owned_sha256": "82dd742d22cbb9986845a066902a810373aa7251a372bc95f0f65fd9559e95ad"
+    },
+    {
+      "path": "infrastructure/builder/junctions/managed_junction.h",
+      "source_path": "infrastructure/builder/junctions/managed_junction.h",
+      "source_sha256": "f63c7b3e42ef156126436206f257396d1165b248b81151616ba93009ee81931f",
+      "owned_sha256": "f63c7b3e42ef156126436206f257396d1165b248b81151616ba93009ee81931f"
+    },
+    {
+      "path": "infrastructure/builder/junctions/managed_junction_approach_geometry.cpp",
+      "source_path": "infrastructure/builder/junctions/managed_junction_approach_geometry.cpp",
+      "source_sha256": "46b75002fa1860a5a515020ad89bd002693604bcf391aa5fc65c3d02d0e5fdde",
+      "owned_sha256": "46b75002fa1860a5a515020ad89bd002693604bcf391aa5fc65c3d02d0e5fdde"
+    },
+    {
+      "path": "infrastructure/builder/junctions/managed_junction_geometry.cpp",
+      "source_path": "infrastructure/builder/junctions/managed_junction_geometry.cpp",
+      "source_sha256": "0ee7f952bf2516f85fc871754cdcfdd6cd35f9c97e384a23a08ab68256eae0bd",
+      "owned_sha256": "0ee7f952bf2516f85fc871754cdcfdd6cd35f9c97e384a23a08ab68256eae0bd"
+    },
+    {
+      "path": "infrastructure/builder/junctions/managed_junction_geometry.h",
+      "source_path": "infrastructure/builder/junctions/managed_junction_geometry.h",
+      "source_sha256": "d57b1f2f1244f4145f644bcc04428e50c108f5b22244411de24c522643e3e8fc",
+      "owned_sha256": "d57b1f2f1244f4145f644bcc04428e50c108f5b22244411de24c522643e3e8fc"
+    },
+    {
+      "path": "infrastructure/builder/junctions/managed_junction_priority.cpp",
+      "source_path": "infrastructure/builder/junctions/managed_junction_priority.cpp",
+      "source_sha256": "55cededbd6f2ef275913bb7d505a983d5e12cdb5b4761b406966ddd7e1c93979",
+      "owned_sha256": "55cededbd6f2ef275913bb7d505a983d5e12cdb5b4761b406966ddd7e1c93979"
+    },
+    {
+      "path": "infrastructure/builder/junctions/managed_junction_priority.h",
+      "source_path": "infrastructure/builder/junctions/managed_junction_priority.h",
+      "source_sha256": "51565a4c39a1d12fc002a195d642ee7200f48ac8d9dc6ad66a48b366482103a4",
+      "owned_sha256": "51565a4c39a1d12fc002a195d642ee7200f48ac8d9dc6ad66a48b366482103a4"
+    },
+    {
+      "path": "infrastructure/builder/junctions/managed_surface_triangulation.cpp",
+      "source_path": "infrastructure/builder/junctions/managed_surface_triangulation.cpp",
+      "source_sha256": "0fc94b0587867bdcd4e440cd4f4a54ab9ce477735f10ff6388627aa498a8dec1",
+      "owned_sha256": "0fc94b0587867bdcd4e440cd4f4a54ab9ce477735f10ff6388627aa498a8dec1"
+    },
+    {
+      "path": "infrastructure/builder/network/managed_endpoint_tail.cpp",
+      "source_path": "infrastructure/builder/network/managed_endpoint_tail.cpp",
+      "source_sha256": "2036a22db7fc3ef0fc57c6ad5fd7bce805ddbaf17c8a39bcf11b396b8d1c1633",
+      "owned_sha256": "2036a22db7fc3ef0fc57c6ad5fd7bce805ddbaf17c8a39bcf11b396b8d1c1633"
+    },
+    {
+      "path": "infrastructure/builder/network/managed_endpoint_tail.h",
+      "source_path": "infrastructure/builder/network/managed_endpoint_tail.h",
+      "source_sha256": "41444d98fdd8ffcdb0180c48ae7d7909bc58673f86f536d390e8b5f584f6d8fa",
+      "owned_sha256": "41444d98fdd8ffcdb0180c48ae7d7909bc58673f86f536d390e8b5f584f6d8fa"
+    },
+    {
+      "path": "infrastructure/builder/network/managed_lane_policy.cpp",
+      "source_path": "infrastructure/builder/network/managed_lane_policy.cpp",
+      "source_sha256": "970da51990fd098655c54403faeafd894a76e1cf6400cccc641e190fd51fc2e4",
+      "owned_sha256": "970da51990fd098655c54403faeafd894a76e1cf6400cccc641e190fd51fc2e4"
+    },
+    {
+      "path": "infrastructure/builder/network/managed_lane_policy.h",
+      "source_path": "infrastructure/builder/network/managed_lane_policy.h",
+      "source_sha256": "aec6efbc3a8b00a230fcac960d4403b615380911f4e1bafa06e2b0dd598bb29b",
+      "owned_sha256": "aec6efbc3a8b00a230fcac960d4403b615380911f4e1bafa06e2b0dd598bb29b"
+    },
+    {
+      "path": "infrastructure/builder/network/managed_segment_tail.cpp",
+      "source_path": "infrastructure/builder/network/managed_segment_tail.cpp",
+      "source_sha256": "4268dad2c4c5afa06e376d0958cb83233856c97dc1a786dda53317db89e2800a",
+      "owned_sha256": "4268dad2c4c5afa06e376d0958cb83233856c97dc1a786dda53317db89e2800a"
+    },
+    {
+      "path": "infrastructure/builder/network/managed_segment_tail.h",
+      "source_path": "infrastructure/builder/network/managed_segment_tail.h",
+      "source_sha256": "1cf423221921db0b02c90ea019e76c38b174acad86f715337e8b1b6d38dc33d1",
+      "owned_sha256": "1cf423221921db0b02c90ea019e76c38b174acad86f715337e8b1b6d38dc33d1"
+    },
+    {
+      "path": "infrastructure/builder/network/managed_surface_state.h",
+      "source_path": "infrastructure/builder/network/managed_surface_state.h",
+      "source_sha256": "0a1349e902cc64ddd021a4d6d9403e01207178d23576e7ea238d8dfcac951249",
+      "owned_sha256": "0a1349e902cc64ddd021a4d6d9403e01207178d23576e7ea238d8dfcac951249"
+    },
+    {
+      "path": "infrastructure/builder/roads/bridge_merge_policy.h",
+      "source_path": "infrastructure/builder/roads/bridge_merge_policy.h",
+      "source_sha256": "6858a4e5ed45ae05c0dc402035a30bffa935ad2711d5de85a37387d14deb50cc",
+      "owned_sha256": "6858a4e5ed45ae05c0dc402035a30bffa935ad2711d5de85a37387d14deb50cc"
+    },
+    {
+      "path": "infrastructure/builder/roads/derived_junction_adapter.cpp",
+      "source_path": "infrastructure/builder/roads/derived_junction_adapter.cpp",
+      "source_sha256": "abaf5d4564a7030e8974f9c77aec8db0130f0e7feda2a5f50662fc4352419b06",
+      "owned_sha256": "abaf5d4564a7030e8974f9c77aec8db0130f0e7feda2a5f50662fc4352419b06"
+    },
+    {
+      "path": "infrastructure/builder/roads/derived_junction_adapter.h",
+      "source_path": "infrastructure/builder/roads/derived_junction_adapter.h",
+      "source_sha256": "b9bcbd24de3fb328277e9a2dbf0c9e0b6b57a544b12727c15df76f6fa7afe632",
+      "owned_sha256": "b9bcbd24de3fb328277e9a2dbf0c9e0b6b57a544b12727c15df76f6fa7afe632"
+    },
+    {
+      "path": "infrastructure/builder/roads/junction_derivation.cpp",
+      "source_path": "infrastructure/builder/roads/junction_derivation.cpp",
+      "source_sha256": "0f3a1e3476b3c0a7c4a11a503279d6b03f27dcec56ea059dda9d380715ab7d7d",
+      "owned_sha256": "0f3a1e3476b3c0a7c4a11a503279d6b03f27dcec56ea059dda9d380715ab7d7d"
+    },
+    {
+      "path": "infrastructure/builder/roads/junction_derivation.h",
+      "source_path": "infrastructure/builder/roads/junction_derivation.h",
+      "source_sha256": "e57a1b2359c14b61c1f0881690c38e6c6c0d753aebc4b64be7202330a7d7ff1a",
+      "owned_sha256": "e57a1b2359c14b61c1f0881690c38e6c6c0d753aebc4b64be7202330a7d7ff1a"
+    },
+    {
+      "path": "infrastructure/builder/roads/lane_alignment.cpp",
+      "source_path": "infrastructure/builder/roads/lane_alignment.cpp",
+      "source_sha256": "c628c9abb15bca46be40f404e6e4f453706554cdfcd0cda892c30e68e29009d8",
+      "owned_sha256": "c628c9abb15bca46be40f404e6e4f453706554cdfcd0cda892c30e68e29009d8"
+    },
+    {
+      "path": "infrastructure/builder/roads/lane_alignment.h",
+      "source_path": "infrastructure/builder/roads/lane_alignment.h",
+      "source_sha256": "0e1a898572ee11f91eaa0c8dc6f0d6a12f4ce8c1652abe8e27ff1072090f92ee",
+      "owned_sha256": "0e1a898572ee11f91eaa0c8dc6f0d6a12f4ce8c1652abe8e27ff1072090f92ee"
+    },
+    {
+      "path": "infrastructure/builder/roads/managed_definition_facts.h",
+      "source_path": "infrastructure/builder/roads/managed_definition_facts.h",
+      "source_sha256": "52a323fab6c4ba62266a9c27b8c19b5630726c7f1eb052f9f7d5b7a255c0efa3",
+      "owned_sha256": "52a323fab6c4ba62266a9c27b8c19b5630726c7f1eb052f9f7d5b7a255c0efa3"
+    },
+    {
+      "path": "infrastructure/builder/roads/managed_piece_refit.h",
+      "source_path": "infrastructure/builder/roads/managed_piece_refit.h",
+      "source_sha256": "94a07ee09c8d6b5dc61fb7dbf1c7512f4f305f0369fef7dd17a866e0f900d8f9",
+      "owned_sha256": "94a07ee09c8d6b5dc61fb7dbf1c7512f4f305f0369fef7dd17a866e0f900d8f9"
+    },
+    {
+      "path": "infrastructure/builder/roads/managed_road_cuts.cpp",
+      "source_path": "infrastructure/builder/roads/managed_road_cuts.cpp",
+      "source_sha256": "5032b9eee2927f171561d03ff4e2a0c8e458512fe3a7d202525d581b1683c0e7",
+      "owned_sha256": "5032b9eee2927f171561d03ff4e2a0c8e458512fe3a7d202525d581b1683c0e7"
+    },
+    {
+      "path": "infrastructure/builder/roads/managed_road_cuts.h",
+      "source_path": "infrastructure/builder/roads/managed_road_cuts.h",
+      "source_sha256": "f9ade0d652c6cacd948d9d452b166977cf120ffd8d305750f48ccd82922b9732",
+      "owned_sha256": "f9ade0d652c6cacd948d9d452b166977cf120ffd8d305750f48ccd82922b9732"
+    },
+    {
+      "path": "infrastructure/builder/roads/network_model.cpp",
+      "source_path": "infrastructure/builder/roads/network_model.cpp",
+      "source_sha256": "c007a4bb1b1b2f25f737893ce174d33bb4fdab28244bec6ed6aa8362073ae092",
+      "owned_sha256": "c007a4bb1b1b2f25f737893ce174d33bb4fdab28244bec6ed6aa8362073ae092"
+    },
+    {
+      "path": "infrastructure/builder/roads/network_model.h",
+      "source_path": "infrastructure/builder/roads/network_model.h",
+      "source_sha256": "1fdb3ac9510e5589a12a3c8726175d0804e4da0c83bd13b62528755358ba045d",
+      "owned_sha256": "1fdb3ac9510e5589a12a3c8726175d0804e4da0c83bd13b62528755358ba045d"
+    },
+    {
+      "path": "infrastructure/builder/roads/placement_diagnostics.h",
+      "source_path": "infrastructure/builder/roads/placement_diagnostics.h",
+      "source_sha256": "a2c9df7613d9c2937b67536f0df610bd656ef55338283020946af90bab31eb85",
+      "owned_sha256": "a2c9df7613d9c2937b67536f0df610bd656ef55338283020946af90bab31eb85"
+    },
+    {
+      "path": "infrastructure/builder/roads/road_geometry_probe.cpp",
+      "source_path": "infrastructure/builder/roads/road_geometry_probe.cpp",
+      "source_sha256": "c127b39bdb2218367cdd88ce174ed2c66024e76a186f43d8476fdcc097475fb4",
+      "owned_sha256": "c127b39bdb2218367cdd88ce174ed2c66024e76a186f43d8476fdcc097475fb4"
+    },
+    {
+      "path": "infrastructure/builder/roads/road_geometry_probe.h",
+      "source_path": "infrastructure/builder/roads/road_geometry_probe.h",
+      "source_sha256": "10054fd95fb1f3fa49969b9ac68b6c2b5946e962ada7f1eae0cc4eb3ab76f437",
+      "owned_sha256": "10054fd95fb1f3fa49969b9ac68b6c2b5946e962ada7f1eae0cc4eb3ab76f437"
+    },
+    {
+      "path": "infrastructure/builder/roads/surface.h",
+      "source_path": "infrastructure/builder/roads/surface.h",
+      "source_sha256": "7149876479c2eb638aa24f4e6c29f9f469a1f2492e72043d842180ede20b2ae9",
+      "owned_sha256": "7149876479c2eb638aa24f4e6c29f9f469a1f2492e72043d842180ede20b2ae9"
+    },
+    {
+      "path": "infrastructure/builder/roads/turn_allocation.cpp",
+      "source_path": "infrastructure/builder/roads/turn_allocation.cpp",
+      "source_sha256": "84f0a59e0d6c86e35f8a4bf418adde2b208b282402b9f20c2d27ffe0225049ca",
+      "owned_sha256": "84f0a59e0d6c86e35f8a4bf418adde2b208b282402b9f20c2d27ffe0225049ca"
+    },
+    {
+      "path": "infrastructure/builder/roads/turn_allocation.h",
+      "source_path": "infrastructure/builder/roads/turn_allocation.h",
+      "source_sha256": "285518d5ec45800aeecfd82ea38e4c4a14227b1015211c3b86f6c98afbf4ff57",
+      "owned_sha256": "285518d5ec45800aeecfd82ea38e4c4a14227b1015211c3b86f6c98afbf4ff57"
+    },
+    {
+      "path": "infrastructure/builder/tools/lane_attachment_selector.cpp",
+      "source_path": "infrastructure/builder/tools/lane_attachment_selector.cpp",
+      "source_sha256": "2506220e6866fd8e2d4178d39b12519e3fca26615d71b8c37a0901a2a2805a8b",
+      "owned_sha256": "2506220e6866fd8e2d4178d39b12519e3fca26615d71b8c37a0901a2a2805a8b"
+    },
+    {
+      "path": "infrastructure/builder/tools/lane_attachment_selector.h",
+      "source_path": "infrastructure/builder/tools/lane_attachment_selector.h",
+      "source_sha256": "bd589e3d6cedaa8122236955be2aa49d01559fd3a1958cb72d7e0d677bd30f50",
+      "owned_sha256": "bd589e3d6cedaa8122236955be2aa49d01559fd3a1958cb72d7e0d677bd30f50"
+    },
+    {
+      "path": "infrastructure/builder/tools/lane_merge_contact_zone.h",
+      "source_path": "infrastructure/builder/tools/lane_merge_contact_zone.h",
+      "source_sha256": "52f0fa5316acafb6c595c894b45551b13b20e85471af17e1f97a32a2d239e42d",
+      "owned_sha256": "52f0fa5316acafb6c595c894b45551b13b20e85471af17e1f97a32a2d239e42d"
+    },
+    {
+      "path": "infrastructure/builder/tools/lane_merge_policy.h",
+      "source_path": "infrastructure/builder/tools/lane_merge_policy.h",
+      "source_sha256": "b6b95251438e1c589e2b1fa3f67bfb8e2be283a5cac1d3010bc4419584a40112",
+      "owned_sha256": "b6b95251438e1c589e2b1fa3f67bfb8e2be283a5cac1d3010bc4419584a40112"
+    },
+    {
+      "path": "infrastructure/cmake/tess_precision.cmake",
+      "source_path": "infrastructure/cmake/tess_precision.cmake",
+      "source_sha256": "178cbc2bd9dfc39fb49ba988ce7cdba8b4f87bc0b50931dfbb141fb95e1664cf",
+      "owned_sha256": "178cbc2bd9dfc39fb49ba988ce7cdba8b4f87bc0b50931dfbb141fb95e1664cf"
+    },
+    {
+      "path": "infrastructure/native/endpoint_native_abi.h",
+      "source_path": "infrastructure/native/endpoint_native_abi.h",
+      "source_sha256": "4206e66cb18a781cb74e2e1376685d31f2246b239b44aa6538a91b031831d3ae",
+      "owned_sha256": "4206e66cb18a781cb74e2e1376685d31f2246b239b44aa6538a91b031831d3ae"
+    },
+    {
+      "path": "infrastructure/native/native_abi.h",
+      "source_path": "infrastructure/native/native_abi.h",
+      "source_sha256": "3c049a9ed371b12ac280a941f2d3a1d214d114e162df6e47128104cb4c08b496",
+      "owned_sha256": "3c049a9ed371b12ac280a941f2d3a1d214d114e162df6e47128104cb4c08b496"
+    },
+    {
+      "path": "infrastructure/native/segment_native_abi.h",
+      "source_path": "infrastructure/native/segment_native_abi.h",
+      "source_sha256": "47f4af3416c32cfc89618f13473faedce4ffa90a2d370651a3fe8a186f885bb9",
+      "owned_sha256": "47f4af3416c32cfc89618f13473faedce4ffa90a2d370651a3fe8a186f885bb9"
+    },
+    {
+      "path": "infrastructure/registry/tests/registry_test_fixture.h",
+      "source_path": "infrastructure/registry/tests/registry_test_fixture.h",
+      "source_sha256": "c928ba53448bebc3da236f06655fcd7fce15a77a187316c32654c1791ae19b83",
+      "owned_sha256": "c928ba53448bebc3da236f06655fcd7fce15a77a187316c32654c1791ae19b83"
+    },
+    {
+      "path": "infrastructure/rendering/c3d_geometry_cpu.cpp",
+      "source_path": "infrastructure/rendering/c3d_geometry_cpu.cpp",
+      "source_sha256": "d8dba6fb0cbf24dfa86b9681b79efaf64a17693b5ce4dba85ce69ef312cfb131",
+      "owned_sha256": "d8dba6fb0cbf24dfa86b9681b79efaf64a17693b5ce4dba85ce69ef312cfb131"
+    },
+    {
+      "path": "infrastructure/rendering/c3d_geometry_runtime.h",
+      "source_path": "infrastructure/rendering/c3d_geometry_runtime.h",
+      "source_sha256": "07f3bd507f8e344d1449f988b7e2e9ed515dd98e166cd6a1b20e861a1b20a22b",
+      "owned_sha256": "454236546ec9f8278ebce5351e30542a8680a7326fe5bf98112237dbbfca1713",
+      "adaptation": "CPU vertex/FlattenLayer contract only; remove unused runtime host and GPU-upload APIs."
+    },
+    {
+      "path": "infrastructure/rendering/c3d_node_runtime.h",
+      "source_path": "infrastructure/rendering/c3d_node_runtime.h",
+      "source_sha256": "b1af186cf694d034f03898e58a74ba3ab41c718b503651ccd4b7affb6cbc31c8",
+      "owned_sha256": "66123b263a12dc390a60da35fb04bc23b59036d2679f18ef983f2e2482bb5de8",
+      "adaptation": "Keep MeshPart metadata only; runtime node services are not part of standalone viewer."
+    },
+    {
+      "path": "infrastructure/rendering/junction_signal_visuals.cpp",
+      "source_path": "infrastructure/rendering/junction_signal_visuals.cpp",
+      "source_sha256": "7f43f5db396c644acf09102da6e3e1848aa6e83e868cdb221935f8d00d831d28",
+      "owned_sha256": "7f43f5db396c644acf09102da6e3e1848aa6e83e868cdb221935f8d00d831d28"
+    },
+    {
+      "path": "infrastructure/rendering/junction_signal_visuals.h",
+      "source_path": "infrastructure/rendering/junction_signal_visuals.h",
+      "source_sha256": "3447d9aba1210239fb80d7c7c43ac63dd9a578db88320f9592be4bca75b4c136",
+      "owned_sha256": "3447d9aba1210239fb80d7c7c43ac63dd9a578db88320f9592be4bca75b4c136"
+    },
+    {
+      "path": "infrastructure/rendering/managed_junction_priority_visuals.cpp",
+      "source_path": "infrastructure/rendering/managed_junction_priority_visuals.cpp",
+      "source_sha256": "097064f025089f5005f5d9373f25e9d6aa3d40f18525bf13c8b98c8099420b3d",
+      "owned_sha256": "097064f025089f5005f5d9373f25e9d6aa3d40f18525bf13c8b98c8099420b3d"
+    },
+    {
+      "path": "infrastructure/rendering/managed_junction_priority_visuals.h",
+      "source_path": "infrastructure/rendering/managed_junction_priority_visuals.h",
+      "source_sha256": "4d369ae4f9885bb7bd0df9640b650cb790045a9199f497bd10bd390008989fa2",
+      "owned_sha256": "4d369ae4f9885bb7bd0df9640b650cb790045a9199f497bd10bd390008989fa2"
+    },
+    {
+      "path": "infrastructure/rendering/marker_clearance_dependents.h",
+      "source_path": "infrastructure/rendering/marker_clearance_dependents.h",
+      "source_sha256": "7412c89a1c9d41bbeebe79c9d8a47bdbcf07e87a8e518cf1f8eb416b2bc87070",
+      "owned_sha256": "7412c89a1c9d41bbeebe79c9d8a47bdbcf07e87a8e518cf1f8eb416b2bc87070"
+    },
+    {
+      "path": "infrastructure/rendering/road_crossing_preview.cpp",
+      "source_path": "infrastructure/rendering/road_crossing_preview.cpp",
+      "source_sha256": "b61d842f09bedef80ac595122b4ca891c7ce6245efa4b575e5cc982e56bf5ae4",
+      "owned_sha256": "b61d842f09bedef80ac595122b4ca891c7ce6245efa4b575e5cc982e56bf5ae4"
+    },
+    {
+      "path": "infrastructure/rendering/road_marking_geometry.h",
+      "source_path": "infrastructure/rendering/road_marking_geometry.h",
+      "source_sha256": "0a61d93e33beb1a66488a25e4054ece7a9addf045ab6534807bd3469fa9dbaba",
+      "owned_sha256": "0a61d93e33beb1a66488a25e4054ece7a9addf045ab6534807bd3469fa9dbaba"
+    },
+    {
+      "path": "infrastructure/rendering/road_markings.cpp",
+      "source_path": "infrastructure/rendering/road_markings.cpp",
+      "source_sha256": "be6c90f96ed73f1c55c930f3a49bd585c9f37940124979e272a2c146ddbff467",
+      "owned_sha256": "be6c90f96ed73f1c55c930f3a49bd585c9f37940124979e272a2c146ddbff467"
+    },
+    {
+      "path": "infrastructure/rendering/road_markings.h",
+      "source_path": "infrastructure/rendering/road_markings.h",
+      "source_sha256": "fe7f4b50f6fd3add993f1e916032b95e483095c198701b1270cacc14c7ea5432",
+      "owned_sha256": "fe7f4b50f6fd3add993f1e916032b95e483095c198701b1270cacc14c7ea5432"
+    },
+    {
+      "path": "infrastructure/router/navigation/electric_supply.h",
+      "source_path": "infrastructure/router/navigation/electric_supply.h",
+      "source_sha256": "3ed917e2cbf18d529e9ff87be5a2425b6e6d0ecac7402073d365c8fdfa0d7745",
+      "owned_sha256": "3ed917e2cbf18d529e9ff87be5a2425b6e6d0ecac7402073d365c8fdfa0d7745"
+    },
+    {
+      "path": "infrastructure/router/navigation/navigation_reclamation.cpp",
+      "source_path": "infrastructure/router/navigation/navigation_reclamation.cpp",
+      "source_sha256": "4b2d5acf0266a599acc491ef16372c1472c94bb69828c822cf71f30110badd12",
+      "owned_sha256": "4b2d5acf0266a599acc491ef16372c1472c94bb69828c822cf71f30110badd12"
+    },
+    {
+      "path": "infrastructure/router/navigation/navigation_reclamation.h",
+      "source_path": "infrastructure/router/navigation/navigation_reclamation.h",
+      "source_sha256": "469c7b385ec649bd349ac9ff8b7ac937913d02d7d9472a0d2ad96188b50aa3c2",
+      "owned_sha256": "469c7b385ec649bd349ac9ff8b7ac937913d02d7d9472a0d2ad96188b50aa3c2"
+    },
+    {
+      "path": "infrastructure/router/navigation/navigation_reclamation_input.cpp",
+      "source_path": "infrastructure/router/navigation/navigation_reclamation_input.cpp",
+      "source_sha256": "d15b19854de1f45ed94aab009d0a6498461cfa3008bde338871ffb06d314ba77",
+      "owned_sha256": "d15b19854de1f45ed94aab009d0a6498461cfa3008bde338871ffb06d314ba77"
+    },
+    {
+      "path": "infrastructure/router/navigation/navigation_reclamation_steps.cpp",
+      "source_path": "infrastructure/router/navigation/navigation_reclamation_steps.cpp",
+      "source_sha256": "cb8d89ece6921b2ae819967cae60d086857da0f806d4fdfe4a5c20814885773d",
+      "owned_sha256": "cb8d89ece6921b2ae819967cae60d086857da0f806d4fdfe4a5c20814885773d"
+    },
+    {
+      "path": "infrastructure/router/navigation/navigation_reclamation_steps.h",
+      "source_path": "infrastructure/router/navigation/navigation_reclamation_steps.h",
+      "source_sha256": "80e42660c9e04644e09c94b5723ec16f7fb164a309001321feb2dcdc9aaefd40",
+      "owned_sha256": "80e42660c9e04644e09c94b5723ec16f7fb164a309001321feb2dcdc9aaefd40"
+    },
+    {
+      "path": "infrastructure/router/navigation/navigation_restrictions.h",
+      "source_path": "infrastructure/router/navigation/navigation_restrictions.h",
+      "source_sha256": "958a271d8ef1006f438dae93cebf4287283da3cd61c2b434de4029e2b260fbf1",
+      "owned_sha256": "958a271d8ef1006f438dae93cebf4287283da3cd61c2b434de4029e2b260fbf1"
+    },
+    {
+      "path": "infrastructure/router/navigation/navigation_section_identity.h",
+      "source_path": "infrastructure/router/navigation/navigation_section_identity.h",
+      "source_sha256": "49e2d07c6774e54157daa333d8e5c43acb42302c0769479e08b9c3b01ec0ab94",
+      "owned_sha256": "49e2d07c6774e54157daa333d8e5c43acb42302c0769479e08b9c3b01ec0ab94"
+    },
+    {
+      "path": "infrastructure/router/navigation/navigation_worker.h",
+      "source_path": "infrastructure/router/navigation/navigation_worker.h",
+      "source_sha256": "a8e29574372ab1db5fe0bcb7ae9fab2226461c730d2263aeca46a68073092090",
+      "owned_sha256": "a8e29574372ab1db5fe0bcb7ae9fab2226461c730d2263aeca46a68073092090"
+    },
+    {
+      "path": "infrastructure/router/navigation/traffic_navigation.h",
+      "source_path": "infrastructure/router/navigation/traffic_navigation.h",
+      "source_sha256": "db3f2383daf92d314a5e2a369731f7f2ab76a0ab63a260ef4e4d1ebd88ef30bb",
+      "owned_sha256": "db3f2383daf92d314a5e2a369731f7f2ab76a0ab63a260ef4e4d1ebd88ef30bb"
+    },
+    {
+      "path": "infrastructure/router/navigation/traffic_navigation_compaction.h",
+      "source_path": "infrastructure/router/navigation/traffic_navigation_compaction.h",
+      "source_sha256": "a121d23712a1f4364d6a56379e79945a175748bc662dfa1c841672bfd1156a1b",
+      "owned_sha256": "a121d23712a1f4364d6a56379e79945a175748bc662dfa1c841672bfd1156a1b"
+    },
+    {
+      "path": "infrastructure/router/navigation/traffic_navigation_sections.cpp",
+      "source_path": "infrastructure/router/navigation/traffic_navigation_sections.cpp",
+      "source_sha256": "d8db915caedb76307ee7a26ddee6e75e313756fd92c66fedaa624fdb4b7c09d8",
+      "owned_sha256": "d8db915caedb76307ee7a26ddee6e75e313756fd92c66fedaa624fdb4b7c09d8"
+    },
+    {
+      "path": "infrastructure/router/navigation/traffic_navigation_sections.h",
+      "source_path": "infrastructure/router/navigation/traffic_navigation_sections.h",
+      "source_sha256": "c9b2e12545c05567694348ae135cac7860d7e466d756551b885e8c7bb409f448",
+      "owned_sha256": "c9b2e12545c05567694348ae135cac7860d7e466d756551b885e8c7bb409f448"
+    },
+    {
+      "path": "infrastructure/router/network/building_passages.h",
+      "source_path": "infrastructure/router/network/building_passages.h",
+      "source_sha256": "7d2e1bc873e4f86176c7a8b6139914e5180ba0aefab79c360205361bef5d99d6",
+      "owned_sha256": "7d2e1bc873e4f86176c7a8b6139914e5180ba0aefab79c360205361bef5d99d6"
+    },
+    {
+      "path": "infrastructure/router/network/graph_only_content.cpp",
+      "source_path": "infrastructure/router/network/graph_only_content.cpp",
+      "source_sha256": "a80eec018101da23a810c5963cba6eec3728927ac616c0cf3857adae1a8bea5d",
+      "owned_sha256": "a80eec018101da23a810c5963cba6eec3728927ac616c0cf3857adae1a8bea5d"
+    },
+    {
+      "path": "infrastructure/router/network/graph_only_content.h",
+      "source_path": "infrastructure/router/network/graph_only_content.h",
+      "source_sha256": "37b1733334b57aeefa249ab5518e50e70b24825ef589fa4b789d0d50c7056ea8",
+      "owned_sha256": "37b1733334b57aeefa249ab5518e50e70b24825ef589fa4b789d0d50c7056ea8"
+    },
+    {
+      "path": "infrastructure/router/network/managed_network_selection.h",
+      "source_path": "infrastructure/router/network/managed_network_selection.h",
+      "source_sha256": "b652ed07d3ccb3e86162b6f4d5d719a3730fa6d3b5507f16efe896cd8663dae7",
+      "owned_sha256": "b652ed07d3ccb3e86162b6f4d5d719a3730fa6d3b5507f16efe896cd8663dae7"
+    },
+    {
+      "path": "infrastructure/router/network/managed_preview_geometry.cpp",
+      "source_path": "infrastructure/router/network/managed_preview_geometry.cpp",
+      "source_sha256": "a8428934f081e32e8bbcb69c75b48c500176d4a087ff37433522cd82eb46fd75",
+      "owned_sha256": "a8428934f081e32e8bbcb69c75b48c500176d4a087ff37433522cd82eb46fd75"
+    },
+    {
+      "path": "infrastructure/router/network/managed_preview_geometry.h",
+      "source_path": "infrastructure/router/network/managed_preview_geometry.h",
+      "source_sha256": "7c6f8e93f006f3432649b04f534fc43ace4aac092cd897141b4aa50c113d7689",
+      "owned_sha256": "7c6f8e93f006f3432649b04f534fc43ace4aac092cd897141b4aa50c113d7689"
+    },
+    {
+      "path": "infrastructure/router/network/managed_segment_traffic.cpp",
+      "source_path": "infrastructure/router/network/managed_segment_traffic.cpp",
+      "source_sha256": "891d1efba9f058e3fdb3401242ce967538b90ccaf888091d3bb0ea7c9b1381d3",
+      "owned_sha256": "891d1efba9f058e3fdb3401242ce967538b90ccaf888091d3bb0ea7c9b1381d3"
+    },
+    {
+      "path": "infrastructure/router/network/managed_segment_traffic.h",
+      "source_path": "infrastructure/router/network/managed_segment_traffic.h",
+      "source_sha256": "52fd68cb83945bdae2d1c334b67a1d2278c3dec3e6e4a7f82fdd5a563c4f957d",
+      "owned_sha256": "52fd68cb83945bdae2d1c334b67a1d2278c3dec3e6e4a7f82fdd5a563c4f957d"
+    },
+    {
+      "path": "infrastructure/router/network/managed_traffic_graph.cpp",
+      "source_path": "infrastructure/router/network/managed_traffic_graph.cpp",
+      "source_sha256": "6df54fe4240d350c1cce71b3ef326686123bfc74003016e07c6b4440a30f0758",
+      "owned_sha256": "6df54fe4240d350c1cce71b3ef326686123bfc74003016e07c6b4440a30f0758"
+    },
+    {
+      "path": "infrastructure/router/network/managed_traffic_graph.h",
+      "source_path": "infrastructure/router/network/managed_traffic_graph.h",
+      "source_sha256": "dbeec2a96fc06f77c18ed6fa09cd78f4d492a72444866d4962028f12a0358cf0",
+      "owned_sha256": "dbeec2a96fc06f77c18ed6fa09cd78f4d492a72444866d4962028f12a0358cf0"
+    },
+    {
+      "path": "infrastructure/router/network/routing_domain.h",
+      "source_path": "infrastructure/router/network/routing_domain.h",
+      "source_sha256": "a39af8ceac838949fef9adaf49a51a431120feb5cf2894198702ca0238262af8",
+      "owned_sha256": "a39af8ceac838949fef9adaf49a51a431120feb5cf2894198702ca0238262af8"
+    },
+    {
+      "path": "infrastructure/router/network/routing_input_isolation.h",
+      "source_path": "infrastructure/router/network/routing_input_isolation.h",
+      "source_sha256": "24a92201f0a33a9847e1f303aa53f48554b3211320d0862fd3faaf9100037cb9",
+      "owned_sha256": "24a92201f0a33a9847e1f303aa53f48554b3211320d0862fd3faaf9100037cb9"
+    },
+    {
+      "path": "infrastructure/router/network/routing_network_health.h",
+      "source_path": "infrastructure/router/network/routing_network_health.h",
+      "source_sha256": "d2523c18a7d870b7c1c54bff7962151fd141eab1b54d25954635e38c04e50b5f",
+      "owned_sha256": "d2523c18a7d870b7c1c54bff7962151fd141eab1b54d25954635e38c04e50b5f"
+    },
+    {
+      "path": "infrastructure/router/network/sectioned_storage.h",
+      "source_path": "infrastructure/router/network/sectioned_storage.h",
+      "source_sha256": "2cbacd189bc416ee7f2cc44685602d8da7c0c85c5c5ac405b94144e3cfcc2a21",
+      "owned_sha256": "2cbacd189bc416ee7f2cc44685602d8da7c0c85c5c5ac405b94144e3cfcc2a21"
+    },
+    {
+      "path": "infrastructure/router/network/shared_graph_vector.h",
+      "source_path": "infrastructure/router/network/shared_graph_vector.h",
+      "source_sha256": "30350c520df22327a19259f824ea0408d1a20047af26a3ed5346db9eef6b43ef",
+      "owned_sha256": "30350c520df22327a19259f824ea0408d1a20047af26a3ed5346db9eef6b43ef"
+    },
+    {
+      "path": "infrastructure/router/traffic/traffic_category_id.h",
+      "source_path": "infrastructure/router/traffic/traffic_category_id.h",
+      "source_sha256": "29f34ac457596bb774041491dba4b62f311e1ab96645e273dbb05c572c26d053",
+      "owned_sha256": "29f34ac457596bb774041491dba4b62f311e1ab96645e273dbb05c572c26d053"
+    },
+    {
+      "path": "infrastructure/router/traffic/traffic_control_validation.h",
+      "source_path": "infrastructure/router/traffic/traffic_control_validation.h",
+      "source_sha256": "b5220723b43fbdd49a69a3acd66855c1e7dd79ea0e2ab88c9e5a5d85ac41f593",
+      "owned_sha256": "b5220723b43fbdd49a69a3acd66855c1e7dd79ea0e2ab88c9e5a5d85ac41f593"
+    },
+    {
+      "path": "infrastructure/router/traffic/traffic_models.h",
+      "source_path": "infrastructure/router/traffic/traffic_models.h",
+      "source_sha256": "58b0bb3aa36605d4be29ef7ae639220175b8bfc585408633cc62b3a42b283c75",
+      "owned_sha256": "58b0bb3aa36605d4be29ef7ae639220175b8bfc585408633cc62b3a42b283c75"
+    },
+    {
+      "path": "infrastructure/router/traffic/traffic_policy_types.h",
+      "source_path": "infrastructure/router/traffic/traffic_policy_types.h",
+      "source_sha256": "399023dcf3df0cddd7d1eecde30c135ed14eca5384f59c750c71ffe9e70bb71a",
+      "owned_sha256": "399023dcf3df0cddd7d1eecde30c135ed14eca5384f59c750c71ffe9e70bb71a"
+    }
+  ]
+}

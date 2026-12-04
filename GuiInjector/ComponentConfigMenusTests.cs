@@ -1,0 +1,184 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace WorldOverhaul.Injector;
+
+internal static class ComponentConfigMenusTests
+{
+    private const string Descriptor = "$HEADER \"Easy start\"\n$FILE \"settings.ini\"\nStarting year\nstartDate=[NUMBER:1900:2100]\nName\nname=[TEXTBOX]\n";
+    private const string Registry = "[component.easy_start]\nbinary=bin-exp/wo_easystart.dll\nloadOrder=40\nenabled=0\n";
+    private const string Settings = "; keep this comment\r\nstartDate = 1930 ; preserved\r\nname=Tester\r\nunrelated=keep\r\n";
+
+    internal static int Run(string[] args)
+    {
+        try
+        {
+            string output = Path.GetFullPath(Program.Argument(args, "--output") ?? Path.Combine(AppContext.BaseDirectory, "component-menu-tests"));
+            string parent = Path.Combine(output, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(parent);
+            int checks = 0, linkChecks = 0;
+            void Check(bool value, string message) { checks++; if (!value) throw new Exception(message); }
+            void Reject(Action action, string message)
+            {
+                checks++;
+                try { action(); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { return; }
+                throw new Exception("Accepted: " + message);
+            }
+            string Write(string root, string relative, string text, Encoding? encoding = null)
+            {
+                string path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, text, encoding ?? new UTF8Encoding(false));
+                return path;
+            }
+            string Fixture(string name)
+            {
+                string runtime = Path.Combine(parent, name, "WorldOverhaul");
+                Write(runtime, "wo_packages.ini", Registry);
+                // Discovery only checks presence; these are intentionally not
+                // executable PE files, and must never be mapped or executed.
+                Write(runtime, "bin-exp/wo_easystart.dll", "inert fixture");
+                Write(runtime, "bin-exp/easy_start.menu", Descriptor, new UTF8Encoding(true));
+                return runtime;
+            }
+            var root = Fixture("discovery");
+            string settings = Write(root, "config/easy_start/settings.ini", Settings, new UTF8Encoding(true));
+            Write(root, "bin-exp/wo_easystart.menu", "$FILE \"wrong.ini\"\nwrong=[TEXTBOX]");
+            Write(root, "bin-exp/orphan.menu", "$FILE \"orphan.ini\"\nx=[TEXTBOX]");
+            Write(root, "bin-exp/absent.dll", "inert");
+            string registry = Write(root, "wo_packages.ini", Registry + "\n[component.absent]\nbinary=bin-exp/absent.dll\nenabled=1\n");
+            var baseline = Files(root);
+            var snapshot = ComponentConfigMenus.Read(root, "experimental");
+            Check(snapshot.Warning == null && snapshot.Entries.Count == 1, "Discovery included an orphan, DLL stem or absent menu.");
+            Check(snapshot.Entries[0] is { ComponentId: "easy_start", Label: "Easy start", Enabled: false, Error: null }, "Disabled component or descriptor heading was lost.");
+            var session = ComponentConfigMenus.Open(root, "EXPERIMENTAL", "easy_start");
+            Check(session.Document.Value("startDate") == "1930", "Opened a configuration directory other than the component ID.");
+            session.Save();
+            Check(Same(baseline, Files(root)), "Discovery/open/unchanged Save wrote fixture files.");
+            Check(ComponentConfigMenus.Read(root, "stable").Entries.Count == 0 && ComponentConfigMenus.Read(root, "beta").Entries.Count == 0, "Non-experimental branch exposed menus.");
+            Reject(() => ComponentConfigMenus.Open(root, "stable", "easy_start"), "Opening experimental menu on stable");
+            Reject(() => ComponentConfigMenus.Open(root, "experimental", "../easy_start"), "Invalid component identity");
+            session.Document.Set("startDate", "1940");
+            Check(File.ReadAllBytes(settings).SequenceEqual(new UTF8Encoding(true).GetPreamble().Concat(Encoding.UTF8.GetBytes(Settings))), "Draft edit wrote settings.");
+            // An unrelated registry edit must not invalidate this page.
+            File.AppendAllText(registry, "\n[component.unrelated]\nbinary=bin-exp/unrelated.dll\nenabled=0\n");
+            session.Save();
+            byte[] expected = [..new UTF8Encoding(true).GetPreamble(), ..Encoding.UTF8.GetBytes(Settings.Replace("1930", "1940"))];
+            Check(File.ReadAllBytes(settings).SequenceEqual(expected), "Targeted save lost comments/BOM/newlines/unrelated values.");
+            Check(ComponentConfigMenus.Open(root, "experimental", "easy_start").Document.Value("startDate") == "1940", "Saved value did not reopen.");
+            var afterSave = Files(root); session.Save();
+            Check(Same(afterSave, Files(root)), "Repeated Save changed files.");
+
+            string invalid = Fixture("invalid");
+            Write(invalid, "wo_packages.ini", Registry + "\n[component.broken]\nbinary=bin-exp/broken.dll\nenabled=1\n");
+            Write(invalid, "bin-exp/broken.dll", "inert");
+            Write(invalid, "bin-exp/broken.menu", "$HEADER \"Broken\"\n$WHAT \"no\"\n");
+            var malformed = ComponentConfigMenus.Read(invalid, "experimental");
+            Check(malformed.Entries.Count == 2 && malformed.Entries.Single(x => x.ComponentId == "easy_start").Error == null, "Malformed menu hid another component.");
+            Check(malformed.Entries.Single(x => x.ComponentId == "broken").Error?.Contains("broken.menu:2:") == true, "Menu diagnostic omitted filename/line.");
+            Reject(() => ComponentConfigMenus.Open(invalid, "experimental", "broken"), "Malformed menu");
+            Write(invalid, "bin-exp/broken.menu", "$FILE \"../escape.ini\"\nx=[TEXTBOX]");
+            Reject(() => ComponentConfigMenus.Open(invalid, "experimental", "broken"), "Target file escape");
+            Write(invalid, "bin-exp/broken.menu", new string('#', ComponentConfigMenus.MaximumDescriptorBytes + 1));
+            Check(ComponentConfigMenus.Read(invalid, "experimental").Entries.Single(x => x.ComponentId == "broken").Error?.Contains("KiB limit") == true, "Oversized descriptor accepted.");
+            Write(invalid, "bin-exp/broken.menu", "$FILE \"settings.ini\"\nx=[TEXTBOX]");
+            Check(ComponentConfigMenus.Read(invalid, "experimental").Entries.Single(x => x.ComponentId == "broken").Label == "broken", "Missing heading did not fall back to component ID.");
+
+            string absent = Fixture("missing-settings");
+            var fresh = ComponentConfigMenus.Open(absent, "experimental", "easy_start");
+            string freshSettings = Path.Combine(absent, "config/easy_start/settings.ini");
+            fresh.Save();
+            Check(!Directory.Exists(Path.Combine(absent, "config")), "Open/no-op save created the config directory.");
+            fresh.Document.Set("name", "New"); fresh.Save();
+            Check(File.ReadAllText(freshSettings) == "name=New\n", "Missing settings were not created on actual Save.");
+            Write(absent, "config/easy_start/settings.ini", "name=One\nNAME=Two\n");
+            Reject(() => ComponentConfigMenus.Open(absent, "experimental", "easy_start"), "Duplicate target keys");
+
+            string conflicts = Fixture("conflicts");
+            string conflictSettings = Write(conflicts, "config/easy_start/settings.ini", Settings);
+            var conflict = ComponentConfigMenus.Open(conflicts, "experimental", "easy_start");
+            conflict.Document.Set("name", "Changed");
+            string descriptorPath = Path.Combine(conflicts, "bin-exp/easy_start.menu");
+            byte[] descriptorBytes = File.ReadAllBytes(descriptorPath);
+            File.AppendAllText(descriptorPath, "# changed descriptor\n");
+            Reject(conflict.Save, "Changed descriptor");
+            Check(File.ReadAllText(conflictSettings) == Settings, "Descriptor conflict partially wrote settings.");
+            File.WriteAllBytes(descriptorPath, descriptorBytes);
+            Write(conflicts, "wo_packages.ini", Registry.Replace("enabled=0", "enabled=1"));
+            Reject(conflict.Save, "Changed registration flags");
+            Write(conflicts, "wo_packages.ini", Registry.Replace("wo_easystart.dll", "replacement.dll"));
+            Write(conflicts, "bin-exp/replacement.dll", "inert");
+            Reject(conflict.Save, "Changed component mapping");
+            Write(conflicts, "wo_packages.ini", "# removed\n");
+            Reject(conflict.Save, "Removed component");
+            Write(conflicts, "wo_packages.ini", Registry);
+            File.Delete(Path.Combine(conflicts, "bin-exp/wo_easystart.dll"));
+            Reject(conflict.Save, "Removed DLL");
+            Check(ComponentConfigMenus.Read(conflicts, "experimental").Entries.Single().Error?.Contains("DLL is missing") == true, "Missing DLL was not explained.");
+            Write(conflicts, "bin-exp/wo_easystart.dll", "inert fixture");
+            File.AppendAllText(conflictSettings, "# external\n");
+            Reject(conflict.Save, "External settings edit");
+            Check(File.ReadAllText(conflictSettings) == Settings + "# external\n", "Conflict lost external edit.");
+
+            string picks = Fixture("pickers");
+            Write(picks, "bin-exp/easy_start.menu", "$FILE \"settings.ini\"\ntexture=[FILE:game:media_soviet]\nfolder=[FOLDER:mod:vfx]\nlocal=[FOLDER:config]\n");
+            string media = Directory.GetParent(picks)!.FullName;
+            Write(media, "media_soviet/texture.dds", "fixture");
+            Directory.CreateDirectory(Path.Combine(picks, "vfx"));
+            var picker = ComponentConfigMenus.Open(picks, "experimental", "easy_start");
+            var fields = picker.Document.Descriptor.Fields.ToArray();
+            Check(picker.Document.PickerRoot(fields[0]) == Path.Combine(media, "media_soviet"), "game picker root mismatch.");
+            Check(picker.Document.PickerRoot(fields[1]) == Path.Combine(picks, "vfx"), "mod picker root mismatch.");
+            Check(picker.Document.PickerRoot(fields[2]) == Path.Combine(picks, "config", "easy_start"), "config picker root mismatch.");
+            picker.Document.Set("texture", "texture.dds"); picker.Save();
+            Check(ComponentConfigMenus.Open(picks, "experimental", "easy_start").Document.Value("texture") == "texture.dds", "Picker did not round-trip relative value.");
+
+            string linked = Fixture("linked-after-open");
+            var linkedSession = ComponentConfigMenus.Open(linked, "experimental", "easy_start");
+            linkedSession.Document.Set("name", "Must not escape");
+            string outside = Path.Combine(parent, "outside"); Directory.CreateDirectory(outside);
+            if (TryDirectoryLink(Path.Combine(linked, "config"), outside))
+            {
+                linkChecks++;
+                Reject(linkedSession.Save, "Config root redirected after opening");
+                Reject(() => ComponentConfigMenus.Open(linked, "experimental", "easy_start"), "Linked host config root");
+                Check(!Directory.EnumerateFileSystemEntries(outside).Any(), "Linked target was written.");
+            }
+            string rootLink = Path.Combine(parent, "runtime-link");
+            if (TryDirectoryLink(rootLink, root))
+            {
+                linkChecks++;
+                Check(ComponentConfigMenus.Read(rootLink, "experimental").Warning != null, "Linked runtime root was not rejected.");
+                Reject(() => ComponentConfigMenus.Open(rootLink, "experimental", "easy_start"), "Linked runtime root");
+            }
+            string result = $"PASS: {checks} component-menu assertions; {linkChecks}/2 filesystem-link scenarios exercised. No installed data or DLL execution.\n";
+            File.WriteAllText(Path.Combine(parent, "results.txt"), result);
+            Console.WriteLine(result + parent);
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private static Dictionary<string, string> Files(string root) => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+        .ToDictionary(path => Path.GetRelativePath(root, path), path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
+    private static bool Same(Dictionary<string, string> left, Dictionary<string, string> right)
+        => left.Count == right.Count && left.All(pair => right.TryGetValue(pair.Key, out var value) && value == pair.Value);
+    private static bool TryDirectoryLink(string link, string target)
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return true; }
+            static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
+            var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (string arg in new[] { "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path " + Quote(link) + " -Target " + Quote(target) + " | Out-Null" }) start.ArgumentList.Add(arg);
+            using var process = Process.Start(start);
+            if (process == null) return false;
+            string output = process.StandardOutput.ReadToEnd(), error = process.StandardError.ReadToEnd();
+            if (!process.WaitForExit(20000)) { process.Kill(true); return false; }
+            return process.ExitCode == 0 && Directory.Exists(link) && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or NotSupportedException) { return false; }
+    }
+}

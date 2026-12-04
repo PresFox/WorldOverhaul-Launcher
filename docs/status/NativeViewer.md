@@ -1,0 +1,814 @@
+# NativeViewer status
+
+## Material and lighting column (2026-11-26)
+
+Road and cube sheets show the loaded C3D material in the fourth column beside
+the texture previews. Each phase row lists its lighting, weather, shaders and
+post effects. The three cameras share the phase. Each view gets its own
+measured and adapted luminance readings.
+
+Verified the road and cube sheets, source-map order, texture fallbacks and a
+material binding slots 7 and 40. The tester's regenerated 3680 × 2770 mud-road
+sheet has twelve matching 2560 × 1600 PNG/JSON pairs. The thirteen original
+game JPEGs match their pre-capture hashes.
+Tester EXE SHA-256: `1d81fd6a1c68a9a61f7307800adef90c01197d2e032b0adaff569ca8e1e2761c`.
+
+## PNG capture and frame metadata (2026-11-26)
+
+The tester viewer saves lossless PNGs with JSON sidecars. Named comparisons
+publish all twelve PNG/JSON pairs and the sheet pair together. The viewer reads
+active lighting, shader tables, fade and post effects after composition.
+The post record also includes the measured and adapted GPU luminance on the
+verified tester and Dev C3D builds. IPC photo calls accept `includeLighting`.
+
+Verified single-frame and sheet capture, PNG decoding, named replacement on
+rerun, road and cube tiles, halfway sunset-to-night fade, and underground
+lighting. The tester mud comparison was recaptured at 93.38 degrees. All
+thirteen original game JPEGs passed their hash checks. The previous viewer
+JPEGs and binaries are in `WorldOverhaul_build/viewer-png-20261126-094747674`.
+Tester EXE SHA-256: `1c3c0cd7ee35630e69fa6cfd8f59db82fdb509588fb98067a9cd7d35dcfac1b7`.
+
+## Named phase captures (2026-11-25)
+
+Road and cube sheet rows follow Core’s `setDayLight` moments. Dawn is cycle
+date 9 at 30 s, Day is 1 at 45 s, Dusk is 6 at 30 s, and Night is 8 at 15 s.
+The `--phase` and `setPhase` entry points use the same named samples.
+Material sheets present five frames after each phase change and ten after
+each camera move before reading the next frame. This follows the game
+comparison tool. In the tester mud-road control, changing only the season
+of the surrounding terrain shifted mean road brightness by 2.5–4 levels
+on a 0–255 scale across dawn, day and dusk.
+The chronological row order was verified on tester road and cube sheets.
+The refreshed named mud road sheet matched all twelve individual shots.
+
+Road material sheets accept `--road-heading` in degrees from world +Z toward
++X (default 90). The road geometry, camera poses and lamp rows share the
+heading. The tester mud road was recaptured at 93.38°, matching the logged
+game placement. Plan-view rut brightness profile correlation at dawn changed
+from −0.76 to +0.996. The day and dusk profiles also match; absolute brightness
+still differs. Before/after evidence: `WorldOverhaul_build/mud-heading-20261125-210019458`.
+The installed tester build for the heading comparison has SHA-256
+`4d4cc3aff0bc3a1eeaee0441b08a14515fe2b1e252d63b7a05ddbb54d24b0c23`.
+
+The exposure candidate times consecutive renders so C3D's HDR adaptation includes
+presentation and time between frames. It passed the named road, cube sheet and
+hidden clock smoke checks with tester assets. Mean absolute road brightness error
+over the nine dawn, day and dusk photographs fell from 12.5 to 7.4 on a 0–255
+scale. The two angled dawn views moved farther from the reference. A separate
+fixed-camera control measured dawn at 87.6 after night and 79.3 after day after
+15 frames at 30 Hz. Both reached 85.0 after three seconds. The game's prior
+exposure is unknown. In a separate 30 FPS comparison, enabling the tester
+world's depth of field and ambient occlusion settings changed the nine
+dawn, day and dusk road crops by less than 0.05 levels each. The baseline
+rerun reproduced all twelve JPEGs byte for byte. These post effects were
+tested in a separate executable. The exposure candidate is available in
+`WorldOverhaul_build/mud-exposure-20261125-211258791` with the measurements.
+
+## Native sun and moon cycle (2026-11-25)
+
+The preview clock samples the game's moving-light cycle for clear skies. The first
+material sheets used 06:30, 12:00, 18:00 and 00:00. The shared Dev viewer passed native
+direction readback at all four times and at intermediate dawn and dusk blends,
+including the midnight wrap and viewport resize. Evidence and the mud road sheet
+are in `WorldOverhaul_build/native-lighting-20261125-141118821`.
+
+## Road and cube material sheets (2026-11-25)
+
+The Dev viewer accepts `--road <material.mtl>` and `--cube <material.mtl>`.
+Each PNG shows the three bound material maps and twelve native views. By default,
+road sheets place streetlights on both shoulders. `--no-lights` omits their poles,
+glow and ground lighting in every view, including when combined with `--no-divider`.
+The four lighting phases still run. The cube uses only scene
+lighting. The CLI returns the absolute PNG path on stdout. The 120 m road has
+two 4.6 m lanes and a 0.5 m catalogue asphalt divider by default. Passing
+`--no-divider` puts the two lanes edge to edge at a total width of 9.2 m
+and positions the streetlights at the new shoulders. The tester's
+`comparison/mud_lane_no_streetlights` capture verified both flags across all
+twelve frames against the camera and scene lights in `comparison/mud_lane_no_divider`.
+The sheet uses the production lane geometry
+and the first diffuse DDS header to set the repeat distance, with a 1 m
+fallback. Elevation uses the selected game's infrastructure builder constants.
+
+Road, bridge and material-sheet lane strips use the same C3D vertex conversion.
+Consecutive lanes with the same surface alternate 0° and 180° regardless of
+traffic direction. Each lane retains its longitudinal phase before the rotation.
+With `--no-divider` the second sheet lane starts at +0.61803399 of a repeat and samples
+the half-turned material. With the divider, the right lane is strip index 2 and has a phase
+of +0.23606798. Direct and catalogue lane materials use the slot-0 DDS dimensions,
+foundations use the full width, and road tram overlays repeat every metre.
+The viewer also reads line profiles from the installed flat markings catalogue.
+
+The installed Dev viewer rendered the two-lane mud sheet in
+`WorldOverhaul_build/mud-lane-sheet-20261125-133448994/mud-lane.png`. The
+directional chart in that directory passed all 1,328 swatches for the restored
+rotation, including the 1 m fallback.
+
+The Dev viewer loaded the installed Brick road through the editor command and
+rendered the stock and editor brick material sheets in
+`WorldOverhaul_build/road-surface-mapping-20261125`. The directional image
+fixture passed all 1,328 swatches, including the DDS and 1 m fallback cases.
+The direct/catalogue geometry and crossing checks passed. Two broader fixture
+assertions still use the old road length and junction positions.
+
+The installed Dev executable produced two 2000 × 2370 cobblestone sheets in
+`WorldOverhaul_build/surface-uv-20261125`. Native pixel checks there cover slot
+assignment, source aspect ratios, lane phases, the 1 m fallback, lighting on
+both road shoulders and material replacement across all twelve cube photographs.
+The cube mesh is embedded in the executable. The general asset-scene regression
+also passed using an isolated native-tree catalogue fixture.
+
+The original three-row capture and path-handling checks are under
+`WorldOverhaul_build/surface-sheet-20261125`. Checks there covered game and
+material-relative textures, long paths, Cyrillic filenames, automatic exit and
+output collisions. An ordinary corduroy road preview matched its pre-change frame
+pixel for pixel.
+
+## Footpath definition editor (2026-11-21)
+
+The ground-road preview reads a footpath draft using its registered family,
+including its surface, foundation and repeated objects. Surface and lamp picks
+refer to the edited lane. The viewer omits illustrative road junctions and
+ordinary truck traffic for a footpath.
+
+A hidden Dev C3D run widened Brick footpath with lighting from 3 m to 5 m.
+Both frames kept the same camera, two surface layers and 18 lamps at 14 m
+spacing. The original definition was unchanged. The capture and IPC state are
+in `WorldOverhaul_build/footpath-editor-20261121/native-probe/c3d-13c6fd8a`.
+The focused `native_viewer_road_tests --footpath` check also passed for a new
+draft with staged assets and first-person surface and lamp targets.
+
+The footpath icon command photographs a continuous 15 m section, or the whole
+path if shorter. All paths are photographed diagonally from 57° above the
+horizon. The camera centres on a local detail such as a bench or lamp. The raw
+icon photo omits native Forestry and its shadows so the editor can identify
+trees with a separate badge. The original paving, tree surrounds, lamps and
+furniture retain their authored placement and scale. The normal editor view
+keeps its complete 3D trees. The capture reply includes the camera and world-space
+ends of the section. The viewer restores the displayed camera, first-person
+markers, season and time of day after the photograph.
+
+Twelve C3D captures of plain brick, lit brick and two furnished paths at
+960 × 540, 300 × 600 and 1080 × 210 all included both ends of the selected
+15 m. The visible centreline through the complete square measured 16.71 to
+16.85 m. Native frames and projection measurements are in
+`WorldOverhaul_build/footpath-icon-20261121/projection/final-high`.
+Separate hidden captures confirmed the stone wall, hedge and cable barrier
+meshes at the authored 2 m starting station and 8 m repeat spacing.
+
+Hidden native captures with and without 25 trees confirmed that Forestry
+disappears from the raw icon while the authored tree surrounds remain visible.
+The same editor camera showed intact trees before and after capture.
+The frames and pixel comparison are in
+`WorldOverhaul_build/footpath-icon-20261121/forestry-overlay`.
+
+## Building island ocean and horizon (2026-11-19)
+
+Building presets draw a 4 × 4 km native water surface. A radial mask on the
+game's particle shader blends its outer kilometre into the current sky fog
+colour. This keeps the inshore water visible from a high orbit. Terrain
+sampling and excavation use the original 2 km heightmap.
+
+The native captures measured all four edges at 2,000 m from centre within 0.1 m.
+They cover all three islands, daytime, dusk, midnight, high orbit, excavation
+and a return from a legacy preset. All 16 checks passed in
+`WorldOverhaul_build/building-ocean-20261119/run-114229-527334`.
+
+## Building islands in a 2 km sea (2026-11-19)
+
+Building presets stage the game's matched 2048 × 2048 heightmap, collision and quadtree.
+The native grid spacing is 0.977 m and each scene keeps its edited height samples while the
+viewer is open. Ground slopes meet the sea on every side. Island cameras and picks use a
+6 km far plane. The terrain shader retains the native distant shadow fade.
+
+The terrain profile test and 27 native scene checks passed on the Dev helper. The coastal
+shore crossed sea level along a 300 m straight line and all three sites retained a level
+500 m square. A 1.3 m radius brush cut 4.0 m with neighbouring points 1.95 m away untouched.
+A live transition to a 512-sample legacy scene and back retained edits, model and camera.
+See `WorldOverhaul_build/building-islands-20261119/run-112201-923102`
+and `terrain-cache-check/live-result.json` under the same build directory.
+
+## Editable building heightmaps and exposed plot edges (2026-11-19)
+
+The coast building site sits at Y=4 m with its shoreline 100 m from the southern edge.
+The other two sites retain their Y=50 m elevation. Ground selection, brush shape and
+depth operate on the native C3D heightmap. Each preset retains its changes on resize
+and switches. Cuts below Y=0 m expose water. The perimeter mesh follows the edited
+heights, including the edge of a brush stroke. Mountain rock coverage uses the local
+terrain gradient with the game's rock diffuse, normal and winter material.
+
+The terrain profile test passed, as did 47 native rendering and collision checks on
+the deployed helper. Side-on captures cover all four edges, a 55 m excavation through the
+plain's water table, independent reset, switching presets and reopening a clean session.
+See `WorldOverhaul_build/building-terrain-edges-20261119/run-110416-235115`.
+
+## Initial Building Editor landscapes (2026-11-19)
+
+The three building terrain presets use a 500 × 500 m heightfield. In the initial version
+each had a level central site at Y=50 m. C3D renders the seasonal terrain materials and the water pass. The
+building plot bounds the water grid while retaining the viewing camera for lighting,
+foam and reflections. Terrain changes synchronize the render quadtree with the collision
+heightfield.
+
+The terrain profile test and 29 native viewer checks passed on the installed build. The
+captured area measured 499.9 × 498.4 m within pixel resolution. The shoreline measured
+99.4 m from the southern edge. Captures also cover mountains, lighting, winter, resize
+and restoring the legacy terrain. The Dev helper matches the verified executable in
+`WorldOverhaul_build/building-terrain-20261119/publish/include`. Captures are in
+`run-103403-919738` and `reflection-103430` under the same build directory.
+
+## Seasonal bridge accessories (2026-11-17)
+
+- The shared bridge/rail model adapter now accepts seasonal-only material
+  bindings, using harvest initially as the road preview already does. All
+  season paths remain available; missing material bindings still fail.
+- Fix addresses the matching bridge planter preview error without changing
+  catalogue assets. RelWithDebInfo build passed (existing warnings); EXE/PDB in
+  WorldOverhaul_build/editor-refresh-20261112/native-preview/native/RelWithDebInfo.
+  Root deployed EXE/PDB with the managed handoff fix to tester/include and
+  launched Stone tee road as an unsaved steel truss bridge. No tests/checks or
+  live verification; game untouched.
+
+## Authored bridge surface clearance (2026-11-16)
+
+- Martijn now explicitly selects SURFACE_VERTICAL_OFFSET per bridge: zero by
+  default and 0.10 m for wood. The launcher-owned parser accepts one finite
+  signed value in road-bridge definitions only. DECK_VERTICAL_OFFSET retains
+  its separate pillar support-depth meaning.
+- Removed the former fixed 0.10 m structural-model drop. Planner deck samples,
+  deck/side/pillar records and pillar stacking remain unchanged. A separate
+  published lane course receives the surface offset once before probe geometry.
+  Lane surfaces, lines, wires, direction arrows, repeated objects, lights and
+  walking/edit targets therefore share the offset. Only the demonstration's
+  short ground approaches taper back to zero at the ends. Rail behavior and
+  the late BridgeDeck surface pass remain unchanged.
+- Optimized RelWithDebInfo NativeViewer and DefinitionValidator builds passed
+  (existing conversion/shadowing/linker warnings). Viewer output is under
+  WorldOverhaul_build/bridge-editor-20261114/native/RelWithDebInfo; validator is
+  under WorldOverhaul_build/bridge-surface-datum-20261115/validator/RelWithDebInfo.
+  Root deployed matching viewer/validator/launcher outputs and PDBs to tester
+  and reopened Wooden combi. Receipt/backup:
+  WorldOverhaul_build/bridge-surface-offset-20261116/delivery.json.
+  No tests, visual verification or game launch. Infrastructure game-side
+  support is outside this launcher change.
+
+## Wooden bridge overlap and offset correction (2026-11-15)
+
+- Removed the surface-course lift described below after Infrastructure owner
+  Pavel confirmed DECK_VERTICAL_OFFSET is support attachment depth, not surface
+  elevation. Lane layers, attachments and walking/edit targets again follow
+  the original course. Pillar world-height fix and late Bump/BumpSnow remain.
+- Wooden deck upward faces lie above the lane axis and hide the selected lane
+  material in production too. Other bridge models have deck tops below the axis.
+  Keep all lane layers; do not suppress wood surfaces or alter authored meshes.
+  Any new wooden-surface rule awaits Martijn's decision and Infrastructure's
+  implementation before the viewer adopts it.
+- Optimized native build passed (existing LNK4075 warning); EXE/PDB deployed to
+  tester include and --new-bridge reopened. Backup under
+  WorldOverhaul_build/bridge-axis-restore-20261115. No tests/checks or visual
+  verification under the standing quick-fix workflow. Installed assets,
+  definitions, catalogues, configuration and game DLLs unchanged; no game launch.
+
+## Superseded bridge deck surface lift (2026-11-15)
+
+- This temporary change incorrectly interpreted the deck offset: previews applied the definition's
+  DECK_VERTICAL_OFFSET to the surface course after structure planning. An absent
+  token adds zero. Lane materials, overlays/wires, markings, walking/edit targets,
+  repeated objects and lamp ground heights share that adjusted course. Ground
+  approaches transition to the original land elevation at their outer endpoints.
+- Structural deck and pillar records remain unchanged; the late Bump/BumpSnow
+  surface pass is retained. Source/asset inspection found the selected gravel
+  retained in the draft and wood plank tops above the former zero-offset surface.
+- Optimized native build passed (existing LNK4075 warning). EXE/PDB deployed to
+  tester include and --new-bridge reopened; backup under
+  WorldOverhaul_build/bridge-deck-offset-20261115. No tests/checks, screenshots or
+  runtime visual verification, per quick-fix workflow. No game launched and no
+  installed definitions, catalogues, assets, configuration or game DLLs changed.
+
+## Bridge lane surfaces and pillar feet (2026-11-15)
+
+- Bridge span surfaces now use the existing BridgeDeck profile: Bump/BumpSnow
+  in the late pass after structural models. Ground approaches remain ordinary
+  Road/BumpBias; wires retain their pass. No artificial surface lift. This follows
+  BRIDGE_FORM_POLICY_RESTORATION.md's native 140588E60 pass and Pavel's owner
+  guidance about the production bucket routing.
+- Pillar planning uses the displayed terrain preset and native absolute world Y.
+  Previously local ground 0 plus the scene's +10 m lift stopped stacks above
+  water. Course and attachment heights now enter the planner in world space;
+  samples and structural positions convert back once for normal scene placement.
+  End ground is max(terrain, WATER_LEVEL); fixed profile attachment heights stay
+  authoritative. Native -1 m foot floor, mesh-min-Y repetition and stack cap are
+  unchanged. Pillars submerge by the native rule, not necessarily to a deep bed.
+- Optimized native build passed with existing warnings, EXE/PDB deployed to
+  tester and --new-bridge reopened. Backup under
+  WorldOverhaul_build/bridge-surfaces-pillars-20261115. No tests/checks, captures
+  or live visual verification; installed content and game DLLs unchanged.
+
+## Bridge editing and INI material bindings (2026-11-15)
+
+- Road bridges publish surface targets every 25 m plus authored lane ownership
+  for lights, furniture, barriers and poles through the existing edit protocol.
+  Structural meshes stay uneditable; rail bridge editing remains excluded.
+- First-person bridge walking interpolates deck elevation along the grade and
+  retains the existing 1.70 m eye offset. Sideways editing retains deck height.
+  Ordinary road walking and fixed bridge orbit/reset framing are unchanged.
+- Shared descriptor loading binds INI MODEL roles to same-batch MATERIAL roles,
+  preserving explicit catalogue bindings. The first deployment still failed:
+  paired INI materials deliberately have createNativeObject=false because C3D
+  loads them with the mesh. The offline adapter now registers their runtime
+  path descriptors too, leaving registry creation flags intact. No side meshes
+  are required for straight bridges. Errors say "Preview model", not "Rail model".
+- Follow-up optimized native build succeeded (existing link warning). EXE/PDB
+  deployed to tester and --new-bridge reopened; backup under
+  WorldOverhaul_build/bridge-material-descriptors-20261115. Initial copy hit the
+  exiting viewer's file lock; normal copy succeeded after process exit. No tests,
+  checks or live visual verification performed.
+- Optimized native build passed with existing warnings; EXE/PDB deployed with
+  four managed payloads and tester --new-bridge reopened (PID 104204). Backup:
+  WorldOverhaul_build/bridge-camera-controls-20261115/delivery-104115/backup.
+  No tests/checks, captures or live visual verification; no game launch.
+
+## Road bridge editor profile (2026-11-14)
+
+- Ordinary road bridge previews now use short ground approaches and three
+  actual PlanStructure segments: ascent, level span and descent. Existing
+  definition primary/end/pillar/side models are instantiated from structure
+  records, with no artificial platform or bend of a whole rigid span.
+- The editor requests 250 m and a 10 m peak. Authored maximum end height and
+  grade constrain the peak/ramp length. Positive minimum-height, level-only,
+  IS_RAMP and very short definitions retain a valid level span with a diagnostic.
+  Rail bridge behavior is unchanged.
+- Procedural lanes, markings/wires, trees, objects and lamp pools follow the
+  same course. Lane normals/tangents include slope. The launcher-owned preview
+  reader overlays adjacent unsaved bridge assets before its original source
+  folder, without changing runtime asset resolution or installed resources.
+- Optimized managed build passed with zero warnings/errors; native EXE/PDB
+  passed with existing compiler/link warnings under
+  WorldOverhaul_build/bridge-editor-20261114. Exact inventory/output paths and
+  limitations are in that folder's report.md. Subsequently deployed EXE/PDB
+  with the authorized launcher blank-name preview fix; fresh road editor
+  launched (PID 102792). Backup: WorldOverhaul_build/new-road-preview-name-20261114/
+  delivery-210301/backup. No game launch, tests/checks, captures or runtime
+  probing; visual behavior is unverified.
+
+## Junction seams, footpaths, camera and texture reloads (2026-11-14)
+
+- Launcher-owned road cuts now use the host centreline frame and the branch
+  carriageway edge midpoint. A first-lane/sidewalk physicalOrigin no longer
+  shifts the sidewalk opening away from its curved replacement paving.
+- Receiving sidewalk continuations keep their crossing route through the
+  branch mouth. Paint includes the actual replacement lane triangles and the
+  full flared width, retaining lane crossing permissions and marking support.
+  Existing stop-line policy is unchanged; preview citizens follow decal geometry.
+- Opposing-arm divider openings use driving-edge midpoints too, avoiding a
+  displaced narrow intersection of first-lane-based mouth spans.
+- T-junction object clearance respects the divider boundary in the host frame;
+  a tree surround merely touching that boundary no longer counts as overlapping
+  the opening (positive lateral overlap must exceed 0.1 mm).
+- Each central footpath side requires only its own outer lane's pedestrian
+  access. The central crossing still requires both sides and crossing permission.
+- A/D can recenter an off-centre road whose projected width is narrower than the
+  viewport instead of locking both keys; zoomed-in side limits remain in place.
+- Staged material textures keep process-wide unique compact filenames, avoiding
+  recyclable NTFS short-name aliases in C3D's retained texture cache. This is a
+  source-confirmed collision risk; the reported purple frame is not live-verified.
+- Native optimized EXE/PDB build succeeded in
+  WorldOverhaul_build/junction-sidewalk-fix-20261114/native/RelWithDebInfo (compiler
+  warnings remain). Includes current previously staged bridge support. After
+  explicit user restart approval, deployed EXE/PDB with the managed refinement
+  batch and requested Unter der linden standalone editor launch (PID 28428).
+  Backup: WorldOverhaul_build/junction-sidewalk-fix-20261114/deployment-backup-165107.
+  No tests/checks or live/visual verification; no game launched.
+
+## Reusable road/rail bridge preview API (2026-11-14)
+
+- Added `--bridge` startup plus `loadBridge`, `setBridgeEra` and `clearBridge`.
+  The definition domain selects road or rail; source-definition, era, length
+  (default 200m) and requested height (default 6m) are supported. Positive height
+  is clamped to authored limits and both requested/actual height are exposed.
+- Road bridges use launcher-owned `PlanStructure`, `structure_records::Build`
+  and `BuildRoadGeometryProbeBatch`; rail bridges reuse their existing adapter.
+  Includes spans, end pieces, pillars, mergeable side meshes and authored road
+  attachments. Lamp pools use deck elevation. Existing shader profiles remain
+  authoritative; no live manager or external source tree is linked.
+- Appended managed options and client/viewport bridge API; era overlay/loading
+  routing and 120-second load budgets include bridges. Existing editor pages
+  are unchanged. The scene is a straight isolated finished bridge over the
+  level preview ground, without junctions or simulated traffic.
+- Native RelWithDebInfo EXE/PDB and optimized Release BuildingEditor DLL built
+  into `WorldOverhaul_build/bridge-viewer-20261114`. Report and exact integration
+  inventory are in that folder's `report.md`. No tests/checks, runtime execution,
+  deployment, screenshots or game launch; visual behavior remains unverified.
+
+## Full-length road overview (2026-11-14)
+
+- Main road length is now 250m in the editor, native/managed road defaults and
+  demonstration startup. Rail length defaults remain 200m. Junction stations
+  remain one-fifth/four-fifths (50m/200m from road start).
+- Top startup and Reset fit the main surface's full Z length horizontally using
+  current aspect/FOV, centred on the road. Height uses its highest surface;
+  side roads, props and previous 10m/20m margins do not drive framing. Reset exits
+  ground mode to the overview. Resize recomputes the reset pose and refits an
+  unchanged overview, preserving manually adjusted views.
+- Optimized native/helper and managed launcher/editor builds passed; deployed
+  EXE/PDB and Injector DLL/PDB + BuildingEditor DLL to tester include. Asphalt
+  editor reopened (PID 73904). Backup: WorldOverhaul_build/road-length-250-20261114/
+  deployment-backup-115349. No tests/checks, hashes or runtime verification;
+  no game launch or installed definition/configuration changes.
+
+## Camera guidance and centreline zoom (2026-11-14)
+
+- Inward road CenterOrbit zoom reanchors target X to the main surface centreline,
+  retaining the panned Z station. Reset now uses full-length framing; failed
+  orbit moves restore the prior target. Outward zoom is unchanged.
+- Native controlTip events: orbit once on first active hover with content;
+  slide once after successful inward CenterOrbit wheel movement; ground on each
+  actual entry (startup Ground waits for first hover). Managed client buffers
+  startup events and viewport marshals them to UI-thread guidance.
+- Tips appear top-centre for 4.5s using the shared control glass/font/border.
+  Orbit then slide queue; mode changes clear obsolete hints. Ground wording
+  names the actual Exit view button. Tip popup uses existing owner z-order,
+  no-focus/input-transparent treatment and is excluded from bottom control inset.
+- Native RelWithDebInfo EXE/PDB and optimized BuildingEditor DLL built/deployed
+  to tester include; Asphalt road editor reopened (PID 84780). Backup:
+  WorldOverhaul_build/road-camera-tips-20261114/deployment-backup-114842.
+  No tests/checks, hashes, runtime verification or game launch; installed data
+  and configuration untouched by delivery.
+
+## Hover input and orbit panning (2026-11-14)
+
+- CenterOrbit A/D pans in screen-horizontal direction with a centred moving
+  pivot; W/S is ignored. The clipped main-road bounds set the pan interval:
+  zooming in permits more travel, full fit closes it. Branches are excluded.
+  Preserved-view reloads retain the target; reset realigns it. Explicit model
+  auto-framing still uses its bounds centre. Limits use surface AABB geometry.
+- Both orbit and ground input activate on scene hover in the foreground editor,
+  without a click. Ground uses an eye cursor; the complete lower overlay band
+  restores the arrow and suppresses camera gestures, keys, wheel and clicks.
+  Hover never activates another application/background editor.
+- Optimized native EXE/PDB and managed BuildingEditor built and deployed to tester
+  include. Asphalt editor reopened (PID 16548). Backup: WorldOverhaul_build/
+  road-hover-pan-20261114/deployment-backup-114412. No tests/checks/runtime
+  verification, hashes or game launch. Installed data/configuration not edited.
+
+## Registered footpath preview context (2026-11-14)
+
+- Source now loads the centre connection through the owned registry's footpath
+  parser/binder and normal geometry builder. Width, surfaces, foundation, UVs,
+  overlays and repeated assets belong to the selected definition. Central zebra
+  width and divider continuation follow it; pedestrian-access conditions and
+  obstacle clearance remain. No installed definitions are modified.
+- Fixed era table (T / X / path): Old uses custom road_corduroy / native
+  road_gravel / pedestrianway; Mid and Default use road_brick / road_brickside /
+  pedestrianway_brick_lamps; Late uses highway_3lanes / road_asphaltside /
+  pedestrianway_aphalt_lamps. Authored path lamps use the selected era catalogue.
+  No new public API, configuration or editor controls.
+- Native RelWithDebInfo build succeeded in
+  `WorldOverhaul_build/editor-refresh-20261112/native-preview/native`, with PDB.
+  Parent deployed the helper EXE/PDB to tester include and reopened the Asphalt
+  road editor (PID 44412). Backup: WorldOverhaul_build/road-era-surroundings-20261114/
+  deployment-backup-113900. No tests/checks, hashes or game launch; runtime
+  appearance remains unverified. Installed definitions/configuration unchanged
+  by this delivery.
+
+## Rail definition assembly (2026-11-14)
+
+- Added startup `--rail`, `--rail-source`, `--rail-era`, `--rail-length`,
+  `--rail-form` and IPC `loadRail` / `setRailEra` / `clearRail`. Managed options,
+  client methods and viewport era controls use the same contract. Form defaults
+  to the authored definition (`auto`); explicit forms must match. Length 1..1000m.
+- Launcher-owned registry adapter resolves rail/bridge definitions and rail
+  classes without identity writes. Owned pure rail/structure generators assemble
+  metal profiles, ballast, flat ribbons, sleeper models, catenaries, metro
+  walls/strips/holders, bridge spans/pillars/end pieces and tunnel tubes/portals.
+  Catalogue disabled selectors suppress their layers; era/season materials use
+  existing resource owners. Surface picking identifies rail layers as `rail`.
+- Metro walls use native `fences/meshfence.mtl` + `BumpFences`; metro strips keep
+  the class rail material even for tunnel stream routing. Powered metro uses
+  masts instead of duplicate holders. Fixed native fence material has no class
+  selector in the current registry. Details are in the material-parity research.
+- Shared scene loading keeps rollback, camera/era/environment and resize state;
+  model-only elevated classes can frame from structure meshes. Scope is one
+  straight finished segment over level terrain. No network switches, rail
+  crossings, trains, construction animation, live obstacles or attached buildings.
+  Bridge display height is 6m clamped to the definition's supported height range.
+- Isolated native RelWithDebInfo and optimized managed BuildingEditor builds
+  passed in `WorldOverhaul_build/rail-viewer-20261114`. No tests, validation
+  checks, hashes, deployment or viewer/game launch performed by the rail fork.
+  Runtime/visual behavior remains unverified. The final native metro mappings
+  are included in the parent's road-era-surroundings delivery. The managed rail
+  API is included in the subsequent road-hover-pan BuildingEditor delivery.
+- Handoff: `WorldOverhaul_build/rail-viewer-20261114/report.md`.
+  Imports: `NativeSupport/import-manifests/rail-preview-20261114.md`.
+
+## Centre path, ground camera and night lamps (2026-11-14)
+
+- T/X scene junctions move to one-fifth/four-fifths of the host road. Main-road
+  signal glows use the authored green lamps; side-road signals remain red.
+- A central 3m footpath extends from both sides only when both outside lanes
+  support pedestrians. The crossing additionally requires road-wide pedestrian
+  crossing permission, using the existing paint and divider-path builders.
+  Crossing metadata feeds stopped vehicles and pedestrians on the stripes;
+  roadside objects are excluded from its connection/crossing corridors.
+- Ground camera holds terrain height +1.70m, enters with level pitch, and uses
+  WASD and scene-only mouse look. Ground movement polls keys over the active
+  scene instead of requiring keyboard focus in the separate native process.
+  Managed overlay layout sends its full bottom control-band height through
+  setInput.groundControlInset, in physical pixels. Ground pitch maps the scene
+  height to its look limits, reaching maximum downward look at that boundary;
+  the entire lower band (including gaps) leaves the cursor free of mouse look.
+  Exit view/Orbit/Escape restore the previous orbit view. The Reset
+  group exposes mode buttons and receives typed mode events through existing IPC.
+- Green X-junction paint retains junction identity: crossing citizens are
+  omitted there and a through vehicle is prioritized on each main traffic lane.
+  Branch red stops and centre-footpath pedestrians/stops remain. Actors are
+  static examples, still subject to era assets and placement clearance.
+- Roadside glows use the same yaw and mirrored X as their models. Authored
+  vehicle LIGHT_FORWARD/LIGHT_BACKWARD points supply white/red night glows,
+  transformed per part and branch. Forward lamps also use native carlight_decal
+  ground patches: local lamp +7m forward at y=0.5, 16m texture quad, vehicle
+  heading, EMISSIVE_Lights and native 0.5 alpha/night fade. User screenshot
+  showed the initial split node/local-rotation version was not visible. The
+  follow-up routes vehicle patches through the existing visible GroundLight
+  world-plane construction, oriented to vehicle heading with identity local
+  matrix. Native size/tint/offset remain; visual result is not yet established.
+  Branch transformations include patch position/direction; rear lamps remain
+  glow-only. This uses the same native queue draw as Infrastructure's headlight
+  path, through the existing viewer billboard layer; no hook or source-tree
+  build dependency was added. Native geometry evidence is recorded in
+  research analysis/infrastructure/STREETLIGHT_EMISSION_PARAMETERS.md.
+- Quick-fix: native RelWithDebInfo helper and managed BuildingEditor built and
+  deployed to tester; latest forward-patch native build deployed with PDB and
+  Asphalt editor killed/reopened (latest ground-plane correction PID 25912). No tests or runtime checks
+  performed; visual/interaction results await user review.
+
+## Main-road framing and traffic density (2026-11-14)
+
+- Top framing, centre orbit and the zoom-out boundary use the edited road's
+  ground layers; contextual T/X arms no longer enlarge those bounds. Fog still
+  covers the complete scene.
+- Crossing-stop examples no longer replace all distributed traffic. Successful
+  vehicle placements are budgeted by road length (five per 200 m lane, normally
+  one per 35 m branch lane), retaining direction, era and obstacle clearance.
+- Quick-fix delivery: RelWithDebInfo native helper built and copied with its PDB
+  to the tester; Asphalt road editor killed/reopened as requested. No tests or
+  runtime checks performed. Visual result awaits user review.
+
+## Launcher-owned source boundary (2026-11-08)
+
+- NativeViewer now compiles only launcher-owned `NativeSupport` geometry, catalogue and appearance readers. No sibling Infrastructure/Core/Loader source tree or SDK is needed. Registry implementation is linked once through `launcher_content`; the adapter consumes `offline_content.h`, not a registry `.cpp` inclusion.
+- Geometry/appearance provenance: `NativeSupport/import-manifests/geometry-appearance.json` records 107 source/owned hashes and the original revision. Adaptations only remove unused runtime host declarations from two CPU contracts and replace the tree reader's logging-header dependency with its existing severity value.
+- `BUILD_TESTING` now governs every native test target. Asset-backed CTests require explicit `NATIVE_VIEWER_TEST_GAME_ROOT`; it is never inferred from a developer installation. The tree test verifies all rows in the supplied catalogue instead of a stale 41-row count.
+- Isolated RelWithDebInfo output: `WorldOverhaul_build/launcher-standalone-20261108/native`; all 13 focused CTests passed against isolated fixtures (camera/time/terrain/fog/staging, road/crossing/junction/control geometry, vehicles, citizens and trees). Compiler read-dependency audit found zero sibling project source inputs. Game assets and C3D DLL remain runtime inputs. No deployment or game launch by this change; hidden baseline comparison is separately coordinated.
+
+## Era traffic, seasonal crowds and native fog (2026-11-03)
+
+- Implemented in `WorldOverhaul_build/road-users-20261103/publish` (optimized RelWithDebInfo, matching PDBs). Native road examples now use introduction-year-filtered trucks/trams/trolleybuses and complete native horse-cart assemblies. Configured Core era ranges are reread per load; no newer-era fallback. Citizen selection reuses Core `looks_data`/`looks_pick`, correct owned asset roots and native scale. All seasonal model/material sets use shared geometric anchors and are cached with the road.
+- Pedestrian density targets one per 10m, with variation, pairs and both directions. Shared-lane walkers stay at the outer edge. Ground footprints reserve props, tree surrounds/trunks, lamp bases, vehicles and other citizens before placement; crowded lanes may show fewer people. Canopy overhang remains valid.
+- Optional `--preview-fog`/`setPreviewFog` uses exported C3D lighting density/power setters, native colour and scoped restoration. Road hosts enable it; other hosts default off. It fades distant terrain while preserving nearby material lighting. At >=80 degrees downward it keeps native fog, because depth fog cannot surround a flat top view.
+- Verification: six focused CTests pass (road/crowd/obstructions, vehicles, camera, time, terrain and fog policy). Core adapter checks cover four eras/three seasons/80 identities with 144 combined looks, including winter meshes. Hidden C3D IPC verifies 40 citizens/15 models/12 materials, era boundary edits, seasonal anchors within 1 mm, invalid commands, clear/resize/shutdown and mixed 34 trees/40 citizens. Exact-aspect resize preserves camera; changed aspect retains orientation while the established road-fit zoom cap adjusts distance.
+- Seven native JPEGs were reviewed, including fog off/on, raised side fade, overhead Grow, night Winter and pre-1900 horse teams. Reports: `WorldOverhaul_build/road-users-20261103/report.md`, `hidden/visual-review.md`, `hidden/visual-evidence.json`. Current hidden evidence supersedes older CPU-only tree/season limitations below. No deployment, visible test windows, desktop input, game launch or Wine/Proton validation.
+- Limits: current citizens use MTLs; direct DDS look references are omitted. Offline people have no workplace, so Core reports skipped workplace branches. Native vehicle metadata is bounded/cached for 30 s, with explicit invalidation. Crowd silhouettes remain static preview examples, without walking simulation.
+
+## Road preview
+
+- Lane Trees selector integration (2026-11-01): viewer and DefinitionValidator initially reused the current Infrastructure registry/builder; those implementations are now owned under `NativeSupport` (see source boundary above). `TREE_HOLE_MODEL` uses the production tree-holes binding; road preparation emits paired native tree instances at each surround's position. `loadRoad` lazily initializes the existing Forestry owner from the selected ContentRoot, keeps explicit host trees separate, and replaces road models/trees together with rollback on tree-load rejection. Clear/resize/era changes retain the correct road-tree state; the preview intentionally renders mature trees regardless of authored SIZE/GROWTH. RelWithDebInfo viewer/validator builds and focused CPU road/season/traffic/tree placement tests pass in `WorldOverhaul_build/lane-trees-native` and `lane-trees-validator`. This new integration has not yet had native image or Wine validation; no deployment/game launch in this step.
+- Road previews reuse the production registry, `BuildRoadGeometryProbeBatch`, and repeated-object binding. The offline tester fixture currently produces 6 layers, 328 triangles, 6 accessories, and 6 lights; its left and right rows use distinct yaw values 180 degrees apart.
+- `road_preview.cpp` reads local NMF bounds for mesh assets so the production streetlight orientation correction can run. `terrain_scene.cpp` now loads meshes with the C3D mirror flag disabled; per-instance `mirror_x` supplies the requested reflection once. Native research identifies the C3D `LoadFromFile` flag as an X mirror.
+- Visual acceptance is complete for the straight tester road in NativeViewer. The native `BumpBias` shader divides projected Z by `DistanceYOffset`; the viewer now supplies the native `25000.0f` value, so asphalt, both sidewalks and dashed markings render. The draw also follows native `UseForRendering` -> `UseThisMaterial` -> `ShaderUploadChanges(+0x28)` order. The six tester streetlights face inward on their respective sides, with night ground-light pools visible.
+- Camera policy and tester-road CPU tests pass. Hidden IPC load/render/resize/clear/reload/shutdown passes at 800x600, and hidden C3D day/night captures were reviewed. No game launch, injection or deployment is recorded; curves/slopes, terrain blending/clearance and live gameplay behavior remain unverified. See `soviet-republic-research/analysis/c3d_engine/VIEWER_ROAD_RENDERING_REUSE.md` for native-build evidence and capture paths.
+- Road top framing uses rendered surface vertex bounds and the same shared 45-degree vertical FOV as native projection. Its vertical span is width + 30m (10m above, 20m below); camera yaw -pi/2 keeps the road horizontal, definition lanes top to bottom, and A_TO_B rightward. The lateral view centre is road centre X + 5m to preserve those margins. Standalone road/top startup defaults to 1100x350 unless height is specified; resizing preserves the framing span, and road reloads refit unless explicit `setCamera` has overridden it. Road length defaults to 200m across native CLI/reload commands, managed options, viewport and demo.
+- Orientation correction (2026-10-31): built in `WorldOverhaul_build/road-editor-lanes-20261031/publish`. Camera policy CTest passes lane order, A_TO_B direction, 10m/20m margins and orbit zoom after framing. Offscreen embedded C3D load/refresh/reset, era/time, parent-close and source-preservation checks passed. The earlier image evidence below used the previous opposite orientation; the offscreen check does not capture a native-render image.
+- Hidden IPC verification used the actual tester `road_asphaltside` definition: default window 1100x350, camera `{x:-5,y:51.664,z:0,yaw:pi/2,pitch:-pi/2}`, render, resize to 800x600 (camera unchanged), clear, reload a narrower existing tester road (camera y changed to 47.319), then `setCamera` and road reload (manual camera unchanged). The helper shut down with exit 0. Camera/road CTest passed 2/2; tester-definition CPU preview passed at default200m (6 layers, 1090 triangles, 20 accessories, 20 lights). Hidden day capture: `WorldOverhaul_build/nv-road-width/captures/road200-top-day.jpg` (1100x350), visually confirms margins and horizontal road. No game launch, injection, or deployment occurred.
+
+- Native tree rendering uses the tester catalogue at `WorldOverhaul/vfx/core/trees/trees.json` by default (`--trees`), or an explicit `--tree-catalogue` path.
+- Generated native INI, instance data, and copied billboard resources live under `WorldOverhaul/cache/nv-trees/<PID>`; source catalogue/assets are read-only.
+- Protocol commands: `listTreeTypes`, `replaceTrees`, and `clearTrees`. Managed equivalents are exposed by `NativeViewerClient`.
+- Hidden helpers support `renderFrame` and `setVisible`; idle hidden helpers do not continuously draw.
+- Resize still recreates C3D/device resources and restores tree state. Resize can therefore reload assets and incur a delay.
+- Automatic launcher prewarm/startup is not wired in this change. Production editor pages remain unchanged.
+
+## Verification
+
+- Native build: `WorldOverhaul_build/nv-trees/RelWithDebInfo/WorldOverhaul.NativeViewer.exe`.
+- Managed build: `WorldOverhaul_build/nv-trees-managed/bin/NativeViewerDemo.dll`.
+- Native catalogue CPU test: `WorldOverhaul_build/nv-trees/RelWithDebInfo/native_viewer_tree_catalogue_tests.exe`; CTest passes all 41 tester entries.
+- Hidden runtime smoke: `tests/trees_hidden_smoke.py`; passed listing, replacement/rejection, clear/re-add, resize restoration, explicit render, hide, and shutdown. Showing the helper is behind the opt-in `--test-visibility` flag and is off by default.
+- Camera CTest passes; C3D export verification passes for 134 references.
+- The current tester-definition road CPU regression passes: 6 layers, 328 triangles, 6 accessories, and 6 lights, with separate left/right lamp yaws. This does not validate visible road rendering or in-game behavior.
+- SHA-256 comparison found no changes in 519 files across tester `WorldOverhaul/vfx/core/trees` and `media_soviet/trees`.
+- The tree hidden smoke rendered in the hidden helper without a separate appearance review. An earlier road candidate was rejected visually; the subsequent native `DistanceYOffset` correction is accepted for the straight road as described above. During the earlier tree smoke, `setVisible(true)` briefly displayed the top-level helper for under one second; activation was not measured. No game launch or deployment occurred.
+
+## Point orbit and bottom controls (2026-10-30)
+
+- Added PointOrbit (`point-orbit`) startup/runtime camera mode. Left drag rotates about the visible hit under the press; click without a drag remains selection, wheel zooms, WASD is ignored. The rigid transform preserves the pivot's screen position and top-down startup does not snap. Invalid picks clear the previous pivot; focus/capture/mode changes cancel pending input. Cursor is an outlined orbit glyph only over the viewer client area.
+- Non-selectable visible primitives retain internal occlusion positions: they block road hits behind them while providing physical camera pivots, without emitting selectable identities.
+- `resetView` restores current-content framing; `setRoadEra` reloads current road assets with unchanged camera and length. `getState` includes roadEra/roadLength.
+- Managed viewport has optional translucent bottom day/night, season, era and reset controls. Season selection now sends the native command before publishing the host callback. Road demo enables all controls, starts PointOrbit/top/200m and does not activate itself when opened.
+- Native camera/road tests passed 2/2. Hidden embedded IPC input regression passed click/drag/zoom/WASD, cancellation, non-pickable occlusion, resize, reset and old/mid/late camera preservation, exit0; no desktop input or activation used. Managed demo build passed with 0 warnings/errors and headless controls/layout/callback checks passed at 1100 and650 px. Headless overlay image reviewed at WorldOverhaul_build/nv-road-controls-managed/overlay-smoke.png; actual native popup compositing still needs visual confirmation after user activation.
+- Isolated native output: WorldOverhaul_build/nv-road-point-orbit. Managed demo: WorldOverhaul_build/nv-road-controls-managed. No launcher/game DLL deployment or game launch.
+
+## Tree season investigation (2026-10-30; corrected below)
+
+- Static verification of matching installed C3DDLL64 instructions confirms RenderHighModels(bool, season, transition) and RenderBillBoardModels(season, transition). Stable IDs are 1=green/base, 2=fall, 3=winter, transition0=none. The previous forest_layer.cpp passed season0/transition1 and reversed Winter/Fall; it worked through the transition branch's base texture. Both draw paths now pass the selected stable season with transition0.
+- Existing season report: soviet-republic-research/analysis/simulation/SEASONS_AND_SEASONAL_MATERIALS.md. Import/render contract: analysis/c3d_engine/TREE_TYPES_CLIMATES_AND_PLANTING_API.md. Confirmed high-model argument stores at18005E407/18005E40B, stable selection18005EEE3; billboard argument stores180061B34/180061B3E and branch18006200A. Native game calls14000C1F8 and14000C45C pass season first, transition second.
+- Trees reuse one mesh and seasonal materials; native billboard filenames are misleading (physical winter-suffix slot generated with fall material and vice versa). Do not infer season IDs from filenames.
+
+## Seasonal props and bottom popup correction (2026-10-30)
+
+- Road accessory seasonal paths come from production registry load descriptors, scoped to the exact entry/era load batch. Native materials are loaded once through the existing safe material loader; C3D SetMaterial selects the appropriate material immediately before each instance draw. Ordinary instances restore their base material, avoiding shared-mesh material leakage. No inline catalogue parser or source-asset rewrite was added.
+- setSeason accepts grow/harvest/winter, defaults to harvest and drives both props and trees. The selected season survives era reload, reset and resize; invalid values reject without changing state. Managed buttons await the native reply before changing selection/callback.
+- Native camera/road CTest passed 2/2. Synthetic registry fixtures cover all four eras and independent designs sharing material role names. Hidden runtime tests passed season switches, invalid rejection, camera preservation, era/reset/resize and clean shutdown without activation.
+- Actual C3D captures were inspected: nv-season-checks/planters-corrected/planter-{grow,harvest,winter}.jpg show foliage, flowers and bare soil; nv-season-checks/run1/tree-{grow,harvest,winter}.jpg show green, autumn and white winter foliage. The distant tree was occluded, so the images establish close-tree appearance, not billboard appearance. Seasonal roads with stale unrelated references were avoided using a private road fixture with real tester planter assets; installed data was not edited.
+- The popup had a zero-height PlacementRect, which Avalonia discarded while intersecting it with target bounds. It now uses a nonempty inset rectangle with bottom placement. The child renderer also used a different DPI context from its host; it now inherits the parent context before HWND creation. Managed sizing uses actual host-client pixels and synchronizes the child origin.
+- Actual offscreen Win32 geometry test passed at DPI138: initial1581x503, resized1150x417, moved and resized1725x647. Renderer and host rectangles matched exactly; popup stayed centered inside the bottom with an11px (8DIP) inset. Foreground window did not change. Evidence: nv-road-seasons-managed/native-layout-smoke.txt. This tests real HWND positions, unlike the earlier headless image.
+- Current isolated outputs: WorldOverhaul_build/nv-road-seasons and nv-road-seasons-managed. No production launcher deployment or game launch.
+
+## Independent glass controls and preview clock (2026-10-30)
+
+- Four separate translucent, rounded glass panels: time/light, season, era and reset. Each has its own popup HWND; gaps between panels remain scene input. LightControl, SeasonControl, EraControl and ResetViewControl are now bindable runtime visibility properties, all default false. Hiding/re-enabling preserves the same controls, selections and scene. Visible panels reflow into centred bottom rows.
+- Real offscreen HWND checks passed every individual flag, each panel alone, all off/on, two-row layout at 650px, move and resize. The renderer fills its host; the diagnostic never activated or emitted scene clicks. Evidence: nv-road-aero-managed/native-layout-smoke.txt. Headless wide/narrow glass captures were inspected.
+- Startup accepts --time HH:mm or decimal hours; managed TimeOfDay is nullable and overrides Lighting. Defaults are noon for Day and midnight for Night. The slider covers 00:00 through 24:00 in 15-minute steps and displays HH:mm; native 24 wraps to zero. Startup command overrides are read back before showing controls.
+- setTime/hour uses a fixed 24-hour preview clock with sunrise06/noon12/sunset18. Native SetSunDirection runs after InterpolateValues and the getState vector is read back from native C3D. The continuous sun path uses the game formula but intentionally does not fold/clamp to its above-horizon moon cycle. Authored sky transitions, native material lighting and road lamp fade follow the clock. No sun disc or model-cast sun shadows were added.
+- Native camera/time/road CTests passed 3/3. Hidden runtime checks verified opposite sun X at09:00/15:00 with identical daylight, normalized vectors, native readback, noon/night elevation, startup formats, invalid rejection, legacy daylight, and persistence across resize/reset/era/season. Actual same-camera morning/afternoon/night captures were inspected under nv-time-checks/run1; the planter's illumination changes direction and streetlight pools appear at night.
+- Managed headless checks cover noon,09:30,00:00/24:00, quarter-hour snapping and retained time across control visibility changes. Current outputs: WorldOverhaul_build/nv-road-time and nv-road-time-managed. No installed catalogues/definitions changed, production deployment or game launch.
+
+## Overlay visibility correction (2026-10-30)
+
+- The previous owner-IsActive gate hid all four panels on non-activating startup or when focus moved into the cross-process renderer. Visibility now follows the viewport and owner visibility instead. Hidden/minimized hosts close the panels; focus changes do not. Popups do not take focus from the native renderer and are explicitly placed in the ordinary owned-window band, avoiding Avalonia Win32 PopupImpl's initial WS_EX_TOPMOST style.
+- Earlier HWND layout checks bypassed the activation gate by clearing overlayOwner and forcing IsOpen. Those checks established geometry but missed this visibility defect. NativeLayoutSmoke now retains the real owner and uses production opening/closing behavior. Its only popup setup override is a diagnostic-only placement-constraint style so offscreen panels are not clamped onto the desktop.
+- Build passed with 0 warnings/errors. Real HWND regression verified all four panels have IsWindowVisible=true while owner.IsActive=false, GW_OWNER matches the managed window, and WS_EX_TOPMOST is absent. Individual flags, all off/on, viewport and owner hide/show, move, narrow wrapping and resize passed without changing scene/camera/time. Diagnostic windows stayed offscreen and never became foreground. Minimization was not exercised. Report: WorldOverhaul_build/nv-road-overlay-visibility-managed/native-layout-smoke.txt.
+- Native renderer is unchanged at nv-road-time; corrected managed demo is nv-road-overlay-visibility-managed. No installed catalogues, definitions or game DLLs changed.
+
+## Owner-relative stacking and edge layout (2026-10-30)
+
+- Merely removing WS_EX_TOPMOST placed newly shown panels at the front of the ordinary window band. They could therefore cover another application while their viewer was behind it. Each popup now opens directly above its actual native owner, below the preceding unrelated window; the same SetWindowPos operation clears the topmost style. No desktop focus manipulation or polling was added.
+- Time has an explicit label and a compact slider template with the same panel height as Season, Era and Reset. Time anchors left and Reset right; visible groups use equal gaps per row and wrap at narrow widths. Independent visibility flags still work.
+- Build passed with zero warnings/errors. The real offscreen HWND regression now includes unrelated ordinary and topmost windows covering the viewer: both remain above all panels, which remain above their owner. It also checks equal heights/gaps, edge anchors, one-panel alignment, narrow wrapping, inactive-owner visibility, hide/show and scene/time preservation. Headless checks verify the Time label and equal panel heights; their image is for control styling, not native positioning. Outputs: WorldOverhaul_build/nv-road-overlay-zorder-managed, native renderer unchanged at nv-road-time. No game launch or installed data changes.
+
+## Grey glass palette (2026-10-30)
+
+- Shifted current managed panels, borders, selected/hover states and slider to neutral grey/silver while retaining translucent gradients, highlights, rounded corners and the existing edge layout. No native rendering or window lifecycle change.
+- Built nv-road-grey-glass-managed with zero warnings/errors. Existing headless control checks passed and the rendered palette was inspected. Native stacking/layout verification remains the preceding run; this change only adjusts brushes. C3D_GUI integration is still a proposed next step. Skin feasibility and native selected-state limits are recorded in analysis/gui/C3D_GUI_MENU_CONTROLS.md in the research repository.
+
+## Seasonal terrain and camera clearance (2026-10-30)
+
+- Terrain now uses native season selectors 1/2/3 (grow/harvest/winter), transition 0. The editor terrain lacks seasonal MTLs; its private working copy gains the game's matching terrainblank fall/winter MTLs only when missing. Installed resources remain unchanged. Existing research: analysis/simulation/SEASONS_AND_SEASONAL_MATERIALS.md, C3D InitializeFromFolder 1800F05A0 and Render 1800F7560.
+- All camera modes enforce 1m terrain clearance, including direct host position/movement commands. Orbit gestures reject unsafe moves while preserving their pivot geometry. Initial and API camera state synchronize the controller's constrained position immediately.
+- RelWithDebInfo output nv-winter; camera/time/road tests passed 3/3 and 137 imported C3D exports verified. Existing alignment/deprecation warnings remain. Hidden runtime checks passed season switching back and forth, invalid seasons, era/reset/resize preservation and 1m API clearance in all five modes. Native terrain winter/harvest captures were personally inspected under nv-winter-checks/run1: snow covers the ground in winter and disappears in harvest. No game launch or production deployment.
+- The next section completes native cast shadows and normal game terrain rendering. Weather simulation and snow accumulation remain outside scope.
+
+
+## Native game terrain, cast shadows and material parity (2026-10-30)
+
+- Switched terrain to the game's high-detail `EditorTexture`, supplying native emission fallback, noise and seasonal-transition inputs. Private terrain settings now retain native physical layer/detail texture scale, and ground is at Y=10m to avoid the compiled shader's hardcoded shoreline mud at 0..2m. Road geometry/accessories/lights and standalone model framing/picking use that baseline; `getState.groundElevation` exposes it for API positions. Installed assets are read unchanged.
+- Added a thin native C3D_SHADOW owner using verified exports, a native 4096 R32F atlas/depth target and four engine-built cascades. Models and forest cast; terrain, roads, models and forest receive. Mirrored model techniques now match their transforms. Neutral player-projector inputs remain separate. Existing environment command gains optional `shadows`, including a compatible managed overload; it defaults on and survives resize. Selection primitives/billboard effects are not casters.
+- User explicitly chose to restore native night lighting. Removed the previous ambient/diffuse darkening and redundant fog override; preserve native HDR exposure and postprocessing. Preview time still follows the fixed day clock, not full seasonal calendar/moon/weather simulation. No material brightness or gamma compensation was added.
+- Built isolated native output `WorldOverhaul_build/nv-game-render` and managed demo `nv-game-render-managed` (managed 0 warnings/errors; native existing alignment/deprecation/shadowed-local warnings). Camera/time/road CTests passed3/3;153 native exports verified. Hidden seasonal runtime checks covered all5 camera-mode API floors, seasons/eras, invalid commands, resize/reset and actual forest rendering. Hidden shadow checks covered on/off and resize, finished-frame readback, day/night, road+forest seasons, with360-frame captures. Final source rebuild and360-frame top road capture passed after the private emissive-path correction.
+- Personally inspected shadow-on/off comparisons: lamp and tree shadows fall on roads and terrain, disappear when disabled, and nighttime lamps/glows remain. Inspected harvest/winter ground and tree images; snow and seasonal tree appearance change. Evidence: `WorldOverhaul_build/nv-render-checks/season`, `shadow-final`, `road-final.jpg`. These are real native viewer render-target captures, not live-game parity proof. Exact matched in-game comparison and Wine/Proton rendering are unverified.
+- Reopened the demonstration non-activating with final helper,200m road,Mid era,09:30,existing grey controls; managed PID155700 reported ready/responding. No desktop input/focus control, game launch, production deployment, or installed catalogue/definition/game-DLL modification. Generated runtime caches only.
+- Authoritative native findings: research `analysis/c3d_engine/NATIVE_VIEWER_GAME_TERRAIN.md`, `NATIVE_VIEWER_CASCADED_SHADOWS.md`, `NATIVE_VIEWER_MATERIAL_PARITY.md`; indexed in ANALYSIS.md.
+
+## Infrastructure profiles, water and terrain presets (2026-10-31)
+
+- Added native road/deck/ballast/rail/ribbon/wire surface profiles plus infrastructure and sleeper model profiles, with the audited native effects, part ordering, distance fade, shadow and winter inputs. Submitted geometry carries real normals/tangents/alpha. No shader or material asset rewriting. Mirrored sleepers reject; mirrored solid structure casters use the native alpha-aware ShadowMirror fallback.
+- Existing IPC and managed client now support model-instance/surface-layer replacement and readback. Runtime input is bounded to 4 MiB per line; startup files retain their separate limits. Invalid profiles/assets/geometry reject before replacing current collections. Complete rail/bridge definition assembly is not part of this renderer extension.
+- Added a thin native C3D_WATER owner, initialized before terrain and released after it. Native projector/bump/shore-foam, reflection/refraction targets and water surface rendering are used. Water follows native sky endpoint interpolation through MeshTransition, including night. Reflection currently includes terrain/models, not the separate forest/raw-surface callbacks; the installed waterriver asset disables a separate scene refraction pass.
+- Startup `--terrain flat|river|coast`, `--water`, `--no-water`, `--water-level`; runtime `setTerrainPreset` and `setWater`, with typed managed equivalents. Flat is land Y=10/water off; river is north-south with 60 m between waterlines, bed -4; coast has west land/east water, bed -6. Preset water level is zero. Explicit overrides survive resize and season/time changes. Nonzero water planes retain native sea-zero shoreline/refraction limitations.
+- Presets edit the private native heightmap and rebuild collision, collision normals and quadtree bounds. Camera clearance queries the actual updated terrain. River waterline heights measured within 0.0002 m of zero at X=+-30. Installed source assets are unchanged. Road loading preserves the preset, and caller-owned geometry stays in absolute world coordinates.
+- Isolated combined build: `WorldOverhaul_build/nv-shader-profiles/RelWithDebInfo/WorldOverhaul.NativeViewer.exe`; managed demo: `WorldOverhaul_build/nv-shader-profiles-managed` (0 warnings/errors). Native build retains existing alignment/u8path warnings. All five CTests passed. Shader hidden runtime passed all profiles, mirror cases, rejection, road compatibility, shadows, seasons/time and resize; 25 asset hashes unchanged. Water hidden runtime passed preset/height/water API, invalid values, startup override ordering, resize, seasons/time and shutdown; 19 asset hashes unchanged.
+- Final captures under `nv-shader-checks-final` and `nv-water-checks-final`. Personally reviewed native bridge/rail material and shadow output, river and coast water, winter banks, night water and a reflected pylon. Coastal oblique images expose a distant terrain boundary seam; the current compiled heightmap sampler wraps U/V, a supported cause when opposite coast edges have different heights. No native clamp override or missing rebuild step was found. This limitation remains documented; no custom shader workaround was introduced. No matched live-game comparison or Wine/Proton validation is claimed.
+- Test processes remained hidden; no desktop focus/input manipulation, game launch, production deployment, or installed catalogue/definition/game-DLL change. Authoritative mechanisms documented in `NATIVE_VIEWER_WATER.md` and the implementation follow-up in `NATIVE_VIEWER_MATERIAL_PARITY.md`.
+
+## Unsaved road-editor drafts (2026-10-31)
+
+- The road editor now embeds this helper in its bottom viewport. Terrain working copies use the selected game's `WorldOverhaul/cache/nv-terrain/<pid>` so deeply nested launcher publication paths do not exceed C3D's 128-byte media-relative terrain path. Native capture and actual offscreen Avalonia embedding pass with the published helper; installed terrain assets remain read-only.
+
+- Extended the existing `loadRoad` command with `sourceDefinition` and `preserveView`. Cached draft text still uses the production registry parser; rebasing the parsed logical path preserves source-local assets, definition domain and identity without modifying the installed definition. Logical sources outside the infrastructure roads directory reject.
+- First loads frame normally even with `preserveView:true`; later edits retain the current camera while updating Reset view bounds. Era reloads retain the draft/source pair, including Default. Startup `--road-source`, managed `RoadSourceDefinition`, and string `SetRoadEraAsync` expose the same contract.
+- Isolated native helper and road regression built successfully under `WorldOverhaul_build/nv-road-editor/RelWithDebInfo`; existing alignment/u8path warnings remain. CPU regression verifies edited cached widths, identity/local-asset resolution, source/draft preservation and source-path rejection.
+- `tests/road_draft_hidden_smoke.py` passed against the tester asphalt white-light road: cached loading, first framing, width edits without camera resets, all four eras, reset using updated bounds, rejected sources, clearing and shutdown. Helper stayed hidden and never foreground; the installed definition hash stayed unchanged. No visible window, game launch or deployment was performed by this change. The old `nv-road/road-demo` fixture is incompatible with the current parser because its legacy light block is outside a lane; current tester data was used instead.
+
+## Road direction and representative road users (2026-10-31)
+
+- Straight road previews add surface direction arrows and static native trucks, trams, trolleybuses and citizens according to lane access. General traffic rotates between open_v3s, gravel_t138 and white open_avi (material_2.mtl), with stable staggered lane positions. Their distinct cab/load silhouettes show the authored direction, including reverse-only roads; citizens face both ways. These are editor aids, not traffic simulation or walking animation, and are never serialized into definitions or icon generation.
+- Shared vehicle/pedestrian lanes place all citizens at the lane edge nearest the road exterior, inset 0.5 m, while vehicles remain centred. The centre lane may use both edges. CPU checks cover both outer sides and bidirectional citizens.
+- Reuses existing surface/model-instance rendering and selection. Optional missing example assets skip safely; examples fit within lane and road bounds. Surface placement excludes overhead-wire triangles. Clicking an example selects its lane. Era reloads and resize preserve camera/state; clear removes examples.
+- Vehicles use native Enviro shading (ENV7, glass8, window emission, solid shadow caster) rather than generic alpha cutout. Native mirror-on-load preserves vehicle door orientation; cache, bounds and picking distinguish the baked mirror. Biased roads render before models so grounded tires and feet remain visible. No placement-height compensation was introduced. Vehicle water reflections retain Enviro with the existing reflected transform; this adaptation is not claimed as native water-reflection parity.
+- Built native helper and CPU road tests in `WorldOverhaul_build/nv-road-editor`; focused regression passed including direction, permissions, asymmetric bounds, mirrors, profiles, missing textures and overhead-wire placement. All 190 referenced C3D exports exist. Hidden IPC checks with tester assets passed road-user types, era camera preservation, day/night, shadows on/off, resize and clear/shutdown. Installed files were only read.
+- Personally inspected actual hidden native captures under `WorldOverhaul_build/road-editor-access-20261031`: `traffic-glass-final.jpg`, `transit-glass-final.jpg`, `citizen-detail.jpg`, and same-camera `car-detail-correct.jpg`/`car-glass-final.jpg`. The final car capture has intact windows and visible grounded tires. No game launch, desktop input/focus manipulation, or installed binary/data deployment was performed.
+- Truck follow-up: native helper/CPU regression rebuilt successfully; checks cover three distinct truck meshes per lane, the authored white material, access/direction and staggered positions. Personally inspected `trucks-top.jpg` rendered hidden with tester assets: three contrasting trucks per lane, cabs facing correctly and no paired rows. Installed model/material/definition assets remain unchanged.
+- Pedestrian follow-up: removed arrows from pedestrian-only lanes and added three native male/female meshes with four outfits. Native workers2 scale 0.1 goes through the existing node transform; bounds and inverse picking transforms use the same scale. Narrow/shared lanes retain a slimmer natural-size native pose with three outfits. All pedestrians remain static examples facing both ways, with shared-lane placement at the outer edge.
+- Native build and road CPU regression passed, including scaled placement and 1 m lane fallback. Hidden C3D checks passed eight citizens/three meshes/four materials, vehicle-only arrows, invalid-scale rejection without scene replacement, era/resize retention and unchanged tester road hash. Personally inspected `road-editor-access-20261031/people-road.jpg` and `people-outfits.jpg`; the latter shows the static A-poses. Picking transform was source-reviewed, not tested by desktop clicks. Managed publication passed at `WorldOverhaul_build/road-editor-people-20261031/publish`. No game or installed content changes.
+
+### Fixed-centre road camera (2026-10-31)
+
+CenterOrbit adds left-drag rotation around the road surface centre and wheel zoom, with no WASD. The target is raised to at least terrain + 1 m so the lowest orbit can look level; camera clearance stays 1 m. Road zoom-out stops at the projected surface bounds: left/right edges in the initial view, or top/bottom when rotated upright. Uses the live viewport aspect and excludes accessories. Orbiting preserves distance; outward wheel input stops without snapping inward if rotation leaves it beyond the cap. Resize and reset enforce the new cap, while era reloads preserve the pose. Existing Orbit and PointOrbit modes are unchanged.
+
+RelWithDebInfo native build and camera CPU regression passed (centre/radius, level and vertical limits, zoom, ignored keys, invalid input and clearance). Hidden native IPC checks passed startup/runtime modes, level view, era/resize/reset retention and unchanged tester road hash. Personally inspected center-orbit-level.jpg rendered at 1 m height with a level horizon. Zoom-cap CPU checks passed for side/end/oblique views, repeated/large wheel input, quarter-turns, resize, invalid aspect, clear and unrelated modes. Hidden C3D resize/era/reset/clear checks passed; personally inspected road-zoom-cap.jpg with both road ends at the viewport sides. One initial load exceeded the 15-second test timeout; the rerun with a 60-second allowance passed. Desktop mouse gestures were not automated; input routing was source-reviewed. No game launch or installed content/binary changes.
+
+## Lane tree preview (2026-11-01)
+
+- Road preview uses the current experimental production registry and emits native Forestry instances at the same longitudinal stations and lateral offsets as their tree surrounds. Tree types retain exact catalogue spelling; authored SIZE/GROWTH remain in the definition while the viewer deliberately displays mature trees. Forestry initializes lazily from the selected content root's core tree catalogue. Road and explicit caller trees share the existing owner, with independent clear/replace behavior and combined resize restoration.
+- `WorldOverhaul_build/lane-trees-native/RelWithDebInfo` road CPU regression passed, including tree/surround pairing, left/right/centre offsets, exact type spelling, removal, invalid surround rejection and the earlier road regressions. Hidden C3D IPC passed lazy catalogue loading (42 types), 12 road trees, changed type, all eras/seasons, resize and finished-frame rendering, removal, caller-tree preservation on clearRoad, and atomic rejection of a changed surround plus unknown tree type. Source road/catalogue hashes remained unchanged; helper exits were 0.
+- Personally inspected actual 360-frame captures in `WorldOverhaul_build/lane-trees-20261101/native-review`: `trees-top.jpg`, `trees-detail.jpg`, and `trees-winter.jpg`. The detail capture shows mature trunks centred in square sidewalk surrounds and native shadows; the winter capture shows seasonal foliage and terrain. Forestry still grounds trunks to terrain rather than the supplied road Y, so CPU/readback equality does not establish elevated or nonflat-road vertical alignment. These captures validate the flat road only.
+- Road reloads compare the saved tree catalogue bytes and refresh Forestry after a tree is created or edited. This reuses native shutdown/initialize/import with numbered private caches, preserving the old cache and forest/model state on invalid input. Failure to restore the previous native owner stops the helper. Editor saves publish fresh asset filenames, so their catalogue changes also refresh materials; external in-place asset edits without a catalogue change do not trigger this path.
+- Refresh follow-up rebuilt `lane-trees-native/RelWithDebInfo` and passed the road CPU regression. `native_reload.py` passed actual hidden native addition (42 to 43 types) and material editing after initialization, preserving camera/mode/era/time/season. Malformed JSON and a changed valid catalogue with an invalid requested type both preserved the prior scene, including rollback after native owner replacement. Personally inspected `native-review/reload-new-type.jpg` and `reload-edited-material.jpg`: the same view changes from green foliage to the edited white material while terrain remains harvest. The private catalogue was restored byte-for-byte. Final tested EXE SHA-256: `09d83eb29a151fccd4a787f2416064f0372272304718c7803140abef647a757e`.
+- Review used `_Dev` engine/media and a private short content copy at `_Dev/nvlt-review-20261101`; the deeply nested original build fixture exceeded C3D's material texture-token path limit. Scripts/results are under `WorldOverhaul_build/lane-trees-20261101`. No game launch, deployment, tester write or desktop focus/input manipulation occurred.
+# 2026-11-04 — Crossing examples in road previews
+
+Enabled ordinary-road previews add crossing scenes at one-third and two-thirds of the road length. The new wrapper calls the production road-marking crossing code using its authored DDS, native UVs and surface heights. Shared geometry/triangulation helpers were extracted without changing their bodies; no parallel junction renderer or live graph dependency was introduced. Vehicles face their lane direction with their full front bounds before the paint, and crossing citizens face both ways. Existing era/season selection and obstacle clearance apply. Turning crossings off restores ordinary traffic without resetting the camera/environment. Examples are static; NoMarkings retains its production restriction and blocked actor placements may be omitted.
+
+Release publish, two focused native CTests, hidden C3D on/off/default/era/season integration and managed editor checks passed. Three native images were opened and reviewed, showing both crossing scenes, a detail of stopped trucks and citizens, and the off state. Scope, source extraction audit and hashes: WorldOverhaul_build/road-crossings-20261104/report.md and build-receipt.json. Isolated fixtures/output only; no installed data writes, visible windows, deployment or game launch. Flexible midpoint crossroads are researched separately in junction-preview-research-20261104/report.md and remain unimplemented.
+
+## 2026-11-04 — Pedestrian passages through preview dividers
+
+Crossing-enabled previews now use the production footpath geometry probe to add
+a transverse path through every divider at each crossing station. The path uses
+the crossing width and nearest pedestrian surface, with an ordinary lane surface
+fallback. It shares the road elevation and applies the surface separation once.
+This is a preview policy, not a change to in-game divider or vehicle permissions.
+
+Obstructing repeated instances are omitted using rotated/mirrored ground bounds
+and 0.15m clearance. Long barriers are checked over their full extent; lights use
+their bases, and trees use both trunk and surround. Tree and surround removal is
+paired, removed lamps leave no light effects, and unaffected repeats retain their
+original placement and spacing. Turning crossing off restores the full sequence.
+
+Release native helper and two focused CTests passed. Hidden C3D checks passed for
+Old/Mid/Late, winter, resize, camera preservation and on/off restoration. A real
+asset fixture removed exactly six obstructing instances (including two tree
+surrounds and their trees), preserving every safe instance. Its INI/JSON hashes
+were unchanged. Three final aligned captures were personally opened: two paved
+links and barrier gaps are visible, and the off view restores the tree, lamp and
+barrier. The first visual fixture had its barriers turned sideways; only that
+private fixture was corrected and the complete hidden check rerun.
+
+Output: WorldOverhaul_build/road-divider-passages-20261104. Tested helper SHA-256:
+2aac06000feb898e5f62dcbca0d08c5e430410fa72b8da52ca3fe8fe3fcd9495.
+Source/build/hidden-preview validation only; no deployment, visible windows or
+game launch. Installed configuration, catalogues and definitions were not edited.
+
+
+### 2026-11-14: Junctions require vehicle access
+- Gate reference T/X junctions and connected footpaths on a non-divider vehicle/tram/trolley lane before loading surrounding definitions. Re-evaluated on every draft preparation, including last-vehicle-lane removal.
+- Optimized native viewer build succeeded; EXE/PDB deployed to tester include, originals backed up, empty road editor reopened. No tests, hashes, visual checks or game launch (requested quick-fix workflow).
+
+### 2026-11-15: Bridge startup terrain
+Added bridge terrain preset aligned to preview Z span: waterline at +/-85 m, dry approaches from +/-105 m for 250 m scene, existing native water shading. Managed bridge viewport selects this on startup; empty bridge gets initial overview bounds. First geometry load fits normally; subsequent loads preserve view/terrain. Optimized native/managed builds succeeded and delivered to tester include with matching native symbols; bridge picker reopened. No tests/checks or visual verification per quick-fix instruction.
+
+### 2026-11-15: Bridge river framing and zoom cap
+Bridge terrain source coordinates were already centered; previous distant fit exposed finite terrain outer edges as water. Added fixed crossing camera bounds at Z +/-125m and land Y10, pitch -70 degrees, horizontal crossing yaw. Initial empty view, populated load, reset, clearBridge and viewport resizing share this frame. Existing projected zoom cap stops zooming out at land ends; edits preserve camera. Reset exits ground/editor mode. Native optimized build and tester EXE/PDB delivery succeeded; bridge picker reopened. No tests/checks or live visual verification; inspected only supplied screenshot and source.
+
+### 2026-11-15: Shared bridge direction arrows
+Extracted existing road direction aid to append_lane_direction_preview and invoked it for road-bridge lanes. Uses authored A_TO_B/B_TO_A/BOTH direction and traffic-support rules; pedestrian-only/divider lanes get no arrows. Samples each vertex on the published lane surface so arrows follow slopes, with BridgeDeck late shading for bridges. Authored lane markings already use the bridge probe/late pass; managed editor now exposes their controls. Retained the viewer-only 0.10 m structural drop, original lane course, pillar planning and separate rail behavior.
+RelWithDebInfo optimized native build succeeded (warnings); EXE/PDB deployed with managed width/crossing/marking changes to tester include, bridge editor opened. Backup: WorldOverhaul_build/bridge-usable-width-markings-20261115/backup. No tests/checks or visual verification under the requested quick-fix workflow. No game launch or game/catalogue/asset edits.
+# Bridge asset short-path fallback (2026-11-15)
+
+Path shortening no longer rejects long sources before private staging can run.
+The shared byte-identical copy helper handles both 120-character MTL texture
+tokens and 190-character native asset paths, including bridge meshes and direct
+road textures. Unique process-wide short filenames preserve the retained C3D
+texture-cache identity rule; cleanup owns only private copies. Source assets,
+catalogues and definitions remain unchanged; no junctions are introduced.
+
+Optimized isolated RelWithDebInfo NativeViewer build passed with existing
+compiler warnings. Deployed EXE/PDB SHA256 (EXE):
+4F3B41CCFBC23BB29BB041A445218E45F43E5D666C2ECF85D2053AB0048DEF34.
+Computer Use verified sequential Wood -> Prefab -> Concrete -> Steel -> Stone
+-> Wood preview swaps with the accompanying managed fixes. Concrete now loads
+its own structure without the former native path-capacity error. No game launch.
+
+### 2026-11-25 — Core enhanced visuals
+
+NativeViewer reads the selected game's Core settings at startup and uses the
+Core asset table for terrain, weather and winter selection. Native sky aliases
+are staged under the viewer's private terrain cache. RelWithDebInfo viewer
+and matching PDB deployed to the development installation. Focused policy test
+passed. Hidden C3D frames with identical camera and phase verified stock,
+enhanced and enhanced winter scenery using the packaged assets in a fixture.
+Road and cube sheets also completed. Captures and prior binaries are in
+`WorldOverhaul_build/ev-20261125-155207`. The development Core config lacks
+the option and its installed enhanced pack is absent.
+
+### 2026-11-25 — WorldOverhaul road shader
+
+NativeViewer embeds the Infrastructure road effect and loads it for roads and
+bridge decks independently of the Core enhanced visuals setting. The same
+RelWithDebInfo executable and matching PDB were deployed to Dev and tester.
+Executable SHA-256 is `e0964909fafb06d3f19a66da219f2e78fcfcef15e7ccb76a3e83a997fbf8d450`.
+Both installed viewers rendered a brick lane material sheet. A stone bridge
+preview rendered with the stock game shader directory present. At both tested
+sun angles the 180-degree lane matched the reference with both normal axes
+inverted. Captures and previous binaries are in
+`WorldOverhaul_build/viewer-road-effect-20261125-162020290`.
+
+### 2026-11-25 — Named road comparison captures
+
+`--road <mtl> --name <folder>` writes twelve 2560 × 1600 PNGs and
+`viewer_sheet.png` under `WorldOverhaul/comparison/<folder>`. The current
+fourth column expands to fit its material and lighting data.
+The original JPEG build was verified on Dev and tester with their brick materials,
+centre-cropped 640 × 480 sheet tiles, rerun replacement, a locked-file rollback,
+and the existing one-off PNG commands. The original comparison build SHA-256 was
+`5b7fa90d6e14fe3520f875d976b6d5ab0c2f8e4c2b2636a8aaf197776bb89727`.
+

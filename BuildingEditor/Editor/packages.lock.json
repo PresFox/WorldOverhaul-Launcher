@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net8.0": {
+      "Avalonia": {
+        "type": "Direct",
+        "requested": "[11.3.21, )",
+        "resolved": "11.3.21",
+        "contentHash": "gc9uxcS1s6JFuswmcTE0h6dWfi1d9ybPvA+tkSZNH1AxR0zKoqzAn7ihwGEvSBfZBCBx9v4+MVQK2BQynM7i4g==",
+        "dependencies": {
+          "Avalonia.BuildServices": "11.3.2",
+          "Avalonia.Remote.Protocol": "11.3.21",
+          "MicroCom.Runtime": "0.11.0"
+        }
+      },
+      "Avalonia.Headless": {
+        "type": "Direct",
+        "requested": "[11.3.21, )",
+        "resolved": "11.3.21",
+        "contentHash": "oV1MQQpuLFocJekZadjn13cGrvfCGrIqSTrlN/8/aM+O90G4E09IfJHwyLMIKRPsPWDht70/IVMRenuhI9RGbw==",
+        "dependencies": {
+          "Avalonia": "11.3.21"
+        }
+      },
+      "SharpGLTF.Core": {
+        "type": "Direct",
+        "requested": "[1.0.7, )",
+        "resolved": "1.0.7",
+        "contentHash": "dZHCUl2jH1ViiLbAwyYbVfZnFqsF1e/9OhZAfLBoggOpqnsbgKQghldK3LnobmtNRp6GNZMyaNkPceqERkqmsQ=="
+      },
+      "Avalonia.BuildServices": {
+        "type": "Transitive",
+        "resolved": "11.3.2",
+        "contentHash": "qHDToxto1e3hci5YqbG9n0Ty8mlp3zBUN5wT66wKqaDVzXyQ0do3EnRILd4Ke9jpvsktaPpgE0YjEk7hornryQ=="
+      },
+      "Avalonia.Remote.Protocol": {
+        "type": "Transitive",
+        "resolved": "11.3.21",
+        "contentHash": "E1HAj6V/65h0EjBfBs4ghomr9b9aQEGmne6mWJq4XXu6bvEowGlyzsdYU817t9TvFxahy+z0Gn0mWFUvzgznOA=="
+      },
+      "MicroCom.Runtime": {
+        "type": "Transitive",
+        "resolved": "0.11.0",
+        "contentHash": "MEnrZ3UIiH40hjzMDsxrTyi8dtqB5ziv3iBeeU4bXsL/7NLSal9F1lZKpK+tfBRnUoDSdtcW3KufE4yhATOMCA=="
+      }
+    },
+    "net8.0/win-x64": {}
+  }
+}

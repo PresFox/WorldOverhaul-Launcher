@@ -1,0 +1,348 @@
+using System.Globalization;
+using System.Numerics;
+using Avalonia;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using WorldOverhaul.BuildingEditor.Formats;
+using WorldOverhaul.BuildingEditor.Sources;
+using WorldOverhaul.BuildingEditor.Viewport;
+using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
+
+namespace WorldOverhaul.Injector;
+
+/// <summary>Read-only asset geometry; offsets remain owned by the content editor's draft.</summary>
+internal sealed class RoadAssetModelViewer : UserControl, IDisposable
+{
+    readonly BuildingViewportHost host = new() { MinHeight = 250 };
+    NativeAssetPreview? native;
+    NativeAssetModel? nativeModel;
+    string? nativeMediaRoot;
+    bool nativeFrameRequested;
+    TextBlock? inputHelp;
+    NativeViewerColor[] lampColors = [];
+    float[] lampStrengths = [];
+    internal NativeViewerModelShaderProfile Shader { get; set; } = NativeViewerModelShaderProfile.Infrastructure;
+    internal int MeshPart { get; set; } = -1;
+    internal NativeViewerVector? AxisScale { get; set; }
+    internal float VerticalOffset { get; set; }
+    readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13, Foreground = Brushes.Black };
+    readonly List<(Window Window, RoadAssetModelViewer Viewer)> windows = [];
+    Vector3[] lamps = [];
+    float[] lampRadii = [];
+    int selectedLamp = -1;
+    readonly Grid radiusControls=new(){ColumnDefinitions=new("Auto,*,*,*,*,Auto"),ColumnSpacing=5,IsVisible=false};
+    readonly NumericUpDown posX=PositionControl("SelectedLampX"),posY=PositionControl("SelectedLampY"),height=PositionControl("SelectedLampHeight");
+    readonly Button addLamp=new(){Name="AddViewerLamp",Content="+ Add lamp",HorizontalAlignment=HorizontalAlignment.Right};
+    internal event Action<int,Vector3>? LampPositionChanged;
+    internal event Action<Vector3,float>? LampAdded;
+    internal event Action<int>? LampRemoved;
+    internal bool AllowLampEditing {set=>addLamp.IsVisible=value;}
+    static NumericUpDown PositionControl(string name)=>new(){Name=name,Minimum=-1000,Maximum=1000,Increment=.1m,FormatString="0.##",MinWidth=75,HorizontalAlignment=HorizontalAlignment.Stretch};
+    readonly TextBlock radiusLabel=new(){VerticalAlignment=VerticalAlignment.Center};
+    readonly NumericUpDown radiusControl=new(){Name="SelectedLampRadius",Minimum=.01m,Maximum=1000m,Increment=.1m,FormatString="0.##",MinWidth=75,HorizontalAlignment=HorizontalAlignment.Stretch};
+    bool attachmentMode;
+    Control? radiusField;
+    internal event Action<int>? PointSelected;
+    internal void UseWireAttachments()
+    {
+        attachmentMode=true;addLamp.Content="+ Add attachment";
+        ToolTip.SetTip(radiusControls.Children[5],"Remove selected attachment");
+        if(radiusField!=null)radiusField.IsVisible=false;
+        if(radiusControls.Children[2] is StackPanel depth && depth.Children[0] is TextBlock label)label.Text="Z (m)";
+        if(radiusControls.Children[3] is StackPanel vertical && vertical.Children[0] is TextBlock heightLabel)heightLabel.Text="Height / Y (m)";
+        radiusControls.ColumnDefinitions=new("Auto,*,*,*,0,Auto");
+        UpdateOverlay();
+    }
+    internal void SetAttachmentPoints(IEnumerable<Vector3> points,int selectedIndex=-1)
+    {
+        var values=points.ToArray();SetLampOffsets(values);SetLampRadii(values.Select(_=>0f));
+        if(selectedIndex>=0)SelectLamp(selectedIndex);
+    }
+    bool updatingRadius;
+    internal event Action<int,float>? LampRadiusChanged;
+    internal void DeselectLamp(){selectedLamp=-1;radiusControls.IsVisible=false;UpdateOverlay();}
+    internal void SelectLamp(int index)
+    {
+        if(index<0||index>=lamps.Length||index>=lampRadii.Length)return;
+        selectedLamp=index;updatingRadius=true;
+        radiusLabel.Text=$"{(attachmentMode?"Point":"Lamp")} {index+1}:";radiusControl.Value=(decimal)lampRadii[index];
+        posX.Value=(decimal)lamps[index].X;posY.Value=(decimal)lamps[index].Z;height.Value=(decimal)lamps[index].Y;
+        radiusControls.IsVisible=true;updatingRadius=false;UpdateOverlay();PointSelected?.Invoke(index);
+    }
+    BuildingScene? scene;
+    bool disposed;
+    internal string? Error { get; private set; }
+    internal bool HasModel => scene != null;
+    internal BuildingViewportHost Host => host;
+
+    internal RoadAssetModelViewer(bool allowSeparateWindow=true)
+    {
+        var controls=new Grid{MinHeight=62,ColumnDefinitions=new("*,Auto"),ColumnSpacing=8};
+        controls.Children.Add(radiusControls);Grid.SetColumn(addLamp,1);controls.Children.Add(addLamp);addLamp.Classes.Add("editorAction");
+        radiusControls.Children.Add(radiusLabel);
+        Control Field(string label,NumericUpDown input)=>new StackPanel{Spacing=3,Children={new TextBlock{Text=label,FontSize=12},input}};
+        var fields=new[]{Field("X (m)",posX),Field("Y (m)",posY),Field("Height (m)",height),Field("Radius (m)",radiusControl)};
+        radiusField=fields[3];
+        for(int i=0;i<fields.Length;i++){Grid.SetColumn(fields[i],i+1);radiusControls.Children.Add(fields[i]);}
+        var remove=new Button{Name="RemoveViewerLamp",Content="×",VerticalAlignment=VerticalAlignment.Bottom,Padding=new(8,6)};remove.Classes.Add("editorAction");remove.Classes.Add("dangerAction");ToolTip.SetTip(remove,"Remove selected lamp");Grid.SetColumn(remove,5);radiusControls.Children.Add(remove);
+        remove.Click+=(_,_)=>{
+            if(selectedLamp<0)return;int index=selectedLamp;
+            lamps=lamps.Where((_,i)=>i!=index).ToArray();lampRadii=lampRadii.Where((_,i)=>i!=index).ToArray();selectedLamp=-1;radiusControls.IsVisible=false;
+            UpdateOverlay();LampRemoved?.Invoke(index);
+        };
+        addLamp.Click+=(_,_)=>{
+            if(scene==null||lamps.Length>=64)return;
+            var centre=scene.Bounds.Center;lamps=[..lamps,centre];lampRadii=[..lampRadii,attachmentMode?0:5];
+            LampAdded?.Invoke(centre,attachmentMode?0:5);SelectLamp(lamps.Length-1);
+        };
+        foreach(var input in new[]{posX,posY,height})input.ValueChanged+=(_,_)=>{
+            if(updatingRadius||selectedLamp<0||posX.Value==null||posY.Value==null||height.Value==null)return;
+            var point=new Vector3((float)posX.Value.Value,(float)height.Value.Value,(float)posY.Value.Value);
+            lamps[selectedLamp]=point;UpdateOverlay();LampPositionChanged?.Invoke(selectedLamp,point);
+        };
+        radiusControl.ValueChanged+=(_,_)=>{
+            if(updatingRadius||selectedLamp<0||selectedLamp>=lampRadii.Length||radiusControl.Value is not decimal value)return;
+            lampRadii[selectedLamp]=(float)value;UpdateOverlay();LampRadiusChanged?.Invoke(selectedLamp,(float)value);
+        };
+        var toolbar=controls;
+        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto"), RowSpacing = 6 };
+        grid.Children.Add(toolbar);
+        Grid.SetRow(host, 1); grid.Children.Add(host);
+        var dimensionCard=new Border{Child=status,Background=Brush.Parse("#EAF8F3E8"),Padding=new(8,4),CornerRadius=new(3),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Bottom,Margin=new(8),IsHitTestVisible=false};
+        host.AddControls(dimensionCard);
+        var help = new TextBlock { Text = "Right drag to orbit · Wheel to zoom · Middle drag to pan", FontSize = 14, FontWeight=FontWeight.SemiBold, Foreground = Brushes.Black, TextWrapping = TextWrapping.Wrap };
+        inputHelp = help;
+        Grid.SetRow(help, 3); grid.Children.Add(help);
+        Content = grid;
+        host.Overlay.ShowLabels = true;host.Overlay.ShowMeshLabels=false;host.Overlay.InteractiveWorldLabels=true;host.Overlay.WorldLabelClicked+=index=>{if(index<lamps.Length)SelectLamp(index);else DeselectLamp();};
+        host.Viewport.AddHandler(InputElement.PointerPressedEvent,(_,_)=>DeselectLamp(),RoutingStrategies.Tunnel);
+        status.Text = "Choose an NMF model to preview.";
+    }
+
+    internal void LoadModel(string nmfPath, string? materialPath = null, string? mediaRoot = null, string? materialText = null)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        try
+        {
+            scene = LoadScene(nmfPath, materialPath, mediaRoot, materialText);
+            if (materialPath != null && mediaRoot != null) {
+                if (native == null && Content is Grid grid) {
+                    native = new NativeAssetPreview(Directory.GetParent(Path.GetFullPath(mediaRoot))!.FullName);
+                    native.Clicked += hit => {
+                        if (hit.ObjectId is {} id && id.StartsWith("marker-", StringComparison.Ordinal) && int.TryParse(id[7..], out int index)) SelectLamp(index);
+                        else DeselectLamp();
+                    };
+                    // Retain the managed render target beneath the native child for the
+                    // independent authored-image export path. The child owns visible rendering.
+                    Grid.SetRow(native, 1); grid.Children.Add(native);
+                    if (inputHelp != null) inputHelp.Text = "Left drag to orbit · Wheel to zoom · Click a marker to select";
+                }
+                nativeMediaRoot = mediaRoot;
+                nativeFrameRequested |= nativeModel?.Model != nmfPath || nativeModel?.MeshPart != MeshPart;
+                nativeModel = new("asset", nmfPath, materialPath, materialText, new(0, 10 + VerticalOffset, 0),
+                    Shader:Shader, MeshPart:MeshPart, AxisScale:AxisScale);
+            }
+            Error = null;
+            var size = scene.Bounds.Extent;
+            status.Text = FormattableString.Invariant($"Width {size.X:0.###} m · Height {size.Y:0.###} m · Length {size.Z:0.###} m");
+            var problems = scene.Materials.Where(m => m.Problem != null).Select(m => m.Problem).Distinct().ToArray();
+            if (problems.Length > 0) status.Text += "\nSome textures could not be shown; model geometry is still available.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            scene = null;
+            Error = ex.Message;
+            status.Text = "Model preview unavailable: " + ex.Message;
+        }
+        ApplyScene();
+        foreach (var item in windows.ToArray()) item.Viewer.CopyFrom(this);
+    }
+
+    internal static BuildingScene LoadScene(string nmfPath, string? materialPath = null, string? mediaRoot = null, string? materialText = null)
+    {
+        var model = NmfReader.Read(nmfPath);
+        if (model.Meshes.Count == 0 || model.Bounds.IsEmpty || !Finite(model.Bounds.Min) || !Finite(model.Bounds.Max))
+            throw new InvalidDataException("The NMF contains no usable model geometry.");
+        if (string.IsNullOrWhiteSpace(materialPath)) return BuildingScene.LoadModel(model, model.Bounds);
+        var info = new FileInfo(materialPath);
+        if (materialText == null && (!info.Exists || info.Length > 1024 * 1024)) throw new InvalidDataException("Choose an existing MTL file smaller than 1 MiB.");
+        var materials = MtlMaterials.Parse(materialText ?? File.ReadAllText(materialPath));
+        var textures = new List<TextureRef>();
+        var folder = Path.GetDirectoryName(Path.GetFullPath(materialPath))!;
+        foreach (var material in materials)
+        {
+            if (string.IsNullOrWhiteSpace(material.DiffuseTexture)) continue;
+            try
+            {
+                string root = material.DiffuseRelativeToMtl ? folder : mediaRoot ?? throw new InvalidDataException("A game media directory is required for native texture paths.");
+                string path = Configuration.Within(root, material.DiffuseTexture);
+                var texture = new FileInfo(path);
+                if (!texture.Exists || texture.Length > 64L * 1024 * 1024) throw new InvalidDataException("Texture missing or larger than 64 MiB.");
+                textures.Add(new(material.Name, material.DiffuseTexture, path, null));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                textures.Add(new(material.Name, material.DiffuseTexture, null, ex.Message));
+            }
+        }
+        var location = new BuildingLocation(BuildingSource.Wip, Path.GetFileName(nmfPath), "", folder, "", null, null, mediaRoot ?? folder, null, false, true, 0, null);
+        var building = new LoadedBuilding(folder, "", [], "", RenderConfig.Empty, nmfPath, materialPath, model, materials, textures, location, false);
+        return BuildingScene.Load(building);
+    }
+
+    internal void SetLampOffsets(IEnumerable<Vector3> offsets, int selectedIndex = -1)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var values = offsets.Take(257).ToArray();
+        if (values.Length > 256 || values.Any(p => !Finite(p))) throw new ArgumentException("Lamp offsets must be finite, with at most 256 lamps.", nameof(offsets));
+        lamps = values; selectedLamp = selectedIndex;radiusControls.IsVisible=false;
+        UpdateOverlay();
+        foreach (var item in windows.ToArray()) item.Viewer.SetLampOffsets(values, selectedIndex);
+    }
+
+    internal void SetLampRadii(IEnumerable<float> radii)
+    {
+        var values=radii.Take(257).ToArray();
+        if(values.Length>256||values.Any(r=>!float.IsFinite(r)||r<0))throw new ArgumentException("Lamp radii must be finite and nonnegative.");
+        lampRadii=values;UpdateOverlay();
+        foreach(var item in windows.ToArray())item.Viewer.SetLampRadii(values);
+    }
+
+    internal Window OpenWindow(Window owner, string title = "Model preview")
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (windows.Count > 0) { windows[0].Window.Activate(); return windows[0].Window; }
+        var viewer = new RoadAssetModelViewer();
+        viewer.CopyFrom(this);
+        var window = new Window { Title = title, Width = 760, Height = 640, MinWidth = 460, MinHeight = 400, Content = viewer, Padding = new Thickness(12), Background = Brush.Parse("#EEE8D8"), WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        windows.Add((window, viewer));
+        window.Closed += (_, _) => { windows.RemoveAll(v => v.Window == window); viewer.Dispose(); };
+        window.Show(owner);
+        return window;
+    }
+
+    // Capture is asynchronous because the existing GL renderer owns its frame buffer.
+    // Null means no GL frame was available; callers must never save a blank fallback.
+    internal void CapturePreview(Action<byte[]?> completed, bool topPreview=false)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        host.Viewport.RequestScreenshot(bitmap =>
+        {
+            using (bitmap)
+            {
+                if (bitmap == null) { completed(null); return; }
+                using var bytes = new MemoryStream(); bitmap.Save(bytes);
+                if(!topPreview){completed(bytes.ToArray());return;}
+                using var image=SkiaSharp.SKBitmap.Decode(bytes.ToArray());
+                int left=image.Width,top=image.Height,right=-1,bottom=-1;
+                for(int y=0;y<image.Height;y++)for(int x=0;x<image.Width;x++)if(image.GetPixel(x,y).Alpha>0){left=Math.Min(left,x);right=Math.Max(right,x);top=Math.Min(top,y);bottom=Math.Max(bottom,y);}
+                if(right<left){completed(null);return;}
+                using var cropped=new SkiaSharp.SKBitmap();
+                image.ExtractSubset(cropped,new SkiaSharp.SKRectI(left,top,right+1,bottom+1));
+                using var encoded=cropped.Encode(SkiaSharp.SKEncodedImageFormat.Png,100);completed(encoded.ToArray());
+            }
+        }, frontPreview:true, topPreview:topPreview);
+    }
+
+    void CopyFrom(RoadAssetModelViewer source)
+    {
+        scene = source.scene; Error = source.Error; status.Text = source.status.Text;
+        lamps = source.lamps.ToArray(); lampRadii=source.lampRadii.ToArray(); selectedLamp = source.selectedLamp;
+        lampColors=source.lampColors.ToArray();lampStrengths=source.lampStrengths.ToArray();
+        Shader=source.Shader;MeshPart=source.MeshPart;AxisScale=source.AxisScale;VerticalOffset=source.VerticalOffset;
+        if(source.nativeModel is {} model) LoadModel(model.Model,model.Material,source.nativeMediaRoot,model.MaterialText);
+        else ApplyScene();
+    }
+    void ApplyScene() { host.Viewport.Scene = scene; UpdateOverlay(); Fit(); }
+    void Fit()
+    {
+        if (scene == null) return;
+        var bounds = scene.Bounds;
+        for(int i=0;i<lamps.Length;i++){
+            var lamp=lamps[i];bounds=bounds.Union(new Bounds3(lamp,lamp));
+            if(i<lampRadii.Length){var centre=new Vector3(lamp.X,0,lamp.Z);var extent=new Vector3(lampRadii[i],0,lampRadii[i]);bounds=bounds.Union(new Bounds3(centre-extent,centre+extent));}
+        }
+        host.Viewport.Camera.Fit(bounds.Expand(.15f));
+        host.Viewport.Overlay = host.Viewport.Overlay;
+    }
+    void UpdateOverlay()
+    {
+        RefreshNative();
+        float axis = scene == null ? 1 : Math.Clamp(scene.Bounds.Radius * .5f, 1, 8);
+        host.Viewport.Overlay = BuildOverlay(lamps, selectedLamp, axis, lampRadii);
+        var labels = new List<(Vector3 World, string Text, bool Endpoint)>();
+        labels.AddRange(lamps.Select((p, i) => (p, (attachmentMode?"Point ":"Lamp ") + (i + 1).ToString(CultureInfo.InvariantCulture), false)));
+        labels.Add((Vector3.UnitX*axis,"X →",false));labels.Add((Vector3.UnitZ*axis,attachmentMode?"Z ↓":"Y ↓",false));
+        host.Overlay.SelectedWorldLabel=selectedLamp;
+        host.Overlay.SetWorldLabels(labels);
+        host.Overlay.Update(host.Viewport);
+    }
+    /// <summary>Per-lamp normalized RGB and native intensity, in the same order as offsets/radii.</summary>
+    internal void SetLampAppearance(IEnumerable<NativeViewerColor> colors, IEnumerable<float> strengths)
+    {
+        lampColors = colors.ToArray(); lampStrengths = strengths.ToArray();
+        RefreshNative();
+    }
+    void RefreshNative()
+    {
+        if (native == null || nativeModel == null || disposed) return;
+        var markers = new List<NativeViewerPrimitive>();
+        var lights = new List<NativeViewerBillboard>();
+        for (int i = 0; i < lamps.Length; i++) {
+            var p = lamps[i]; var position = new NativeViewerVector(p.X, p.Y + 10, p.Z);
+            markers.Add(new("marker-" + i, NativeViewerPrimitiveType.Sphere, position, default, new(.18f,.18f,.18f),
+                i == selectedLamp ? new(1,1,.2f) : new(1,.5f,.1f)));
+            if (attachmentMode || i >= lampRadii.Length || lampRadii[i] <= 0) continue;
+            var colour = i < lampColors.Length ? lampColors[i] : new NativeViewerColor(1,1,1);
+            float strength = i < lampStrengths.Length ? lampStrengths[i] : 1;
+            lights.Add(new("glow-" + i, "", position, 1.2f, 1.2f, colour, Pickable:false, Style:NativeViewerBillboardStyle.LampGlow, Strength:strength));
+            lights.Add(new("ground-" + i, "", new(p.X,10,p.Z), lampRadii[i]*2, lampRadii[i]*2, colour, Pickable:false,
+                Style:NativeViewerBillboardStyle.GroundLight, Strength:strength));
+        }
+        native.ShowScene(new([nativeModel], Markers:markers, Lights:lights), preserveView:!nativeFrameRequested);
+        nativeFrameRequested = false;
+    }
+    internal static OverlayBatch BuildOverlay(IReadOnlyList<Vector3> offsets, int selectedIndex, float axis, IReadOnlyList<float>? radii=null)
+    {
+        var batch = new OverlayBatch();
+        batch.Lines.Add(new(Vector3.Zero, Vector3.UnitX * axis, new(1, .2f, .2f, 1)));
+        batch.Lines.Add(new(Vector3.Zero, Vector3.UnitY * axis, new(.2f, 1, .3f, 1)));
+        batch.Lines.Add(new(Vector3.Zero, Vector3.UnitZ * axis, new(.2f, .5f, 1, 1)));
+        // Arrowheads in the horizontal plane: user Y maps to model Z; vertical is Height.
+        float head=axis*.2f;
+        batch.Lines.Add(new(Vector3.UnitX*axis,Vector3.UnitX*(axis-head)+Vector3.UnitZ*head*.5f,new(1,.2f,.2f,1)));
+        batch.Lines.Add(new(Vector3.UnitX*axis,Vector3.UnitX*(axis-head)-Vector3.UnitZ*head*.5f,new(1,.2f,.2f,1)));
+        batch.Lines.Add(new(Vector3.UnitZ*axis,Vector3.UnitZ*(axis-head)+Vector3.UnitX*head*.5f,new(.2f,.5f,1,1)));
+        batch.Lines.Add(new(Vector3.UnitZ*axis,Vector3.UnitZ*(axis-head)-Vector3.UnitX*head*.5f,new(.2f,.5f,1,1)));
+        for (int i = 0; i < offsets.Count; i++)
+        {
+            var p = offsets[i];
+            if(radii!=null&&i<radii.Count&&radii[i]>0){
+                const int segments=96;
+                for(int segment=0;segment<segments;segment++){
+                    Vector3 Point(int step){float angle=2*MathF.PI*step/segments;return new Vector3(p.X+MathF.Cos(angle)*radii[i],.02f,p.Z+MathF.Sin(angle)*radii[i]);}
+                    batch.Lines.Add(new(Point(segment),Point(segment+1),new Vector4(1,1,0,1)));
+                    if(i==selectedIndex)batch.Tris.Add(new(new Vector3(p.X,.02f,p.Z),Point(segment+1),Point(segment),new Vector4(1,1,0,1)));
+                }
+            }
+            var colour = i == selectedIndex ? new Vector4(1, 1, .25f, 1) : new Vector4(1, .65f, .1f, 1);
+            batch.Handles.Add(new(p, Math.Clamp(axis * .06f, .07f, .2f), colour, HandleShape.TurnPoint));
+            batch.Lines.Add(new(new Vector3(p.X, 0, p.Z), p, colour));
+        }
+        return batch;
+    }
+    static bool Finite(Vector3 p) => float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z);
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        native?.Dispose();
+        foreach (var child in windows.ToArray()) child.Window.Close();
+        windows.Clear(); host.Viewport.Scene = null; host.Viewport.Overlay = null; scene = null;
+    }
+}
+
+

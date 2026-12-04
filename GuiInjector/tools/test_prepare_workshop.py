@@ -1,0 +1,124 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from prepare_workshop import prepare, digest
+
+
+class Packaging(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source = self.root / 'input'
+        (self.source / 'config/example').mkdir(parents=True)
+        (self.source / 'config/example/definition.ini').write_text('editable')
+        (self.source / 'core.dll').write_bytes(b'test payload only')
+        (self.source / 'workshopconfig.ini').write_text('$ITEM_ID 42\n$ITEM_NAME "Fixture"\n$ITEM_TYPE WORKSHOP_ITEMTYPE_SCRIPT\n')
+        (self.source / 'preview.png').write_bytes(b'\x89PNG\r\n\x1a\nfixture')
+        self.recipe = {'schemaVersion': 1, 'workshopId': '42', 'version': '1.0.0', 'workshopConfig': 'workshopconfig.ini',
+                       'previewImage': 'preview.png', 'operations': [
+                           {'operation': 'copy-only', 'source': 'config/example', 'destination': 'config/example'},
+                           {'operation': 'update', 'source': 'core.dll', 'destination': 'bin/core.dll'},
+                           {'operation': 'remove', 'destination': 'vfx/obsolete'}]}
+        self.recipe_path = self.root / 'recipe.json'
+        self.output = self.root / 'output'
+
+    def run_recipe(self):
+        self.recipe_path.write_text(json.dumps(self.recipe))
+        return prepare(self.recipe_path, self.source, self.output)
+
+    def test_package_and_hashes(self):
+        self.assertEqual(self.run_recipe(), {'id': '42', 'type': 'component', 'version': '1.0.0'})
+        manifest = json.loads((self.output / 'manifest.json').read_text())
+        self.assertEqual(manifest['operations'][0]['files'][0]['sha256'], digest(self.source / 'config/example/definition.ini'))
+        self.assertEqual(manifest['operations'][1]['sha256'], digest(self.output / 'payload/0001'))
+        self.assertEqual((self.source / 'config/example/definition.ini').read_text(), 'editable')
+        with self.assertRaises(ValueError):
+            self.run_recipe()
+        self.assertTrue((self.output / 'manifest.json').exists())
+
+    def test_reject_before_output(self):
+        for path in ['../escape', 'bin/CON.dll', 'cache', 'CACHE/test', 'C:/escape', 'config/../../escape']:
+            with self.subTest(path=path):
+                self.recipe['operations'][1]['destination'] = path
+                with self.assertRaises(ValueError):
+                    self.run_recipe()
+                self.assertFalse(self.output.exists())
+
+    def test_exact_road_state_update_only(self):
+        from prepare_workshop import destination
+        path = 'state/infrastructure/roads/type_ids.state'
+        (self.source / 'type_ids.state').write_text('authored IDs')
+        self.recipe['operations'] = [{'operation': 'update', 'source': 'type_ids.state', 'destination': path}]
+        self.run_recipe()
+        op = json.loads((self.output / 'manifest.json').read_text())['operations'][0]
+        self.assertEqual(op['destination'], path)
+        self.assertEqual(op['operation'], 'update')
+        self.assertEqual((self.output / op['source']).read_text(), 'authored IDs')
+        for candidate in ['state', 'state/infrastructure/roads', path + '/child', 'state/infrastructure/roads/other.state']:
+            destination(candidate, 'update')
+        for action in ['remove', 'copy-only']:
+            destination(path, action)
+
+    def test_road_state_release_update_overrides_state_exclusion(self):
+        path = 'state/infrastructure/roads/type_ids.state'
+        (self.source / 'type_ids.state').write_text('authored IDs')
+        recipe = {'schemaVersion': 1, 'workshopId': '42', 'version': '1.0.0',
+                  'excludes': ['**/*.state'], 'operations': [
+                      {'operation': 'update', 'source': 'type_ids.state', 'destination': path}]}
+        self.recipe_path.write_text(json.dumps(recipe))
+        prepare(self.recipe_path, self.source, self.output, release_layout=True)
+        self.assertEqual((self.output / path).read_text(), 'authored IDs')
+        recipe['operations'][0]['source'] = 'config/example'
+        self.recipe_path.write_text(json.dumps(recipe))
+        prepare(self.recipe_path, self.source, self.root / 'other-output', release_layout=True)
+
+    def test_directory_reset_pair(self):
+        for target in ['config/infrastructure/roads', 'config/infrastructure/road_bridges', 'vfx/infrastructure', 'src', 'logs', 'state', 'config/other']:
+            with self.subTest(target=target):
+                self.output = self.root / target.replace('/', '_')
+                self.recipe['operations'] = [
+                    {'operation': 'remove', 'destination': target},
+                    {'operation': 'copy-only', 'source': 'config/example', 'destination': target}]
+                self.run_recipe()
+                ops = json.loads((self.output / 'manifest.json').read_text())['operations']
+                self.assertEqual([op['operation'] for op in ops], ['remove', 'copy-only'])
+        for operations in [list(reversed(self.recipe['operations'])),
+                           self.recipe['operations'] + [self.recipe['operations'][1]]]:
+            self.output = self.root / 'invalid-reset'
+            self.recipe['operations'] = operations
+            with self.assertRaises(ValueError): self.run_recipe()
+
+    def test_config_update_rules(self):
+        self.recipe['operations'] = [
+            {'operation': 'update', 'source': 'config/example/definition.ini', 'destination': 'config/infrastructure/settings.ini'},
+            {'operation': 'update', 'source': 'config/example', 'destination': 'config/gui'}]
+        self.run_recipe()
+        manifest = json.loads((self.output / 'manifest.json').read_text())
+        self.assertEqual([op['operation'] for op in manifest['operations']], ['update', 'update'])
+        from prepare_workshop import destination
+        for action in ['copy-only', 'update', 'remove']:
+            destination('configuration.ini', action)
+            destination('bin/WorkshopManager.dll', action)
+        destination('bin', 'remove')
+        destination('config/gui', 'remove')
+
+    def test_wrong_id_and_missing_source(self):
+        self.recipe['workshopId'] = '43'
+        with self.assertRaises(ValueError):
+            self.run_recipe()
+        self.recipe['workshopId'] = '42'
+        self.recipe['operations'][1]['source'] = 'missing.dll'
+        with self.assertRaises(ValueError):
+            self.run_recipe()
+        self.assertFalse(self.output.exists())
+
+    def test_state_inside_directory(self):
+        (self.source / 'config/example/generated.state').write_text('runtime')
+        self.run_recipe()
+        self.assertTrue(self.output.exists())
+
+
+if __name__ == '__main__':
+    unittest.main()

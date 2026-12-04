@@ -1,0 +1,32 @@
+{
+  "date": "2026-11-12",
+  "owner": "Konstantin",
+  "commit": "4e501397dbcb206bbec5884ae667cd9ddf9d8b53",
+  "purpose": "Offline construction parsing and immutable component metadata",
+  "adaptations": [
+    "registry.cpp includes local construction_registry.h",
+    "registration string literals retained in standalone header",
+    "owned persistent_ledger retained: equivalent implementation, comment-only difference"
+  ],
+  "runtime_dependencies": "None. No external source inputs or runtime routines imported.",
+  "files": [
+    {
+      "owner_export": "pure/registry.h",
+      "source_sha256": "36B8F94AE5CC916A5E7B1E1A347453689F5CC8390D3B397D2DF75DE0DDDC1C82",
+      "owned_file": "core/construction_registry.h",
+      "owned_sha256": "36B8F94AE5CC916A5E7B1E1A347453689F5CC8390D3B397D2DF75DE0DDDC1C82"
+    },
+    {
+      "owner_export": "pure/registry.cpp",
+      "source_sha256": "607C860DCBACBE2899BE5B300DD5E05035E48AA95B09B1F97A668C06AAB957D1",
+      "owned_file": "core/construction_registry.cpp",
+      "owned_sha256": "9EB96C3DB7102127944E6078E91409A5274257E6A498AE89B7189395226B358D"
+    },
+    {
+      "owner_export": "component_registration/construction_registration.cpp",
+      "source_sha256": "6EE101DC30766E250CF3516F625E858ECB64F39B166C39F3A18BFEC80D0E27E8",
+      "owned_file": "core/component_construction_snapshot.h",
+      "owned_sha256": "0A5D8E5D6D54DF1883D5F491E2B9098C2F1866F832CD510FDA418E00C48D9F31"
+    }
+  ]
+}

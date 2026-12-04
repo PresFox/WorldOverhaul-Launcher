@@ -1,0 +1,297 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Text;
+using WorldOverhaul.BuildingEditor.Viewport;
+
+namespace WorldOverhaul.BuildingEditor.Formats;
+
+/// <summary>
+/// Reads both NMF variants the engine loader accepts: "fromObj" (converter output) and "B3DMH"
+/// (the game's native files). The walk below mirrors that loader (C3D_MESH::LoadFromMemory) as it is
+/// written in the retired web tool's app.js (see the README's "Retired web tool"): the size word at
+/// 0x10, the record length and the draw group length are never used to bound reading. Records follow
+/// the material table back to back and inside a draw group every stream follows the previous one
+/// with no alignment padding, because the loader advances its cursor by exactly the stream size.
+/// </summary>
+public static class NmfReader
+{
+    public const long MaxFileBytes = 64L * 1024 * 1024;
+
+    /// <summary>
+    /// The converter's limit, not the loader's: indices are u16, so only the first 65536 vertices of
+    /// a group can ever be referenced, but a group may declare more and the loader allocates for
+    /// what it declares. media_soviet/buildings/mesto4.nmf declares 65551 with every index below
+    /// 65536. A count the file cannot hold is rejected by the stream bounds instead.
+    /// </summary>
+    public const int MaxVerticesPerGroup = 65536;
+    public const string FromObjSignature = "fromObj";
+    public const string NativeSignature = "B3DMH";
+
+    const int HeaderBytes = 0x14;
+    const int MaterialRecordBytes = 0x40;
+    const int MaterialNameBytes = 48;
+    const int RecordHeaderBytes = 0xE4;      // Signature, counts, name, matrices, box, draw-group count.
+    const int GroupHeaderBytes = 0x1C;
+    const int SubGroupBytes = 12;
+
+    // Every bit app.js consumes, plus the two the loader reads as no stream at all: 0x02 is set by
+    // the converter on every group, and 0x01 appears in 122 of the 612 shipped native files
+    // (0x40139 instead of the converter's 0x4013A). Both are ignored, exactly like the loader.
+    const uint KnownVertexFlags = 0x00001 | 0x00002 | 0x00008 | 0x00010 | 0x00020 | 0x00100 | 0x00200 | 0x00400 | 0x00800 | 0x10000 | 0x20000 | 0x40000;
+    const uint KnownExtraStreamFlags = 0x00008 | 0x00010 | 0x00020 | 0x00100 | 0x00200 | 0x00400 | 0x00800;
+
+    public static SceneModel Read(string path)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists) throw new FileNotFoundException("The NMF file does not exist.", path);
+        if (info.Length > MaxFileBytes) throw new InvalidDataException($"{path}: the NMF file is {info.Length} bytes, above the {MaxFileBytes / (1024 * 1024)} MiB limit.");
+        return Read(File.ReadAllBytes(path), path);
+    }
+
+    public static SceneModel Read(byte[] bytes, string sourceName)
+    {
+        ArgumentNullException.ThrowIfNull(bytes);
+        string source = string.IsNullOrEmpty(sourceName) ? "the NMF data" : sourceName;
+        if (bytes.Length < HeaderBytes) throw new InvalidDataException($"{source}: the file is too short to hold an NMF header ({bytes.Length} bytes).");
+        string signature = ReadSignature(bytes, source);
+        uint materialCount = U32(bytes, source, 8);
+        uint objectCount = U32(bytes, source, 12);
+        _ = U32(bytes, source, 16);   // Declared size; the loader never reads it, so neither do we.
+        Require(bytes, source, HeaderBytes + (long)materialCount * MaterialRecordBytes, "the material table");
+        var materialNames = new string[materialCount];
+        for (int i = 0; i < materialNames.Length; i++) materialNames[i] = Text(bytes, HeaderBytes + i * MaterialRecordBytes, MaterialNameBytes);
+
+        var meshes = new List<SceneMesh>();
+        long offset = HeaderBytes + (long)materialCount * MaterialRecordBytes;
+        for (uint record = 0; record < objectCount; record++)
+        {
+            if (offset + RecordHeaderBytes > bytes.Length)
+            {
+                // Some native files end with a truncated non-geometry record; the loader stops there.
+                if (record == objectCount - 1) break;
+                throw new InvalidDataException($"{source}: record {record} of {objectCount} runs past the end of the file at offset 0x{offset:X}.");
+            }
+            int type = I32(bytes, source, offset);
+            int length = I32(bytes, source, offset + 4);
+            string name = Text(bytes, (int)(offset + 8), 64);
+            if (name.Length == 0) name = $"Object {record + 1}";
+            if (type == 1)
+            {
+                offset += RecordHeaderBytes + 0x40;      // Transform node: the record header plus one matrix.
+                continue;
+            }
+            if (type == 2)
+            {
+                if (length <= 0) throw new InvalidDataException($"{source}: the skip record {name} at offset 0x{offset:X} has the invalid length {length}.");
+                offset += length;
+                continue;
+            }
+            if (type != 0) throw new InvalidDataException($"{source}: object {name} at offset 0x{offset:X} has the unknown record type {type}.");
+
+            uint groupCount = U32(bytes, source, offset + RecordHeaderBytes);
+            long cursor = offset + RecordHeaderBytes + 4;
+            for (uint group = 0; group < groupCount; group++)
+            {
+                string label = groupCount > 1 ? $"{name}#{group + 1}" : name;
+                Require(bytes, source, cursor + GroupHeaderBytes, $"the draw-group header of {label}");
+                uint vertexCount = U32(bytes, source, cursor + 4);
+                uint rawIndexCount = U32(bytes, source, cursor + 8);
+                uint indexCount = rawIndexCount - rawIndexCount % 3;
+                uint subGroupCount = U32(bytes, source, cursor + 12);
+                uint extraSetCount = U32(bytes, source, cursor + 16);
+                uint flags = U32(bytes, source, cursor + 20);
+                uint extraFlags = U32(bytes, source, cursor + 24);
+                cursor += GroupHeaderBytes;
+
+                if ((flags & ~KnownVertexFlags) != 0)
+                    throw new InvalidDataException($"{source}: record {record} ({label}) uses the unknown vertex flag 0x{flags & ~KnownVertexFlags:X} (vertexFlags=0x{flags:X}).");
+                if (extraSetCount > 0 && (extraFlags & ~KnownExtraStreamFlags) != 0)
+                    throw new InvalidDataException($"{source}: record {record} ({label}) uses the unknown extra stream flag 0x{extraFlags & ~KnownExtraStreamFlags:X} (extraStreamFlags=0x{extraFlags:X}).");
+
+                long indexOffset = cursor; cursor += (long)indexCount * 2;
+                long positionOffset = cursor; cursor += (long)vertexCount * 12;
+                long normalOffset = -1, tangentOffset = -1, binormalOffset = -1, uvOffset = -1;
+                if ((flags & 0x00008) != 0) { normalOffset = cursor; cursor += (long)vertexCount * 12; }
+                if ((flags & 0x00010) != 0) { tangentOffset = cursor; cursor += (long)vertexCount * 12; }
+                if ((flags & 0x00020) != 0) { binormalOffset = cursor; cursor += (long)vertexCount * 12; }
+                if ((flags & 0x00100) != 0) { uvOffset = cursor; cursor += (long)vertexCount * 8; }
+                if ((flags & 0x00200) != 0) cursor += (long)vertexCount * 8;      // UV sets 1 to 3 are skipped.
+                if ((flags & 0x00400) != 0) cursor += (long)vertexCount * 8;
+                if ((flags & 0x00800) != 0) cursor += (long)vertexCount * 8;
+                if ((flags & 0x20000) != 0) cursor += (long)vertexCount * 8;      // Bone weights.
+                if ((flags & 0x10000) != 0) cursor += (long)vertexCount * 4;      // Bone indices.
+                if ((flags & 0x40000) != 0) cursor += indexCount / 3 * 40;        // Per-triangle plane and box.
+                for (uint set = 0; set < extraSetCount; set++)                    // Alternate vertex sets.
+                {
+                    Require(bytes, source, cursor, $"the extra vertex streams of {label}");
+                    cursor += (long)vertexCount * 12;
+                    if ((extraFlags & 0x00008) != 0) cursor += (long)vertexCount * 12;
+                    if ((extraFlags & 0x00010) != 0) cursor += (long)vertexCount * 16;
+                    if ((extraFlags & 0x00020) != 0) cursor += (long)vertexCount * 12;
+                    if ((extraFlags & 0x00100) != 0) cursor += (long)vertexCount * 8;
+                    if ((extraFlags & 0x00200) != 0) cursor += (long)vertexCount * 8;
+                    if ((extraFlags & 0x00400) != 0) cursor += (long)vertexCount * 8;
+                    if ((extraFlags & 0x00800) != 0) cursor += (long)vertexCount * 8;
+                }
+                // The record length word is not trusted to bound the streams: the loader ignores it
+                // and shipped files contradict it (samples_material/final.nmf declares 228 bytes for
+                // a record two orders of magnitude larger). The file end is the only real bound.
+                Require(bytes, source, cursor, $"the vertex streams of {label}");
+
+                var ranges = new List<SceneRange>();
+                for (uint sub = 0; sub < subGroupCount; sub++)
+                {
+                    Require(bytes, source, cursor + SubGroupBytes, $"the material ranges of {label}");
+                    uint firstIndex = U32(bytes, source, cursor);
+                    uint rangeCount = U32(bytes, source, cursor + 4);
+                    ushort materialIndex = U16(bytes, source, cursor + 8);
+                    short extra = I16(bytes, source, cursor + 10);
+                    cursor += SubGroupBytes + (extra > 0 ? extra * 2 : 0);
+                    if (rangeCount != 0 && (long)firstIndex + rangeCount <= indexCount) ranges.Add(new SceneRange((int)firstIndex, (int)rangeCount, materialIndex));
+                }
+                Require(bytes, source, cursor, $"the material ranges of {label}");
+                if (ranges.Count == 0 && indexCount > 0) ranges.Add(new SceneRange(0, (int)indexCount, 0));
+
+                var indices = new ushort[indexCount];
+                for (int i = 0; i < indices.Length; i++)
+                {
+                    indices[i] = U16(bytes, source, indexOffset + i * 2);
+                    if (indices[i] >= vertexCount)
+                        throw new InvalidDataException($"{source}: record {record} ({label}) index {i} is {indices[i]}, at or above the vertex count {vertexCount}.");
+                }
+
+                var positions = new Vector3[vertexCount];
+                for (int v = 0; v < positions.Length; v++)
+                {
+                    positions[v] = new Vector3(
+                        F32(bytes, source, positionOffset + v * 12),
+                        F32(bytes, source, positionOffset + v * 12 + 4),
+                        F32(bytes, source, positionOffset + v * 12 + 8));
+                    if (!IsFinite(positions[v]))
+                        throw new InvalidDataException($"{source}: record {record} ({label}) vertex {v} is not finite ({positions[v]}).");
+                }
+
+                Vector3[] normals;
+                if (normalOffset >= 0) normals = ReadVectors3(bytes, source, normalOffset, positions.Length);
+                else normals = FlatNormals(positions, indices);
+
+                Vector3[]? tangents = tangentOffset >= 0 ? ReadVectors3(bytes, source, tangentOffset, positions.Length) : null;
+                Vector3[]? binormals = binormalOffset >= 0 ? ReadVectors3(bytes, source, binormalOffset, positions.Length) : null;
+                Vector2[]? uvs = null;
+                if (uvOffset >= 0)
+                {
+                    uvs = new Vector2[positions.Length];
+                    for (int v = 0; v < uvs.Length; v++)
+                        uvs[v] = new Vector2(F32(bytes, source, uvOffset + v * 8), F32(bytes, source, uvOffset + v * 8 + 4));
+                }
+
+                // Draw groups are packed with no padding, so the cursor is already the record end.
+                meshes.Add(new SceneMesh(label, positions, normals, tangents, binormals, uvs, indices, ranges.ToArray(), Bounds3.FromPoints(positions)));
+            }
+            offset = cursor;
+        }
+
+        var bounds = Bounds3.Empty;
+        foreach (var mesh in meshes) bounds = bounds.Union(mesh.Bounds);
+        return new SceneModel(signature, materialNames, meshes, bounds);
+    }
+
+    /// <summary>
+    /// Area-weighted per-vertex normals accumulated from the triangles, exactly as the loader and
+    /// app.js derive them when the file carries no normal stream. Vertices of degenerate triangles
+    /// keep a zero normal rather than a NaN.
+    /// </summary>
+    internal static Vector3[] FlatNormals(Vector3[] positions, ushort[] indices)
+    {
+        var normals = new Vector3[positions.Length];
+        for (int i = 0; i + 2 < indices.Length; i += 3)
+        {
+            var a = positions[indices[i]];
+            var b = positions[indices[i + 1]];
+            var c = positions[indices[i + 2]];
+            var face = Vector3.Cross(b - a, c - a);
+            if (!IsFinite(face)) continue;
+            normals[indices[i]] += face;
+            normals[indices[i + 1]] += face;
+            normals[indices[i + 2]] += face;
+        }
+        for (int i = 0; i < normals.Length; i++)
+        {
+            float length = normals[i].Length();
+            normals[i] = length > 0f ? normals[i] / length : Vector3.Zero;
+        }
+        return normals;
+    }
+
+    static Vector3[] ReadVectors3(byte[] bytes, string source, long offset, int count)
+    {
+        var values = new Vector3[count];
+        for (int i = 0; i < count; i++)
+            values[i] = new Vector3(
+                F32(bytes, source, offset + i * 12),
+                F32(bytes, source, offset + i * 12 + 4),
+                F32(bytes, source, offset + i * 12 + 8));
+        return values;
+    }
+
+    static string ReadSignature(byte[] bytes, string source)
+    {
+        string signature = Text(bytes, 0, 8);
+        if (signature is not (FromObjSignature or NativeSignature))
+            throw new InvalidDataException($"{source}: unknown NMF signature \"{signature}\"; expected \"{FromObjSignature}\" or \"{NativeSignature}\".");
+        return signature;
+    }
+
+    /// <summary>NUL-terminated text of exactly <paramref name="max"/> bytes, decoded as Latin-1.</summary>
+    internal static string Text(byte[] bytes, int offset, int max)
+    {
+        int end = offset;
+        int limit = Math.Min(bytes.Length, offset + max);
+        while (end < limit && bytes[end] != 0) end++;
+        return end <= offset ? "" : Encoding.Latin1.GetString(bytes, offset, end - offset);
+    }
+
+    static bool IsFinite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+
+    static void Require(byte[] bytes, string source, long end, string what)
+    {
+        if (end > bytes.Length || end < 0)
+            throw new InvalidDataException($"{source}: {what} runs past the end of the file (offset 0x{end:X}, file is {bytes.Length} bytes).");
+    }
+
+    static uint U32(byte[] bytes, string source, long at)
+    {
+        Need(bytes, source, at, 4);
+        return BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan((int)at, 4));
+    }
+
+    static int I32(byte[] bytes, string source, long at)
+    {
+        Need(bytes, source, at, 4);
+        return BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan((int)at, 4));
+    }
+
+    static ushort U16(byte[] bytes, string source, long at)
+    {
+        Need(bytes, source, at, 2);
+        return BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan((int)at, 2));
+    }
+
+    static short I16(byte[] bytes, string source, long at)
+    {
+        Need(bytes, source, at, 2);
+        return BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan((int)at, 2));
+    }
+
+    static float F32(byte[] bytes, string source, long at)
+    {
+        Need(bytes, source, at, 4);
+        return BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan((int)at, 4));
+    }
+
+    static void Need(byte[] bytes, string source, long at, int count)
+    {
+        if (at < 0 || at + count > bytes.Length)
+            throw new InvalidDataException($"{source}: a read of {count} bytes at offset 0x{at:X} runs past the end of the file ({bytes.Length} bytes).");
+    }
+}

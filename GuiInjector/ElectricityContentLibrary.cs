@@ -1,0 +1,404 @@
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+namespace WorldOverhaul.Injector;
+internal sealed record ElectricityContentEntry(string Id, string Name, string Category, string Source,
+    string Folder, string PreviewPath, JsonObject Data)
+{
+    internal bool IsNative => Data["source"] is JsonValue source
+        ? string.Equals(source.GetValue<string>(), "Native", StringComparison.OrdinalIgnoreCase)
+        : Data["native"]?.GetValue<bool>() != false;
+}
+internal sealed class ElectricityContentDraft
+{
+    internal ElectricityContentEntry Entry { get; }
+    internal bool IsNew { get; set; }
+    internal bool IsBlank { get; }
+    internal bool RequiresSharedSaveConfirmation => !IsNew;
+    internal JsonObject Data { get; }
+    internal byte[] OriginalCatalogue { get; }
+    internal Dictionary<string, byte[]> OriginalAssets { get; } = new(StringComparer.OrdinalIgnoreCase);
+    internal List<Vector3> Attachments { get; }
+    readonly List<Vector3> originalAttachments;
+    readonly Vector3? originalReference;
+    internal Vector3? WireReference { get; set; }
+    internal byte[]? PendingPreview { get; set; }
+    internal Dictionary<string, byte[]> PendingAssets { get; } = new();
+    internal Dictionary<string, string> ImportedModels { get; } = new();
+    internal Dictionary<string, string> ImportedMaterials { get; } = new();
+    internal Dictionary<string, string> ImportedMaterialTexts { get; } = new();
+    internal string Name { get => Data["name"]?.GetValue<string>() ?? ""; set => Data["name"] = value; }
+    internal IReadOnlyList<string> Roles => (Data["models"]?.AsObject() ?? new()).Select(p => p.Key).ToArray();
+    internal ElectricityContentDraft(ElectricityContentEntry entry, byte[] original, bool blank = false)
+    {
+        Entry = entry; OriginalCatalogue = original; Data = (JsonObject)entry.Data.DeepClone(); IsBlank = blank;
+        Attachments = (Data["wire_attachments"]?.AsArray() ?? new()).Select(p => Point(p!)).ToList();
+        originalAttachments = Attachments.ToList();
+        WireReference = Data["wire_reference"] is JsonObject point ? Point(point) : null;
+        originalReference = WireReference;
+        if (!blank) foreach (string path in Directory.EnumerateFiles(entry.Folder, "*", SearchOption.AllDirectories)) {
+            string relative = Path.GetRelativePath(entry.Folder, path);
+            OriginalAssets[relative] = System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Local(relative)));
+        }
+    }
+    internal string Asset(string role) => ImportedModels.TryGetValue(role, out var imported) ? imported : Local(Data["models"]?[role]?.GetValue<string>() ?? throw new IOException("Missing model: " + role));
+    internal JsonObject Owner(string? variantId = null)
+    {
+        JsonObject owner = Data;
+        if (variantId != null) owner = Data["variants"]?.AsArray().OfType<JsonObject>().FirstOrDefault(v => v["id"]?.GetValue<string>() == variantId)
+            ?? throw new IOException("Unknown appearance: " + variantId);
+        return owner;
+    }
+    JsonObject Material(string role, string? variantId) => Owner(variantId)["materials"]?[role]?.AsObject() ?? throw new IOException("Missing material: " + role);
+    internal static string MaterialKey(string role, string? variantId) => (variantId ?? "default") + ":" + role;
+    internal string MaterialPath(string role, string? variantId = null) => ImportedMaterials.TryGetValue(MaterialKey(role, variantId), out var imported) ? imported : Local(Material(role, variantId)["material"]!.GetValue<string>());
+    internal string MaterialText(string role, string? variantId = null) {
+        if (ImportedMaterialTexts.TryGetValue(MaterialKey(role, variantId), out var imported)) return imported;
+        string relative = Material(role, variantId)["material"]!.GetValue<string>();
+        return PendingAssets.TryGetValue(relative, out var pending) ? Encoding.UTF8.GetString(pending) : CatalogueMaterial.Read(Material(role, variantId), Entry.Folder);
+    }
+    internal void CheckAssets(bool allowAdded = false)
+    {
+        if (IsBlank) {
+            if (Path.Exists(Entry.Folder)) throw new IOException("The new electricity draft's temporary asset path is no longer empty. Reopen before saving.");
+            return;
+        }
+        var current = Directory.EnumerateFiles(Entry.Folder, "*", SearchOption.AllDirectories)
+            .Select(p => Path.GetRelativePath(Entry.Folder, p)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // New staged files are permitted only if this draft owns them.
+        current.ExceptWith(PendingAssets.Keys.Select(p => p.Replace('/', Path.DirectorySeparatorChar)));
+        if (!allowAdded && !current.SetEquals(OriginalAssets.Keys)) throw new IOException("Electricity asset folder changed outside the editor. Reopen before saving.");
+        foreach (var asset in OriginalAssets) {
+            string path = Local(asset.Key);
+            if (!File.Exists(path) || !System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)).AsSpan().SequenceEqual(asset.Value))
+                throw new IOException("Electricity asset changed outside the editor. Reopen before saving: " + asset.Key);
+        }
+    }
+    internal void ValidateAssets()
+    {
+        void Require(string relative) {
+            string path = Local(relative);
+            if (!PendingAssets.ContainsKey(relative) && !File.Exists(path)) throw new IOException("Missing electricity asset: " + relative);
+        }
+        byte[] Bytes(string relative) => PendingAssets.TryGetValue(relative, out var pending) ? pending : File.ReadAllBytes(Local(relative));
+        void CheckOwner(JsonObject owner) {
+            if (owner["models"] is JsonObject models) foreach (var model in models) {
+                if (string.IsNullOrWhiteSpace(model.Value?.GetValue<string>())) throw new IOException("Choose a model for " + model.Key + ".");
+                Require(model.Value!.GetValue<string>());
+                if (owner["materials"]?[model.Key] is not JsonObject) throw new IOException("Missing material for electricity model role: " + model.Key);
+            }
+            if (owner["materials"] is JsonObject materials) foreach (var pair in materials) {
+                var material = pair.Value!.AsObject();
+                string relative = material["material"]?.GetValue<string>() ?? "";
+                if (string.IsNullOrWhiteSpace(relative)) throw new IOException("Choose a material for " + pair.Key + ".");
+                Require(relative);
+                string text = PendingAssets.TryGetValue(relative, out var bytes) ? Encoding.UTF8.GetString(bytes) : CatalogueMaterial.Read(material, Entry.Folder);
+                ElectricityContentLibrary.ValidateMaterialText(text);
+                if (Data["models"]?[pair.Key] is JsonValue modelRef) {
+                    string modelPath = modelRef.GetValue<string>(); Require(modelPath);
+                    _ = WorldOverhaul.BuildingEditor.Formats.NmfReader.Read(Bytes(modelPath), modelPath);
+                    // Native materials resolve by name with first-record fallback,
+                    // not by MTL ordinal count. Shipped models can omit the NMF
+                    // name table as well; do not invent stricter table requirements.
+                }
+                foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(text,
+                    @"(?im)^\s*\$(?:TEXTURE_MTL|TEXTURE_NOMIP_MTL|TEXTURE_MTL_NOMIP|TEXTURE|TEXTURE_NOMIP)\s+\d+\s+([^\r\n]+)")) {
+                    string texture = match.Groups[1].Value.Trim().Trim('"');
+                    string resolved = Configuration.Within(Path.GetDirectoryName(Local(relative))!, texture);
+                    string textureRelative = Path.GetRelativePath(Entry.Folder, resolved).Replace('\\', '/');
+                    Require(textureRelative);
+                    ElectricityContentLibrary.ValidateTexture(Bytes(textureRelative), textureRelative);
+                }
+            }
+            if (owner["textures"] is JsonArray textures) foreach (var texture in textures) Require(texture!.GetValue<string>());
+        }
+        CheckOwner(Data);
+        if (Data["variants"] is JsonArray variants) foreach (var variant in variants.OfType<JsonObject>()) CheckOwner(variant);
+    }
+    internal string Local(string relative) => Configuration.Within(Entry.Folder, relative);
+    internal void AddPoint(Vector3 point)
+    {
+        Attachments.Add(point);
+        if (Data["wire_endpoint_order"] is JsonArray order) order.Add(Attachments.Count - 1);
+    }
+    internal void SetPoint(int index, Vector3 point) => Attachments[index] = point;
+    internal void RemovePoint(int index)
+    {
+        Attachments.RemoveAt(index);
+        if (Data["wire_endpoint_order"] is JsonArray order)
+            Data["wire_endpoint_order"] = new JsonArray(order.Select(n => n!.GetValue<int>()).Where(i => i != index).Select(i => (JsonNode?)JsonValue.Create(i > index ? i - 1 : i)).ToArray());
+    }
+    internal void MovePoint(int index, int destination)
+    {
+        if (destination < 0 || destination >= Attachments.Count) throw new ArgumentOutOfRangeException(nameof(destination));
+        var identities = Enumerable.Range(0, Attachments.Count).ToList();
+        int identity = identities[index]; identities.RemoveAt(index); identities.Insert(destination, identity);
+        var point = Attachments[index]; Attachments.RemoveAt(index); Attachments.Insert(destination, point);
+        if (Data["wire_endpoint_order"] is JsonArray order)
+            Data["wire_endpoint_order"] = new JsonArray(order.Select(n => (JsonNode?)JsonValue.Create(identities.IndexOf(n!.GetValue<int>()))).ToArray());
+    }
+    internal JsonObject Prepared()
+    {
+        if (string.IsNullOrWhiteSpace(Name) || Name.Length > 120 || Name.Any(char.IsControl)) throw new IOException("Enter a name (maximum 120 characters).");
+        foreach (string property in new[] { "diameter_m", "model_extent_factor" })
+            if (Data[property] != null && (!Data[property]!.AsValue().TryGetValue<double>(out var value) || !double.IsFinite(value) || value <= 0)) throw new IOException(property + " must be a positive finite number.");
+        ValidateRecipe(Data);
+        if (Data["variants"] is JsonArray variants) foreach (var appearance in variants.OfType<JsonObject>()) ValidateRecipe(appearance);
+        foreach (var p in Attachments) Validate(p);
+        if (WireReference is Vector3 reference) Validate(reference);
+        var result = (JsonObject)Data.DeepClone();
+        if (!Attachments.SequenceEqual(originalAttachments)) result["wire_attachments"] = new JsonArray(Attachments.Select(p => (JsonNode?)JsonPoint(p)).ToArray());
+        if (WireReference != originalReference) { if (WireReference is Vector3 p) result["wire_reference"] = JsonPoint(p); else result.Remove("wire_reference"); }
+        if (result["wire_endpoint_order"] is JsonArray order) {
+            var indexes = order.Select(n => n!.GetValue<int>()).Order().ToArray();
+            if (!indexes.SequenceEqual(Enumerable.Range(0, Attachments.Count))) throw new IOException("Wire endpoint order must contain each attachment exactly once.");
+        }
+        return result;
+    }
+    static void ValidateRecipe(JsonObject owner) => CatalogueRecipeEditor.Validate(owner);
+    static void Validate(Vector3 point) { if (!float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z)) throw new IOException("Attachment coordinates must be finite numbers."); }
+    static Vector3 Point(JsonNode p) => new(p["x"]!.GetValue<float>(), p["y"]!.GetValue<float>(), p["z"]!.GetValue<float>());
+    static JsonObject JsonPoint(Vector3 p) => new() { ["x"] = p.X, ["y"] = p.Y, ["z"] = p.Z };
+}
+internal sealed class ElectricityContentLibrary
+{
+    readonly string root, catalogue, media;
+    internal ElectricityContentLibrary(string runtimeRoot)
+    {
+        root = Configuration.Within(runtimeRoot, "vfx/infrastructure/content/electricity");
+        media = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(runtimeRoot))!, "media_soviet");
+        catalogue = Configuration.Within(root, "electricity.json");
+    }
+    internal IReadOnlyList<ElectricityContentEntry> Entries => Load();
+    internal IReadOnlyList<ElectricityContentEntry> Load()
+    {
+        var document = Parse(Read());
+        _ = CatalogueIdentity.NextId(Items(document));
+        _ = CatalogueIdentity.EraSupported(document);
+        var entries = Items(document).OfType<JsonObject>().Select(Entry).ToArray();
+        if (entries.Select(e => e.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != entries.Length) throw new IOException("Duplicate electricity catalogue identifiers.");
+        return entries.OrderBy(e => e.Category).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+    ElectricityContentEntry Entry(JsonObject data)
+    {
+        string folder = Configuration.Within(root, Text(data, "asset_directory"));
+        string preview = data["preview"] is JsonValue p && !string.IsNullOrWhiteSpace(p.GetValue<string>()) ? Configuration.Within(folder, p.GetValue<string>()) : "";
+        string identity = CatalogueIdentity.Reference(data);
+        if (Text(data, "asset_directory") != identity) throw new IOException("Electricity asset directory must match its identifier: " + identity);
+        return new(identity, Text(data, "name"), Text(data, "category"), data["source"]?.GetValue<string>() ?? (data["native"]?.GetValue<bool>() == false ? "Custom" : "Native"), folder, preview, (JsonObject)data.DeepClone());
+    }
+    internal ElectricityContentDraft Edit(ElectricityContentEntry entry)
+    {
+        byte[] bytes = Read();
+        var current = Items(Parse(bytes)).OfType<JsonObject>().SingleOrDefault(e => CatalogueIdentity.Reference(e) == entry.Id) ?? throw new IOException("Catalogue entry no longer exists.");
+        if (!JsonNode.DeepEquals(current, entry.Data)) throw new IOException("Electricity catalogue changed. Refresh before editing.");
+        return new(Entry(current), bytes);
+    }
+    internal ElectricityContentDraft CopyDraft(ElectricityContentEntry entry)
+    {
+        var draft = Edit(entry); draft.IsNew = true;
+        draft.Name += " - Copy";
+        draft.Data["source"] = "Custom";
+        draft.Data.Remove("native");
+        foreach (string key in new[] { "id", "internal_name", "asset_directory" }) draft.Data.Remove(key);
+        return draft;
+    }
+    internal ElectricityContentDraft NewDraft(string category)
+    {
+        if (category is not ("overhead" or "underground")) throw new ArgumentException("Choose overhead or underground electricity.", nameof(category));
+        byte[] original = Read();
+        var models = new JsonObject(); var materials = new JsonObject();
+        foreach (string role in category == "overhead" ? new[] { "pylon" } : new[] { "cable", "portal" }) {
+            models[role] = "";
+            materials[role] = new JsonObject { ["material"] = "" };
+        }
+        var data = new JsonObject {
+            ["name"] = "", ["source"] = "Custom", ["category"] = category,
+            ["models"] = models, ["materials"] = materials, ["textures"] = new JsonArray(),
+            ["construction_phases"] = new JsonArray()
+        };
+        if (category == "overhead") {
+            materials["wires"] = new JsonObject { ["material"] = "" };
+            data["wire_attachments"] = new JsonArray(); data["model_extent_factor"] = 1;
+        }
+        // This virtual source folder is never created. Imported bytes remain in
+        // the draft until Save allocates the real catalogue identity and folder.
+        string folder = Configuration.Within(root, ".blank-" + Guid.NewGuid().ToString("N"));
+        return new(new ElectricityContentEntry("", "", category, "Custom", folder, "", data), original, blank: true) { IsNew = true };
+    }
+    internal void ImportModel(ElectricityContentDraft draft, string role, string path)
+    {
+        if (!draft.Roles.Contains(role) || !Path.GetExtension(path).Equals(".nmf", StringComparison.OrdinalIgnoreCase)) throw new IOException("Choose an NMF model for an existing model role.");
+        byte[] bytes = ImportBytes(path);
+        var model = WorldOverhaul.BuildingEditor.Formats.NmfReader.Read(bytes, path); var extent = model.Bounds.Extent;
+        if (model.Bounds.IsEmpty || !float.IsFinite(extent.X) || !float.IsFinite(extent.Y) || !float.IsFinite(extent.Z)) throw new IOException("Invalid model bounds.");
+        if (draft.Data["model_dimensions"] is not JsonObject) draft.Data["model_dimensions"] = new JsonObject();
+        draft.Data["model_dimensions"]![role] = new JsonObject { ["width_m"] = extent.X, ["height_m"] = extent.Y, ["length_m"] = extent.Z };
+        string relative = "import_" + Guid.NewGuid().ToString("N") + "/" + Path.GetFileName(path);
+        draft.PendingAssets[relative] = bytes; draft.Data["models"]![role] = relative; draft.ImportedModels[role] = Path.GetFullPath(path);
+    }
+    internal void ImportMaterial(ElectricityContentDraft draft, string role, string path, string? variantId = null)
+    {
+        var owner = draft.Owner(variantId);
+        if (owner["materials"]?[role] is not JsonObject || !Path.GetExtension(path).Equals(".mtl", StringComparison.OrdinalIgnoreCase)) throw new IOException("Choose an MTL for an existing material role.");
+        string originalText = Encoding.UTF8.GetString(ImportBytes(path)).TrimStart('\uFEFF');
+        _ = NormalizeMaterial(originalText);
+        string text = originalText;
+        string folder = "import_" + Guid.NewGuid().ToString("N");
+        var assets = new Dictionary<string, byte[]>();
+        var textures = new List<string>();
+        int textureIndex = 0;
+        text = System.Text.RegularExpressions.Regex.Replace(text,
+            @"(?im)^(\s*)\$(TEXTURE_MTL|TEXTURE_NOMIP_MTL|TEXTURE_MTL_NOMIP|TEXTURE|TEXTURE_NOMIP)\s+(\d+)\s+([^\r\n]+)", match => {
+            string token = match.Groups[2].Value.ToUpperInvariant();
+            string filename = match.Groups[4].Value.Trim().Trim('"');
+            string texture = Configuration.Within(token.Contains("MTL", StringComparison.Ordinal) ? Path.GetDirectoryName(Path.GetFullPath(path))! : media, filename);
+            if (!Path.GetExtension(texture).Equals(".dds", StringComparison.OrdinalIgnoreCase)) throw new IOException("Material textures must be DDS files.");
+            string ownedName = "texture_" + textureIndex++ + ".dds";
+            string relative = folder + "/" + ownedName;
+            byte[] textureBytes = ImportBytes(texture); ValidateTexture(textureBytes, filename);
+            assets[relative] = textureBytes; textures.Add(relative);
+            return match.Groups[1].Value + (token.Contains("NOMIP", StringComparison.Ordinal) ? "$TEXTURE_NOMIP_MTL " : "$TEXTURE_MTL ") + match.Groups[3].Value + " " + ownedName;
+        });
+        if (textures.Count == 0) throw new IOException("The material must reference a local DDS texture.");
+        var material = (JsonObject)owner["materials"]![role]!.DeepClone();
+        material["material"] = folder + "/" + Path.GetFileName(path);
+        material.Remove("file"); material.Remove("material_definition");
+        assets[material["material"]!.GetValue<string>()] = new UTF8Encoding(false).GetBytes(text);
+        foreach (var asset in assets) draft.PendingAssets[asset.Key] = asset.Value;
+        owner["materials"]![role] = material; draft.ImportedMaterials[ElectricityContentDraft.MaterialKey(role, variantId)] = Path.GetFullPath(path);
+        draft.ImportedMaterialTexts[ElectricityContentDraft.MaterialKey(role, variantId)] = originalText;
+        var list = owner["textures"] as JsonArray ?? new JsonArray();
+        if (list.Parent == null) owner["textures"] = list;
+        foreach (string texture in textures) if (!list.Any(n => n?.GetValue<string>() == texture)) list.Add(texture);
+    }
+    internal static void ValidateTexture(byte[] bytes, string name)
+    {
+        if (bytes.Length < 128 || !bytes.AsSpan(0, 4).SequenceEqual(new byte[] { 68, 68, 83, 32 })) throw new IOException("Invalid DDS texture: " + name);
+        uint width = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(16));
+        uint height = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12));
+        if (width == 0 || height == 0 || width > 4096 || height > 4096) throw new IOException("DDS dimensions must be 1-4096: " + name);
+        uint U32(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset));
+        if (U32(4) != 124 || U32(76) != 32) throw new IOException("Invalid DDS header sizes: " + name);
+        if (U32(84) == 0x30315844) {
+            // Authored catalogue pylons include BC7. The legacy CPU preview decoder
+            // does not support it; validate its actual 2D block payload without conversion.
+            if (bytes.Length < 148 || U32(132) != 3 || U32(136) != 0 || U32(140) != 1)
+                throw new IOException("Only a single 2D DX10 DDS texture is supported: " + name);
+            int block = U32(128) switch { 71 or 72 or 80 or 81 => 8, 74 or 75 or 77 or 78 or 83 or 84 or 95 or 96 or 98 or 99 => 16, _ => throw new IOException("Unsupported DX10 DDS block format: " + name) };
+            uint levels = Math.Max(1, U32(28)), maximum = 1; uint largest = Math.Max(width, height);
+            while (largest > 1) { largest >>= 1; maximum++; }
+            if (levels > maximum) throw new IOException("Invalid DDS mip count: " + name);
+            long required = 148;
+            for (uint mip = 0, w = width, h = height; mip < levels; mip++, w = Math.Max(1, w / 2), h = Math.Max(1, h / 2)) required += (long)((w + 3) / 4) * ((h + 3) / 4) * block;
+            if (bytes.LongLength < required) throw new IOException("Truncated DX10 DDS texture: " + name);
+            return;
+        }
+        _ = WorldOverhaul.BuildingEditor.Formats.DdsImage.Decode(bytes, name);
+    }
+    internal static void ValidateMaterialText(string text) => _ = NormalizeMaterial(text);
+    static string NormalizeMaterial(string text)
+    {
+        string? block = null; var names = new HashSet<string>(StringComparer.Ordinal); var slots = new HashSet<int>(); var result = new StringBuilder();
+        void Finish() { if (block != null && !slots.Contains(0)) throw new IOException("Material " + block + " requires diffuse texture slot 0."); block = null; slots.Clear(); }
+        foreach (string raw in text.Replace("\r\n", "\n").Split('\n')) {
+            string line = raw.Trim(); var parts = line.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+            string token = parts.Length == 0 ? "" : parts[0].ToUpperInvariant();
+            if (token == "$SUBMATERIAL") {
+                Finish(); block = parts.Length > 1 ? parts[1].Trim() : "";
+                if (block.Length == 0 || !names.Add(block)) throw new IOException("Missing or duplicate submaterial name.");
+            } else if (token == "$END") Finish();
+            else if (token.StartsWith("$TEXTURE", StringComparison.Ordinal)) {
+                if (block == null || parts.Length != 2) throw new IOException("Texture must belong to a submaterial.");
+                if (token is not ("$TEXTURE" or "$TEXTURE_MTL" or "$TEXTURE_NOMIP" or "$TEXTURE_NOMIP_MTL" or "$TEXTURE_MTL_NOMIP")) throw new IOException("Unsupported texture directive: " + token);
+                var fields = parts[1].Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+                if (fields.Length != 2 || !int.TryParse(fields[0], out int slot) || slot < 0 || !slots.Add(slot)) throw new IOException("Invalid or duplicate texture slot.");
+            }
+            result.AppendLine(raw);
+        }
+        Finish(); if (names.Count == 0) throw new IOException("Material requires a SUBMATERIAL block."); return result.ToString();
+    }
+    static byte[] ImportBytes(string path)
+    {
+        Configuration.Within(Path.GetDirectoryName(Path.GetFullPath(path))!, Path.GetFileName(path));
+        var info = new FileInfo(path); if (!info.Exists || info.Length == 0 || info.Length > 64 * 1024 * 1024) throw new IOException("Missing or oversized imported asset.");
+        return File.ReadAllBytes(path);
+    }
+    internal ElectricityContentEntry Save(ElectricityContentDraft draft)
+    {
+        Check(draft.OriginalCatalogue); draft.CheckAssets(); draft.ValidateAssets();
+        var document = Parse(draft.OriginalCatalogue); var entries = Items(document);
+        var data = draft.Prepared();
+        int index = -1;
+        string targetFolder = draft.Entry.Folder;
+        if (draft.IsNew) {
+            // Allocate against the freshly checked catalogue, never at editor-open time.
+            string identity = CatalogueIdentity.AssignNew(data, entries, draft.Name, draft.Entry.Category);
+            targetFolder = Configuration.Within(root, identity);
+            if (Directory.Exists(targetFolder) || File.Exists(targetFolder)) throw new IOException("The new electricity asset folder already exists.");
+            data["source"] = "Custom"; data.Remove("native");
+        } else {
+            index = Enumerable.Range(0, entries.Count).Single(i => entries[i] is JsonObject item && CatalogueIdentity.Reference(item) == draft.Entry.Id);
+            foreach (string key in new[] { "id", "internal_name", "category", "asset_directory" }) {
+                if (draft.Entry.Data.ContainsKey(key)) data[key] = draft.Entry.Data[key]?.DeepClone();
+                else data.Remove(key);
+            }
+            if (draft.PendingAssets.Count == 0 && draft.PendingPreview == null && JsonNode.DeepEquals(entries[index], data)) return Entry(data);
+        }
+        byte[]? preview = draft.PendingPreview;
+        string? previewName = null;
+        if (preview != null) {
+            if (preview.Length == 0 || preview.Length > 8 * 1024 * 1024 || !preview.AsSpan().StartsWith(new byte[] {137,80,78,71,13,10,26,10})) throw new IOException("Preview must be a PNG up to 8 MiB.");
+            using var image = SkiaSharp.SKBitmap.Decode(preview);
+            if (image == null || image.Width > 4096 || image.Height > 4096) throw new IOException("Invalid or oversized preview image.");
+            previewName = "preview_" + Guid.NewGuid().ToString("N") + ".png"; data["preview"] = previewName;
+        }
+        string? stage = null; bool published = false;
+        var written = new List<string>();
+        try {
+            string writeFolder = targetFolder;
+            if (draft.IsNew) {
+                stage = Configuration.Within(Path.GetDirectoryName(root)!, ".electricity-save-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(stage); writeFolder = stage;
+                foreach (var asset in draft.OriginalAssets) {
+                    string destination = Configuration.Within(stage, asset.Key);
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                    File.Copy(draft.Local(asset.Key), destination);
+                }
+            }
+            foreach (var asset in draft.PendingAssets) {
+                string target = Configuration.Within(writeFolder, asset.Key);
+                if (File.Exists(target)) throw new IOException("Imported asset destination already exists.");
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.WriteAllBytes(target, asset.Value); written.Add(target);
+            }
+            if (previewName != null) {
+                string path = Configuration.Within(writeFolder, previewName);
+                File.WriteAllBytes(path, preview!); written.Add(path);
+            }
+            if (draft.IsNew) entries.Add(data); else entries[index] = data;
+            string text = document.ToJsonString(new JsonSerializerOptions(JsonSerializerOptions.Default) { WriteIndented = true });
+            string old = Encoding.UTF8.GetString(draft.OriginalCatalogue);
+            string newline = old.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            text = text.Replace("\r\n", "\n").Replace("\n", newline) + newline;
+            byte[] content = Encoding.UTF8.GetBytes(text);
+            if (draft.OriginalCatalogue.AsSpan().StartsWith(new byte[] {239,187,191})) content = new byte[] {239,187,191}.Concat(content).ToArray();
+            Check(draft.OriginalCatalogue); draft.CheckAssets(allowAdded: !draft.IsNew);
+            if (draft.IsNew) {
+                if (Directory.Exists(targetFolder) || File.Exists(targetFolder)) throw new IOException("The new electricity asset folder already exists.");
+                Directory.Move(stage!, targetFolder); stage = null; published = true;
+            }
+            Configuration.SaveAtomicBytes(catalogue, content);
+            return Entry(data);
+        } catch {
+            if (published && Directory.Exists(targetFolder)) Directory.Delete(targetFolder, true);
+            if (!draft.IsNew) foreach (string path in written) if (File.Exists(path)) File.Delete(path);
+            throw;
+        } finally { if (stage != null && Directory.Exists(stage)) Directory.Delete(stage, true); }
+    }
+    void Check(byte[] expected) { if (!Read().AsSpan().SequenceEqual(expected)) throw new IOException("Electricity catalogue changed outside the editor. Reopen before saving."); }
+    byte[] Read() { Configuration.Within(root, "electricity.json"); return File.ReadAllBytes(catalogue); }
+    static JsonObject Parse(byte[] bytes) => JsonNode.Parse(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'))?.AsObject() ?? throw new IOException("Invalid electricity catalogue.");
+    static JsonArray Items(JsonObject document) => document["electricity"]?.AsArray() ?? throw new IOException("Missing electricity catalogue entries.");
+    static string Text(JsonObject node, string key) => node[key]?.GetValue<string>() ?? throw new IOException("Missing " + key + ".");
+}

@@ -1,0 +1,281 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Fragment>
+    <UI Id="WorldOverhaulUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <DialogRef Id="ErrorDlg" /><DialogRef Id="FatalError" /><DialogRef Id="FilesInUse" />
+      <DialogRef Id="ProgressDlg" /><DialogRef Id="UserExit" /><DialogRef Id="ExitDialog" />
+      <!-- The exit dialog is the successful post-transaction boundary for both
+           install and uninstall. Nothing here runs inside the installation
+           transaction, so a cancelled or failed uninstall keeps its Steam entry.
+           The order is: remove this installation's own entry (uninstall only),
+           write the shortcut, start the selected Steam client and ask the player
+           to confirm the sign-in, then allow the optional launcher start. The
+           restart gate is unconditional for a selected integration, so a failed
+           registration still blocks the launcher until Steam is running and the
+           player has confirmed the sign-in. -->
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="RemoveSteamShortcut" Order="1"
+               Condition="REMOVE ~= &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND NOT HELPERGAME" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="RegisterSteamShortcut" Order="2"
+               Condition="ADDSTEAM = 1 AND NOT (REMOVE ~= &quot;ALL&quot;) AND NOT HELPERGAME" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="RestartSteam" Order="3"
+               Condition="STEAMNEEDSRESTART = 1 AND NOT (REMOVE ~= &quot;ALL&quot;) AND NOT HELPERGAME" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchWorldOverhaul" Order="4"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed AND NOT (REMOVE ~= &quot;ALL&quot;) AND NOT HELPERGAME AND (STEAMNEEDSRESTART &lt;&gt; 1 OR STEAMREADY = 1)" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+      <!-- Windows Installer formats control text only when it creates a dialog, and
+           NewDialog removes the present dialog before creating the named one.
+           Publishing NewDialog for the dialog that hosts the publishing control
+           makes the installer create a second copy of an active dialog, which fails
+           with error 2856 and left the game field empty in 0.1.7. Selection and the
+           validated result therefore live on genuinely distinct dialogs, so the
+           review page is created after ValidateSelection computed its values.
+           A single resolved path skips this page and is reviewed directly on
+           SetupDlg, which keeps the Change button back to this page. -->
+      <Dialog Id="GameDlg" Width="400" Height="344" Title="WorldOverhaul Setup">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="370" Height="20" Text="{\WixUI_Font_Bigger}WorldOverhaul [ProductVersion]" />
+        <Control Id="Description" Type="Text" X="15" Y="36" Width="370" Height="30" Text="Select your game's SOVIET64.exe. WorldOverhaul is installed into a WorldOverhaul folder beside it. Close the game and the launcher before continuing." />
+        <!-- Detected installations: the installer never scans the whole disk, so a
+             preselected candidate is offered here and a chosen one fills GAMEEXE.
+             The custom action translates the index because the installer does not
+             format property references inside control-event values. Every detected
+             installation gets its own button; more than eight are reported. -->
+        <Control Id="Detected" Type="Text" X="15" Y="70" Width="370" Height="12" Text="Detected installations (click one to use it):" HideCondition="NOT STEAMGAME1" />
+        <Control Id="Pick1" Type="PushButton" X="15" Y="84" Width="370" Height="14" Text="[STEAMGAME1]" HideCondition="NOT STEAMGAME1">
+          <Publish Property="STEAMGAMECHOICE" Value="1" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamSelection" Order="2" />
+          <Publish Event="DoAction" Value="ValidateSelection" Order="3" />
+          <Publish Event="NewDialog" Value="SetupDlg" Order="4" />
+        </Control>
+        <Control Id="Pick2" Type="PushButton" X="15" Y="99" Width="370" Height="14" Text="[STEAMGAME2]" HideCondition="NOT STEAMGAME2">
+          <Publish Property="STEAMGAMECHOICE" Value="2" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamSelection" Order="2" />
+          <Publish Event="DoAction" Value="ValidateSelection" Order="3" />
+          <Publish Event="NewDialog" Value="SetupDlg" Order="4" />
+        </Control>
+        <Control Id="Pick3" Type="PushButton" X="15" Y="114" Width="370" Height="14" Text="[STEAMGAME3]" HideCondition="NOT STEAMGAME3">
+          <Publish Property="STEAMGAMECHOICE" Value="3" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamSelection" Order="2" />
+          <Publish Event="DoAction" Value="ValidateSelection" Order="3" />
+          <Publish Event="NewDialog" Value="SetupDlg" Order="4" />
+        </Control>
+        <Control Id="Pick4" Type="PushButton" X="15" Y="129" Width="370" Height="14" Text="[STEAMGAME4]" HideCondition="NOT STEAMGAME4">
+          <Publish Property="STEAMGAMECHOICE" Value="4" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamSelection" Order="2" />
+          <Publish Event="DoAction" Value="ValidateSelection" Order="3" />
+          <Publish Event="NewDialog" Value="SetupDlg" Order="4" />
+        </Control>
+        <Control Id="Pick5" Type="PushButton" X="15" Y="144" Width="370" Height="14" Text="[STEAMGAME5]" HideCondition="NOT STEAMGAME5">
+          <Publish Property="STEAMGAMECHOICE" Value="5" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamSelection" Order="2" />
+          <Publish Event="DoAction" Value="ValidateSelection" Order="3" />
+          <Publish Event="NewDialog" Value="SetupDlg" Order="4" />
+        </Control>
+        <Control Id="Pick6" Type="PushButton" X="15" Y="159" Width="370" Height="14" Text="[STEAMGAME6]" HideCondition="NOT STEAMGAME6">
+          <Publish Property="STEAMGAMECHOICE" Value="6" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamSelection" Order="2" />
+          <Publish Event="DoAction" Value="ValidateSelection" Order="3" />
+          <Publish Event="NewDialog" Value="SetupDlg" Order="4" />
+        </Control>
+        <Control Id="Pick7" Type="PushButton" X="15" Y="174" Width="370" Height="14" Text="[STEAMGAME7]" HideCondition="NOT STEAMGAME7">
+          <Publish Property="STEAMGAMECHOICE" Value="7" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamSelection" Order="2" />
+          <Publish Event="DoAction" Value="ValidateSelection" Order="3" />
+          <Publish Event="NewDialog" Value="SetupDlg" Order="4" />
+        </Control>
+        <Control Id="Pick8" Type="PushButton" X="15" Y="189" Width="370" Height="14" Text="[STEAMGAME8]" HideCondition="NOT STEAMGAME8">
+          <Publish Property="STEAMGAMECHOICE" Value="8" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamSelection" Order="2" />
+          <Publish Event="DoAction" Value="ValidateSelection" Order="3" />
+          <Publish Event="NewDialog" Value="SetupDlg" Order="4" />
+        </Control>
+        <Control Id="GameOverflow" Type="Text" X="15" Y="206" Width="370" Height="24" Text="More installations were found than can be listed here. Use Browse to select the SOVIET64.exe you want." HideCondition="NOT STEAMGAMEOVERFLOW" />
+        <Control Id="Hint" Type="Text" X="15" Y="232" Width="370" Height="14" Text="Select SOVIET64.exe first" HideCondition="GAMEEXE" />
+        <Control Id="Game" Type="Edit" X="15" Y="250" Width="285" Height="18" Property="GAMEEXE" DisableCondition="HELPERGAME" />
+        <Control Id="Browse" Type="PushButton" X="310" Y="250" Width="75" Height="18" Text="Browse..." DisableCondition="HELPERGAME">
+          <!-- A canceled file picker leaves GAMEEXE untouched and must not validate or
+               leave this page; BrowseGame reports a real selection with BROWSESELECTED. -->
+          <Publish Event="DoAction" Value="BrowseGame" Order="1" />
+          <Publish Event="DoAction" Value="ValidateSelection" Order="2" Condition="BROWSESELECTED" />
+          <Publish Event="NewDialog" Value="SetupDlg" Order="3" Condition="BROWSESELECTED" />
+        </Control>
+        <Control Id="Error" Type="Text" X="15" Y="274" Width="370" Height="30" Text="[VALIDATIONERROR]" />
+        <Control Id="Next" Type="PushButton" X="220" Y="308" Width="80" Height="18" Default="yes" Text="Next">
+          <Publish Event="DoAction" Value="ValidateSelection" Order="1" />
+          <Publish Event="NewDialog" Value="SetupDlg" Order="2" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="310" Y="308" Width="75" Height="18" Cancel="yes" Text="Cancel">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+      <Dialog Id="SetupDlg" Width="400" Height="344" Title="WorldOverhaul Setup">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="370" Height="20" Text="{\WixUI_Font_Bigger}WorldOverhaul [ProductVersion]" />
+        <Control Id="Description" Type="Text" X="15" Y="36" Width="370" Height="28" Text="Review the destination, shortcuts and Steam integration. Setup closes Steam, adds the shortcut after the files are installed and starts Steam again before WorldOverhaul may open. Close the game and the launcher before continuing." />
+        <Control Id="GamePath" Type="Text" X="15" Y="68" Width="370" Height="14" Text="Game: [GAMEEXE]" NoWrap="yes" HideCondition="NOT GAMEEXE" />
+        <Control Id="Destination" Type="Text" X="15" Y="84" Width="370" Height="26" Text="Destination: [INSTALLFOLDER]" ShowCondition="SELECTIONVALID" HideCondition="NOT SELECTIONVALID" />
+        <Control Id="Error" Type="Text" X="15" Y="112" Width="370" Height="28" Text="[VALIDATIONERROR]" />
+        <Control Id="Desktop" Type="CheckBox" X="15" Y="144" Width="350" Height="15" Property="DESKTOPSHORTCUT" CheckBoxValue="1" Text="Create a Windows desktop shortcut" HideCondition="WINEDETECTED" />
+        <Control Id="Menu" Type="CheckBox" X="15" Y="161" Width="350" Height="15" Property="MENUSHORTCUT" CheckBoxValue="1" Text="Create a Windows Start menu shortcut" HideCondition="WINEDETECTED" />
+        <Control Id="Linux" Type="Text" X="15" Y="144" Width="370" Height="32" Text="Wine/Proton detected. Use install-linux.sh for Linux desktop/application-menu shortcuts bound to your selected prefix." HideCondition="NOT WINEDETECTED" />
+        <!-- Steam integration notice: the client is closed before installing, the
+             shortcut is written afterwards, and the client is started and verified
+             again before the launcher may open. -->
+        <Control Id="SteamCheck" Type="CheckBox" X="15" Y="182" Width="370" Height="15" Property="ADDSTEAM" CheckBoxValue="1" Text="Add WorldOverhaul to the Steam library" ShowCondition="NOT HELPERGAME AND STEAMTARGETCOUNT &gt; 0" HideCondition="HELPERGAME OR NOT STEAMTARGETCOUNT OR STEAMTARGETCOUNT &lt;= 0" />
+        <Control Id="SteamNone" Type="Text" X="15" Y="182" Width="370" Height="30" Text="No Steam client was detected. The installation continues without a Steam shortcut." ShowCondition="NOT HELPERGAME AND (NOT STEAMTARGETCOUNT OR STEAMTARGETCOUNT &lt;= 0)" HideCondition="HELPERGAME OR STEAMTARGETCOUNT &gt; 0" />
+        <Control Id="SteamInfo" Type="Text" X="15" Y="200" Width="370" Height="26" Text="Setup closes Steam, adds the shortcut after the files are installed, then starts Steam again; you confirm the sign-in to the selected account before WorldOverhaul may open. Steam: [STEAMTARGETINFO]" ShowCondition="NOT HELPERGAME AND STEAMTARGETCOUNT &gt; 0" HideCondition="HELPERGAME OR NOT STEAMTARGETCOUNT OR STEAMTARGETCOUNT &lt;= 0" />
+        <Control Id="LinuxHelperInfo" Type="Text" X="15" Y="182" Width="370" Height="44" Text="The Linux setup helper manages your Linux shortcuts and Steam integration. Finish this wizard to return to that setup." ShowCondition="HELPERGAME" HideCondition="NOT HELPERGAME" />
+        <?if $(var.CleanRelease) = 1 ?>
+        <Control Id="Preserve" Type="Text" X="15" Y="230" Width="370" Height="32" Text="CLEAN RELEASE: permanently deletes the entire destination folder, including settings, components, logs and state, before installing. Deleted data cannot be restored by installer rollback." />
+        <?else?>
+        <Control Id="Preserve" Type="Text" X="15" Y="230" Width="370" Height="28" Text="Updates and uninstall preserve configuration and user data. After installation you can choose to open the launcher. The game will not start automatically." />
+        <?endif?>
+        <Control Id="Install" Type="PushButton" X="220" Y="316" Width="80" Height="18" Default="yes" Text="Install / update" ShowCondition="SELECTIONVALID" EnableCondition="SELECTIONVALID" HideCondition="NOT SELECTIONVALID" DisableCondition="NOT SELECTIONVALID">
+          <Publish Event="DoAction" Value="ValidateSelection" Order="1" />
+          <Publish Event="NewDialog" Value="SteamAccountDlg" Order="2" Condition="SELECTIONVALID AND ADDSTEAM = 1 AND STEAMNEEDSACCOUNT = 1" />
+          <Publish Event="DoAction" Value="PrepareSteamClose" Order="3" Condition="SELECTIONVALID AND ADDSTEAM = 1 AND STEAMNEEDSACCOUNT &lt;&gt; 1" />
+          <Publish Event="EndDialog" Value="Return" Order="4" Condition="SELECTIONVALID AND NOT (ADDSTEAM = 1 AND STEAMRUNNING = 1)" />
+          <Publish Event="NewDialog" Value="SteamCloseDlg" Order="5" Condition="SELECTIONVALID AND ADDSTEAM = 1 AND STEAMRUNNING = 1" />
+          <Publish Event="NewDialog" Value="GameDlg" Order="6" Condition="NOT SELECTIONVALID" />
+        </Control>
+        <Control Id="Back" Type="PushButton" X="140" Y="316" Width="75" Height="18" Text="Change...">
+          <Publish Event="NewDialog" Value="GameDlg" Order="1" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="310" Y="316" Width="75" Height="18" Cancel="yes" Text="Cancel">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+      <!-- Guided account choice when more than one Steam client/account is known.
+           The buttons translate to the account via ApplySteamTarget, so no control
+           event depends on a formatted property value. Continue refuses to leave
+           while the account is still unresolved. -->
+      <Dialog Id="SteamAccountDlg" Width="400" Height="344" Title="WorldOverhaul Setup">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="370" Height="20" Text="{\WixUI_Font_Bigger}Choose the Steam account" />
+        <Control Id="Description" Type="Text" X="15" Y="36" Width="370" Height="40" Text="Choose which Steam client and account should receive the WorldOverhaul shortcut. Setup closes Steam before installing, adds the shortcut afterwards, starts the selected client again and then asks you to confirm the sign-in." />
+        <Control Id="Target1" Type="PushButton" X="15" Y="84" Width="370" Height="16" Text="[STEAMTARGETLABEL1]" HideCondition="NOT STEAMTARGETLABEL1">
+          <Publish Property="STEAMTARGETCHOICE" Value="1" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamTarget" Order="2" />
+        </Control>
+        <Control Id="Target2" Type="PushButton" X="15" Y="104" Width="370" Height="16" Text="[STEAMTARGETLABEL2]" HideCondition="NOT STEAMTARGETLABEL2">
+          <Publish Property="STEAMTARGETCHOICE" Value="2" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamTarget" Order="2" />
+        </Control>
+        <Control Id="Target3" Type="PushButton" X="15" Y="124" Width="370" Height="16" Text="[STEAMTARGETLABEL3]" HideCondition="NOT STEAMTARGETLABEL3">
+          <Publish Property="STEAMTARGETCHOICE" Value="3" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamTarget" Order="2" />
+        </Control>
+        <Control Id="Target4" Type="PushButton" X="15" Y="144" Width="370" Height="16" Text="[STEAMTARGETLABEL4]" HideCondition="NOT STEAMTARGETLABEL4">
+          <Publish Property="STEAMTARGETCHOICE" Value="4" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamTarget" Order="2" />
+        </Control>
+        <Control Id="Target5" Type="PushButton" X="15" Y="164" Width="370" Height="16" Text="[STEAMTARGETLABEL5]" HideCondition="NOT STEAMTARGETLABEL5">
+          <Publish Property="STEAMTARGETCHOICE" Value="5" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamTarget" Order="2" />
+        </Control>
+        <Control Id="Target6" Type="PushButton" X="15" Y="184" Width="370" Height="16" Text="[STEAMTARGETLABEL6]" HideCondition="NOT STEAMTARGETLABEL6">
+          <Publish Property="STEAMTARGETCHOICE" Value="6" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamTarget" Order="2" />
+        </Control>
+        <Control Id="Target7" Type="PushButton" X="15" Y="204" Width="370" Height="16" Text="[STEAMTARGETLABEL7]" HideCondition="NOT STEAMTARGETLABEL7">
+          <Publish Property="STEAMTARGETCHOICE" Value="7" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamTarget" Order="2" />
+        </Control>
+        <Control Id="Target8" Type="PushButton" X="15" Y="224" Width="370" Height="16" Text="[STEAMTARGETLABEL8]" HideCondition="NOT STEAMTARGETLABEL8">
+          <Publish Property="STEAMTARGETCHOICE" Value="8" Order="1" />
+          <Publish Event="DoAction" Value="ApplySteamTarget" Order="2" />
+        </Control>
+        <Control Id="TargetOverflow" Type="Text" X="15" Y="244" Width="370" Height="20" Text="More Steam clients or accounts were found than can be listed here. Enter the Steam folder and account id below instead." HideCondition="NOT STEAMTARGETOVERFLOW" />
+        <!-- The route past the eight-row cap. Both are secure properties that the
+             same select_target path resolves, so a client or account the wizard
+             cannot list is still chosen deliberately. A click on a detected row
+             above always wins over whatever these fields hold. -->
+        <Control Id="ManualLabel" Type="Text" X="15" Y="266" Width="370" Height="12" Text="Steam folder and account id (used when the client is not listed above):" />
+        <Control Id="ManualRoot" Type="Edit" X="15" Y="280" Width="250" Height="16" Property="STEAMROOT" />
+        <Control Id="ManualAccount" Type="Edit" X="270" Y="280" Width="115" Height="16" Property="STEAMACCOUNT" />
+        <Control Id="Status" Type="Text" X="15" Y="302" Width="370" Height="22" Text="[STEAMMESSAGE]" />
+        <Control Id="Continue" Type="PushButton" X="220" Y="324" Width="80" Height="18" Default="yes" Text="Continue">
+          <Publish Event="DoAction" Value="ApplySteamTarget" Order="1" />
+          <Publish Event="DoAction" Value="PrepareSteamClose" Order="2" Condition="ADDSTEAM = 1 AND STEAMNEEDSACCOUNT &lt;&gt; 1" />
+          <Publish Event="EndDialog" Value="Return" Order="3" Condition="NOT (ADDSTEAM = 1 AND (STEAMNEEDSACCOUNT = 1 OR STEAMRUNNING = 1))" />
+          <Publish Event="NewDialog" Value="SteamCloseDlg" Order="4" Condition="ADDSTEAM = 1 AND STEAMNEEDSACCOUNT &lt;&gt; 1 AND STEAMRUNNING = 1" />
+        </Control>
+        <Control Id="Back" Type="PushButton" X="140" Y="324" Width="75" Height="18" Text="Back">
+          <Publish Event="NewDialog" Value="SetupDlg" Order="1" />
+        </Control>
+      </Dialog>
+      <!-- Bounded graceful close failed; retry, force close (explicit click only) or
+           skip. The two identical pages let Retry recreate a page and show the
+           refreshed status without publishing NewDialog for the active dialog. -->
+      <Dialog Id="SteamCloseDlg" Width="400" Height="220" Title="WorldOverhaul Setup">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="370" Height="20" Text="{\WixUI_Font_Bigger}Steam is still running" />
+        <Control Id="Description" Type="Text" X="15" Y="36" Width="370" Height="48" Text="Steam must be closed while its shortcut list is updated. Forcing Steam to close interrupts downloads and any running Steam game; nothing is terminated unless you choose it here." />
+        <Control Id="Status" Type="Text" X="15" Y="90" Width="370" Height="40" Text="[STEAMMESSAGE]" />
+        <Control Id="Retry" Type="PushButton" X="15" Y="180" Width="110" Height="18" Text="Wait again">
+          <Publish Event="DoAction" Value="PrepareSteamClose" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" Condition="NOT (ADDSTEAM = 1 AND STEAMRUNNING = 1)" />
+          <Publish Event="NewDialog" Value="SteamCloseRetryDlg" Order="3" Condition="ADDSTEAM = 1 AND STEAMRUNNING = 1" />
+        </Control>
+        <Control Id="Force" Type="PushButton" X="130" Y="180" Width="130" Height="18" Text="Force close Steam">
+          <Publish Event="DoAction" Value="ForceCloseSteam" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" Condition="NOT (ADDSTEAM = 1 AND STEAMRUNNING = 1)" />
+          <Publish Event="NewDialog" Value="SteamCloseRetryDlg" Order="3" Condition="ADDSTEAM = 1 AND STEAMRUNNING = 1" />
+        </Control>
+        <Control Id="Skip" Type="PushButton" X="310" Y="180" Width="75" Height="18" Text="Skip">
+          <Publish Property="ADDSTEAM" Value="0" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+      </Dialog>
+      <Dialog Id="SteamCloseRetryDlg" Width="400" Height="220" Title="WorldOverhaul Setup">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="370" Height="20" Text="{\WixUI_Font_Bigger}Steam is still running" />
+        <Control Id="Description" Type="Text" X="15" Y="36" Width="370" Height="48" Text="Steam still has not closed. Retry the normal close, force it closed, or skip the Steam shortcut; the installation itself is not affected." />
+        <Control Id="Status" Type="Text" X="15" Y="90" Width="370" Height="40" Text="[STEAMMESSAGE]" />
+        <Control Id="Retry" Type="PushButton" X="15" Y="180" Width="110" Height="18" Text="Wait again">
+          <Publish Event="DoAction" Value="PrepareSteamClose" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" Condition="NOT (ADDSTEAM = 1 AND STEAMRUNNING = 1)" />
+          <Publish Event="NewDialog" Value="SteamCloseDlg" Order="3" Condition="ADDSTEAM = 1 AND STEAMRUNNING = 1" />
+        </Control>
+        <Control Id="Force" Type="PushButton" X="130" Y="180" Width="130" Height="18" Text="Force close Steam">
+          <Publish Event="DoAction" Value="ForceCloseSteam" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" Condition="NOT (ADDSTEAM = 1 AND STEAMRUNNING = 1)" />
+          <Publish Event="NewDialog" Value="SteamCloseDlg" Order="3" Condition="ADDSTEAM = 1 AND STEAMRUNNING = 1" />
+        </Control>
+        <Control Id="Skip" Type="PushButton" X="310" Y="180" Width="75" Height="18" Text="Skip">
+          <Publish Property="ADDSTEAM" Value="0" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+      </Dialog>
+      <Dialog Id="MaintenanceDlg" Width="400" Height="240" Title="WorldOverhaul Setup">
+        <Control Id="Title" Type="Text" X="15" Y="15" Width="370" Height="25" Text="{\WixUI_Font_Bigger}WorldOverhaul is already installed" />
+        <Control Id="Description" Type="Text" X="15" Y="50" Width="370" Height="120" Text="This installer version is already installed. To update, run a newer versioned MSI. Uninstall removes installer-owned program files and Windows shortcuts, preserving configuration and user data. The Steam shortcut is removed only after a successful uninstall, so a cancelled uninstall keeps it. Linux shortcuts can be removed using install-linux.sh --remove-shortcuts." />
+        <!-- Reachable retry paths: add the shortcut now, and clean up an entry a
+             previous uninstall could not remove because Steam was running. -->
+        <Control Id="AddSteam" Type="PushButton" X="15" Y="180" Width="175" Height="20" Text="Add Steam shortcut">
+          <Publish Event="DoAction" Value="RetrySteamIntegration" Order="1" />
+        </Control>
+        <Control Id="RetryCleanup" Type="PushButton" X="200" Y="180" Width="185" Height="20" Text="Retry Steam cleanup" HideCondition="NOT STEAMCLEANUPNEEDED">
+          <Publish Event="DoAction" Value="RemoveSteamShortcutInteractive" Order="1" />
+        </Control>
+        <Control Id="Remove" Type="PushButton" X="220" Y="208" Width="80" Height="20" Text="Uninstall">
+          <!-- Uninstall only clears the Steam entry after the product removal
+               succeeds, from the exit dialog; see ExitDialog's Finish events. -->
+          <Publish Property="REMOVE" Value="ALL" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="310" Y="208" Width="75" Height="20" Default="yes" Cancel="yes" Text="Cancel"><Publish Event="EndDialog" Value="Exit" /></Control>
+      </Dialog>
+      <InstallUISequence>
+        <Custom Action="InitializeInstaller" After="AppSearch" />
+        <Custom Action="DetectSteam" After="InitializeInstaller" />
+        <!-- A single resolved path is reviewed directly, so its destination is
+             validated before the review page renders. Nothing is computed for an
+             unresolved path; the selection page validates it instead. -->
+        <Custom Action="ValidateSelection" After="CostFinalize" Condition="GAMEEXE" />
+        <Show Dialog="GameDlg" Before="ExecuteAction" Condition="NOT Installed AND NOT HELPERGAME AND STEAMDIRECTREVIEW &lt;&gt; 1" />
+        <Show Dialog="SetupDlg" Before="ExecuteAction" Condition="(NOT Installed AND STEAMDIRECTREVIEW = 1 OR HELPERGAME) AND NOT (REMOVE ~= &quot;ALL&quot;)" />
+        <Show Dialog="MaintenanceDlg" Before="ExecuteAction" Condition="Installed AND NOT HELPERGAME AND NOT (REMOVE ~= &quot;ALL&quot;)" />
+      </InstallUISequence>
+    </UI>
+    <UIRef Id="WixUI_Common" />
+  </Fragment>
+</Wix>

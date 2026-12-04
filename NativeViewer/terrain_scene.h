@@ -1,0 +1,169 @@
+#pragma once
+#include "shader_profile.h"
+#include "terrain_preset.h"
+#include "fog_policy.h"
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <array>
+#include <optional>
+#include <vector>
+#include <functional>
+#include <filesystem>
+
+struct ID3D11Resource;
+namespace updater { class Json; }
+namespace native_viewer {
+// Shared vertical camera field of view for projection and road-width fitting.
+inline constexpr float viewer_vertical_fov_radians=0.7853981633974483f;
+// Keep the preview above the native terrain shader's 0..2m shoreline band.
+inline constexpr float preview_ground_elevation=10.0f;
+class EngineHost;
+class EnhancedVisuals;
+class NativeShadow;
+enum class GamePhase;
+struct NativeClockLighting;
+struct CameraState {
+    float x{-15}, y{10}, z{15}, yaw{2.35619449f}, pitch{-0.12f};
+};
+struct EnvironmentState {
+    bool terrain{true}, sky{true}, shadows{true};
+    std::string weather{"day"};
+};
+struct WaterState {
+    bool enabled{false};
+    float level{0};
+};
+struct SceneVector { float x{},y{},z{}; };
+struct ParticleDepth {
+    void* texture{};
+    std::uint32_t width{}, height{};
+};
+struct RayClipRange { float near_distance{},far_distance{}; };
+enum class SceneSeason { Grow, Harvest, Winter };
+inline constexpr const char* scene_season_name(SceneSeason season) {
+    switch (season) {
+        case SceneSeason::Grow: return "grow";
+        case SceneSeason::Harvest: return "harvest";
+        case SceneSeason::Winter: return "winter";
+    }
+    return "unknown";
+}
+struct ModelBounds { SceneVector minimum, maximum; };
+struct PrimitiveState {
+    std::string id, type;
+    SceneVector position{}, rotation{}, dimensions{1,1,1};
+    std::array<float,4> color{1,1,0,1};
+    bool visible{true}, pickable{true};
+};
+struct ModelInstanceState {
+    std::string id, model, material;
+    // Empty for ordinary props; otherwise grow, harvest and winter MTL paths.
+    std::array<std::string,3> seasonal_materials;
+    // Euler rotation in radians, applied X then Y then Z.
+    SceneVector position{}, rotation{};
+    bool mirror_x{};
+    ModelShaderProfile shader_profile{ModelShaderProfile::Generic};
+    float scale{1};
+    // Native NMF node index; -1 draws the whole mesh. Axis scale multiplies
+    // the existing uniform scale, preserving ordinary model instances.
+    int mesh_part{-1};
+    SceneVector axis_scale{1,1,1};
+    // Editor snapshots replace their geometry on every cut or transform.
+    bool transient_model{};
+};
+struct PickResult {
+    std::string kind{"empty"}, id;
+    std::optional<SceneVector> position;
+    // Visible, non-selectable geometry still blocks hits and can anchor camera orbit.
+    std::optional<SceneVector> occluder_position;
+};
+// Scene ownership is independent of the window/device and of launcher UI.
+class TerrainScene {
+public:
+    TerrainScene(const std::filesystem::path& staging_directory, const EnhancedVisuals& visuals);
+    ~TerrainScene();
+    TerrainScene(const TerrainScene&) = delete;
+    TerrainScene& operator=(const TerrainScene&) = delete;
+    void set_terrain_path(std::string logical_path);
+    void set_viewport(std::uint32_t width, std::uint32_t height);
+    void initialize(EngineHost& host);
+    // Scale only the next rendered frame's native bright-pass input.
+    void set_capture_adapted_luminance_multiplier(float multiplier);
+    void render(float dt, const std::function<void()>& draw_content = {},
+                const std::function<void()>& prepare_content = {},
+                const std::function<void(unsigned)>& draw_shadow = {},
+                const std::function<void()>& draw_before_structures = {}, bool footpath_icon = false,
+                const std::function<void(const ParticleDepth&)>& draw_particles = {});
+    NativeShadow* native_shadows() noexcept;
+    ID3D11Resource* frame_device_resource() const;
+    // Read the just-composed frame on the render thread before another scene update.
+    updater::Json capture_lighting() const;
+    void set_underground(bool enabled);
+    bool underground() const noexcept;
+    void* native_camera() const noexcept;
+    void* native_terrain() const noexcept;
+    void* native_quadtree() const noexcept;
+    void* native_lighting() const noexcept;
+    void move_camera(float forward, float right, float up, float yaw_delta, float pitch_delta);
+    CameraState camera() const noexcept;
+    float far_clip() const noexcept;
+    void set_camera(const CameraState& state);
+    EnvironmentState environment() const;
+    void set_environment(const EnvironmentState& state);
+    // Optional native depth fog around a protected preview area. Preserved
+    // across resize; disabled by default and independent of weather colour.
+    void set_preview_fog(const PreviewFogState& state);
+    void set_preview_fog(bool enabled,float length,float width);
+    PreviewFogState preview_fog() const noexcept;
+    // Both setters accept startup state before initialize. Explicit preset
+    // selection applies its water default; set_water can then override it.
+    TerrainPreset terrain_preset() const noexcept;
+    void set_terrain_preset(TerrainPreset preset);
+    bool dig_terrain(float screen_x,float screen_y,float radius,float depth);
+    bool reset_terrain_edits();
+    WaterState water() const noexcept;
+    void set_water(const WaterState& state);
+    void load_model(const std::string& model, const std::string& material,
+                    ModelShaderProfile profile = ModelShaderProfile::Generic);
+    // Single capture session. The caller owns the one-submaterial C3D material
+    // until clear_model_instances(); the returned bounds are in world space.
+    ModelBounds place_material_preview_model(const std::filesystem::path& model, void* material);
+    ModelShaderProfile model_shader_profile() const noexcept;
+    void clear_model();
+    void replace_model_instances(const std::vector<ModelInstanceState>& instances);
+    std::vector<ModelInstanceState> model_instances() const;
+    void clear_model_instances();
+    void set_season(SceneSeason season);
+    SceneSeason season() const noexcept;
+    // Call after selecting the native winter technique. Shared by model and
+    // surface passes; binds the terrain mask and native winter resources.
+    void bind_winter_shader_inputs(void* shader) const;
+    std::optional<ModelBounds> model_instances_bounds() const;
+    void set_flat_ground(bool enabled);
+    std::optional<ModelBounds> model_bounds() const;
+    std::string model_path() const;
+    std::string material_path() const;
+    float terrain_height(float x,float z) const;
+    SceneVector terrain_normal(float x,float z) const;
+    PickResult pick(float x,float y);
+    SceneVector view_ray(float x,float y,RayClipRange* clip=nullptr) const;
+    void replace_primitives(const std::vector<PrimitiveState>& primitives);
+    void add_primitive(const PrimitiveState& primitive);
+    void update_primitive(const PrimitiveState& primitive);
+    void remove_primitive(const std::string& id);
+    std::vector<PrimitiveState> primitives() const;
+    void set_daylight(float value);
+    float daylight() const;
+    const NativeClockLighting& clock_lighting() const noexcept;
+    void set_phase(GamePhase phase);
+    std::optional<GamePhase> selected_phase() const noexcept;
+    void set_time_of_day(float hour);
+    float time_of_day() const noexcept;
+    SceneVector sun_direction() const;
+    void shutdown() noexcept;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

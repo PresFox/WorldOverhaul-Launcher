@@ -1,0 +1,76 @@
+# Third-party configuration pages
+
+The experimental launcher discovers configuration pages from `WorldOverhaul/bin-exp/<component-id>.menu`. The file contains the descriptor itself, using the format below. No `config=` registration key is needed or supported.
+
+## Launcher connection
+
+For an existing `[component.easy_start]` registration, install `bin-exp/easy_start.menu`. The filename uses the **registered component ID**, even if the binary is named `wo_easystart.dll`. The host resolves `$FILE "settings.ini"` to `WorldOverhaul/config/easy_start/settings.ini`.
+
+The launcher scans the physical DLLs in `bin-exp` for the **Components** buttons, with Core, Infrastructure, Dronecam, Diagnostics and Easy Start first. Other components can use their first `$HEADER` as their label. Registered `.menu` pages are editable on Experimental. Disabled components remain configurable without being enabled. Unregistered `.menu` files are ignored; registrations without a physical DLL do not produce a button. Existing Core and Infrastructure pages remain, with a Component settings action if they also supply a menu.
+
+The launcher discovers menus when it builds navigation. After adding or removing a `.menu` file, restart the launcher to see the change under **Components**. A broken descriptor reports its error on that component's page. Opening a component page leaves configuration and registrations untouched.
+
+Valid edits save automatically after a short pause. Each write revalidates the selected installation, branch, component mapping, descriptor and target path. Back returns to the owning component or Home. Back, other navigation and window close first flush pending edits. If saving fails, the launcher keeps the edits and offers a choice to keep editing or discard the unsaved changes when leaving. Named picker roots are `config` (this component's configuration directory), `mod` (WorldOverhaul), and `game` (the selected game installation).
+
+Example `bin-exp/easy_start.menu`:
+
+```ini
+$HEADER "Easy start"
+$FILE "settings.ini"
+
+$SECTION "Starting conditions"
+Select your start date
+startDate=[CHOICE:1920:1930:1940]
+```
+
+This example illustrates the connection; use keys and choices supported by the component. The authored Diagnostics menu is in `distribution/bin-exp/diagnostics.menu` and is included when publishing the launcher. Other components supply their own menus. The launcher never loads a component DLL to display its page. Dronecam currently has no settings file: its host page only offers an enable/disable switch for its existing Loader registration, without creating a fake settings file.
+
+Host usage starts with `ModConfigDescriptor.Parse(text, descriptorFilename)`, then `ModConfigDocument(componentConfigDirectory, descriptor)` and `ModConfigPageView(document)`. The host supplies the assigned component config directory and owns navigation and discard handling. Flush the view's autosave before leaving and dispose it when leaving. Create a fresh document to reload after an external edit. Show open and parse errors on the affected page.
+
+## Format
+
+See `samples/mod-config/page.ini` and its `settings.ini`.
+
+- Exactly one `$FILE "relative/path.ini"`; absolute paths, parent traversal and filesystem links are rejected.
+- `$HEADER "Title"` adds a heading. `$SECTION "Title"` starts a bordered UI group, not an INI section. Groups are not nested.
+- A plain label precedes `key=[CONTROL:arguments]`; without a label, the key is displayed.
+- `CHOICE:a:b` (alias `BUTTON`), `DROPDOWN:a:b`, `TOGGLE:off:on`, `SLIDER:min:max[:step]`, `NUMBER:min:max[:step]`, `TEXTBOX`.
+- Keywords are case-insensitive. Choice values are exact/case-sensitive; use distinct nonempty values. Colon is the argument delimiter; escaping and literal colons in choices are not supported in v1.
+- Numeric values use invariant decimal notation; step defaults to 1. Bounds apply to all entered numbers; step controls increments and slider snapping.
+- Blank lines and whole-line `#`/`;` comments are ignored. Descriptor errors include source filename and line.
+
+## Target files and saving
+
+Flat `key=value` only. Target keys compare case-insensitively; duplicate keys and INI section headers are rejected. Missing settings are shown unset. Unsupported saved choices and out-of-range numbers are shown explicitly, and remain unchanged unless edited. Toggles use a three-state checkbox so unset is distinct from off. Missing numeric values can be entered in the numeric box; the slider appears once a valid value is selected.
+
+Only changed values are saved. Existing key spelling, unrelated text, comments, line endings and UTF-8/UTF-16/UTF-32 BOMs are preserved. BOM-less input must be valid UTF-8. Inline comments begin with whitespace followed by `#` or `;`; multiline text, surrounding text whitespace and inline-comment sequences in entered values are not supported. Missing keys append using the existing newline style; empty files use LF. Autosave creates an absent file on the first valid change. Byte-level external changes block saving. Atomic publication uses the launcher's shared temporary-file writer.
+
+## Verification
+
+Build the injector to a separate directory, then run:
+
+```text
+dotnet WorldOverhaul.Injector.dll --mod-config-page-test --output <test-output-directory>
+dotnet WorldOverhaul.Injector.dll --component-config-menu-test --output <test-output-directory>
+dotnet WorldOverhaul.Injector.dll --component-config-menu-ui-test --output <test-output-directory>
+```
+
+The command creates a unique isolated fixture and runs parser/document and Avalonia headless control tests. It does not inspect or modify installed component registrations or game settings. The sample is source documentation, not an automatically installed mod.
+
+## File and folder controls
+
+```ini
+Select a texture
+texture=[FILE:config:assets]
+
+Select a data folder
+dataDirectory=[FOLDER:config]
+
+Select a model under the game directory
+model=[FILE:game:media_soviet]
+```
+
+Syntax: `FILE:root-name[:subdirectory]` and `FOLDER:root-name[:subdirectory]`.
+`config` defaults to the component configuration directory. The page host can pass an optional named root dictionary to `ModConfigDocument`, for example `game` or `mod`; these are not inferred. Unknown root names fail page loading. Root paths in descriptors may use `.` and `..` to reach sibling directories, but cannot be absolute paths. For example, `[FILE:config:../media_soviet]` resolves `media_soviet` next to the supplied configuration directory. Selections must remain inside that resolved root; this does not change the restriction on the settings destination `$FILE`.
+
+The optional subdirectory becomes the selected control's relative base. Pickers open there; selections must be existing local files/folders within it. The value written is a relative path with forward slashes, or `.` for the base folder itself. The text box also accepts manual relative paths with the same validation. Existing invalid paths stay visible and unchanged until edited. Cancellation does not change the setting. Native picker dialogs themselves are not covered by headless tests.

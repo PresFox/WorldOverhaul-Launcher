@@ -1,0 +1,239 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="WorldOverhaul.Injector.InjectorApp">
+  <Application.Resources>
+    <ControlTheme x:Key="LauncherButtonTheme" TargetType="Button">
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="FocusAdorner" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <ContentPresenter Name="PART_ContentPresenter"
+                            Background="{TemplateBinding Background}" Foreground="{TemplateBinding Foreground}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}"
+                            Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
+        </ControlTemplate>
+      </Setter>
+    </ControlTheme>
+    <ControlTheme x:Key="EditorButtonTheme" TargetType="Button">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="FocusAdorner" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="ButtonShell" Background="#252E2C" CornerRadius="5" Padding="0,0,0,3" BoxShadow="0 1 2 0 #50000000">
+            <Border Name="ButtonFace" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
+              <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                                Foreground="{TemplateBinding Foreground}" Padding="{TemplateBinding Padding}" RecognizesAccessKey="True"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="Center"/>
+            </Border>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </ControlTheme>
+  </Application.Resources>
+  <Application.Styles>
+    <Style Selector="Window"><Setter Property="FontFamily" Value="Segoe UI"/><Setter Property="FontSize" Value="14"/><Setter Property="Background" Value="#EFE8D8"/><Setter Property="Foreground" Value="#302D26"/></Style>
+    <Style Selector="Button"><Setter Property="CornerRadius" Value="2"/><Setter Property="Padding" Value="12,9"/></Style>
+    <Style Selector="Button.nav">
+      <Setter Property="Foreground" Value="#FFF0D6"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="BorderBrush" Value="#78816E"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Background">
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+          <GradientStop Offset="0" Color="#626B5B"/><GradientStop Offset="0.48" Color="#485141"/><GradientStop Offset="1" Color="#363E32"/>
+        </LinearGradientBrush>
+      </Setter>
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="ButtonShell" Background="#10150F" CornerRadius="5" Padding="0,0,0,4" BoxShadow="0 2 3 0 #80000000">
+            <Border Name="ButtonFace" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
+              <Border BorderBrush="#509CA98C" BorderThickness="0,1,0,0" CornerRadius="3">
+                <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="Center"/>
+              </Border>
+            </Border>
+          </Border>
+        </ControlTemplate>
+      </Setter>
+    </Style>
+    <Style Selector="Button.nav.unavailable:disabled"><Setter Property="Opacity" Value="1"/><Setter Property="Foreground" Value="#FFFFFF"/></Style>
+    <Style Selector="Button.nav.unavailable:disabled /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Opacity" Value="1"/><Setter Property="Foreground" Value="#FFFFFF"/></Style>
+    <Style Selector="Button.nav:pointerover">
+      <Setter Property="Background"><LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Offset="0" Color="#646B57"/><GradientStop Offset="1" Color="#48523E"/></LinearGradientBrush></Setter>
+      <Setter Property="BorderBrush" Value="#B5BEA4"/>
+    </Style>
+    <Style Selector="Button.nav.selected">
+      <Setter Property="Background"><LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%"><GradientStop Offset="0" Color="#6D6448"/><GradientStop Offset="1" Color="#514B35"/></LinearGradientBrush></Setter>
+      <Setter Property="BorderBrush" Value="#D8BB80"/>
+      <Setter Property="BorderThickness" Value="3,1,1,1"/>
+    </Style>
+    <Style Selector="Button.nav:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace"><Setter Property="BorderBrush" Value="#FFE2A2"/></Style>
+    <Style Selector="Button.nav.audienceOutline:focus-visible /template/ Border#ButtonFace"><Setter Property="BoxShadow" Value="0 0 0 2 #FFE2A2"/></Style>
+    <Style Selector="Button.nav:pressed /template/ Border#ButtonShell"><Setter Property="Padding" Value="0,3,0,1"/><Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/></Style>
+    <Style Selector="Button.nav:pressed /template/ Border#ButtonFace"><Setter Property="Background" Value="#30382B"/></Style>
+    <Style Selector="Button.editorAction">
+      <Setter Property="Theme" Value="{StaticResource EditorButtonTheme}"/>
+      <Setter Property="Background" Value="#284963"/><Setter Property="Foreground" Value="#FFF0D6"/>
+      <Setter Property="BorderBrush" Value="#20394B"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="HorizontalAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="Button.editorAction:pointerover"><Setter Property="Background" Value="#365D78"/></Style>
+    <Style Selector="Button.editorAction:pressed"><Setter Property="Background" Value="#20394B"/></Style>
+    <Style Selector="Button.editorAction:pressed /template/ Border#ButtonShell"><Setter Property="Padding" Value="0,2,0,1"/><Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/></Style>
+    <Style Selector="Button.editorAction.constructionAction">
+      <Setter Property="MinWidth" Value="140"/><Setter Property="Height" Value="36"/>
+      <Setter Property="FontSize" Value="14"/><Setter Property="Padding" Value="8,4"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.editorAction.constructionAction.resourceDelete">
+      <Setter Property="Width" Value="30"/><Setter Property="Height" Value="30"/><Setter Property="Padding" Value="3"/>
+      <Setter Property="MinWidth" Value="30"/><Setter Property="MinHeight" Value="30"/>
+    </Style>
+    <Style Selector="Button.launcherAction">
+      <Setter Property="Theme" Value="{StaticResource LauncherButtonTheme}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+    </Style>
+    <Style Selector="Button.launcherAction, Button.editorAction.secondaryAction, Button.editorAction.roadCancelAction">
+      <Setter Property="Background" Value="#F8F3E8"/><Setter Property="Foreground" Value="#302D26"/><Setter Property="BorderBrush" Value="#9D8E73"/>
+    </Style>
+    <Style Selector="Button.launcherAction:pointerover, Button.editorAction.secondaryAction:pointerover, Button.editorAction.roadCancelAction:pointerover"><Setter Property="Background" Value="#EBE1CD"/></Style>
+    <Style Selector="Button.launcherAction:pressed, Button.editorAction.secondaryAction:pressed, Button.editorAction.roadCancelAction:pressed"><Setter Property="Background" Value="#DED0B3"/></Style>
+    <Style Selector="Button.launcherAction.launcherOperation">
+      <Setter Property="Background" Value="#F8F3E8"/><Setter Property="Foreground" Value="#284963"/><Setter Property="BorderBrush" Value="#4F7B98"/>
+    </Style>
+    <Style Selector="Button.launcherAction.launcherOperation:pointerover"><Setter Property="Background" Value="#E7EEF0"/></Style>
+    <Style Selector="Button.launcherAction.launcherOperation:pressed"><Setter Property="Background" Value="#CBDCE3"/></Style>
+    <Style Selector="Button.launcherAction.componentDisclosure">
+      <Setter Property="Background" Value="#007E83"/><Setter Property="Foreground" Value="#FFFFFF"/><Setter Property="BorderBrush" Value="#005D62"/>
+    </Style>
+    <Style Selector="Button.launcherAction.componentDisclosure:pointerover"><Setter Property="Background" Value="#007277"/></Style>
+    <Style Selector="Button.launcherAction.componentDisclosure:pressed"><Setter Property="Background" Value="#005D62"/></Style>
+    <Style Selector="Button.editorAction.configurationAction">
+      <Setter Property="Background" Value="#DCEAF4"/><Setter Property="Foreground" Value="#1F4C68"/><Setter Property="BorderBrush" Value="#4F7B98"/>
+    </Style>
+    <Style Selector="Button.editorAction.configurationAction:pointerover"><Setter Property="Background" Value="#C9DEED"/></Style>
+    <Style Selector="Button.editorAction.configurationAction:pressed"><Setter Property="Background" Value="#B8D1E3"/></Style>
+    <Style Selector="Button.launcherAction.launcherSave, Button.editorAction.saveAction, Button.editorAction.roadSaveAction">
+      <Setter Property="Background" Value="#2F6846"/><Setter Property="Foreground" Value="#FFF0D6"/><Setter Property="BorderBrush" Value="#234C34"/>
+    </Style>
+    <Style Selector="Button.launcherAction.launcherSave:pointerover, Button.editorAction.saveAction:pointerover, Button.editorAction.roadSaveAction:pointerover"><Setter Property="Background" Value="#397951"/></Style>
+    <Style Selector="Button.launcherAction.launcherSave:pressed, Button.editorAction.saveAction:pressed, Button.editorAction.roadSaveAction:pressed"><Setter Property="Background" Value="#234C34"/></Style>
+    <Style Selector="Button.launcherAction.launcherDanger, Button.editorAction.dangerAction">
+      <Setter Property="Background" Value="#FFF4E9"/><Setter Property="Foreground" Value="#8B332B"/><Setter Property="BorderBrush" Value="#8B332B"/>
+    </Style>
+    <Style Selector="Button.launcherAction.launcherDanger:pointerover, Button.editorAction.dangerAction:pointerover"><Setter Property="Background" Value="#F4DFD2"/></Style>
+    <Style Selector="Button.launcherAction.launcherDanger:pressed, Button.editorAction.dangerAction:pressed"><Setter Property="Background" Value="#E8C8BA"/></Style>
+    <Style Selector="Button.launcherAction.confirmDangerAction, Button.editorAction.confirmDangerAction">
+      <Setter Property="Background" Value="#8B332B"/><Setter Property="Foreground" Value="#FFF4E9"/><Setter Property="BorderBrush" Value="#6D2922"/>
+    </Style>
+    <Style Selector="Button.launcherAction.confirmDangerAction:pointerover, Button.editorAction.confirmDangerAction:pointerover"><Setter Property="Background" Value="#A74236"/></Style>
+    <Style Selector="Button.launcherAction.confirmDangerAction:pressed, Button.editorAction.confirmDangerAction:pressed"><Setter Property="Background" Value="#6D2922"/></Style>
+    <Style Selector="Button.launcherAction.play">
+      <Setter Property="Background" Value="#C79A4B"/><Setter Property="Foreground" Value="#252B26"/><Setter Property="BorderBrush" Value="#78501F"/>
+      <Setter Property="FontSize" Value="21"/><Setter Property="Padding" Value="36,15"/>
+    </Style>
+    <Style Selector="Button.launcherAction.play:pointerover"><Setter Property="Background" Value="#D6AF64"/></Style>
+    <Style Selector="Button.launcherAction.play:pressed"><Setter Property="Background" Value="#B98A40"/></Style>
+    <Style Selector="Button.editorAction.selected, Button.launcherAction.selected">
+      <Setter Property="Background" Value="#EBDBB6"/><Setter Property="Foreground" Value="#302D26"/>
+      <Setter Property="BorderBrush" Value="#78501F"/><Setter Property="BorderThickness" Value="3,1,1,1"/>
+    </Style>
+    <Style Selector="Button.launcherAction:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="#52432D"/><Setter Property="BorderThickness" Value="2"/>
+    </Style>
+    <Style Selector="Button.launcherAction.componentDisclosure:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="#FFE2A2"/>
+    </Style>
+    <Style Selector="Button.editorAction:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace">
+      <Setter Property="BorderBrush" Value="#FFE2A2"/><Setter Property="BorderThickness" Value="2"/>
+    </Style>
+    <Style Selector="Button.editorAction.secondaryAction:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace, Button.editorAction.roadCancelAction:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace, Button.editorAction.configurationAction:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace, Button.editorAction.dangerAction:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace, Button.editorAction.selected:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace">
+      <Setter Property="BorderBrush" Value="#52432D"/>
+    </Style>
+    <Style Selector="Button.editorAction.audienceOutline:focus-visible /template/ Border#ButtonFace">
+      <Setter Property="BoxShadow" Value="0 0 0 2 #302D26"/>
+    </Style>
+    <Style Selector="Button.audienceOutline:not(.editorAction):not(.nav) /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="{Binding BorderBrush, RelativeSource={RelativeSource TemplatedParent}}"/>
+      <Setter Property="BorderThickness" Value="{Binding BorderThickness, RelativeSource={RelativeSource TemplatedParent}}"/>
+    </Style>
+    <Style Selector="Button.launcherAction.audienceOutline:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BoxShadow" Value="0 0 0 2 #302D26"/>
+    </Style>
+    <Style Selector="Button.launcherAction.launcherSave:focus-visible:not(.audienceOutline) /template/ ContentPresenter#PART_ContentPresenter, Button.launcherAction.confirmDangerAction:focus-visible:not(.audienceOutline) /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="#FFE2A2"/>
+    </Style>
+    <Style Selector="Button.launcherAction:disabled, Button.editorAction:disabled"><Setter Property="Cursor" Value="Arrow"/></Style>
+    <Style Selector="Button.launcherAction:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#DDD5C6"/>
+    </Style>
+    <Style Selector="Button.launcherAction:disabled:not(.audienceOutline) /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderBrush" Value="#AA9B83"/>
+    </Style>
+    <Style Selector="Button.editorAction:disabled /template/ Border#ButtonFace">
+      <Setter Property="Background" Value="#DDD5C6"/>
+    </Style>
+    <Style Selector="Button.editorAction:disabled:not(.audienceOutline) /template/ Border#ButtonFace">
+      <Setter Property="BorderBrush" Value="#AA9B83"/>
+    </Style>
+    <Style Selector="Button.launcherAction:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.editorAction:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="#635949"/>
+    </Style>
+    <Style Selector="Button.editorAction:disabled /template/ Border#ButtonShell">
+      <Setter Property="Background" Value="#B3A995"/><Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/><Setter Property="Padding" Value="0,0,0,1"/>
+    </Style>
+    <!-- The road and bridge header actions fill the same face as the tabs. -->
+    <Style Selector="Button.editorAction.roadSaveAction /template/ Border#ButtonShell, Button.editorAction.roadCancelAction /template/ Border#ButtonShell, Button.editorAction.roadSaveAction:pressed /template/ Border#ButtonShell, Button.editorAction.roadCancelAction:pressed /template/ Border#ButtonShell, Button.editorAction.roadSaveAction:disabled /template/ Border#ButtonShell, Button.editorAction.roadCancelAction:disabled /template/ Border#ButtonShell">
+      <Setter Property="Padding" Value="0"/><Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/>
+    </Style>
+    <Style Selector="Button.editorAction.comingSoon:disabled /template/ Border#ButtonFace">
+      <Setter Property="Background" Value="#3E566B"/>
+    </Style>
+    <Style Selector="Button.editorAction.comingSoon:disabled:not(.audienceOutline) /template/ Border#ButtonFace">
+      <Setter Property="BorderBrush" Value="#657B8B"/>
+    </Style>
+    <Style Selector="Button.editorAction.comingSoon:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+    </Style>
+    <Style Selector="Button.editorAction.infrastructureOverviewAction">
+      <Setter Property="Background" Value="#F8F3E8"/><Setter Property="Foreground" Value="#302D26"/>
+      <Setter Property="BorderBrush" Value="#9D8E73"/>
+    </Style>
+    <Style Selector="Button.editorAction.infrastructureOverviewAction:pointerover">
+      <Setter Property="Background" Value="#F1E7D3"/><Setter Property="BorderBrush" Value="#78664B"/>
+    </Style>
+    <Style Selector="Button.editorAction.infrastructureOverviewAction:pressed">
+      <Setter Property="Background" Value="#E5D7BD"/>
+    </Style>
+    <Style Selector="Button.editorAction.infrastructureOverviewAction /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="VerticalContentAlignment" Value="Top"/>
+    </Style>
+    <Style Selector="Button.editorAction.infrastructureOverviewAction /template/ Border#ButtonShell">
+      <Setter Property="Background" Value="#82755F"/><Setter Property="Padding" Value="0,0,0,2"/>
+      <Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/>
+    </Style>
+    <Style Selector="Button.editorAction.infrastructureOverviewAction:pressed /template/ Border#ButtonShell">
+      <Setter Property="Padding" Value="0,2,0,0"/>
+    </Style>
+    <Style Selector="Button.editorAction.infrastructureOverviewAction:disabled /template/ Border#ButtonFace">
+      <Setter Property="Background" Value="#EAE5D9"/><Setter Property="BorderBrush" Value="#BBB09E"/>
+    </Style>
+    <Style Selector="Button.editorAction.infrastructureOverviewAction:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="#504B42"/>
+    </Style>
+    <Style Selector="Button.editorAction.infrastructureOverviewAction:focus-visible /template/ Border#ButtonFace">
+      <Setter Property="BorderBrush" Value="#285B78"/><Setter Property="BoxShadow" Value="0 0 0 2 #285B78"/>
+    </Style>
+    <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="#706855"/><Setter Property="FontSize" Value="12"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style Selector="TextBlock.heading"><Setter Property="FontSize" Value="26"/><Setter Property="Margin" Value="0,0,0,18"/></Style>
+    <Style Selector="Border.panel"><Setter Property="Background" Value="#F8F3E8"/><Setter Property="BorderBrush" Value="#CEC4AD"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="20"/><Setter Property="Margin" Value="0,0,0,16"/></Style>
+  </Application.Styles>
+</Application>

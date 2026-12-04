@@ -1,0 +1,46 @@
+# Launcher settings
+
+The launcher's active settings file is `WorldOverhaul/config/launcher/settings.ini`, resolved from the selected installation. Navigation remains in `WorldOverhaul/navigation.ini`. Component and infrastructure definitions retain their existing syntax.
+
+The file is UTF-8 with flat `key=value` entries. Keys are case-insensitive; writers use lowercase snake case. Whitespace around the first `=` is ignored, further `=` characters belong to the value. Full-line `#` and `;` comments and empty lines are allowed. There are no sections or `$TOKEN` entries. Boolean values accept `0`, `1`, `false` and `true`; writers use `0` and `1`. Singleton keys cannot be repeated. Invalid values leave the previous file and active settings intact.
+
+```ini
+language=en
+ui_mode=content_editor
+release_branch=stable
+steam_auto_refresh=1
+steam_timeout_seconds=30
+steam_download_timeout_seconds=1800
+is_dev=0
+launch_debug=0
+auto_start=0
+dll_allowed=0
+```
+
+`ui_mode` is absent until the user saves a choice. Its persisted values are `player`, `content_editor`, and `asset_creator` (the Content creator tier). Earlier mode aliases retain their original tier. The selected mode outlines matching controls in green, yellow, or blue. All tiers stay visible. Settings changes update the same entry. Selecting a welcome card alone does not write it.
+
+`language` defaults to `en` and is backfilled if absent. Tags such as `ru`, `sr-Cyrl` and `pt-BR` can be stored. This prepares localization only: the interface still uses English and the setting does not change process culture.
+
+`injector_guid` stores the existing installation identity, generated only when absent. `discord_username` stores the locally supplied report name. `first_chance` is retained for compatibility, but first-chance capture remains always enabled.
+
+Feed keys are `backend_url`, `backup_backend_url`, `version_url`, `compatibility_url`, `news_url`, `updates_url`, `latest_injector_version`, and `injector_download_url`. Empty optional URLs use `key=`. Relative feed paths remain relative on disk. URLs and stored versions keep their existing validation.
+
+The launcher also persists its prepared branch metadata. Collection keys may repeat, with the existing compound value syntax:
+
+```ini
+required_workshop_id=123456789 COMPONENT 1.2.3
+required_workshop_id=234567890 CONTENT
+incompatible_workshop_id=345678901
+branch_dll=123456789 bin/example.dll 1.2.3 <sha256>
+retired_workshop_id=456789012
+injector_workshop_id=567890123
+retired_injector_workshop_id=678901234
+component_restore=example enabled_component,another_component
+debugger_startup=".echo ready"
+```
+
+The IDs above are examples, not release metadata. Branch switching and preparation maintain these entries. The updater adds singleton defaults through `appendSetting` with `path: "config/launcher/settings.ini"`, `section: ""`, an ordinary key and an explicit string `value` (which may be empty). Token keys, null presence values and non-empty sections are rejected. Existing keys are retained.
+
+When the new file is absent, initialization converts the old root `injector.ini` once; it can also import the earlier `config/gui_injector/injector.ini` location. `$START` becomes `auto_start=1`, `$launchDebug` becomes `launch_debug=1`, and other presence flags become explicit boolean values. The original file remains untouched as a backup. Identity, mode, settings, comments, UTF-8 BOM and line endings are preserved. Once present, the new file always wins, including when it contains an error: invalid settings are reported rather than replaced from the old copy.
+
+Installer defaults are never seeded over existing settings or ahead of pending migration. If an updater addition is the first operation to create the new path, the updater converts the old settings before appending. Normal saves validate first, preserve unrelated entries, and use atomic writes with external-change detection.

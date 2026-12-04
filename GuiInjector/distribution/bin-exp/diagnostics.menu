@@ -1,0 +1,12 @@
+$HEADER "Diagnostics"
+$FILE "settings.ini"
+
+$SECTION "Performance"
+Show the game's performance, CPU and memory panel
+performance_display=[TOGGLE:off:on]
+Write performance measurements to the log once per second
+performance_log=[TOGGLE:off:on]
+
+$SECTION "Local agent access"
+Allow an AI agent on this computer to control the game
+agent=[TOGGLE:off:on]

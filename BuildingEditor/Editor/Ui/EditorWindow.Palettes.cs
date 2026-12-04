@@ -1,0 +1,276 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
+
+namespace WorldOverhaul.BuildingEditor.Ui;
+
+/// <summary>The controls that belong to the 3D view itself: the Snap / Underground / Wireframe card
+/// floating over the view's top-right corner (<see cref="BuildViewTopRow"/>), the snap step it feeds
+/// into the tool state and the underground view switch. The palette strip that used to sit between
+/// the tool bar and the view — the connection palette and the bays &amp; strips + markers palettes —
+/// was removed on 2026-09-24 at the user's request, so the placement tools have no on-screen entry
+/// point at the moment: they are armed through <c>ToolState.ArmConnection</c>,
+/// <c>ToolState.ArmAssembly</c> and <c>ToolState.ArmMarker</c> (the UI smoke tests show how).</summary>
+public sealed partial class EditorWindow
+{
+    /// <summary>The snap steps offered by the dropdown; the checkbox beside it turns snapping on
+    /// (off = step 0, as the old "0 m" entry did).</summary>
+    static readonly float[] SnapSteps = [0.25f, 0.5f, 1f];
+    static readonly string[] SnapLabels = ["0.25 m", "0.5 m", "1 m"];
+    const int DefaultSnapIndex = 1;
+
+    CheckBox _snapEnabled = null!;
+    ComboBox _snapBox = null!;
+    ToggleButton _undergroundToggle = null!;
+    ToggleButton _digToggle = null!;
+
+    /// <summary>The row floating over the top-right corner of the 3D view (the user's feedback of
+    /// 2026-09-23): a checkbox that turns snapping on with a dropdown for the step, the
+    /// Underground view toggle and the Wireframe toggle, all on one <see cref="OverlayTheme"/> card
+    /// named ViewTopRow.</summary>
+    Control BuildViewTopRow()
+    {
+        _snapEnabled = new CheckBox
+        {
+            Name = "SnapEnabled",
+            Content = "Snap",
+            FontSize = 11,
+            MinHeight = 0,
+            Height = 22,
+            Padding = new Thickness(4, 0, 2, 0),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        // The Fluent theme's box grid is 32 px tall and top-aligned; centre it on the checkbox's
+        // own line so the box lines up with the SnapBox combo and the toggles beside it (UI-R9-A).
+        _snapEnabled.TemplateApplied += (_, e) =>
+        {
+            var box = e.NameScope.Find<Border>("NormalRectangle");
+            if (box?.Parent is Grid grid)
+            {
+                grid.Height = double.NaN;
+                grid.VerticalAlignment = VerticalAlignment.Center;
+            }
+        };
+        ToolTip.SetTip(_snapEnabled, "Snap placed and dragged points to the step beside (F1 cycles grid, grid + snap, off)");
+        _snapBox = new ComboBox
+        {
+            Name = "SnapBox",
+            FontSize = 11,
+            MinHeight = 0,
+            Height = 22,
+            Padding = new Thickness(6, 0),
+            Width = 78,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        foreach (string label in SnapLabels) _snapBox.Items.Add(label);
+        _snapBox.SelectedIndex = DefaultSnapIndex;
+        ToolTip.SetTip(_snapBox, "Snap step");
+        _snapEnabled.IsCheckedChanged += (_, _) => ApplySnap();
+        _snapBox.SelectionChanged += (_, _) => ApplySnap();
+
+        _undergroundToggle = EditorControls.Toggle("Underground", false, SetUndergroundView);
+        _undergroundToggle.Name = "UndergroundToggle";
+        SmallToggle(_undergroundToggle);
+        SmallToggle(_wireToggle);
+        ToolTip.SetTip(_wireToggle, "Wireframe: the building as its edge lines only (X)");
+
+        var digSettings = BuildDigSettings(out _digToggle);
+        var row = EditorControls.Horizontal(_snapEnabled, _snapBox, _undergroundToggle, _wireToggle, _digToggle);
+        row.Spacing = 6;
+
+        var card = new Border
+        {
+            Name = "ViewTopRow",
+            Padding = new Thickness(6, 4),
+            Margin = new Thickness(0, 8, 10, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = EditorControls.Vertical(row, digSettings),
+        };
+        OverlayTheme.Apply(card);
+        return card;
+    }
+
+    Control BuildDigSettings(out ToggleButton toggle)
+    {
+        static TextBlock Caption(string text) => new()
+        {
+            Text = text, FontSize = 12, Foreground = EditorTheme.BandTextBright,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var settings = new Grid
+        {
+            Name = "DigSettings", IsVisible = false, RowSpacing = 4, ColumnSpacing = 6,
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto"),
+        };
+        var tip = Caption("Click or drag to dig. Changes are preview only.");
+        Grid.SetColumnSpan(tip, 3);
+        settings.Children.Add(tip);
+
+        Slider AddSlider(int row, string name, string label, double min, double max, double step, double initial)
+        {
+            var caption = Caption(label);
+            var slider = new Slider
+            {
+                Name = name, Minimum = min, Maximum = max, Value = initial,
+                TickFrequency = step, IsSnapToTickEnabled = true, SmallChange = step,
+                LargeChange = step * 5, MinHeight = 0, Height = 24,
+            };
+            Avalonia.Automation.AutomationProperties.SetName(slider, label + " in metres");
+            var value = Caption($"{initial:0.##} m");
+            value.MinWidth = 40;
+            slider.ValueChanged += (_, _) => value.Text = $"{slider.Value:0.##} m";
+            Grid.SetRow(caption, row);
+            Grid.SetRow(slider, row); Grid.SetColumn(slider, 1);
+            Grid.SetRow(value, row); Grid.SetColumn(value, 2);
+            settings.Children.Add(caption); settings.Children.Add(slider); settings.Children.Add(value);
+            return slider;
+        }
+
+        var radius = AddSlider(1, "DigRadius", "Brush radius", 1, 40, 1, 8);
+        var depth = AddSlider(2, "DigDepth", "Depth per application", 0.25, 5, 0.25, 1);
+        var reset = EditorControls.Button("Reset terrain", Host.Viewport.ResetTerrainEdits);
+        reset.Name = "ResetTerrain";
+        reset.HorizontalAlignment = HorizontalAlignment.Right;
+        ToolTip.SetTip(reset, "Restore the selected landscape to its original shape.");
+        Grid.SetRow(reset, 3); Grid.SetColumnSpan(reset, 3);
+        settings.Children.Add(reset);
+
+        void SetDig(bool enabled) => Host.Viewport.SetDigTool(enabled, (float)radius.Value, (float)depth.Value);
+        var dig = EditorControls.Toggle("Dig terrain", false, enabled =>
+        {
+            settings.IsVisible = enabled;
+            SetDig(enabled);
+        });
+        dig.Name = "DigTerrain";
+        SmallToggle(dig);
+        ToolTip.SetTip(dig, "Lower the ground around the building in the preview.");
+        radius.ValueChanged += (_, _) => SetDig(dig.IsChecked == true);
+        depth.ValueChanged += (_, _) => SetDig(dig.IsChecked == true);
+        toggle = dig;
+        return settings;
+    }
+
+    ComboBox _terrainSelector = null!;
+
+    void SelectTerrain(NativeViewerTerrainPreset preset) =>
+        _terrainSelector.SelectedItem = _terrainSelector.Items.OfType<ComboBoxItem>().Single(item => Equals(item.Tag, preset));
+
+    Control BuildTerrainControl(NativeViewerTerrainPreset initial)
+    {
+        static ComboBoxItem Option(string name, NativeViewerTerrainPreset preset, string description)
+        {
+            var item = new ComboBoxItem { Content = name, Tag = preset };
+            ToolTip.SetTip(item, description);
+            return item;
+        }
+
+        var terrain = new ComboBox
+        {
+            Name = "PreviewTerrain", FontSize = 12, MinWidth = 116, MinHeight = 29,
+            Padding = new Thickness(9, 4), VerticalAlignment = VerticalAlignment.Center,
+            Items =
+            {
+                Option("Grassy plain", NativeViewerTerrainPreset.BuildingPlain, "A grassy island with a level building site 50 m above the sea."),
+                Option("Coastline", NativeViewerTerrainPreset.BuildingCoast, "A low island with a 300 m straight beach and a building site 4 m above the sea."),
+                Option("Mountains", NativeViewerTerrainPreset.BuildingMountains, "A rocky ridge overlooks a level island building site 50 m above the sea."),
+                Option("Straight border", NativeViewerTerrainPreset.BuildingBorder, "A straight national border crosses the level grassy building site."),
+            },
+        };
+        EditorControls.Restyle(terrain);
+        Avalonia.Automation.AutomationProperties.SetName(terrain, "Preview terrain");
+        ToolTip.SetTip(terrain, "Choose an island in a 4 × 4 km sea. Each island has a 500 × 500 m level building area.");
+        terrain.SelectionChanged += (_, _) =>
+        {
+            if (terrain.SelectedItem is ComboBoxItem { Tag: NativeViewerTerrainPreset preset }) Host.SetTerrain(preset);
+        };
+        _terrainSelector = terrain;
+        SelectTerrain(initial);
+        return terrain;
+    }
+
+    Control BuildLightingControl()
+    {
+        static TextBlock Caption(string text) => new()
+        {
+            Text = text, Foreground = EditorTheme.Text, FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var clock = Caption("12:00");
+        var time = new Slider
+        {
+            Name = "TimeOfDaySlider", Minimum = 0, Maximum = 24, Value = 12, Width = 140,
+            MinHeight = 0, Height = 24, SmallChange = 0.25, LargeChange = 1,
+            TickFrequency = 0.25, IsSnapToTickEnabled = true,
+        };
+        Avalonia.Automation.AutomationProperties.SetName(time, "Time of day");
+        ToolTip.SetTip(time, "Change the sunlight in the viewport");
+        time.ValueChanged += (_, _) =>
+        {
+            int minutes = (int)Math.Round(time.Value * 60);
+            clock.Text = $"{minutes / 60:00}:{minutes % 60:00}";
+            Host.SetTimeOfDay((float)time.Value);
+        };
+
+        var seasons = new[] { NativeViewerSeason.Spring, NativeViewerSeason.SummerFall, NativeViewerSeason.Winter };
+        var season = new ComboBox
+        {
+            Name = "PreviewSeason", ItemsSource = new[] { "Spring", "Summer–fall", "Winter" },
+            SelectedIndex = 0, FontSize = 11, MinHeight = 0, Height = 22,
+            Padding = new Thickness(6, 0), MinWidth = 104, VerticalAlignment = VerticalAlignment.Center,
+        };
+        Avalonia.Automation.AutomationProperties.SetName(season, "Preview season");
+        season.SelectionChanged += (_, _) =>
+        {
+            if (season.SelectedIndex >= 0) Host.SetSeason(seasons[season.SelectedIndex]);
+        };
+        var body = EditorControls.Vertical(
+            EditorControls.Horizontal(Caption("Time of day"), time, clock),
+            EditorControls.Horizontal(Caption("Season"), season));
+        var card = new Border { Background = EditorTheme.Panel, Padding = new Thickness(10), Child = body };
+        EditorControls.Restyle(card);
+        var button = new DropDownButton
+        {
+            Name = "PreviewLighting", Content = "Lighting & season", FontSize = 12,
+            Padding = new Thickness(9, 5), MinHeight = 29,
+            Background = EditorTheme.Button, Foreground = EditorTheme.ButtonText,
+            Flyout = new Flyout { Content = card },
+        };
+        EditorControls.Paint(button, EditorTheme.Button, EditorTheme.ButtonHover, EditorTheme.ButtonPressed,
+            EditorTheme.ButtonText, EditorTheme.ButtonBorder);
+        return button;
+    }
+
+    /// <summary>The snap step the tool state uses: the dropdown's step while the checkbox is on,
+    /// else 0 (free placement).</summary>
+    float SnapStepSetting => _snapEnabled.IsChecked == true && _snapBox.SelectedIndex >= 0 && _snapBox.SelectedIndex < SnapSteps.Length
+        ? SnapSteps[_snapBox.SelectedIndex]
+        : 0f;
+
+    void ApplySnap()
+    {
+        if (_toolState != null) _toolState.SnapStep = SnapStepSetting;
+    }
+
+    /// <summary>Fired by <see cref="ToolState.Changed"/>; keeps the Roads panel in step with the
+    /// tool's selection. The palettes it also used to highlight are gone (UI-R17).</summary>
+    void OnToolChanged()
+    {
+        RebuildRoadsPanel();
+    }
+
+    void SetUndergroundView(bool on)
+    {
+        if (on) _digToggle.IsChecked = false;
+        _digToggle.IsEnabled = !on;
+        if (_toolState != null) _toolState.UndergroundView = on;
+        Host.Viewport.ShowUnderground = on;
+        if (on) Host.Viewport.Fit();
+    }
+}

@@ -1,0 +1,41 @@
+{
+  "origin": "WorldOverhaul/src_experimental/building-graph/buildingGraph",
+  "apiVersion": 1,
+  "platform": "win-x64",
+  "sourceSha256": {
+    "CMakeLists.txt": "F80E663A2B73E79664B2CBC9AF99A06C7F9C13462B400C2B5057B8F48B4C5AB2",
+    "include/building_graph.h": "BAB4461A35B317881F02D98A14775978CC679172140A60BBB0A48438FEB86469",
+    "src/api.cpp": "B651F58FD00A36C810229566659F4780669F6DCE8F30796350913338F2A429ED",
+    "src/graph.cpp": "5E52A742ECF35223596422A5A4AA1DC2C5A67CEF7FC1E71B64A4E6D0BD04DF17",
+    "src/xml.cpp": "4833AC468A2625B78990AC49F88879CAC018278EBF4D8CF57EEB61AF80991AAB",
+    "src/model.h": "F4DCEE336E047D4A13198DDF5A4625B80C4EBE0DC42A8C8456593A3907E688CB",
+    "src/convert.cpp": "883A01D731505D6F70C825A9AAAEAD2F3120D596EE8AAD0138EC40F05AC21F73",
+    "src/ini_reader.cpp": "E3FEF81407111AD8271004C0C53289359E6E6020DB501952085BDEB4BC806389"
+  },
+  "build": [
+    "cmake -S <origin> -B <build> -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+    "cmake --build <build> --config RelWithDebInfo --target buildingGraph"
+  ],
+  "compiler": "MSVC 19.44.35213",
+  "file": "win-x64/buildingGraph.dll",
+  "sha256": "DF5ABC6CD5C338D2B6DDEA588C858F90A9BA25C6B118FFC2E4F55203445E4847",
+  "configuration": "RelWithDebInfo",
+  "runtime": "MultiThreaded (/MT)",
+  "symbols": {
+    "file": "buildingGraph.pdb",
+    "sha256": "A15281B4B51F0A87942F049545F62AE1FE4EF405C23A6B693D177493C0E92C9C",
+    "guid": "E7098C72-D742-4D69-ACA1-EA8BBF5B58DC",
+    "age": 1,
+    "distribution": "development only"
+  },
+  "formats": [
+    "legacy",
+    "enhanced"
+  ],
+  "requiredExports": [
+    "wobg_read_legacy_xml",
+    "wobg_read_definition_ini",
+    "wobg_write_legacy",
+    "wobg_read_graph_xml"
+  ]
+}
