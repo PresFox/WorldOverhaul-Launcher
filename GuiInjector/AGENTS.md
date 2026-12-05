@@ -53,8 +53,8 @@ workarounds to make injection succeed.
 - Do not replace Steam DLLs, game executables, or system DLLs to obtain loading.
 - Do not terminate unrelated processes or another game installation. Do not
   terminate an existing game session without the player's explicit instruction.
-- Development and live testing stay inside SovietRepublic_Dev under the parent
-  rules; the clean tester installation remains outside the default scope.
+- The development installation for this checkout is `_WODEV/gameDev`. Build
+  paths and deployment options are documented in the repository README.
 
 ## Agreed distribution and ownership
 
@@ -416,10 +416,10 @@ workarounds to make injection succeed.
   assembly, DLLs, runtime and diagnostic helpers live in include/ beside it.
   The SDK CreateAppHost task binds include/WorldOverhaul.Injector.dll, using
   normal .NET hosting rather than a wrapper process or custom DLL resolution.
-  build.ps1 defaults to Debug; -Deploy copies Debug to WorldOverhaulRoot.
-  -Configuration Release publishes to WorldOverhaul/release/GUIinjector, never
-  into the development runtime (even with -Deploy). Release requires explicit
-  user authorization. Run offline self-tests through the published executable;
+  The root `build.ps1` defaults to RelWithDebInfo, stages the complete package
+  under `_WODEV/build/launcher`, and installs the launcher runtime in gameDev.
+  `GuiInjector/build.ps1` also supports standalone packaging and explicit deployment.
+  Use Release when explicitly requested. Run offline self-tests through the published executable;
   a global dotnet invocation does not validate the bundled apphost. Runtime
   bundling does not establish Wine/Proton compatibility; test that separately.
 
@@ -514,9 +514,9 @@ workarounds to make injection succeed.
   launcher research before implementation. Legacy injectors are reference only.
   Research entry: soviet-republic-research/analysis/gui/
   LAUNCHER_STEAM_WORKSHOP_AND_INJECTOR_ENVIRONMENT.md (workspace-relative).
-- Once implementation begins, maintain a rolling status.md here with current
-  behavior, gaps, validation evidence, and next work. Keep planned behavior
-  separate from implemented, built, deployed, and live-verified behavior.
+- Keep current behavior and direction in `docs/launcher.md` and dated verification
+  records in `docs/status/GuiInjector.md`, both relative to the repository root.
+  Identify the installation and the checks performed when recording results.
 
 - Workshop uses 50-item pages, a background lightweight metadata index for large
   libraries, and bounded cancellable preview loading for the visible page only.

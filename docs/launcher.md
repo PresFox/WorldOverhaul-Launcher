@@ -1,0 +1,33 @@
+# Player launcher
+
+`GuiInjector` contains the player-facing WorldOverhaul launcher. It prepares the selected installation, hosts component settings and definition lists, starts the game on Play, and handles bug reports from both the launcher and the game. Leon owns the BuildingEditor and the game previewer, including NativeViewer. See the [build instructions](../README.md) for the development output layout.
+
+## Project history
+
+The new repository starts at `d771d6f` on 4 December 2026. The earlier development record is preserved in the [launcher status archive](status/GuiInjector.md). These milestones explain how the current interface and report format took shape.
+
+| Period | Change |
+| --- | --- |
+| September 2026 | Branch preparation and Resync became launcher responsibilities. Core and Infrastructure gained configuration pages, and Create content brought the content editors together. [Branch preparation](status/GuiInjector.md#release-branches-and-resync-2026-09-15) |
+| October 2026 | The launcher added the in-game report handoff, direct definition editor launch, and component-supplied configuration pages. [In-game reporting](status/GuiInjector.md#in-game-bug-report-handoff-2026-10-01) · [Component pages](status/GuiInjector.md#third-party-configuration-page-support-2026-10-18) |
+| 16–20 November 2026 | Core and Infrastructure adopted collapsible settings, audience outlines, autosave, matching action colours, and definition lists in the launcher window. [Settings redesign](status/GuiInjector.md#launcher-palette-and-settings-autosave-2026-11-19) · [Definition catalogues](status/GuiInjector.md#infrastructure-definition-catalogues-and-full-height-pages-2026-11-20) |
+| 22–23 November 2026 | Launcher and in-game reports converged on one archive and Discord thread format. Launcher Settings gained a version reader for experimental DLLs that carry their version in a component descriptor. [Report archive](status/GuiInjector.md#launcher-report-a-bug-form-and-archive-2026-11-23) · [DLL version reader](../GuiInjector/DllInspection.cs) |
+
+## Current behavior and design direction
+
+- **Navigation.** Home owns Play and Resync. Components contains Core, Infrastructure and other installed components, including Diagnostics. Registered experimental components can supply their own `.menu` settings. Settings & support contains launcher Settings, Get help and Report a bug. Get help is currently a placeholder. [Component menu contract](../GuiInjector/mod-config-pages.md)
+- **Configuration.** Use Core as the pattern for component pages. Group related controls under Player, Content editor or Content creator. Mark the outermost shared control with a green, yellow or blue border respectively. Keep all tiers visible. Disclosure controls remember their position for the current launcher window. Valid settings save automatically, and Back flushes pending edits. Definition editors retain explicit draft saving. [Launcher settings](../GuiInjector/LAUNCHER_SETTINGS.md) · [Autosave](../GuiInjector/SettingsAutosave.cs)
+- **Actions and lists.** Use green for Create and Add, deep blue for Edit, lighter blue for Configure, red for Reset or Delete, and brass for Play. Reuse the settings icons on catalogue cards. Each list starts with Create new and offers filters appropriate to its definitions. Roads & Footpaths includes access filters for pedestrians and road vehicles. Show disabled starts checked. Disabled cards are grey and offer an enable switch in place of Edit. [Catalogue cards](../GuiInjector/DefinitionCatalogueCards.cs) · [Filters](../GuiInjector/DefinitionCatalogueState.cs)
+- **Reports.** Both entry points produce an LLNN report number, session ID, `report.txt` and a ZIP. With logs enabled, the launcher writes one JSONL for severity 2 and higher and another for the latest 10,000 entries. The in-game pipe names the session captures. The launcher form can collect current Loader logs and recent crash evidence. Discord receives the ZIP and the screenshots. Confirmed delivery clears submitted session artifacts. [Archive contents](../GuiInjector/InGameReportPackage.cs) · [Launcher log selection](../GuiInjector/LauncherReportLogs.cs)
+
+## Verification carried forward
+
+On 5 December 2026 the new checkout's development build paths were checked for
+Debug, RelWithDebInfo and Release. All three target `gameDev/WorldOverhaul`,
+with separate staged publications under `build/launcher/publish`. The existing
+launcher EXE, managed DLL and updater were found at their configured destinations.
+Verification for the new workspace was limited to paths.
+
+On 23 November the previous tester build passed the launcher settings, component menu UI, advanced settings and bug report suites. Its installed Loader displayed `0.1.2.0`, Core `0.1.0.0`, and Infrastructure, Diagnostics, Easy Start and Dronecam each `0.1.0`. These values identify that tester installation. The installed-DLL panel rereads the selected installation on Refresh. [Installed DLL versions](../GuiInjector/InstalledDllVersions.cs)
+
+The report fixtures exercised the pipe and archive with simulated Discord delivery. Live forum delivery and Wine/Proton hardware collection remain open verification items. Record new `gameDev` results with the build configuration, deployed artifacts and checks actually run. [Earlier test evidence](status/GuiInjector.md#in-game-bug-report-zip-and-discord-thread-2026-11-23)

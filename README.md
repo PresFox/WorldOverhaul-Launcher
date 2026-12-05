@@ -5,7 +5,35 @@ definition/catalogue validators, updater and installer actions. Builds use only
 this repository, the Windows/.NET toolchains and pinned third-party packages.
 No other WorldOverhaul source checkout or Core SDK is required.
 
-## Build
+For current launcher behavior, UI conventions, report formats and the status
+archive, see the [launcher history and direction](docs/launcher.md).
+
+## Development build in _WODEV
+
+From `sourceCode/launcher`, use the repository's root script. The first command
+displays the resolved paths. The second builds, validates and installs the
+launcher for the development game.
+
+```powershell
+./build.ps1 -ShowPaths
+./build.ps1
+```
+
+| Output | Location relative to `_WODEV` |
+| --- | --- |
+| Managed and native build files | `build/launcher/` |
+| Validated publication | `build/launcher/publish/RelWithDebInfo/` |
+| Launcher and updater | `gameDev/WorldOverhaul/worldOverhaul.exe` and `gameDev/WorldOverhaul/worldoverhaul_updater.exe` |
+| Launcher DLL, validators and runtime dependencies | `gameDev/WorldOverhaul/include/` |
+
+The root script derives these paths from the checkout. On this workstation,
+`C:\projects` is a junction to `D:\projects`, so `-ShowPaths` reports the
+physical drive for the build and game directories. `-Configuration` selects
+`Debug`, `RelWithDebInfo` (default), or `Release`. The development install
+preserves game settings, component packages and Leon's installed BuildingEditor,
+buildingGraph and NativeViewer binaries.
+
+## Standalone build
 
 Use Windows x64, Visual Studio C++ tools, CMake 3.25+, .NET 8 and Python 3 for
 offline checks. From this directory:

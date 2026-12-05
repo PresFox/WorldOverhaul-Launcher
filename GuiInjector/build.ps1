@@ -6,7 +6,8 @@ param(
     [string]$GameRoot = '',
     [string]$Version = '',
     # Optional legacy installer payload only. These are prebuilt artifacts, never source.
-    [string]$ModArtifactsRoot = ''
+    [string]$ModArtifactsRoot = '',
+    [switch]$LauncherRuntimeOnly
 )
 $ErrorActionPreference = 'Stop'
 $sourceRoot = $PSScriptRoot
@@ -19,6 +20,7 @@ $OutputRoot = Resolve-LauncherOutputPath $OutputRoot
 if ($BuildRoot -eq $OutputRoot -or $BuildRoot.StartsWith($OutputRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'OutputRoot must not contain or equal BuildRoot.'
 }
+if ($LauncherRuntimeOnly -and !$Deploy) { throw '-LauncherRuntimeOnly requires -Deploy.' }
 if ($Deploy) { $GameRoot = Resolve-LauncherGameRoot $GameRoot }
 $defaults = Join-Path $sourceRoot 'distribution'
 foreach ($name in @('configuration.ini','config/launcher/settings.ini','navigation.ini','README.txt','settings.ini','launcher-baseline.json')) {
@@ -96,6 +98,17 @@ try { Move-Item -LiteralPath $publishRoot -Destination $OutputRoot } catch {
 if ($Deploy) {
     $destination = Resolve-LauncherOutputPath (Join-Path $GameRoot 'WorldOverhaul') -AllowRepositoryAncestor
     $deployFiles = @(Get-ChildItem -LiteralPath $OutputRoot -File -Recurse)
+    if ($LauncherRuntimeOnly) {
+        # gameDev has its own settings, component packages, building editor and viewer.
+        $deployFiles = @($deployFiles | Where-Object {
+            $relative = $_.FullName.Substring($OutputRoot.Length + 1).Replace('\','/')
+            $relative -in @('worldOverhaul.exe','worldoverhaul_updater.exe') -or
+                ($relative.StartsWith('include/', [StringComparison]::OrdinalIgnoreCase) -and
+                 $_.Name -notlike 'WorldOverhaul.BuildingEditor.*' -and
+                 $_.Name -notlike 'WorldOverhaul.NativeViewer.*' -and
+                 $_.Name -notlike 'buildingGraph.*')
+        })
+    }
     foreach ($file in $deployFiles) {
         $relative = $file.FullName.Substring($OutputRoot.Length + 1)
         $target = Join-Path $destination $relative
