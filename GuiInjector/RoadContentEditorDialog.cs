@@ -13,12 +13,12 @@ using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.Injector;
 
-internal sealed class RoadContentEditorDialog : Window
+internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
 {
     private readonly RoadContentLibrary library;
     private readonly RoadContentDraft draft;
     private readonly string runtime;
-    private readonly RoadAssetModelViewer viewer=new(false){Name="ContentViewer",MinHeight=320};
+    private readonly RoadAssetModelViewer viewer=new(pointControlsInViewer:false){Name="ContentViewer"};
     private readonly Image previewImage=new(){Name="SelectedContentPreview",Height=110,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left};
     private Avalonia.Media.Imaging.Bitmap? previewBitmap,topBitmap;
     private readonly Image topImage=new(){Name="ContentTopPreview",Height=110,Stretch=Stretch.Uniform};
@@ -51,7 +51,6 @@ internal sealed class RoadContentEditorDialog : Window
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this,()=>{closingApproved=true;Close(false);});
         bool lights=draft.Kind==RoadContentKind.Lights;
         Name="RoadContentEditorDialog";Title=(draft.Existing==null?"Add ":"Edit ")+ContentNoun;
-        Width=1000;Height=740;MinWidth=780;MinHeight=580;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         Background=Brush.Parse("#F0E9D8");Foreground=Brush.Parse("#252B26");FontSize=15;
         name=Box("ContentName",S("name"));description=Box("ContentDescription",S("description"));set=Box("ContentSet",S("set"));category=Box("ContentCategory",S("category"));category.IsReadOnly=draft.Existing!=null||RoadContentLibrary.IsPole(draft.Kind);previewTop=Box("ContentPreviewTop",draft.PreviewTopPath);
         model=Box("ContentModel",draft.ModelPath);material=Box("ContentMaterial",draft.MaterialPath);preview=Box("ContentPreview",draft.PreviewPath);
@@ -206,18 +205,19 @@ internal sealed class RoadContentEditorDialog : Window
     }
     private void RefreshLampAppearance()
     {
-        objectSettings.Children.Clear();objectSettings.Children.Add(TitleText("Lamp colour and strength"));
+        objectSettings.Children.Clear();objectSettings.Children.Add(TitleText("Lamps"));
+        objectSettings.Children.Add(viewer.PointControls);
         int index=0;
         foreach(var lamp in draft.ActiveData["lamps"]?.AsArray().OfType<JsonObject>()??Enumerable.Empty<JsonObject>()){
             int number=++index;
             objectSettings.Children.Add(Label("Lamp "+number));
             var row=new Grid{ColumnDefinitions=new("*,*,*,*"),ColumnSpacing=6};
             for(int component=0;component<3;component++){
-                int channel=component;var control=Number($"Lamp{number}Colour{channel}",lamp["color"]?[channel]?.GetValue<int>()??255,0,255);control.Increment=1;
+                int channel=component;var control=Number($"Lamp{number}Colour{channel}",lamp["color"]?[channel]?.GetValue<int>()??255,0,255);control.Increment=1;control.ShowButtonSpinner=false;
                 control.ValueChanged+=(_,_)=>{if(control.Value is decimal value){lamp["color"]??=new JsonArray(255,255,255);lamp["color"]![channel]=(int)value;UpdateLampAppearance();}};
                 var field=Field(new[]{"Red","Green","Blue"}[channel],control);Grid.SetColumn(field,channel);row.Children.Add(field);
             }
-            var strength=Number($"Lamp{number}Strength",lamp["strength"]?.Deserialize<double>()??1,1,5);
+            var strength=Number($"Lamp{number}Strength",lamp["strength"]?.Deserialize<double>()??1,1,5);strength.ShowButtonSpinner=false;
             strength.ValueChanged+=(_,_)=>{if(strength.Value is decimal value){lamp["strength"]=(double)value;UpdateLampAppearance();}};
             var strengthField=Field("Strength",strength);Grid.SetColumn(strengthField,3);row.Children.Add(strengthField);
             objectSettings.Children.Add(row);

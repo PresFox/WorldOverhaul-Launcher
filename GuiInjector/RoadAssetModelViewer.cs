@@ -16,7 +16,7 @@ namespace WorldOverhaul.Injector;
 /// <summary>Read-only asset geometry; offsets remain owned by the content editor's draft.</summary>
 internal sealed class RoadAssetModelViewer : UserControl, IDisposable
 {
-    readonly BuildingViewportHost host = new() { MinHeight = 250 };
+    readonly BuildingViewportHost host = new();
     NativeAssetPreview? native;
     NativeAssetModel? nativeModel;
     string? nativeMediaRoot;
@@ -63,7 +63,11 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     int selectedLamp = -1;
     readonly Grid radiusControls=new(){ColumnDefinitions=new("Auto,*,*,*,*,Auto"),ColumnSpacing=5,IsVisible=false};
     readonly NumericUpDown posX=PositionControl("SelectedLampX"),posY=PositionControl("SelectedLampY"),height=PositionControl("SelectedLampHeight");
-    readonly Button addLamp=new(){Name="AddViewerLamp",Content="+ Add lamp",HorizontalAlignment=HorizontalAlignment.Right};
+    readonly Button addLamp=new(){Name="AddViewerLamp",Content="+ Add lamp",HorizontalAlignment=HorizontalAlignment.Right,IsEnabled=false};
+    readonly Button removeLamp=new(){Name="RemoveViewerLamp",Content="×",VerticalAlignment=VerticalAlignment.Bottom,Padding=new(8,6)};
+    readonly TextBlock depthLabel=new(){Text="Y (m)",FontSize=12},heightLabel=new(){Text="Height (m)",FontSize=12};
+    readonly bool pointControlsInViewer;
+    internal Grid PointControls { get; } = new();
     internal event Action<int,Vector3>? LampPositionChanged;
     internal event Action<Vector3,float>? LampAdded;
     internal event Action<int>? LampRemoved;
@@ -77,11 +81,10 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     internal void UseWireAttachments()
     {
         attachmentMode=true;addLamp.Content="+ Add attachment";
-        ToolTip.SetTip(radiusControls.Children[5],"Remove selected attachment");
+        ToolTip.SetTip(removeLamp,"Remove selected attachment");
         if(radiusField!=null)radiusField.IsVisible=false;
-        if(radiusControls.Children[2] is StackPanel depth && depth.Children[0] is TextBlock label)label.Text="Z (m)";
-        if(radiusControls.Children[3] is StackPanel vertical && vertical.Children[0] is TextBlock heightLabel)heightLabel.Text="Height / Y (m)";
-        radiusControls.ColumnDefinitions=new("Auto,*,*,*,0,Auto");
+        depthLabel.Text="Z (m)";heightLabel.Text="Height / Y (m)";
+        radiusControls.ColumnDefinitions=new(pointControlsInViewer?"Auto,*,*,*,0,Auto":"*,*,*");
         UpdateOverlay();
     }
     internal void SetAttachmentPoints(IEnumerable<Vector3> points,int selectedIndex=-1)
@@ -106,17 +109,39 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     internal bool HasModel => scene != null;
     internal BuildingViewportHost Host => host;
 
-    internal RoadAssetModelViewer(bool allowSeparateWindow=true)
+    internal RoadAssetModelViewer(bool pointControlsInViewer=true)
     {
-        var controls=new Grid{MinHeight=62,ColumnDefinitions=new("*,Auto"),ColumnSpacing=8};
-        controls.Children.Add(radiusControls);Grid.SetColumn(addLamp,1);controls.Children.Add(addLamp);addLamp.Classes.Add("editorAction");
-        radiusControls.Children.Add(radiusLabel);
-        Control Field(string label,NumericUpDown input)=>new StackPanel{Spacing=3,Children={new TextBlock{Text=label,FontSize=12},input}};
-        var fields=new[]{Field("X (m)",posX),Field("Y (m)",posY),Field("Height (m)",height),Field("Radius (m)",radiusControl)};
+        this.pointControlsInViewer=pointControlsInViewer;
+        host.MinHeight=pointControlsInViewer?250:0;
+        PointControls.Children.Add(radiusControls);
+        addLamp.Classes.Add("editorAction");
+        removeLamp.Classes.Add("editorAction");removeLamp.Classes.Add("dangerAction");
+        ToolTip.SetTip(removeLamp,"Remove selected lamp");
+        Control Field(TextBlock label,NumericUpDown input)=>new StackPanel{Spacing=3,Children={label,input}};
+        var fields=new[]{Field(new(){Text="X (m)",FontSize=12},posX),Field(depthLabel,posY),Field(heightLabel,height),Field(new(){Text="Radius (m)",FontSize=12},radiusControl)};
         radiusField=fields[3];
-        for(int i=0;i<fields.Length;i++){Grid.SetColumn(fields[i],i+1);radiusControls.Children.Add(fields[i]);}
-        var remove=new Button{Name="RemoveViewerLamp",Content="×",VerticalAlignment=VerticalAlignment.Bottom,Padding=new(8,6)};remove.Classes.Add("editorAction");remove.Classes.Add("dangerAction");ToolTip.SetTip(remove,"Remove selected lamp");Grid.SetColumn(remove,5);radiusControls.Children.Add(remove);
-        remove.Click+=(_,_)=>{
+        if(pointControlsInViewer){
+            PointControls.MinHeight=62;PointControls.ColumnDefinitions=new("*,Auto");PointControls.ColumnSpacing=8;
+            radiusControls.Children.Add(radiusLabel);
+            Grid.SetColumn(removeLamp,5);radiusControls.Children.Add(removeLamp);
+            Grid.SetColumn(addLamp,1);
+        }else{
+            // The marker actions share a header, leaving the full settings column for the coordinates.
+            PointControls[!IsVisibleProperty]=this[!IsVisibleProperty];
+            radiusControls.RowDefinitions=new("Auto,Auto");radiusControls.RowSpacing=4;
+            radiusControls.ColumnDefinitions=new("*,*,*,*");
+            foreach(var input in new[]{posX,posY,height,radiusControl})input.ShowButtonSpinner=false;
+            var selection=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,HorizontalAlignment=HorizontalAlignment.Left,Children={radiusLabel,removeLamp}};
+            Grid.SetColumnSpan(selection,3);radiusControls.Children.Add(selection);
+            addLamp.VerticalAlignment=VerticalAlignment.Top;
+        }
+        for(int i=0;i<fields.Length;i++){
+            Grid.SetColumn(fields[i],pointControlsInViewer?i+1:i);
+            if(!pointControlsInViewer)Grid.SetRow(fields[i],1);
+            radiusControls.Children.Add(fields[i]);
+        }
+        PointControls.Children.Add(addLamp);
+        removeLamp.Click+=(_,_)=>{
             if(selectedLamp<0)return;int index=selectedLamp;
             lamps=lamps.Where((_,i)=>i!=index).ToArray();lampRadii=lampRadii.Where((_,i)=>i!=index).ToArray();selectedLamp=-1;radiusControls.IsVisible=false;
             UpdateOverlay();LampRemoved?.Invoke(index);
@@ -135,15 +160,14 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
             if(updatingRadius||selectedLamp<0||selectedLamp>=lampRadii.Length||radiusControl.Value is not decimal value)return;
             lampRadii[selectedLamp]=(float)value;UpdateOverlay();LampRadiusChanged?.Invoke(selectedLamp,(float)value);
         };
-        var toolbar=controls;
-        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto"), RowSpacing = 6 };
-        grid.Children.Add(toolbar);
+        var grid = new Grid { RowDefinitions = new("Auto,*,Auto,Auto"), RowSpacing = pointControlsInViewer?6:0 };
+        if(pointControlsInViewer)grid.Children.Add(PointControls);
         Grid.SetRow(host, 1); grid.Children.Add(host);
         var dimensionCard=new Border{Child=status,Background=Brush.Parse("#EAF8F3E8"),Padding=new(8,4),CornerRadius=new(3),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Bottom,Margin=new(8),IsHitTestVisible=false};
         host.AddControls(dimensionCard);
         var help = new TextBlock { Text = "Right drag to orbit · Wheel to zoom · Middle drag to pan", FontSize = 14, FontWeight=FontWeight.SemiBold, Foreground = Brushes.Black, TextWrapping = TextWrapping.Wrap };
         inputHelp = help;
-        Grid.SetRow(help, 3); grid.Children.Add(help);
+        Grid.SetRow(help,3);grid.Children.Add(help);
         Content = grid;
         host.Overlay.ShowLabels = true;host.Overlay.ShowMeshLabels=false;host.Overlay.InteractiveWorldLabels=true;host.Overlay.WorldLabelClicked+=index=>{if(index<lamps.Length)SelectLamp(index);else DeselectLamp();};
         host.Viewport.AddHandler(InputElement.PointerPressedEvent,(_,_)=>DeselectLamp(),RoutingStrategies.Tunnel);
@@ -167,7 +191,9 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
                     // Retain the managed render target beneath the native child for the
                     // independent authored-image export path. The child owns visible rendering.
                     Grid.SetRow(native, 1); grid.Children.Add(native);
-                    if (inputHelp != null) inputHelp.Text = "Left drag to orbit · Wheel to zoom · Click a marker to select";
+                    if (inputHelp != null) inputHelp.Text = pointControlsInViewer
+                        ? "Left drag to orbit · Wheel to zoom · Click a marker to select"
+                        : "Drag to orbit · Scroll to zoom · Click a marker";
                 }
                 nativeMediaRoot = mediaRoot;
                 nativeFrameRequested |= nativeModel?.Model != nmfPath || nativeModel?.MeshPart != MeshPart;
@@ -299,7 +325,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         if(source.nativeModel is {} model) LoadModel(model.Model,model.Material,source.nativeMediaRoot,model.MaterialText,model.NormalMaps);
         else ApplyScene();
     }
-    void ApplyScene() { host.Viewport.Scene = scene; UpdateOverlay(); Fit(); }
+    void ApplyScene() { addLamp.IsEnabled=scene!=null; host.Viewport.Scene = scene; UpdateOverlay(); Fit(); }
     void Fit()
     {
         if (scene == null) return;

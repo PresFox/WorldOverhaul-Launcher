@@ -47,6 +47,7 @@ internal static class RoadContentUiTests
                 Find<NumericUpDown>(editor,"Lamp1Colour2").Value=101;
                 Find<NumericUpDown>(editor,"Lamp1Strength").Value=2.5m;
                 var viewer=editor.GetVisualDescendants().OfType<RoadAssetModelViewer>().Single();viewer.SelectLamp(0);
+                CheckCompactLamp(editor,viewer,draft,output);
                 Find<NumericUpDown>(editor,"SelectedLampRadius").Value=6.25m;
                 Find<NumericUpDown>(editor,"SelectedLampHeight").Value=8m;
                 Check(JsonNode.DeepEquals(originalMid,draft.Eras["mid"].Data),"old-era controls do not alter Mid");
@@ -85,6 +86,29 @@ internal static class RoadContentUiTests
             }finally{owner.Close();Pump();}
         }catch(Exception e){Console.Error.WriteLine(e);return 1;}
     }
+    static void CheckCompactLamp(Window editor,RoadAssetModelViewer viewer,RoadContentDraft draft,string output)
+    {
+        var host=(Window)editor.Owner!;
+        double width=host.Width,height=host.Height;
+        host.Width=780;host.Height=580;Pump();editor.UpdateLayout();
+        Check(editor.Bounds.Width==780&&editor.Bounds.Height==580,"catalogue editor follows the compact host");
+        var native=viewer.GetVisualDescendants().OfType<NativeAssetPreview>().Single();
+        Check(native.Bounds.Width>0&&native.Bounds.Height>0&&native.Bounds.Height<=viewer.Bounds.Height,
+            "native light preview fits the minimum dialog height");
+        var points=viewer.PointControls;
+        points.BringIntoView();Pump();editor.UpdateLayout();
+        foreach(string name in new[]{"AddViewerLamp","RemoveViewerLamp","SelectedLampX","SelectedLampY","SelectedLampHeight","SelectedLampRadius"}){
+            var control=Find<Control>(editor,name);var origin=control.TranslatePoint(default,points);
+            Check(control.IsEffectivelyVisible&&origin is {} p&&p.X>=0&&p.X+control.Bounds.Width<=points.Bounds.Width+1,
+                name+" fits the compact light settings");
+        }
+        var lamps=draft.ActiveData["lamps"]!.AsArray();int count=lamps.Count;
+        Click(Find<Button>(editor,"AddViewerLamp"));Check(lamps.Count==count+1,"compact Add lamp appends a lamp");
+        Click(Find<Button>(editor,"RemoveViewerLamp"));Check(lamps.Count==count,"compact removal restores the original lamp count");
+        viewer.SelectLamp(0);Pump();Render(editor,output,"light-editor-minimum");
+        host.Width=width;host.Height=height;Pump();
+    }
+
     static void CheckNewItemCompletion(Window owner,RoadContentLibrary library,RoadContentEntry source,string runtime)
     {
         RoadContentEditorDialog Open(RoadContentDraft draft)

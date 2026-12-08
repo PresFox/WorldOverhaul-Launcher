@@ -6244,3 +6244,11 @@ Start blank opens an unnamed draft. Indicators mark missing fields, incomplete e
 In an isolated empty surface catalogue, the editor rendered a brick DDS on two adjoining 4.6 m lanes before the surface had a name. Save created `live_brick_1/` and registered it in `surfaces.json`. The item reopened, and its 512 × 512 saved preview matched the unnamed native capture pixel for pixel. The surface checks also covered cancellation, a failed preview capture, competing saves and an existing destination folder.
 
 The managed launcher DLL was installed in gameDev. Twelve checks passed through the published launcher and the installed launcher, covering asset previews, creation, copying, round trips and the supported editor families. An additional lane-tree selector check needs the private road `road_test_trees_mixed`, which is absent on both the previous and current build. Its temporary Core era settings were restored and verified against their original file hash.
+
+## Catalogue editor window and preview size (8 December 2026)
+
+The shared catalogue editors fill the launcher's client area. The Appearance panel reserves its upper-right quarter for the live preview, with the corresponding material or object settings below it. A modal editor opened from a picker keeps that picker as its owner and returns there on close. Trees and electricity use the launcher window directly and restore its previous content on leaving.
+
+The brick road preview occupied 24.5% of the Appearance panel at launcher size. At a 780 × 580 editor size, a real Moscow single lamp occupied 22.1%, with its lamp position, radius and colour controls accessible below. A Windows check at 143.75% display scaling verified that the editor followed the launcher through move, resize, maximize and restore, and that the picker regained focus on close.
+
+The managed launcher DLL was installed in gameDev. All 12 catalogue, preview and settings checks passed through the installed launcher. Post-run verification matched all 29 catalogue manifests and all 1,192 files under the installation's configuration directory.

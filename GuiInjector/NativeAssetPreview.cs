@@ -43,7 +43,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
     internal NativeAssetPreview(string gameRoot, bool headless = false, bool lightControl = true,
         bool seasonControl = false, bool eraControl = false)
     {
-        MinHeight = 250; Background = Brush.Parse("#303638"); ClipToBounds = true;
+        Background = Brush.Parse("#303638"); ClipToBounds = true;
         files = new NativeAssetPreviewFiles(Path.Combine(gameRoot, "media_soviet"));
         DockPanel.SetDock(status, Dock.Top); panel.Children.Add(status); Child = panel;
         debounce.Tick += (_, _) => { debounce.Stop(); if (!busy) pending = FlushAsync(); };

@@ -75,6 +75,7 @@ internal static class AssemblyCatalogueTests
         CheckRoundTrip(runtimeRoot, fixture);
         CheckLegacyEraDrafts(runtimeRoot, fixture);
         Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
+        CatalogueEditorWindowTests.Run();
         AssemblyRequiredFieldsTests.Run(runtimeRoot);
         CheckMaterialSliders(runtimeRoot, fixture);
         JunctionSignalsEditorTests.Run(runtimeRoot, fixture);

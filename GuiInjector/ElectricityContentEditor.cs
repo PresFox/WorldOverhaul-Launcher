@@ -15,7 +15,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
     private readonly ElectricityContentDraft draft;
     private readonly List<ModelImportFiles> modelImports=new();
     private readonly string runtime;
-    internal readonly RoadAssetModelViewer Viewer=new(false){MinHeight=300};
+    internal readonly RoadAssetModelViewer Viewer=new(pointControlsInViewer:false);
     private readonly CatalogueModelMaterialControls materialControls;
     private readonly StackPanel pointRows=new(){Spacing=5};
     private readonly StackPanel recipe=new(){Spacing=5};
@@ -94,6 +94,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         if(overhead){
             settings.Children.Add(new TextBlock{Text="Wire attachments",FontSize=17,FontWeight=FontWeight.SemiBold});
             settings.Children.Add(Label("Select a point to move it. X and Z move it horizontally. Y sets its height."));
+            settings.Children.Add(Viewer.PointControls);
             settings.Children.Add(pointRows);
             if(draft.WireReference is Vector3 reference){
                 settings.Children.Add(Label("Wire reference (model coordinates)"));

@@ -47,20 +47,12 @@ public sealed partial class MainWindow
         try {OpenElectricityContentEditor(library,copy||entry.IsNative?library.CopyDraft(entry):library.Edit(entry));}
         catch(Exception e){page.Children.Add(Text("Cannot edit electricity model: "+e.Message));}
     }
-    private void OpenElectricityContentEditor(ElectricityContentLibrary library,ElectricityContentDraft draft)
+    internal void OpenElectricityContentEditor(ElectricityContentLibrary library,ElectricityContentDraft draft)
     {
-        try {
-            DisposeSurfacePreviews();page.Children.Clear();EditorFooter(true);
-            ElectricityContentEditor? editor=null;
-            void Complete(){editor?.Dispose();leaveDefinitionEditor=null;definitionDirty=null;ElectricityContentOverview();}
-            void Cancel(){if(editor?.IsDirty==true)_=ConfirmDefinitionLeave(Complete);else Complete();}
-            editor=new ElectricityContentEditor(library,draft,RuntimeRoot,Complete,Cancel,
+        ShowCatalogueWorkspace((saved,close)=>{
+            void Cancel(){if(definitionDirty?.Invoke()==true)_=ConfirmDefinitionLeave(close);else close();}
+            return new ElectricityContentEditor(library,draft,RuntimeRoot,saved,Cancel,
                 ()=>ConfirmCoreAction(this,"Save electricity model","Saving this catalogue model affects definitions that reference it. Continue?","Save","saveAction"));
-            WorldOverhaul.BuildingEditor.Viewport.NativeViewer.NativeViewerViewport.SetCloseEditorOnInitializationFailure(editor,Complete);
-            definitionDirty=()=>editor.IsDirty;
-            leaveDefinitionEditor=()=>{editor.Dispose();EditorFooter(false);definitionDirty=null;leaveDefinitionEditor=null;};
-            CatalogueEditorLayout.FitLauncherPage(editor,pageScroll);
-            page.Children.Add(editor);
-        }catch(Exception e){page.Children.Add(Text("Cannot edit electricity model: "+e.Message));}
+        },editor=>editor.IsDirty,ElectricityContentOverview);
     }
 }

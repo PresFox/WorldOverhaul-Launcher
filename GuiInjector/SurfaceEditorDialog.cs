@@ -15,7 +15,7 @@ namespace WorldOverhaul.Injector;
 // until Save succeeds; the owning page only reloads after ShowDialog(true).
 // Texture handling never converts a file: an invalid pick is reported with the
 // requirements so the user can convert it outside the launcher.
-internal sealed class SurfaceEditorDialog : Window
+internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
 {
     private sealed record PhaseChoice(string Token,string Name,int ShowChannel){public override string ToString()=>CultureInfo.InvariantCulture.TextInfo.ToTitleCase((Name.Length>0?Name:Token).Replace("SOVIET_CONSTRUCTION_","").Replace('_',' ').ToLowerInvariant());}
 
@@ -172,8 +172,6 @@ internal sealed class SurfaceEditorDialog : Window
         this.capturePreview=capturePreview??nativePreview.CaptureRoadSurfacePreviewAsync;
         WorldOverhaul.BuildingEditor.Viewport.NativeViewer.NativeViewerViewport.SetCloseEditorOnInitializationFailure(this,()=>{closeAllowed=true;Close(false);});
         Title=existing?"Edit surface":"Add surface";Name="SurfaceEditorDialog";
-        Width=1000;Height=740;MinWidth=780;MinHeight=580;CanResize=true;
-        WindowStartupLocation=WindowStartupLocation.CenterOwner;
         Background=Brush.Parse("#F0E9D8");FontSize=15;
         originalRecipe=draft.Phases.Select(ClonePhase).ToList();
         phaseChoices=SafePhaseChoices(library);

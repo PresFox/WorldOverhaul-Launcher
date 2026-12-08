@@ -315,7 +315,7 @@ internal sealed class LaneTreeDialog : Window
                     if(choice==CatalogueEditChoice.Cancel)return;
                     draft=choice==CatalogueEditChoice.Copy?trees.CopyDraft(Tree!):trees.EditShared(Tree!);
                 }
-                var host = new Window { Name = "TreeCatalogueEditorDialog", Title = draft.IsNew ? "Create tree" : "Edit tree", Width = 850, Height = 760, MinWidth = 700, MinHeight = 550, Background = Background, Foreground = Foreground, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+                var host = new CatalogueEditorWindow { Name = "TreeCatalogueEditorDialog", Title = draft.IsNew ? "Create tree" : "Edit tree", Background = Background, Foreground = Foreground, ShowInTaskbar = false };
                 TreeContentEntry? saved = null;
                 using var editor = new TreeContentEditor(trees, draft, entry => { saved = entry; host.Close(true); }, () => host.Close(false), () => ConfirmSharedAsync(host), owner:this);
                 host.Content = editor;

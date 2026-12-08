@@ -62,18 +62,17 @@ internal sealed class CatalogueEditorLayout : Grid
         header.Children.Add(actions);
         Children.Add(header);
 
-        appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,1.2*"), ColumnSpacing = 12 };
+        appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,*"), ColumnSpacing = 12 };
         var materials = new StackPanel { Spacing = 10, Children = { assets } };
-        if (adjustments != null) materials.Children.Add(adjustments);
+        if (objectSettings != null && adjustments != null) materials.Children.Add(adjustments);
         appearance.Children.Add(Scroll(materials));
-        var scene = new Grid { RowDefinitions = new("*,Auto"), RowSpacing = 8 };
+        // Half of the width and half of the height keep the preview in one quadrant
+        // as the launcher resizes. The controls below it scroll independently.
+        var scene = new Grid { RowDefinitions = new("*,*"), RowSpacing = 8 };
         scene.Children.Add(viewer);
-        if (objectSettings != null)
+        if ((objectSettings ?? adjustments) is {} controls)
         {
-            var settings = Scroll(objectSettings);
-            // A long list of lamps must remain reachable without pushing the viewer out of
-            // the window. Short settings use just their own height.
-            scene.SizeChanged += (_, e) => settings.MaxHeight = e.NewSize.Height * .42;
+            var settings = Scroll(controls);
             SetRow(settings, 1);
             scene.Children.Add(settings);
         }
@@ -218,21 +217,6 @@ internal sealed class CatalogueEditorLayout : Grid
         badge.ShowIssue(message);
         ToolTip.SetTip(button, badge.Issue);
         AutomationProperties.SetHelpText(button, badge.Issue ?? "");
-    }
-
-    // The launcher page is a vertically unbounded StackPanel inside PageScroll. Give
-    // an inline editor the same bounded viewport it receives in a standalone dialog.
-    internal static void FitLauncherPage(Control editor, ScrollViewer pageScroll)
-    {
-        void SizeToPage()
-        {
-            double padding = pageScroll.Content is Border border
-                ? border.Padding.Top + border.Padding.Bottom : 0;
-            if (pageScroll.Bounds.Height > padding) editor.Height = pageScroll.Bounds.Height - padding;
-        }
-        void Resized(object? sender, SizeChangedEventArgs args) => SizeToPage();
-        editor.AttachedToVisualTree += (_, _) => { SizeToPage(); pageScroll.SizeChanged += Resized; };
-        editor.DetachedFromVisualTree += (_, _) => pageScroll.SizeChanged -= Resized;
     }
 
     private static ScrollViewer Scroll(Control child) => new()

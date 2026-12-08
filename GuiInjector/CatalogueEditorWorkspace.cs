@@ -1,0 +1,44 @@
+using Avalonia.Controls;
+using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
+
+namespace WorldOverhaul.Injector;
+
+public sealed partial class MainWindow
+{
+    // Like the first-run mode chooser, an inline editor temporarily occupies the
+    // window's Content. Keep the actual launcher shell so its route and filters survive.
+    private void ShowCatalogueWorkspace<T>(Func<Action,Action,T> create, Func<T,bool> isDirty, Action refreshCatalogue)
+        where T : Control, IDisposable
+    {
+        var shell=Content;
+        var previousLeave=leaveDefinitionEditor;
+        var previousDirty=definitionDirty;
+        bool finished=false;
+        T? editor=null;
+
+        void Leave()
+        {
+            if(finished)return;
+            finished=true;
+            try{
+                leaveDefinitionEditor=previousLeave;
+                definitionDirty=previousDirty;
+                if(ReferenceEquals(Content,editor))Content=shell;
+            }finally{editor?.Dispose();}
+        }
+        void Saved()
+        {
+            if(finished)return;
+            Leave();
+            refreshCatalogue();
+        }
+
+        editor=create(Saved,Leave);
+        try{
+            NativeViewerViewport.SetCloseEditorOnInitializationFailure(editor,Leave);
+            definitionDirty=()=>isDirty(editor);
+            leaveDefinitionEditor=()=>{Leave();previousLeave?.Invoke();};
+            Content=editor;
+        }catch{Leave();throw;}
+    }
+}

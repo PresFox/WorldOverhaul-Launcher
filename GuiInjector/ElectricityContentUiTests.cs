@@ -44,7 +44,8 @@ internal static class ElectricityContentUiTests
     if(draft.Attachments[^1]!=new System.Numerics.Vector3(12.25f,15.5f,-3.75f))throw new Exception("Axis mapping failed");
     Click("RemoveViewerLamp");if(draft.Attachments.Count!=count)throw new Exception("Remove failed");
    }else{
-    if(Find<Button>("AddViewerLamp").IsVisible)throw new Exception("Underground point editor visible");
+    if(editor.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="AddViewerLamp"&&b.IsEffectivelyVisible))
+     throw new Exception("Underground point editor visible");
     Find<ComboBox>("ElectricityModelRole").SelectedIndex=1;Dispatcher.UIThread.RunJobs();
     Find<ComboBox>("ElectricityVariant").SelectedIndex=1;Dispatcher.UIThread.RunJobs();
     if(!editor.Viewer.HasModel)throw new Exception("Portal model failed");

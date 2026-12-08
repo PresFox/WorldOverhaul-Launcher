@@ -13,7 +13,7 @@ using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 namespace WorldOverhaul.Injector;
 
 /// <summary>One editor for single models, multi-part structures and procedural material sets.</summary>
-internal sealed class AssemblyEditorDialog : Window
+internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
 {
     readonly AssemblyDraft draft;
     readonly NativeAssetPreview viewer;
@@ -56,8 +56,6 @@ internal sealed class AssemblyEditorDialog : Window
             "junctions" => "Junction set", _ => "Plumbing part"
         };
         Title = draft.IsNew ? "New " + family.ToLowerInvariant() : family + " · " + draft.Data["name"];
-        Width = 1000; Height = 740; MinWidth = 780; MinHeight = 580;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Brush.Parse("#F0E9D8"); Foreground = Brush.Parse("#252B26"); FontSize = 15;
         viewer = new(draft.Catalogue.GameRoot) { Name = "AssemblyViewer" };
         tuning = new(() => selected == null ? null : draft.Selection(EffectiveEra, selected), () => RefreshScene(true));

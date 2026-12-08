@@ -2,6 +2,8 @@
 
 Infrastructure discovers its catalogues under `WorldOverhaul/vfx/infrastructure/content`. Core trees live under `WorldOverhaul/vfx/core/trees`. Each shared editor keeps its draft while the user moves between Appearance and Details. Appearance holds the assets, native preview and object controls. Details holds the name, other catalogue metadata and applicable construction costs. Saving an existing entry preserves its identity.
 
+The editor uses the full launcher window. On Appearance, the live viewer occupies the upper-right quarter. The asset fields and the settings below the viewer scroll independently. Save or Cancel returns to the catalogue or picker that opened the editor.
+
 | Catalogue files | Appearance and controls |
 |---|---|
 | `surfaces/surfaces.json` | Diffuse, specular and normal textures on two adjoining 4.6 m road lanes. Save captures the edited material in the native viewer for the catalogue PNG. |

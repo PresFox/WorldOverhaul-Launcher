@@ -114,7 +114,9 @@ internal static class TreeContentEditorTests
             Check(JsonNode.DeepEquals(source,updated)&&captured.TopPreviewPath==native.TopPreviewPath&&
                 File.ReadAllBytes(native.PreviewPath).SequenceEqual(png)&&File.ReadAllBytes(billboard).SequenceEqual(billboardData),
                 "front capture preserves all authored fields, the previous image, top image path and billboard cache");
-        }finally{sharedWindow.Close();launcher.Close();Pump();}
+        }finally{sharedWindow.Close();Pump();}
+        try{CatalogueEditorWorkspaceTests.Run(launcher,library);}
+        finally{launcher.Close();Pump();}
         File.WriteAllText(Path.Combine(output,"passed.txt"),"Tree rendering validation, UI fields, draft preview binding, shared save and reopen passed.");
     }
     static void CheckNewTreeCompletion(TreeContentLibrary library)

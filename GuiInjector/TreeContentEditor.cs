@@ -127,7 +127,6 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         Number("billboard_distance","Billboard distance (m)",0,10000,10);
         Number("billboard_variations","Billboard variations",1,5,1,explanation:"Number of generated billboard views, from 1 to 5.");
         Number("wind_factor","Wind factor",0,100,.05);
-        assets.Children.Add(values);
         var advanced=new WrapPanel{Orientation=Orientation.Horizontal,ItemSpacing=8,LineSpacing=6};
         foreach(var (key,label) in new[]{("clip_offset_high","High-detail clip"),("clip_offset_billboard","Billboard clip"),("clip_offset_shot_diff","Diffuse capture clip"),("clip_offset_shot_bump","Bump capture clip"),("optimization_clip_x","Optimization clip X"),("optimization_clip_y","Optimization clip Y")})
             Number(key,label,-100,100,.01,explanation:"Signed native clipping parameter.",group:advanced);
@@ -138,7 +137,7 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
                 break;
             }
         }
-        assets.Children.Add(renderingOptions);
+        var renderingSettings = new StackPanel { Spacing = 8, Children = { values, renderingOptions } };
         save.Click+=async(_,_)=>{
             if(busy||capturing||disposed||!save.IsEnabled)return;
             try{
@@ -150,7 +149,7 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         var cancel=ActionButton("Cancel","CancelTreeContent",cancelled);
         var viewer=new Grid{Children={nativePreview,missingPreview}};
         Content=new CatalogueEditorLayout(draft.IsNew?"Create tree":"Edit tree",save,cancel,assets,viewer,
-            details,eraSelector:seasonControl,status:error);
+            details,objectSettings:renderingSettings,eraSelector:seasonControl,status:error);
         RefreshPreview();RefreshAssetIssues();RefreshNativePreview();baseline=Signature();
     }
     async Task<bool> ApplySeasonAsync(NativeViewerClient client, NativeViewerSeason season)

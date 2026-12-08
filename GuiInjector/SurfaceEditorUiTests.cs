@@ -225,6 +225,11 @@ internal static class SurfaceEditorUiTests
             string.IsNullOrEmpty(Named<TextBlock>(editor, "SurfacePreviewError").Text) && blank.Id.Length == 0 &&
             scene.RoadSurface?.MaterialText.Contains(Path.GetFullPath(validDiffuse).Replace('\\', '/'), StringComparison.OrdinalIgnoreCase) == true,
             "choosing a diffuse before entering a name could not prepare a native road material");
+        var previewSize = Named<NativeAssetPreview>(editor, "SurfaceNativePreview").Bounds.Size;
+        var panelSize = Named<Grid>(editor, "CatalogueAppearance").Bounds.Size;
+        Check(previewSize.Width >= panelSize.Width * .45 && previewSize.Width <= panelSize.Width * .5 + 1 &&
+              previewSize.Height >= panelSize.Height * .45 && previewSize.Height <= panelSize.Height * .5 + 1,
+              "the surface preview must fit the top-right quarter of the Appearance panel");
         Click(Named<Button>(editor, "CatalogueNext"));
         var save = Named<Button>(editor, "SaveSurface");
         CheckBadges(editor, ("Name", "Enter a name."));
