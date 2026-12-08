@@ -86,7 +86,6 @@ internal sealed partial class SurfaceLibrary
         CatalogueNormalMap.ReadSurface(d,node,current.Folder);
         if(ReadTextureFile(d.DiffusePath,out var originalTexture,out _)==null)
             DescribeDds(originalTexture,out d.OriginalTextureWidth,out d.OriginalTextureHeight,out _);
-        if(node["blueprint"] is JsonValue blueprint){d.BlueprintName=AssetName(blueprint.GetValue<string>());d.BlueprintPath=Configuration.Within(current.Folder,d.BlueprintName);}
         d.OriginalAppearance=AppearanceSnapshot(d);
         return d;
     }
@@ -123,9 +122,8 @@ internal sealed partial class SurfaceLibrary
         node["asset_directory"]=Path.GetRelativePath(catalogueRoot,folder).Replace('\\','/');
         node["material"]=MaterialName(d);node["diffuse"]=DiffuseName(d);node["spec"]=SpecName(d);node["bump"]=BumpName(d);node["preview"]=AssetName(d.PreviewName);
 
-        if(!string.IsNullOrWhiteSpace(d.BlueprintPath)){d.BlueprintName=AssetName(d.BlueprintName.Length>0?d.BlueprintName:"blueprint.dds");node["blueprint"]=d.BlueprintName;}else node.Remove("blueprint");
         var entry=CentralEntry(node);ExclusiveFolder(root,entry);
-        var names=new[]{MaterialName(d),DiffuseName(d),SpecName(d),BumpName(d),AssetName(d.PreviewName)}.Concat(d.BlueprintPath.Length>0?new[]{d.BlueprintName}:Array.Empty<string>()).ToArray();
+        var names=new[]{MaterialName(d),DiffuseName(d),SpecName(d),BumpName(d),AssetName(d.PreviewName)};
         if(names.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=names.Length)throw new InvalidDataException("Surface material, texture and preview roles must use distinct filenames.");
         var array=(JsonArray)root["surfaces"]!;
         if(editing){if(d.Id!=d.Existing!.Id)throw new InvalidDataException("The identifier is fixed after creation.");RequireUnchanged(d,folder);array[array.IndexOf(FindCentral(root,d.Id))]=node;}
@@ -141,7 +139,6 @@ internal sealed partial class SurfaceLibrary
             foreach(var pair in new[]{(DiffuseName(d),d.DiffusePath,false),(SpecName(d),d.SpecularPath,true),(BumpName(d),d.BumpPath,true)}){
                 string target=Path.Combine(publication,pair.Item1);File.Copy(pair.Item2,target,true);RequireStaged(target,pair.Item2,pair.Item3,pair.Item1,d.OriginalTextureWidth>0||IsRetainedTexture(d,pair.Item2));
             }
-            if(d.BlueprintPath.Length>0){string target=Configuration.Within(publication,d.BlueprintName);File.Copy(d.BlueprintPath,target,true);RequireStaged(target,d.BlueprintPath,true,"blueprint",true);}
             CatalogueNormalMap.WriteSurface(d,node,publication,BumpName(d));
             File.WriteAllBytes(Configuration.Within(publication,d.PreviewName),nativePreviewPng);
             var changes=editing&&updateRoads?PrepareRoadUpdates(d,publication,staging):new List<SurfaceFolderUpdate>();

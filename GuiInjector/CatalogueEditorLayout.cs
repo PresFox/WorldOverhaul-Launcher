@@ -48,15 +48,15 @@ internal sealed class CatalogueEditorLayout : Grid
 
         appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,*"), ColumnSpacing = 12 };
         var materials = new StackPanel { Spacing = 10, Children = { assets } };
-        if (objectSettings != null && adjustments != null) materials.Children.Add(adjustments);
+        if (adjustments != null) materials.Children.Add(adjustments);
         appearance.Children.Add(Scroll(materials));
         // Half of the width and half of the height keep the preview in one quadrant
         // as the launcher resizes. The controls below it scroll independently.
         var scene = new Grid { RowDefinitions = new("*,*"), RowSpacing = 8 };
         scene.Children.Add(viewer);
-        if ((objectSettings ?? adjustments) is {} controls)
+        if (objectSettings != null)
         {
-            var settings = Scroll(controls);
+            var settings = Scroll(objectSettings);
             SetRow(settings, 1);
             scene.Children.Add(settings);
         }

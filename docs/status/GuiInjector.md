@@ -6268,3 +6268,9 @@ The managed launcher DLL was installed in gameDev. The 12 catalogue, native prev
 `--edit-asset <catalogue> <asset>` opens an existing entry by reference or unique display name. It shares the launcher’s editor-only startup and the catalogue’s regular editor and save behavior. Argument parsing, reference resolution and the tree and electricity workspace checks passed through the bundled apphost.
 
 The managed launcher was built against the installed 0.3.7 editor assembly. In gameDev, the Brick command opened the Edit surface window and started its native viewer.
+
+## Surface appearance controls (8 December 2026)
+
+The left column contains the three surface texture files and all five material sliders in bordered tables. The viewer stays in the upper-right quarter, with space below for catalogue-specific controls. Existing surface Blueprint fields and files are preserved as legacy data and are optional for editing or copying.
+
+A Brick editor capture with its native road preview verified the layout at 1200 × 900. The installed gameDev launcher passed the surface editor UI suite, including texture button alignment and slider placement. Isolated suites also exercised surface save and copy, electricity controls and the nine assembly catalogues.

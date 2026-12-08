@@ -23,10 +23,9 @@ internal static class SurfaceMarkingRefreshTests
                 Check(surfaces.Edit(surfaces.Load().Single(e=>e.Id==entry.Id)).OriginalTextureWidth==draft.OriginalTextureWidth,"authored dimension round trip");
             }
         }
-        var one=surfaces.Load().First(e=>surfaces.Edit(e).BlueprintPath.Length>0);
-        var blueprint=surfaces.Edit(one);string importedBlueprint=Path.Combine(imports,"blueprint.dds");
-        File.Copy(blueprint.BlueprintPath,importedBlueprint);blueprint.BlueprintPath=importedBlueprint;blueprint.Phases=[];
-        surfaces.Save(blueprint,false,SurfaceLibraryTests.FramePng);
+        var one=surfaces.Load().First();
+        var emptyRecipe=surfaces.Edit(one);emptyRecipe.Phases=[];
+        surfaces.Save(emptyRecipe,false,SurfaceLibraryTests.FramePng);
         Check(surfaces.Edit(surfaces.Load().Single(e=>e.Id==one.Id)).Phases.Count==0,"empty construction recipe");
         var scene=surfaces.NativePreview(surfaces.Edit(surfaces.Load().Single(e=>e.Id==one.Id)));
         Check(scene.RoadSurface is {} road && road.MaterialText.Contains(" 0 \"") && scene.Surfaces is null,

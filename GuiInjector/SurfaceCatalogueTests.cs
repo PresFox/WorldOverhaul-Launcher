@@ -24,10 +24,14 @@ internal static partial class SurfaceLibraryTests
         item["asset_directory"]="native_lane";item["diffuse"]="paint.dds";item["material"]="finish.mtl";
         item["preview"]="thumb.png";item["bump"]="native_lane_bump.dds";item["spec"]="native_lane_spec.dds";
         item["source"]="Native";item["unknown_entry"]=new JsonObject{{"keep",17}};
+        const string legacyBlueprint="legacy-blueprint.dds";
+        item["blueprint"]=legacyBlueprint;
         item["construction_phases"]![0]!["role"]="foundation";
         var sibling=(JsonObject)item.DeepClone();sibling["id"]=2;sibling["internal_name"]="unrelated_lane";sibling["asset_directory"]="unrelated_lane";
         string siblingFolder=Path.Combine(surfaces,"unrelated_lane");Directory.CreateDirectory(siblingFolder);
         foreach(string file in Directory.GetFiles(folder))File.Copy(file,Path.Combine(siblingFolder,Path.GetFileName(file)));
+        byte[] legacyBytes=[1,2,3];
+        File.WriteAllBytes(Path.Combine(siblingFolder,legacyBlueprint),legacyBytes);
         var document=new JsonObject{["schemaVersion"]=3,["unrelated_root"]=new JsonArray("preserve",17),["surfaces"]=new JsonArray(item,sibling)};
         string path=Path.Combine(surfaces,"surfaces.json");
         void Write(JsonObject json)=>File.WriteAllText(path,json.ToJsonString(new JsonSerializerOptions(JsonSerializerOptions.Default){WriteIndented=true}));
@@ -60,6 +64,7 @@ internal static partial class SurfaceLibraryTests
         Check(File.ReadAllText(Path.Combine(folder,"finish.mtl")).Contains("$SPECULARPOWER 52"),"declared material not updated");
         Check(!File.Exists(Path.Combine(folder,"surface.json"))&&!File.Exists(Path.Combine(folder,"native_lane.mtl")),"central edit created legacy metadata or inferred material");
         var changed=Entry("native_lane");
+        Check((string?)changed["blueprint"]==legacyBlueprint&&!File.Exists(Path.Combine(folder,legacyBlueprint)),"missing legacy blueprint blocked or changed during edit");
         Check(CatalogueMaterial.Read(changed,folder).Contains("$SPECULARPOWER 52")&&!changed.ContainsKey("material_definition"),"edited MTL was not authoritative");
         Check((string?)changed["source"]=="Native"&&(string?)changed["diffuse"]=="paint.dds"&&(string?)changed["material"]=="finish.mtl","source/explicit paths not preserved");
         Check((int?)changed["unknown_entry"]?["keep"]==17&&(string?)changed["construction_phases"]?[0]?["role"]=="foundation","entry/phase metadata lost");
@@ -71,6 +76,9 @@ internal static partial class SurfaceLibraryTests
         stale.SpecularPower=99;
         Throws<IOException>(()=>library.Save(stale,false,FramePng),"stale central edit overwrote other writer");
         Check(SameHashes(folderBefore,FolderHashes(folder))&&catalogueBefore.SequenceEqual(File.ReadAllBytes(path)),"stale save changed assets/catalogue");
+        var siblingEntry=library.Load().Single(e=>e.Id=="unrelated_lane_2");
+        var siblingCopy=library.Save(library.CopyDraft(siblingEntry),false,FramePng);
+        Check((string?)Entry(siblingCopy.Id)["blueprint"]==legacyBlueprint&&File.ReadAllBytes(Path.Combine(siblingCopy.Folder,legacyBlueprint)).SequenceEqual(legacyBytes),"copy lost opaque legacy blueprint reference or file");
         var add=library.NewDraft();add.Id="central_custom";add.Name="Central custom";add.Source="Test author";
         add.DiffusePath=Path.Combine(folder,"paint.dds");add.Phases.Add(new SurfacePhaseDraft{Token="PHASE_ROAD",ShowChannel=2,Cost=new(){{"workers",.2}}});
         var staleAdd=library.NewDraft();staleAdd.Id="stale_custom";staleAdd.Name="Stale custom";
@@ -80,6 +88,7 @@ internal static partial class SurfaceLibraryTests
         Check(!Directory.Exists(Path.Combine(surfaces,staleAdd.Id)),"stale creation left published assets");
         Check(created.IsCustom&&created.Source=="Test author"&&(bool?)Entry(add.Id)["native"]==false,"new central ownership/source wrong");
         Check(!File.Exists(Path.Combine(created.Folder,"surface.json")),"central add wrote legacy metadata");
+        Check(!Entry(add.Id).ContainsKey("blueprint"),"blank surface acquired a legacy blueprint");
         Check(new RoadCatalogue(runtime).Surfaces.Any(e=>e.Id==add.Id),"road editor cannot discover new central surface");
         // A publication error must leave both catalogue and asset tree untouched.
         var blocked=library.Edit(created);blocked.SpecularPower=77;

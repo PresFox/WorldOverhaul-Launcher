@@ -230,6 +230,18 @@ internal static class SurfaceEditorUiTests
         Check(previewSize.Width >= panelSize.Width * .45 && previewSize.Width <= panelSize.Width * .5 + 1 &&
               previewSize.Height >= panelSize.Height * .45 && previewSize.Height <= panelSize.Height * .5 + 1,
               "the surface preview must fit the top-right quarter of the Appearance panel");
+        var viewport = Named<NativeAssetPreview>(editor, "SurfaceNativePreview");
+        var choose = new[] { "Diffuse", "Specular", "Bump" }
+            .Select(map => Named<Button>(editor, "BrowseSurface" + map)).ToArray();
+        double Left(Control control) => control.TranslatePoint(default, editor)!.Value.X;
+        var settings = Named<Slider>(editor, "SurfaceDiffuseStrength").GetVisualAncestors().OfType<CatalogueMaterialSliders>().Single();
+        Check(choose.All(button => Math.Abs(Left(button) - Left(choose[0])) < 1 &&
+            button.Bounds.Height >= 38 && button.Classes.Contains("configurationAction")),
+            "texture actions should align in one column and use the light blue action style");
+        var sliders = settings.GetVisualDescendants().OfType<Slider>().ToArray();
+        Check(sliders.Length == 5 && sliders.All(slider => slider.IsEffectivelyVisible &&
+            Left(slider) + slider.Bounds.Width <= Left(viewport) && Math.Abs(Left(slider) - Left(sliders[0])) < 1),
+            "all five material adjustments should be visible in the left-hand table");
         CatalogueTabTests.Details(editor);
         var save = Named<Button>(editor, "SaveSurface");
         CheckBadges(editor, ("Name", "Enter a name."), ("Details", "Details · Enter a name."));
@@ -282,7 +294,8 @@ internal static class SurfaceEditorUiTests
         var save = Named<Button>(editor, "SaveSurface");
         Check(viewer.IsEffectivelyVisible && !Named<Grid>(editor, "CatalogueDetails").IsVisible && save.IsEffectivelyVisible,
             "incorrect first page: " + Named<TextBlock>(editor, "SurfacePreviewError").Text);
-        Check(Named<Image>(editor, "SurfaceDiffusePreview").Source != null, "diffuse thumbnail missing");
+        Check(Named<TextBlock>(editor, "SurfaceDiffuseFilename").Text == Path.GetFileName(draft.DiffusePath),
+            "diffuse row does not show the current file");
         var diffuse = Named<Slider>(editor, "SurfaceDiffuseStrength");
         double originalStrength = diffuse.Value;
         diffuse.Value = originalStrength > .5 ? .25 : .75;
@@ -388,7 +401,8 @@ internal static class SurfaceEditorUiTests
         Check(Named<TextBlock>(editor, "SurfaceDiffuseHint").IsVisible, "invalid texture has no diagnostic");
         diffuse.Text = validDiffuse;
         Dispatcher.UIThread.RunJobs();
-        Check(Named<Image>(editor, "SurfaceDiffusePreview").Source != null, "selected diffuse was not previewed");
+        Check(Named<TextBlock>(editor, "SurfaceDiffuseFilename").Text == Path.GetFileName(validDiffuse) &&
+            Named<NativeAssetPreview>(editor, "SurfaceNativePreview").IsEffectivelyVisible, "selected diffuse did not update the row and live preview");
         CatalogueTabTests.Details(editor);
         Named<TextBox>(editor, "SurfaceName").Text = FixtureName;
         Named<TextBox>(editor, "SurfaceTags").Text = "fixture, paths";

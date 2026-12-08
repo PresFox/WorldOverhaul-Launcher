@@ -141,14 +141,13 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
     private readonly string blankSpecularPath,blankBumpPath;
     private readonly List<Bitmap> previews=[];
     private readonly List<PhaseRow> phases=[];
-    private readonly TextBox name,description,set,tags,identifier,diffuse,specular,bump,source,blueprint;
+    private readonly TextBox name,description,set,tags,identifier,diffuse,specular,bump,source;
     private readonly string[] originalTags;
     private readonly string originalTagText;
     private readonly NumericUpDown renderChannel;
     private readonly TextBlock error,saveReason,diffuseHint,specularHint,bumpHint;
     private readonly CatalogueCompletion completion=new();
     private SurfaceLibrary.Issue[] issues=[];
-    private readonly Image diffusePreview;
     private readonly CatalogueMaterialSliders materialSliders;
     private readonly Slider ambientStrength,shininess;
     private readonly TextBlock materialError=new(){Name="SurfacePreviewError",FontSize=15,TextWrapping=TextWrapping.Wrap,
@@ -162,8 +161,6 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
     private readonly ContentControl constructionTotals=new(){Name="SurfaceConstructionTotals"};
     private readonly List<Bitmap> totalImages=[];
     private readonly string openSignature;
-    private Bitmap? previewBitmap;
-    private string previewSource="";
     private bool ready,working,closeAllowed,renumbering;
 
     internal SurfaceEditorDialog(SurfaceLibrary library,SurfaceDraft draft,bool headless=false,Func<Task<byte[]>>? capturePreview=null)
@@ -191,37 +188,30 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         diffuse=Box("SurfaceDiffusePath",draft.DiffusePath,"Path to the diffuse .dds texture");
         specular=Box("SurfaceSpecularPath",draft.SpecularPath,"Path to the specular .dds texture");
         bump=Box("SurfaceBumpPath",draft.BumpPath,"Path to the bump .dds texture");
-        blueprint=Box("SurfaceBlueprintPath",draft.BlueprintPath,"Optional blueprint DDS");
         diffuseHint=Hint("SurfaceDiffuseHint");
         specularHint=Hint("SurfaceSpecularHint");
         bumpHint=Hint("SurfaceBumpHint");
-        diffusePreview=new Image{Name="SurfaceDiffusePreview",Width=32,Height=32,Stretch=Stretch.UniformToFill,ClipToBounds=true};
         phaseList=new StackPanel{Name="SurfacePhaseList",Spacing=5};
         renderChannel=new NumericUpDown{Name="SurfaceRenderChannel",Minimum=0m,Maximum=255m,Increment=1m,FormatString="0",Value=(decimal)draft.RenderChannel,MinHeight=30,MinWidth=90,ShowButtonSpinner=true};
         renderChannel.ValueChanged+=(_,_)=>RefreshValidation();
         saveReason=new TextBlock{Name="SurfaceSaveReason",FontSize=14,TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#9C352A")};
         error=new TextBlock{Name="SurfaceEditorError",FontSize=14,TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#9C352A")};
-        blankSpecular=ResetButton("BlankSurfaceSpecular","Use standard blank",()=>specular.Text=blankSpecularPath);
-        blankBump=ResetButton("BlankSurfaceBump","Use standard blank",()=>bump.Text=blankBumpPath);
+        blankSpecular=ResetButton("BlankSurfaceSpecular",()=>specular.Text=blankSpecularPath);
+        blankBump=ResetButton("BlankSurfaceBump",()=>bump.Text=blankBumpPath);
 
-        var textures=new StackPanel{Spacing=8};
-        textures.Children.Add(new TextBlock{Text="Textures",FontSize=16,FontWeight=FontWeight.SemiBold});
-        textures.Children.Add(Field(SurfaceField.Diffuse,TextureBlock("Diffuse · required",diffuse,"BrowseSurfaceDiffuse",()=>Browse(diffuse),null,diffuseHint,diffusePreview)));
-        textures.Children.Add(Field(SurfaceField.Specular,TextureBlock("Specular · optional",specular,"BrowseSurfaceSpecular",()=>Browse(specular),blankSpecular,specularHint,null)));
-        textures.Children.Add(Field(SurfaceField.Bump,TextureBlock("Bump · optional",bump,"BrowseSurfaceBump",()=>Browse(bump),blankBump,bumpHint,null)));
-        textures.Children.Add(Field(SurfaceField.Blueprint,TextureBlock("Blueprint · optional",blueprint,"BrowseSurfaceBlueprint",()=>Browse(blueprint),ResetButton("ClearSurfaceBlueprint","None",()=>blueprint.Text=""),Hint("SurfaceBlueprintHint"),null)));
+        var textureTable=new CatalogueAppearanceTable("Textures","Auto,*,1.4*","Map","DDS file","Actions");
+        AddTextureRow(textureTable,SurfaceField.Diffuse,diffuse);
+        AddTextureRow(textureTable,SurfaceField.Specular,specular,blankSpecular);
+        AddTextureRow(textureTable,SurfaceField.Bump,bump,blankBump);
+        var textures=new StackPanel{Spacing=6,Children={textureTable,diffuseHint,specularHint,bumpHint}};
         var requirements=new TextBlock{Name="SurfaceTextureRequirements",Text=library.TextureRequirementsFor(draft),FontSize=13,TextWrapping=TextWrapping.Wrap};
         ToolTip.SetTip(requirements,Requirements(library));textures.Children.Add(requirements);
-        var adjustments=new StackPanel{Spacing=4};
         materialSliders=new CatalogueMaterialSliders("Surface",draft.DiffuseStrength,draft.SpecularStrength,draft.BumpStrength,()=>{
             if(ready){RefreshValidation();RefreshMaterialPreview();}
         });
-        adjustments.Children.Add(materialSliders);
-        var advancedMaterial=new StackPanel{Spacing=4};
-        ambientStrength=MaterialSlider(advancedMaterial,"SurfaceAmbientStrength","Ambient",draft.AmbientStrength,0,2,.01,true);
-        shininess=MaterialSlider(advancedMaterial,"SurfaceShininess","Reflection sharpness",draft.SpecularPower,1,128,1,false);
+        ambientStrength=materialSliders.AddSlider("SurfaceAmbientStrength","Ambient",draft.AmbientStrength);
+        shininess=materialSliders.AddSlider("SurfaceShininess","Reflection sharpness",draft.SpecularPower,1,128,1,percent:false);
         ToolTip.SetTip(shininess,"Higher values make sunlight reflections smaller and sharper. Lower values spread reflections over a wider area.");
-        adjustments.Children.Add(CatalogueEditorFields.Advanced("Advanced material settings",advancedMaterial));
         materialError.PropertyChanged+=(_,e)=>{if(e.Property==TextBlock.TextProperty)materialError.IsVisible=!string.IsNullOrEmpty(materialError.Text);};materialError.IsVisible=false;
         var viewer=new Grid{Background=nativePreview.Background,Children={nativePreview,materialError}};
         var construction=new StackPanel{Spacing=6};
@@ -264,12 +254,11 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         details.Children.Add(new StackPanel{IsVisible=false,Children={identifier,diffuse,specular,bump,renderChannel}});
         cancel=EditorButton("CancelSurface","Cancel",()=>Close(false),"secondaryAction");
         save=EditorButton("SaveSurface","Save",()=>_=SaveAsync(),"saveAction");
-        Content=editContent=new CatalogueEditorLayout(Title!,save,cancel,textures,viewer,details,adjustments:adjustments,status:error);
+        Content=editContent=new CatalogueEditorLayout(Title!,save,cancel,textures,viewer,details,adjustments:materialSliders,status:error);
 
-        diffuse.TextChanged+=(_,_)=>{RefreshPreview();RefreshValidation();RefreshMaterialPreview();};
+        diffuse.TextChanged+=(_,_)=>{RefreshValidation();RefreshMaterialPreview();};
         specular.TextChanged+=(_,_)=>{RefreshValidation();RefreshMaterialPreview();};
         bump.TextChanged+=(_,_)=>{RefreshValidation();RefreshMaterialPreview();};
-        blueprint.TextChanged+=(_,_)=>RefreshValidation();
         name.TextChanged+=(_,_)=>RefreshValidation();source.TextChanged+=(_,_)=>RefreshValidation();
         description.TextChanged+=(_,_)=>RefreshValidation();set.TextChanged+=(_,_)=>RefreshValidation();
         tags.TextChanged+=(_,_)=>RefreshValidation();
@@ -289,14 +278,12 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
             _=ConfirmAndCloseAsync();
         };
         Closed+=(_,_)=>{
-            if(previewBitmap!=null){previews.Remove(previewBitmap);previewBitmap.Dispose();previewBitmap=null;}
             foreach(var bitmap in totalImages)bitmap.Dispose();
             foreach(var bitmap in previews)bitmap.Dispose();
             nativePreview.Dispose();previews.Clear();
         };
 
         ready=true;
-        RefreshPreview();
         RefreshValidation();
         openSignature=Signature();
         RefreshMaterialPreview();
@@ -369,7 +356,7 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         draft.Tags=tagText==originalTagText?originalTags:tagText.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
         draft.DiffusePath=(diffuse.Text??"").Trim();
         draft.SpecularPath=(specular.Text??"").Trim();
-        draft.BumpPath=(bump.Text??"").Trim();draft.BlueprintPath=(blueprint.Text??"").Trim();
+        draft.BumpPath=(bump.Text??"").Trim();
         draft.RenderChannel=(int)(renderChannel.Value??0);
         draft.DiffuseStrength=materialSliders.Diffuse.Value;draft.SpecularStrength=materialSliders.Specular.Value;draft.BumpStrength=materialSliders.Bump.Value;
         draft.AmbientStrength=ambientStrength.Value;draft.SpecularPower=shininess.Value;
@@ -408,31 +395,11 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         hint.Text=problem;hint.Foreground=Brush.Parse("#9C352A");hint.IsVisible=true;
     }
 
-    private void RefreshPreview()
-    {
-        string path=(diffuse.Text??"").Trim();
-        if(path.Equals(previewSource,StringComparison.OrdinalIgnoreCase))return;
-        previewSource=path;
-        if(previewBitmap!=null){previews.Remove(previewBitmap);previewBitmap.Dispose();previewBitmap=null;}
-        diffusePreview.Source=null;
-        if(path.Length==0||!File.Exists(path))return;
-        try
-        {
-            // Only re-decodes when the path changes to an existing file, so typing
-            // a path never decodes the texture once per keystroke.
-            byte[] png=library.Preview(path);
-            if(png.Length==0)return;
-            var bitmap=new Bitmap(new MemoryStream(png));
-            previewBitmap=bitmap;previews.Add(bitmap);diffusePreview.Source=bitmap;
-        }
-        catch(Exception){diffusePreview.Source=null;}
-    }
-
     private string Signature()
     {
         Sync();
         string phases=string.Join(";",draft.Phases.Select(phase=>phase.Token+"|"+phase.ShowChannel.ToString(CultureInfo.InvariantCulture)+"|"+string.Join(",",phase.Cost.OrderBy(cost=>cost.Key,StringComparer.OrdinalIgnoreCase).Select(cost=>cost.Key+"="+cost.Value.ToString("R",CultureInfo.InvariantCulture)))));
-        return System.Text.Json.JsonSerializer.Serialize(new{draft.Id,draft.Name,draft.Description,draft.Set,draft.Tags,draft.Source,draft.DiffusePath,draft.SpecularPath,draft.BumpPath,draft.BlueprintPath,draft.RenderChannel,phases,draft.DiffuseStrength,draft.SpecularStrength,draft.BumpStrength,draft.AmbientStrength,draft.SpecularPower});
+        return System.Text.Json.JsonSerializer.Serialize(new{draft.Id,draft.Name,draft.Description,draft.Set,draft.Tags,draft.Source,draft.DiffusePath,draft.SpecularPath,draft.BumpPath,draft.RenderChannel,phases,draft.DiffuseStrength,draft.SpecularStrength,draft.BumpStrength,draft.AmbientStrength,draft.SpecularPower});
     }
 
     private bool IsDirty(){try{return !Signature().Equals(openSignature,StringComparison.Ordinal);}catch(Exception){return true;}}
@@ -460,18 +427,6 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         body.Children.Add(actions);
         dialog.Content=body;
         return await dialog.ShowDialog<bool>(owner);
-    }
-
-    private Slider MaterialSlider(StackPanel parent,string id,string label,double value,double min,double max,double step,bool percent)
-    {
-        var current=new TextBlock{FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center,FontSize=13};
-        var row=new Grid{ColumnDefinitions=new("80,*,48"),ColumnSpacing=6};
-        row.Children.Add(new TextBlock{Text=label,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center});Grid.SetColumn(current,2);row.Children.Add(current);
-        var slider=new Slider{Name=id,Minimum=min,Maximum=max,Value=value,TickFrequency=step,SmallChange=step,IsSnapToTickEnabled=true,MinHeight=38,Height=38,Margin=new(0),Padding=new(0)};
-        Grid.SetColumn(slider,1);row.Children.Add(slider);parent.Children.Add(row);
-        void Update(){current.Text=percent?$"{slider.Value*100:0}%":$"{slider.Value:0}";}
-        Update();slider.PropertyChanged+=(_,e)=>{if(e.Property==Slider.ValueProperty){Update();if(ready){RefreshValidation();RefreshMaterialPreview();}}};
-        return slider;
     }
 
     private void RefreshMaterialPreview()
@@ -576,9 +531,10 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
 
     private static TextBlock Hint(string name)=>new(){Name=name,FontSize=14,TextWrapping=TextWrapping.Wrap,IsVisible=false};
 
-    private static Button ResetButton(string name,string label,Action action)
+    private static Button ResetButton(string name,Action action)
     {
-        var button=new Button{Name=name,Content=label,FontSize=14,Classes={"editorAction","secondaryAction"}};
+        var button=new Button{Name=name,Content="Use blank",FontSize=14,MinHeight=38,Padding=new(9,6),
+            HorizontalContentAlignment=HorizontalAlignment.Center,Classes={"editorAction","secondaryAction"}};
         button.Click+=(_,_)=>action();
         return button;
     }
@@ -592,28 +548,35 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         return button;
     }
 
-    private static Button EditorAsyncButton(string name,string label,Func<Task> action)
+    private void AddTextureRow(CatalogueAppearanceTable table, SurfaceField map, TextBox path, Button? reset = null)
     {
-        var button=new Button{Name=name,Content=label,Classes={"editorAction","secondaryAction"}};
-        button.Click+=async(_,_)=>await action();
-        return button;
-    }
-
-    private Control TextureBlock(string title,TextBox path,string browseName,Func<Task> browse,Button? reset,TextBlock hint,Image? preview)
-    {
-        var panel=new StackPanel{Spacing=4};
-        var row=new Grid{ColumnDefinitions=new("*,Auto,Auto"),ColumnSpacing=6};
-        var filename=new TextBlock{VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=13};
-        var browseButton=EditorAsyncButton(browseName,"Choose texture",browse);browseButton.Padding=new(8,3);browseButton.FontSize=13;
-        void Update(){filename.Text=string.IsNullOrEmpty(path.Text)?"No texture selected":Path.GetFileName(path.Text);browseButton.Content=string.IsNullOrEmpty(path.Text)?"Choose texture":"Change texture";}
-        Update();path.TextChanged+=(_,_)=>Update();
-        if(preview!=null){
-            var file=new Grid{ColumnDefinitions=new("Auto,*"),ColumnSpacing=6};
-            file.Children.Add(preview);Grid.SetColumn(filename,1);file.Children.Add(filename);row.Children.Add(file);
-        }else row.Children.Add(filename);
-        Grid.SetColumn(browseButton,1);row.Children.Add(browseButton);
-        if(reset!=null){reset.Content=ReferenceEquals(path,blueprint)?"None":"Use blank";reset.Padding=new(8,3);reset.FontSize=13;reset.HorizontalAlignment=HorizontalAlignment.Right;Grid.SetColumn(reset,2);row.Children.Add(reset);}
-        panel.Children.Add(CatalogueEditorFields.Field(title,row));
-        panel.Children.Add(hint);return panel;
+        var role = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        role.Children.Add(new TextBlock { Text = map.ToString(), FontWeight = FontWeight.SemiBold });
+        role.Children.Add(new TextBlock { Text = map == SurfaceField.Diffuse ? "Required" : "Optional",
+            FontSize = 12, Foreground = Brush.Parse("#615D50") });
+        var filename = new TextBlock { Name = "Surface" + map + "Filename", VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis };
+        var choose = new Button { Name = "BrowseSurface" + map, Classes = { "editorAction", "configurationAction" },
+            FontSize = 14, MinHeight = 38, MinWidth = 124, Padding = new(10,6),
+            HorizontalContentAlignment = HorizontalAlignment.Center };
+        choose.Click += async (_, _) => await Browse(path);
+        void Update()
+        {
+            bool empty = string.IsNullOrWhiteSpace(path.Text);
+            filename.Text = empty ? "No texture selected" : Path.GetFileName(path.Text);
+            ToolTip.SetTip(filename, empty ? null : path.Text);
+            choose.Content = empty ? "Choose texture" : "Change texture";
+            AutomationProperties.SetName(choose, choose.Content + " for " + map.ToString().ToLowerInvariant());
+        }
+        Update();
+        path.TextChanged += (_, _) => Update();
+        var actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Children = { choose } };
+        if (reset != null)
+        {
+            choose.Margin = new(0,0,6,0);
+            AutomationProperties.SetName(reset, "Use blank " + map.ToString().ToLowerInvariant() + " map");
+            actions.Children.Add(reset);
+        }
+        table.AddRow(Field(map,role),filename,actions);
     }
 }

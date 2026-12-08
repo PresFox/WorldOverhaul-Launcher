@@ -25,7 +25,6 @@ internal sealed class SurfaceDraft
     internal string[] Tags=[];
     internal double BumpStrength=1;
     internal string OriginalNormalSource="";
-    internal string BlueprintPath="",BlueprintName="";
     internal uint OriginalTextureWidth,OriginalTextureHeight;
     internal string MaterialName="",DiffuseName="",SpecularName="",BumpName="",PreviewName="preview.png";
     internal byte[]? OriginalCatalogue,OriginalEntry;

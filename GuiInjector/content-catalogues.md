@@ -2,7 +2,7 @@
 
 Infrastructure discovers its catalogues under `WorldOverhaul/vfx/infrastructure/content`. Core trees live under `WorldOverhaul/vfx/core/trees`. Each shared editor keeps its draft while the user moves between Appearance and Details. Appearance holds the assets, native preview and object controls. Details holds the name, other catalogue metadata and applicable construction costs. Saving an existing entry preserves its identity.
 
-The editor uses the full launcher window. Select **Appearance** or **Details** in the top bar to switch pages. On Appearance, the live viewer occupies the upper-right quarter. The asset fields and the settings below the viewer scroll independently. **Cancel** and **Save** stay at the upper right on both tabs. Either returns to the catalogue or picker when complete.
+The editor uses the full launcher window. Select **Appearance** or **Details** in the top bar to switch pages. On Appearance, the asset files and material adjustments share the left column. The live viewer occupies the upper-right quarter. Asset-specific controls, such as a light’s lamp positions, sit below the viewer. **Cancel** and **Save** stay at the upper right on both tabs. Either returns to the catalogue or picker when complete.
 
 | Catalogue files | Appearance and controls |
 |---|---|

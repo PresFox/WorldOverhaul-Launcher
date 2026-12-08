@@ -173,7 +173,7 @@ internal sealed partial class SurfaceLibrary
         return EditCentral(entry);
     }
 
-    internal enum Field { General, Name, Diffuse, Specular, Bump, Blueprint, Construction }
+    internal enum Field { General, Name, Diffuse, Specular, Bump, Construction }
     internal sealed record Issue(Field Field, string Message);
 
     internal string? Validate(SurfaceDraft draft) => Issues(draft).FirstOrDefault()?.Message;
@@ -191,7 +191,6 @@ internal sealed partial class SurfaceLibrary
         if(NameIssue(draft.Name) is {} nameIssue)yield return new(Field.Name,nameIssue);
         if(draft.RenderChannel<0||draft.RenderChannel>255)yield return new(Field.General,"The render channel must be between 0 and 255.");
 
-        if(ValidateBlueprint(draft.BlueprintPath) is {} blueprintProblem)yield return new(Field.Blueprint,"Blueprint: "+blueprintProblem);
         string? diffuse=string.IsNullOrWhiteSpace(draft.DiffusePath)?"Choose a diffuse texture.":ValidateDraftTexture(draft,draft.DiffusePath,false);
         if(diffuse!=null)yield return new(Field.Diffuse,diffuse);
         string? specular=ValidateDraftTexture(draft,draft.SpecularPath,true);
@@ -277,7 +276,6 @@ internal sealed partial class SurfaceLibrary
         return width==draft.OriginalTextureWidth&&height==draft.OriginalTextureHeight?null:
             $"Replacement maps must match this surface's {draft.OriginalTextureWidth} x {draft.OriginalTextureHeight} pixel dimensions.";
     }
-    internal string? ValidateBlueprint(string path)=>string.IsNullOrWhiteSpace(path)?null:ValidateTexture(path,true,true);
     internal string TextureRequirementsFor(SurfaceDraft draft)=>draft.OriginalTextureWidth>0?
         $"DDS: {draft.OriginalTextureWidth} x {draft.OriginalTextureHeight} px. Diffuse: DXT5 with complete mipmaps. Optional maps may use native blanks.":TextureRequirements;
 

@@ -31,7 +31,7 @@ internal static class SurfaceMarkingCurrentTests
         var edit=library.Edit(library.Load().Single(e=>e.Id==selected.Id));edit.SpecularPower=37;library.Save(edit,false,SurfaceLibraryTests.FramePng);Check(library.Edit(library.Load().Single(e=>e.Id==selected.Id)).SpecularPower==37,"external MTL roundtrip");
         var copy=library.CopyDraft(library.Load().Single(e=>e.Id==selected.Id));var added=library.Save(copy,false,SurfaceLibraryTests.FramePng);Check(added.Id!=selected.Id&&added.Folder!=selected.Folder,"copy fresh identity");
         var newNode=JsonNode.Parse(File.ReadAllText(surfaceJson))!["surfaces"]!.AsArray().OfType<JsonObject>().Single(j=>CatalogueIdentity.Reference(j)==added.Id);
-        if(newNode["blueprint"] is JsonValue bp)Check(File.Exists(Path.Combine(added.Folder,bp.GetValue<string>())),"copy owns blueprint");
+        Check(JsonNode.DeepEquals(original["blueprint"],newNode["blueprint"]),"copy preserves legacy surface blueprint metadata");
         var stale=library.Edit(added);File.AppendAllText(Path.Combine(added.Folder,stale.MaterialName),"\n# external");Reject(()=>library.Save(stale,false,SurfaceLibraryTests.FramePng));
         var markings=new RoadMarkingLibrary(fixture);var marking=markings.Load().First();var markingDraft=markings.Edit(marking);byte[] markingPreview=File.ReadAllBytes(marking.Preview);markingDraft.Name+=" renamed";markings.Save(markingDraft);Check(File.ReadAllBytes(marking.Preview).SequenceEqual(markingPreview),"marking rename preserves authored preview");
         var width=markings.Edit(markings.Load().Single(e=>e.Id==marking.Id));width.Width=.29;markings.Save(width);Check(markings.Edit(markings.Load().Single(e=>e.Id==marking.Id)).Width==.29,"marking scalar roundtrip");
