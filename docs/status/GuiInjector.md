@@ -6282,3 +6282,7 @@ The surface texture pickers and construction phase edit buttons use the road vie
 Source is a read-only label in model and surface editors. New and copied assets receive Custom. The editor preserves the original supplier and any historical set value when an existing asset is saved. Surface descriptions remain editable. Surfaces and assemblies with string-array tags show individual tags with remove buttons and accept new tags on Enter.
 
 The surface phase cards and price table fill the same width. Price era sits immediately above the totals, and Reset changes sits beside Add phase. A native Brick editor capture verified the two table edges and the text-only blue controls. Ten focused suites passed on the candidate build, including surface and model catalogue creation, copying, reopening, road construction and the shared editors. The old road-content suite expects a retired light identifier, and the lane-tree dialog suite still requires its private test road.
+
+## Shared editor header (8 December 2026)
+
+The road and catalogue editors use the same header grid, tab strip and action buttons. The page inset is 12 DIPs, the tabs are 48 DIPs high, and Save and Cancel are 42 DIPs high with a 112-DIP minimum width. Catalogue era and season selectors wrap onto a separate row when space is tight. UI checks cover surface, light and inline electricity headers, including narrowing and widening a light editor.

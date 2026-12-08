@@ -91,6 +91,11 @@ internal static class RoadContentUiTests
     {
         var host=(Window)editor.Owner!;
         double width=host.Width,height=host.Height;
+        void CheckHeader(bool wrapped) => CatalogueTabTests.CheckRoadHeaderGeometry(editor,
+            "SaveRoadContent", "CancelRoadContent", "CatalogueEraSelector", wrapped);
+        CheckHeader(false);
+        host.Width=550;Pump();editor.UpdateLayout();
+        CheckHeader(true);
         host.Width=780;host.Height=580;Pump();editor.UpdateLayout();
         Check(editor.Bounds.Width==780&&editor.Bounds.Height==580,"catalogue editor follows the compact host");
         var native=viewer.GetVisualDescendants().OfType<NativeAssetPreview>().Single();
@@ -108,6 +113,7 @@ internal static class RoadContentUiTests
         Click(Find<Button>(editor,"RemoveViewerLamp"));Check(lamps.Count==count,"compact removal restores the original lamp count");
         viewer.SelectLamp(0);Pump();Render(editor,output,"light-editor-minimum");
         host.Width=width;host.Height=height;Pump();
+        CheckHeader(false);
     }
 
     static void CheckNewItemCompletion(Window owner,RoadContentLibrary library,RoadContentEntry source,string runtime)

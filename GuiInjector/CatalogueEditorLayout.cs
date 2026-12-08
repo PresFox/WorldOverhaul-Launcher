@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Threading;
@@ -25,26 +24,17 @@ internal sealed class CatalogueEditorLayout : Grid
     {
         EditorTitle = title;
         AutomationProperties.SetName(this, title);
-        Margin = new Thickness(14);
+        Margin = new Thickness(DefinitionEditorHeader.PageInset);
         RowDefinitions = new RowDefinitions("Auto,*,Auto");
-        RowSpacing = 10;
+        RowSpacing = DefinitionEditorHeader.ContentSpacing;
 
         appearanceTab = DefinitionEditorHeader.Tab("Appearance", "CatalogueAppearanceTab", CatalogueIssueIcon.Caption("Appearance", appearanceIssue));
         detailsTab = DefinitionEditorHeader.Tab("Details", "CatalogueDetailsTab", CatalogueIssueIcon.Caption("Details", detailsIssue));
-        // Override Fluent's larger tab minimum to align both tabs with Cancel and Save.
-        appearanceTab.MinHeight = appearanceTab.Height;
-        detailsTab.MinHeight = detailsTab.Height;
-        var tabs = new TabControl { Name = "CatalogueTabs", Items = { appearanceTab, detailsTab }, SelectedIndex = 0 };
-        // Fluent leaves a gap below the headers for its selected-content pane.
-        // Our pages live in the row below, so only the headers belong in this row.
-        tabs.TemplateApplied += (_, e) =>
-        {
-            if (e.NameScope.Find<ItemsPresenter>("PART_ItemsPresenter") is {} headers) headers.Margin = default;
-        };
+        var tabs = DefinitionEditorHeader.TabStrip("CatalogueTabs", appearanceTab, detailsTab);
         appearanceSelector = eraSelector;
         save.Content = "Save";
         cancel.IsCancel = true;
-        Children.Add(new Header(tabs, eraSelector, DefinitionEditorHeader.Actions(cancel, save)));
+        Children.Add(new DefinitionEditorHeader.Bar(tabs, eraSelector, DefinitionEditorHeader.Actions(cancel, save), allowWrap: true));
 
         appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,*"), ColumnSpacing = 12 };
         var materials = new StackPanel { Spacing = 10, Children = { assets } };
@@ -152,7 +142,7 @@ internal sealed class CatalogueEditorLayout : Grid
         {
             var button = new ToggleButton
             {
-                Name = "Catalogue" + kind + label, Tag = key, MinWidth = 56,
+                Name = "Catalogue" + kind + label, Tag = key, MinWidth = 56, MinHeight = DefinitionEditorHeader.SelectorButtonHeight,
                 Content = CatalogueIssueIcon.Caption(label, new CatalogueIssueIcon(label + " " + kind.ToLowerInvariant())),
                 Padding = new Thickness(10, 5), HorizontalContentAlignment = HorizontalAlignment.Center
             };
@@ -189,56 +179,4 @@ internal sealed class CatalogueEditorLayout : Grid
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto
     };
-
-    // Reserve room for both actions. A long era/season picker has its own row
-    // whenever it cannot fit between the tabs and actions at the current width.
-    private sealed class Header : Panel
-    {
-        const double Gap = 8;
-        readonly Control tabs, actions;
-        readonly Control? selector;
-
-        internal Header(Control tabs, Control? selector, Control actions)
-        {
-            this.tabs = tabs; this.selector = selector; this.actions = actions;
-            Children.Add(tabs);
-            if (selector != null) Children.Add(selector);
-            Children.Add(actions);
-        }
-
-        protected override Size MeasureOverride(Size availableSize)
-        {
-            foreach (var child in Children) child.Measure(Size.Infinity);
-            double width = Math.Min(availableSize.Width, Children.Sum(c => c.DesiredSize.Width) + Gap * (Children.Count - 1));
-            return new Size(width, Layout(width, arrange: false));
-        }
-
-        protected override Size ArrangeOverride(Size finalSize)
-        {
-            Layout(finalSize.Width, arrange: true);
-            return finalSize;
-        }
-
-        double Layout(double width, bool arrange)
-        {
-            Size t = tabs.DesiredSize, a = actions.DesiredSize, s = selector?.DesiredSize ?? default;
-            bool wrapActions = t.Width + Gap + a.Width > width;
-            bool wrapSelector = selector != null && t.Width + Gap + s.Width + Gap + a.Width > width;
-            double row = Math.Max(t.Height, wrapActions ? 0 : a.Height);
-            if (!wrapSelector) row = Math.Max(row, s.Height);
-            void Place(Control control, double x, double y)
-            {
-                if (arrange) control.Arrange(new Rect(new Point(Math.Max(0, x), y), control.DesiredSize));
-            }
-            Place(tabs, 0, (row - t.Height) / 2);
-            if (!wrapActions) Place(actions, width - a.Width, (row - a.Height) / 2);
-            if (selector != null)
-            {
-                if (wrapSelector) { Place(selector, 0, row + Gap); row += Gap + s.Height; }
-                else Place(selector, (width + t.Width - a.Width - s.Width) / 2, (row - s.Height) / 2);
-            }
-            if (wrapActions) { Place(actions, width - a.Width, row + Gap); row += Gap + a.Height; }
-            return row;
-        }
-    }
 }

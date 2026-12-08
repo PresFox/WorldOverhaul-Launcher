@@ -89,17 +89,15 @@ public sealed partial class MainWindow
             Grid? roadTabPages=null;
             Border? laneFilterSlot=null;
             if(fullWindow) {
-                var content=new Grid {RowDefinitions=new(compactRoad?"Auto,*,Auto,280":"Auto,*"),RowSpacing=compactRoad?8:16,Margin=new(compactRoad?12:24)};
+                var content=new Grid {RowDefinitions=new(compactRoad?"Auto,*,Auto,280":"Auto,*"),RowSpacing=compactRoad?DefinitionEditorHeader.ContentSpacing:16,Margin=new(compactRoad?DefinitionEditorHeader.PageInset:24)};
                 if(compactRoad){content.RowDefinitions[1].MinHeight=roadBridge?260:220;content.RowDefinitions[3].MinHeight=180;}
                 windowContent=content;
                 content.Children.Add(headerArea);
                 if(compactRoad) {
                     roadTabPages=new Grid();
                     Grid.SetRow(roadTabPages,1);content.Children.Add(roadTabPages);
-                    roadTabs=new TabControl {Name="RoadEditorTabs",SelectedIndex=0,VerticalAlignment=VerticalAlignment.Center};
                     string[] tabTitles=footpath?["Footpath layout","Construction costs"]:[roadBridge?"Bridge layout":"Road layout","Settings","Construction costs"];
-                    foreach(string title in tabTitles)roadTabs.Items.Add(DefinitionEditorHeader.Tab(title));
-                    roadTabs.SelectedIndex=0;
+                    roadTabs=DefinitionEditorHeader.TabStrip("RoadEditorTabs",tabTitles.Select(title=>DefinitionEditorHeader.Tab(title)).ToArray());
                     roadTabs.SelectionChanged+=(_,e)=> {
                         if(e.Source!=roadTabs)return;
                         foreach(var pane in roadTabPages.Children)pane.IsVisible=Equals(pane.Tag,roadTabs.SelectedIndex);
@@ -221,13 +219,11 @@ public sealed partial class MainWindow
                 save.IsEnabled=false;ToolTip.SetShowOnDisabled(save,true);ToolTip.SetShowDelay(save,200);
                 var cancel=ActionButton("Cancel",()=>Complete(false));cancel.Name="CancelRoadDefinition";cancel.IsCancel=true;
                 var actions=DefinitionEditorHeader.Actions(cancel,save);
-                var tabBar=new Grid {ColumnDefinitions=new("Auto,*,Auto"),ColumnSpacing=12};
-                tabBar.Children.Add(roadTabs!);Grid.SetColumn(actions,2);tabBar.Children.Add(actions);headerArea.Children.Insert(0,tabBar);
                 if(!footpath) {
-                    laneFilterSlot=new Border{Height=42,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
-                    Grid.SetColumn(laneFilterSlot,1);tabBar.Children.Add(laneFilterSlot);
+                    laneFilterSlot=new Border{Height=42};
                     roadTabs!.SelectionChanged+=(_,e)=>{if(e.Source==roadTabs)laneFilterSlot.IsVisible=roadTabs.SelectedIndex==0;};
                 }
+                headerArea.Children.Insert(0,new DefinitionEditorHeader.Bar(roadTabs!,laneFilterSlot,actions));
             }
             string SectionKey(string title)=>"infrastructure-definition/"+family+"/"+title;
             StackPanel Section(string title,bool open,bool fixedOpen=false) {

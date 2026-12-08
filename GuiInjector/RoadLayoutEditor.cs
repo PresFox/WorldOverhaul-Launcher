@@ -110,7 +110,7 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
         var group=new StackPanel{Name="ShowLanes",Orientation=Orientation.Horizontal,Spacing=6,VerticalAlignment=VerticalAlignment.Center};
         group.Children.Add(new TextBlock{Text="Show lanes",FontSize=14,FontWeight=FontWeight.SemiBold,Foreground=Brush.Parse("#304C5D"),VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,2,0)});
         foreach(var (kind,label) in new[]{("Pedestrians","Pedestrian lanes"),("Vehicles","Vehicle lanes"),("Divider","Dividers"),("Trams","Tram lanes"),("Trolley","Trolley lanes")}) {
-            var button=new ToggleButton{Name="Show"+kind+"Lanes",IsChecked=true,Width=34,Height=34,Padding=new(0)};
+            var button=new ToggleButton{Name="Show"+kind+"Lanes",IsChecked=true,Width=DefinitionEditorHeader.SelectorButtonHeight,Height=DefinitionEditorHeader.SelectorButtonHeight,Padding=new(0)};
             AutomationProperties.SetName(button,label);
             button.Template=new FuncControlTemplate<ToggleButton>((control,_)=>{
                 var badge=RoadAccessIcons.Badge(kind,18);badge.Background=Brushes.Transparent;badge.BorderThickness=new(0);

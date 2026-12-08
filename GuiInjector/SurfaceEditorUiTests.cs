@@ -229,6 +229,7 @@ internal static class SurfaceEditorUiTests
             scene.RoadSurface?.MaterialText.Contains(Path.GetFullPath(validDiffuse).Replace('\\', '/'), StringComparison.OrdinalIgnoreCase) == true,
             "choosing a diffuse before entering a name could not prepare a native road material");
         var previewSize = Named<NativeAssetPreview>(editor, "SurfaceNativePreview").Bounds.Size;
+        CatalogueTabTests.CheckRoadHeaderGeometry(editor, "SaveSurface", "CancelSurface");
         var panelSize = Named<Grid>(editor, "CatalogueAppearance").Bounds.Size;
         Check(previewSize.Width >= panelSize.Width * .45 && previewSize.Width <= panelSize.Width * .5 + 1 &&
               previewSize.Height >= panelSize.Height * .45 && previewSize.Height <= panelSize.Height * .5 + 1,
