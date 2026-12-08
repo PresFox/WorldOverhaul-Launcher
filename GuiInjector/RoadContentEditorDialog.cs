@@ -19,7 +19,7 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
     private readonly RoadContentLibrary library;
     private readonly RoadContentDraft draft;
     private readonly string runtime;
-    private readonly RoadAssetModelViewer viewer=new(pointControlsInViewer:false){Name="ContentViewer"};
+    private readonly RoadAssetModelViewer viewer;
     private readonly Image previewImage=new(){Name="SelectedContentPreview",Height=52,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left};
     private Avalonia.Media.Imaging.Bitmap? previewBitmap,topBitmap;
     private readonly Image topImage=new(){Name="ContentTopPreview",Height=52,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left};
@@ -52,6 +52,7 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         this.library=library;this.draft=draft;this.runtime=runtime;
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this,()=>{closingApproved=true;Close(false);});
         bool lights=draft.Kind==RoadContentKind.Lights;
+        viewer=new(pointControlsInViewer:false, initialLighting:lights?NativeViewerLighting.Night:NativeViewerLighting.Day){Name="ContentViewer"};
         Name="RoadContentEditorDialog";Title=(draft.Existing==null?"Add ":"Edit ")+ContentNoun;
         Background=Brush.Parse("#F0E9D8");Foreground=Brush.Parse("#302D26");FontSize=14;
         name=Box("ContentName",S("name"));description=Box("ContentDescription",S("description"));category=Box("ContentCategory",S("category"));category.IsReadOnly=draft.Existing!=null||RoadContentLibrary.IsPole(draft.Kind);previewTop=Box("ContentPreviewTop",draft.PreviewTopPath);

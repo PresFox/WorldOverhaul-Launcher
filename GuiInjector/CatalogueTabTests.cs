@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -37,7 +38,7 @@ internal static class CatalogueTabTests
         }
     }
 
-    // The catalogue uses the road editor's client insets. All four faces align,
+    // The catalogue uses the road editor's client insets. Header button faces align,
     // with 2 DIPs below the 48-DIP tabs inside the strip.
     internal static void CheckRoadHeaderGeometry(Control editor, string saveName, string cancelName,
         string? selectorName = null, bool selectorWrapped = false)
@@ -85,7 +86,8 @@ internal static class CatalogueTabTests
         double lastRowBottom = strip.Bottom;
         if (selectorName != null)
         {
-            var selector = Bounds(Find<Control>(editor, selectorName));
+            var group = Find<Control>(editor, selectorName);
+            var selector = Bounds(group);
             if (selectorWrapped)
             {
                 Near(selector.X, first.X, "wrapped selector left");
@@ -94,6 +96,33 @@ internal static class CatalogueTabTests
             }
             else if (selector.X < strip.Right || selector.Right > cancel.X || selector.Bottom > strip.Bottom + 1)
                 throw new IOException("The wide catalogue header must fit its selector between the tabs and actions.");
+            var buttons = group.GetVisualDescendants().OfType<ToggleButton>().Where(b => b.IsEffectivelyVisible).ToArray();
+            if (buttons.Length == 0) throw new IOException("The catalogue header has no visible " + selectorName + " buttons.");
+            double top = selectorWrapped ? selector.Y : first.Y;
+            double previousRight = selector.X;
+            foreach (var button in buttons)
+            {
+                // The Fluent toggle paints the first visual child of its template.
+                var face = Bounds(button.GetVisualChildren().OfType<Control>().Single());
+                Near(face.Y, top, button.Name + " face top", 0.01);
+                Near(face.Height, first.Height, button.Name + " face height", 0.01);
+                Near(face.Width, first.Width, button.Name + " face width", 0.01);
+                Near(face.X, previousRight, button.Name + " face alignment");
+                previousRight = face.Right + 8;
+                foreach (var badge in button.GetVisualDescendants().OfType<CatalogueIssueIcon>().Where(i => i.IsEffectivelyVisible))
+                    if (badge.Bounds.Width <= 0 || !face.Contains(Bounds(badge)))
+                        throw new IOException("Clipped validation icon on " + button.Name);
+            }
+            if (previousRight - 8 > editor.Bounds.Width - 12 + 1)
+                throw new IOException("The last selector button extends past the editor.");
+            var useMid = editor.GetVisualDescendants().OfType<CheckBox>().SingleOrDefault(box => box.Name == "CatalogueUseMid" && box.IsEffectivelyVisible);
+            if (useMid != null)
+            {
+                var check = Bounds(useMid);
+                if (check.Y < selector.Bottom || check.Right > editor.Bounds.Width - 12 + 1)
+                    throw new IOException("The inheritance checkbox must fit below the era buttons.");
+                lastRowBottom = Math.Max(lastRowBottom, check.Bottom);
+            }
         }
         var notice = editor.GetVisualDescendants().OfType<Control>()
             .SingleOrDefault(control => control.Name == "CatalogueNotifications");

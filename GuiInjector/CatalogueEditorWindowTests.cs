@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace WorldOverhaul.Injector;
 
@@ -41,6 +43,42 @@ internal static class CatalogueEditorWindowTests
                 "An independent editor must retain its normal resizable window.");
         }
         finally { independent.Close(); }
+        CheckSeasonSelectorLayout();
+    }
+
+    static void CheckSeasonSelectorLayout()
+    {
+        var choices = CatalogueEditorLayout.AppearanceSelector("Season",
+            [("grow", "Grow"), ("fall", "Fall"), ("winter", "Winter")], "grow", _ => { });
+        var layout = new CatalogueEditorLayout("Tree fixture", new Button { Name = "SaveFixture" },
+            new Button { Name = "CancelFixture" }, new Border(), new Border(), new Border(), eraSelector: choices);
+        var window = new Window { Width = 1450, Height = 680, Content = layout };
+        void CheckHeader(bool wrapped)
+        {
+            Pump();
+            window.UpdateLayout();
+            CatalogueTabTests.CheckRoadHeaderGeometry(window, "SaveFixture", "CancelFixture", "CatalogueSeasonSelector", wrapped);
+        }
+        try
+        {
+            window.Show();
+            CheckHeader(false);
+            var button = choices.GetVisualDescendants().OfType<ToggleButton>().Single(b => Equals(b.Tag, "winter"));
+            double originalWidth = button.Bounds.Width;
+            button.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Winter").Text = "Winter dormancy";
+            CatalogueEditorLayout.SetAppearanceIssue(choices, "winter", "Choose the winter material.");
+            CheckHeader(false);
+            Check(button.Bounds.Width > originalWidth && button.GetVisualDescendants().OfType<CatalogueIssueIcon>().Single().IsEffectivelyVisible,
+                "A longer season caption and its validation icon must expand all header buttons.");
+            // Leave room for both tabs and actions on row one, but not all seven faces.
+            window.Width = Math.Ceiling(5 * button.Bounds.Width + 48);
+            CheckHeader(true);
+            window.Width = 1450;
+            CheckHeader(false);
+            CatalogueEditorLayout.SetAppearanceIssue(choices, "winter", null);
+            CheckHeader(false);
+        }
+        finally { window.Close(); }
     }
 
     static void CheckFit(Window editor, Window host)

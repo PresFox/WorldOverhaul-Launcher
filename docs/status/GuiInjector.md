@@ -6294,3 +6294,9 @@ The five shared catalogue editor implementations use the same Appearance and Det
 Surface Add texture and Change texture accept PNG, JPEG and supported 2D DDS. The editor rotates horizontal strips into portrait orientation, including the tangent directions of normal maps. Custom maps use matching 1:4 or 1:8 proportions and can have independent resolutions. Only diffuse sources below 512 pixels wide or 2048 pixels tall receive a quality warning. Game-ready DDS bytes survive import unchanged. Other inputs are converted into staged DDS files with full mip chains. Original assets survive Cancel, and unchanged legacy material sets survive edits and copies.
 
 Verification covered the published Windows picker with a low-resolution PNG and discard, native model renders for a streetlight, fence and junction, DDS encoding/decoding, and the launcher suites for surface, road content, assembly, electricity, tree, construction, launch, marking and native preview behavior.
+
+## Catalogue era buttons and light preview (8 December 2026)
+
+Old, Mid and Late share the width and 48-DIP height of Appearance, Details, Cancel and Save. The tree season selector uses the same sizing. Longer captions and validation icons expand the shared width, and the selector moves below the tabs when the header needs more room.
+
+The light editor opens the native viewer at 00:00. Other catalogue editors default to noon. A native check with Moscow single observed night lighting and the lamp glow at startup. Moving the slider to 14:15 switched to daylight and kept that time across tab and era changes.

@@ -58,14 +58,7 @@ internal static class DefinitionEditorHeader
         foreach (var button in new[] { cancel, save })
         {
             button.Classes.Set("editorAction", true);
-            button.FontSize = alignWithTabs ? TabFontSize : 14;
-            button.FontWeight = FontWeight.SemiBold;
-            button.MinWidth = 112;
-            button.Height = alignWithTabs ? TabHeight : 42;
-            button.Padding = new(10, 4);
-            button.HorizontalContentAlignment = HorizontalAlignment.Center;
-            button.VerticalContentAlignment = VerticalAlignment.Center;
-            if (alignWithTabs) button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            SizeHeaderButton(button, alignWithTabs);
         }
         cancel.Classes.Set("roadCancelAction", true);
         save.Classes.Set("saveAction", true);
@@ -76,10 +69,25 @@ internal static class DefinitionEditorHeader
             Children = { alignWithTabs ? SharedButtonCell(cancel) : cancel, alignWithTabs ? SharedButtonCell(save) : save } };
     }
 
+    internal static void SizeHeaderButton(Button button, bool alignWithTabs = true)
+    {
+        button.FontSize = alignWithTabs ? TabFontSize : 14;
+        button.FontWeight = FontWeight.SemiBold;
+        button.MinWidth = 112;
+        button.Height = alignWithTabs ? TabHeight : 42;
+        button.Padding = new(10, 4);
+        button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        button.VerticalContentAlignment = VerticalAlignment.Center;
+        if (alignWithTabs) button.HorizontalAlignment = HorizontalAlignment.Stretch;
+    }
+
+    internal static ColumnDefinition SharedButtonColumn() =>
+        new() { Width = GridLength.Auto, SharedSizeGroup = "CatalogueHeaderButton" };
+
     static Grid SharedButtonCell(Control face)
     {
         var cell = new Grid();
-        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "CatalogueHeaderButton" });
+        cell.ColumnDefinitions.Add(SharedButtonColumn());
         cell.Children.Add(face);
         return cell;
     }
@@ -98,13 +106,14 @@ internal static class DefinitionEditorHeader
             this.allowWrap = allowWrap;
             ColumnDefinitions = new("Auto,*,Auto");
             ColumnSpacing = 12;
+            if (allowWrap) tabs.VerticalAlignment = VerticalAlignment.Top;
             Children.Add(tabs);
             SetColumn(actions, 2);
             Children.Add(actions);
             if (selector != null)
             {
                 selector.HorizontalAlignment = HorizontalAlignment.Center;
-                selector.VerticalAlignment = VerticalAlignment.Center;
+                selector.VerticalAlignment = allowWrap ? VerticalAlignment.Top : VerticalAlignment.Center;
                 SetColumn(selector, 1);
                 Children.Add(selector);
             }

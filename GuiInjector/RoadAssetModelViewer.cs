@@ -18,6 +18,7 @@ namespace WorldOverhaul.Injector;
 internal sealed class RoadAssetModelViewer : UserControl, IDisposable
 {
     readonly BuildingViewportHost host = new();
+    readonly NativeViewerLighting initialLighting;
     NativeAssetPreview? native;
     NativeAssetModel? nativeModel;
     string? nativeMediaRoot;
@@ -111,9 +112,10 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     internal bool HasModel => scene != null;
     internal BuildingViewportHost Host => host;
 
-    internal RoadAssetModelViewer(bool pointControlsInViewer=true)
+    internal RoadAssetModelViewer(bool pointControlsInViewer=true, NativeViewerLighting initialLighting=NativeViewerLighting.Day)
     {
         this.pointControlsInViewer=pointControlsInViewer;
+        this.initialLighting=initialLighting;
         host.MinHeight=pointControlsInViewer?250:0;
         PointControls.Children.Add(radiusControls);
         addLamp.Classes.Add("editorAction");
@@ -189,7 +191,8 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
             scene = LoadScene(nmfPath, materialPath, mediaRoot, materialText);
             if (materialPath != null && mediaRoot != null) {
                 if (native == null && Content is Grid grid) {
-                    native = new NativeAssetPreview(Directory.GetParent(Path.GetFullPath(mediaRoot))!.FullName);
+                    native = new NativeAssetPreview(Directory.GetParent(Path.GetFullPath(mediaRoot))!.FullName,
+                        initialLighting:initialLighting);
                     native.Clicked += hit => {
                         if (hit.ObjectId is {} id && id.StartsWith("marker-", StringComparison.Ordinal) && int.TryParse(id[7..], out int index)) SelectLamp(index);
                         else DeselectLamp();
@@ -276,7 +279,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (windows.Count > 0) { windows[0].Window.Activate(); return windows[0].Window; }
-        var viewer = new RoadAssetModelViewer();
+        var viewer = new RoadAssetModelViewer(initialLighting:initialLighting);
         viewer.CopyFrom(this);
         var window = new Window { Title = title, Width = 760, Height = 640, MinWidth = 460, MinHeight = 400, Content = viewer, Padding = new Thickness(12), Background = Brush.Parse("#EEE8D8"), WindowStartupLocation = WindowStartupLocation.CenterOwner };
         windows.Add((window, viewer));

@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.Injector;
 
@@ -32,6 +33,8 @@ internal static class RoadContentUiTests
                     ??lights.First(e=>e.Data["era"]?["mid"]?["lamps"] is JsonArray lamps&&lamps.Count>0);
                 Check(entry.Id==CatalogueIdentity.Reference(entry.Data),"numeric combined identity");
                 var draft=library.Edit(entry);var editor=new RoadContentEditorDialog(library,draft,runtime);_=editor.ShowDialog<bool>(owner);Pump();
+                var lightPreview=editor.GetVisualDescendants().OfType<NativeAssetPreview>().Single();
+                Check(lightPreview.InitialLighting==NativeViewerLighting.Night,"light editor starts the native viewer at night");
                 Check(draft.SelectedEra=="mid"&&Find<Grid>(editor,"CatalogueAppearance").IsVisible&&Find<Button>(editor,"SaveRoadContent").IsEffectivelyVisible,"opens on Mid appearance");
                 foreach(string era in new[]{"Old","Mid","Late"})Check(Find<Button>(editor,"CatalogueEra"+era).IsEffectivelyVisible,era+" era available");
                 Check(!editor.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="CatalogueEraDefault"),"no separate default era");
@@ -39,6 +42,7 @@ internal static class RoadContentUiTests
                 Render(editor,output,"light-editor-appearance");
                 var originalMid=draft.ActiveData.DeepClone();
                 Click(Find<Button>(editor,"CatalogueEraOld"));Check(draft.SelectedEra=="old","selected era changes draft view");
+                Check(ReferenceEquals(lightPreview,editor.GetVisualDescendants().OfType<NativeAssetPreview>().Single()),"changing the light era preserves the user's preview session");
                 Check(!editor.GetVisualDescendants().OfType<CheckBox>().Any(c=>c.Name=="CatalogueUseMid"&&c.IsEffectivelyVisible),"existing Old appearance keeps its normal edit controls");
                 string oldModel=Find<TextBox>(editor,"ContentModel").Tag as string??"";
                 Check(oldModel==draft.Eras["old"].ModelPath&&File.Exists(oldModel),"old-era model resolved");
@@ -73,6 +77,7 @@ internal static class RoadContentUiTests
                 var reopened=new RoadContentEditorDialog(library,library.Edit(saved),runtime);_=reopened.ShowDialog<bool>(owner);Pump();Click(Find<Button>(reopened,"CatalogueEraOld"));
                 Check(Find<NumericUpDown>(reopened,"Lamp1Strength").Value==2.5m,"reopen displays saved old era");Click(Find<Button>(reopened,"CancelRoadContent"));Check(!reopened.IsVisible,"viewing era is not a dirty edit");
                 var barrier=library.Load(RoadContentKind.Barriers).First();var barrierEditor=new RoadContentEditorDialog(library,library.Edit(barrier),runtime);_=barrierEditor.ShowDialog<bool>(owner);Pump();
+                Check(barrierEditor.GetVisualDescendants().OfType<NativeAssetPreview>().Single().InitialLighting==NativeViewerLighting.Day,"barrier preview retains daylight");
                 Check(!barrierEditor.GetVisualDescendants().OfType<Control>().Any(c=>c.Name is "CatalogueEraSelector" or "ContentPropType"),"flat barrier shows its own controls");
                 Find<ComboBox>(barrierEditor,"BarrierPreviewSections").SelectedItem=3;Pump();
                 var repeated=Find<RoadAssetModelViewer>(barrierEditor,"ContentViewer").PreviewModels();
@@ -148,6 +153,7 @@ internal static class RoadContentUiTests
 
         var empty=Open(library.NewDraft(RoadContentKind.Lights));
         Check(new[]{"Old","Mid","Late"}.All(e=>EraMissing(empty,e)),"blank light marks every missing era");
+        CatalogueTabTests.CheckRoadHeaderGeometry(empty,"SaveRoadContent","CancelRoadContent","CatalogueEraSelector");
         Check(!empty.GetVisualDescendants().OfType<CheckBox>().Any(c=>c.Name=="CatalogueUseMid"&&c.IsEffectivelyVisible),"Mid itself cannot inherit Mid");
         var appearance=Find<Grid>(empty,"CatalogueAppearance");
         Check(appearance.GetVisualDescendants().OfType<Control>().Count(c=>c.Classes.Contains("catalogueIssue")&&c.IsVisible)>=2,"missing model and material have field warnings");
@@ -162,7 +168,9 @@ internal static class RoadContentUiTests
         draft.ModelPath=template.ModelPath;draft.MaterialPath=template.MaterialPath;
         var editor=Open(draft);
         Check(!EraMissing(editor,"Mid")&&EraMissing(editor,"Old")&&EraMissing(editor,"Late"),"Mid assets complete only Mid for a new light");
-        Select(editor,"Old");SetUseMid(editor,true);
+        Select(editor,"Old");
+        CatalogueTabTests.CheckRoadHeaderGeometry(editor,"SaveRoadContent","CancelRoadContent","CatalogueEraSelector");
+        SetUseMid(editor,true);
         Check(!EraMissing(editor,"Old")&&EraMissing(editor,"Late"),"Old can explicitly inherit Mid independently");
         Select(editor,"Late");SetUseMid(editor,true);
         CatalogueTabTests.Details(editor);

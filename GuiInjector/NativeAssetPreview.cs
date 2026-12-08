@@ -36,13 +36,15 @@ internal sealed class NativeAssetPreview : Border, IDisposable
     bool busy, loaded, disposed;
     Task pending = Task.CompletedTask;
     internal NativeViewerViewport? Viewport { get; }
+    internal NativeViewerLighting InitialLighting { get; }
     internal event Action<NativeViewerClick>? Clicked;
     internal event Action<NativeViewerEra>? EraChanged;
     internal string? Error { get; private set; }
 
     internal NativeAssetPreview(string gameRoot, bool headless = false, bool lightControl = true,
-        bool seasonControl = false, bool eraControl = false)
+        bool seasonControl = false, bool eraControl = false, NativeViewerLighting initialLighting = NativeViewerLighting.Day)
     {
+        InitialLighting = initialLighting;
         Background = Brush.Parse("#303638"); ClipToBounds = true;
         files = new NativeAssetPreviewFiles(Path.Combine(gameRoot, "media_soviet"));
         DockPanel.SetDock(status, Dock.Top); panel.Children.Add(status); Child = panel;
@@ -55,7 +57,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
         }
         Viewport = new NativeViewerViewport { ViewerExecutable = helper, GameRoot = gameRoot,
             ContentRoot = Path.Combine(gameRoot, "WorldOverhaul"), CameraMode = NativeViewerCameraMode.CenterOrbit,
-            Interactive = true, TimeOfDay = 12, LightControl = lightControl, SeasonControl = seasonControl,
+            Interactive = true, Lighting = InitialLighting, LightControl = lightControl, SeasonControl = seasonControl,
             EraControl = eraControl, ResetViewControl = true, Season = NativeViewerSeason.Spring };
         Viewport.Ready += client => {
             owned = client; loaded = false; rendered = -1; renderedSceneRevision = 0;

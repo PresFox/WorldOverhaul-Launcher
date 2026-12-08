@@ -9,7 +9,7 @@ The file table aligns each asset role with its file and action. Import results a
 | Catalogue files | Appearance and controls |
 |---|---|
 | `surfaces/surfaces.json` | Diffuse, specular and normal textures on two adjoining 4.6 m road lanes. Save captures the edited material in the native viewer for the catalogue PNG. |
-| `lights/lights.json` | Model and material with selectable lamps, offsets, radius, colour and strength. |
+| `lights/lights.json` | The viewer opens at midnight so you can see the lamps. Set the preview clock to inspect the model at another time. Selecting an era keeps that time. Each lamp has an offset, radius, colour and strength. |
 | `props/props.json`, `barriers/barriers.json`, `tree_holes/tree_holes.json` | Roadside assets. A barrier can preview a run of sections at its placement spacing. The authored road top view has its own image. |
 | `poles/tram_poles.json`, `poles/trolley_poles.json` | Road transit poles and their wire height. |
 | `electricity/electricity.json` | Overhead pylons and underground cables, role and material variants, wire attachments and cable parameters. |

@@ -131,10 +131,10 @@ internal sealed class CatalogueEditorLayout : Grid
     internal static Control AppearanceSelector(string kind, IReadOnlyList<(string Key, string Label)> choices,
         string selected, Action<string> select)
     {
-        var group = new StackPanel
+        var group = new Grid
         {
-            Name = "Catalogue" + kind + "Selector", Orientation = Orientation.Horizontal,
-            Spacing = 3, VerticalAlignment = VerticalAlignment.Center
+            Name = "Catalogue" + kind + "Selector", ColumnSpacing = 8,
+            VerticalAlignment = VerticalAlignment.Top
         };
         AutomationProperties.SetName(group, "Appearance " + kind.ToLowerInvariant());
         var buttons = new List<(string Key, ToggleButton Button)>();
@@ -146,10 +146,12 @@ internal sealed class CatalogueEditorLayout : Grid
         {
             var button = new ToggleButton
             {
-                Name = "Catalogue" + kind + label, Tag = key, MinWidth = 56, MinHeight = DefinitionEditorHeader.SelectorButtonHeight,
-                Content = CatalogueIssueIcon.Caption(label, new CatalogueIssueIcon(label + " " + kind.ToLowerInvariant())),
-                Padding = new Thickness(10, 5), HorizontalContentAlignment = HorizontalAlignment.Center
+                Name = "Catalogue" + kind + label, Tag = key,
+                Content = CatalogueIssueIcon.Caption(label, new CatalogueIssueIcon(label + " " + kind.ToLowerInvariant()))
             };
+            DefinitionEditorHeader.SizeHeaderButton(button);
+            Grid.SetColumn(button, group.ColumnDefinitions.Count);
+            group.ColumnDefinitions.Add(DefinitionEditorHeader.SharedButtonColumn());
             AutomationProperties.SetName(button, label + " " + kind.ToLowerInvariant());
             button.Click += (_, _) =>
             {
@@ -168,7 +170,7 @@ internal sealed class CatalogueEditorLayout : Grid
     internal static void SetAppearanceIssue(Control? selector, string key, string? message)
     {
         if (selector is ContentControl host) selector = host.Content as Control;
-        if (selector is not StackPanel choices) return;
+        if (selector is not Grid choices) return;
         var button = choices.Children.OfType<ToggleButton>().FirstOrDefault(b => Equals(b.Tag, key));
         if (button?.Content is not StackPanel caption) return;
         var badge = caption.Children.OfType<CatalogueIssueIcon>().Single();
