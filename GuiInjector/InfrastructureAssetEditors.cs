@@ -19,9 +19,8 @@ public sealed partial class MainWindow
         void Add(string folder, string stem)
         {
             string key = (folder + "/" + stem).ToLowerInvariant();
-            if (key is "rails/ballast" or "factory_connections/factory_connections" or "heating/heating"
-                or "industrial_pipes/industrial_pipes" or "markings/markings" or "overlays/overlays"
-                or "plumbing/plumbing" or "poles/rail_catenary" or "rails/rail_materials"
+            if (key is "rails/ballast" or "markings/markings" or "overlays/overlays"
+                or "poles/rail_catenary" or "rails/rail_materials"
                 or "rails/rail_wires" or "rails/sleeper_materials" or "rails/sleeper_models") return;
 
             string parent = key switch
@@ -37,7 +36,7 @@ public sealed partial class MainWindow
                 "electricity/electricity" => "Pylons & wires", "junctions/junctions" => "Junctions & traffic lights",
                 "rail_crossings/rail_crossings" => "Railway crossings", "rail_signals/rail_signals" => "Rail signals",
                 "foot_bridges/foot_bridges" => "Footbridges", "tree_holes/tree_holes" => "Tree holes",
-                "core/trees" => "Trees", _ => CoreFriendly(stem)
+                "core/trees" => "Trees", _ => AssemblyCatalogue.Families.GetValueOrDefault(folder) ?? CoreFriendly(stem)
             };
             Action? action = key switch
             {
@@ -50,6 +49,8 @@ public sealed partial class MainWindow
                 "poles/trolley_poles" => () => RoadContentOverview(RoadContentKind.TrolleyPoles),
                 "electricity/electricity" => ElectricityContentOverview,
                 "core/trees" => TreeContentOverview,
+                _ when AssemblyCatalogue.Families.ContainsKey(folder) && stem==(folder=="road_bridges"?"bridges":folder)
+                    => () => AssemblyContentOverview(folder),
                 _ => null
             };
             infrastructureAssetEditors.Add(new("infra_asset_" + key.Replace('/', '_'), label, action, parent));

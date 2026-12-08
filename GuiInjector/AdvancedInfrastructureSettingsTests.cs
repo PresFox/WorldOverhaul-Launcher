@@ -372,23 +372,28 @@ internal static class AdvancedInfrastructureSettingsTests
                 "basic configuration buttons must describe the settings they open");
             CheckSection(editorBody,"InfrastructureConfiguration",trafficButton,railClassButton);
             const string assetButtonPrefix="OpenAssetEditor_infra_asset_";
+            string[] assemblyAssetIds=[
+                "conveyors_conveyors","factory_connections_factory_connections","fences_fences","foot_bridges_foot_bridges",
+                "heating_heating","industrial_pipes_industrial_pipes","junctions_junctions","plumbing_plumbing","road_bridges_bridges"
+            ];
             string[] rootAssetIds=[
-                "conveyors_conveyors","core_trees","electricity_electricity","fences_fences","foot_bridges_foot_bridges",
-                "group_street_furniture","group_transit_poles","junctions_junctions","lights_lights",
-                "rail_crossings_rail_crossings","rail_signals_rail_signals","road_bridges_bridges","surfaces_surfaces"
+                ..assemblyAssetIds,"core_trees","electricity_electricity","group_street_furniture","group_transit_poles",
+                "lights_lights","rail_crossings_rail_crossings","rail_signals_rail_signals","surfaces_surfaces"
             ];
             var assetGrid=Find<Grid>("InfrastructureAssetEditorsGrid");
             var assetEditors=assetGrid.Children.OfType<Button>().ToArray();
-            Check(assetEditors.Length==13&&assetEditors.Select(button=>button.Name).OrderBy(name=>name,StringComparer.Ordinal)
+            Check(assetEditors.Select(button=>button.Name).OrderBy(name=>name,StringComparer.Ordinal)
                 .SequenceEqual(rootAssetIds.Select(id=>assetButtonPrefix+id).OrderBy(name=>name,StringComparer.Ordinal)),
-                "the Creator grid must contain exactly the 13 curated asset shortcuts");
+                "the Creator grid must contain exactly the curated asset shortcuts");
             CheckSection(creatorBody,"InfrastructureAssetEditors",assetEditors);
             var lights=Find<Button>(assetButtonPrefix+"lights_lights");
-            var conveyors=Find<Button>(assetButtonPrefix+"conveyors_conveyors");
             var streetFurniture=Find<Button>(assetButtonPrefix+"group_street_furniture");
             var transitPoles=Find<Button>(assetButtonPrefix+"group_transit_poles");
-            Check(lights.IsEnabled&&!conveyors.IsEnabled&&conveyors.Classes.Contains("comingSoon"),
-                "the lights editor and conveyors placeholder must retain their enabled states");
+            Check(lights.IsEnabled,"the lights catalogue must be available");
+            foreach(string id in assemblyAssetIds){
+                var button=Find<Button>(assetButtonPrefix+id);
+                Check(button.IsEnabled&&!button.Classes.Contains("comingSoon"),id+" must have an available catalogue editor");
+            }
             Check(streetFurniture.IsEnabled&&AutomationProperties.GetName(streetFurniture)=="Street furniture"&&
                 transitPoles.IsEnabled&&AutomationProperties.GetName(transitPoles)=="Tram & trolley poles",
                 "the grouped asset shortcuts must identify the content they open");
@@ -637,13 +642,21 @@ internal static class AdvancedInfrastructureSettingsTests
                     Check(Find<Button>(memberButton).IsEffectivelyVisible,member.Label+" Back must return to its asset group");
                 }
                 Click("AssetEditorsBack");
-                Check(Find<Grid>("InfrastructureAssetEditorsGrid").Children.OfType<Button>().Count()==13,
+                Check(Find<Grid>("InfrastructureAssetEditorsGrid").Children.OfType<Button>().Count()==rootAssetIds.Length,
                     groupId+" Back must return to the Creator asset grid");
             }
             CheckAssetGroup("street_furniture",("barriers_barriers","Barriers","AddBarrier"),
                 ("props_props","Street furniture","AddFurniture"),("tree_holes_tree_holes","Tree holes","AddTreeHole"));
             CheckAssetGroup("transit_poles",("poles_tram_poles","Tram poles","AddTramPole"),
                 ("poles_trolley_poles","Trolley poles","AddTrolleyPole"));
+            foreach(string route in assemblyAssetIds){
+                Click(assetButtonPrefix+route);
+                Check(Find<UniformGrid>("AssemblyContentCards").IsEffectivelyVisible,route+" must open its assembly catalogue");
+                Check(window.GetVisualDescendants().OfType<Button>().Any(button=>button.Name=="CreateAssemblyContent"&&button.IsEnabled)==
+                    (route!="road_bridges_bridges"),route+" must honour the bridge type creation restriction");
+                Click("AssetEditorsBack");
+                Check(Find<Button>(assetButtonPrefix+route).IsEffectivelyVisible,route+" must return to the infrastructure overview");
+            }
             window.Navigate("infra_definitions");Dispatcher.UIThread.RunJobs();
             CheckCatalogue("Edit definitions",InfrastructureDefinitions.Families.Select(family=>family.Id));
             Click("CatalogueBack");

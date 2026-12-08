@@ -13,13 +13,16 @@ internal sealed class SurfacePhaseDraft
 internal sealed class SurfaceDraft
 {
     internal string Id="",Name="",Source="Custom",DiffusePath="",SpecularPath="",BumpPath="";
+    internal string Description="",Set="";
+    internal string[] Tags=[];
+    internal double BumpStrength=1;
+    internal string OriginalNormalSource="";
     internal string BlueprintPath="",BlueprintName="";
     internal uint OriginalTextureWidth,OriginalTextureHeight;
     internal string MaterialName="",DiffuseName="",SpecularName="",BumpName="",PreviewName="preview.png";
     internal byte[]? OriginalCatalogue,OriginalEntry;
     internal byte[]? MaterialTemplate;
     internal SurfaceDraft? OriginalAppearance;
-    internal byte[]? OriginalPreview;
     internal int RenderChannel=2;
     internal double[] DiffuseColor=[1,1,1,1],SpecularColor=[1,1,1,1],AmbientColor=[1,1,1,1];
     internal double DiffuseStrength=1,SpecularStrength=.4,AmbientStrength=1,SpecularPower=18;
@@ -39,8 +42,8 @@ internal sealed class SurfaceDraft
 // string? Validate(SurfaceDraft draft)  // null means all fields valid, includes texture validation
 // string? ValidateTexture(string path,bool allowBlank=false)
 // byte[] Preview(string diffusePath) // PNG, uses existing DdsImage decoder
-// SurfaceEntry Save(SurfaceDraft draft) // validates independently, stages complete output transaction
+// SurfaceEntry Save(SurfaceDraft draft,bool updateExistingRoads,byte[] nativePreviewPng)
+// Validates the draft and native PNG before publishing the entry and any updated road assets together.
 // void Remove(SurfaceEntry entry) // custom only, safe rollback/archive, rejects conflicts/native
 
-// Extended API: Save(SurfaceDraft draft,bool updateExistingRoads=false);
 // IReadOnlyList<string> FindAffectedRoads(SurfaceDraft draft): referencing roads/footpaths/road_bridges INI paths.

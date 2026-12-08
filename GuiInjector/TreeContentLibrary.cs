@@ -23,6 +23,7 @@ internal sealed class TreeContentDraft
     internal Dictionary<string,byte[]> OriginalAssets {get;}=new(StringComparer.OrdinalIgnoreCase);
     internal Dictionary<string,string> Assets {get;}=new(StringComparer.OrdinalIgnoreCase);
     internal bool AssetsChanged {get;set;}
+    internal byte[]? GeneratedPreview {get;set;}
     internal bool IsNew=>Existing==null;
     internal string Name {get=>Data["name"]?.GetValue<string>()??"";set=>Data["name"]=value;}
     internal bool Seasonal {get=>Data["seasons"]?["seasons"]?.GetValue<bool>()??false;set{if(Data["seasons"] is not JsonObject)Data["seasons"]=new JsonObject();Data["seasons"]!["seasons"]=value;}}
@@ -123,6 +124,7 @@ internal sealed class TreeContentLibrary
         string file=Path.GetFullPath(path);Capture(draft,file);
         if(key.StartsWith("material",StringComparison.Ordinal))CaptureMaterial(draft,file);
         draft.Assets[key]=file;draft.AssetsChanged=true;
+        if(key=="preview")draft.GeneratedPreview=null;
     }
     void CaptureAssets(TreeContentDraft draft)
     {
@@ -206,7 +208,7 @@ internal sealed class TreeContentLibrary
             folder=Configuration.Within(root,internalName+"_"+id);
             if(Directory.Exists(folder)||File.Exists(folder))throw new IOException("The new tree asset directory already exists. Reopen before saving.");
         }
-        if(!draft.IsNew&&!draft.AssetsChanged&&JsonNode.DeepEquals(draft.Existing!.Data,data))return draft.Existing;
+        if(!draft.IsNew&&!draft.AssetsChanged&&draft.GeneratedPreview==null&&JsonNode.DeepEquals(draft.Existing!.Data,data))return draft.Existing;
         try{
             if(draft.IsNew||draft.AssetsChanged){
                 // Publish all independent files before the catalogue reference; imported
@@ -231,7 +233,7 @@ internal sealed class TreeContentLibrary
                 }
                 data["model"]=Add(draft.Assets["model"]);data["material"]=Material(draft.Assets["material"]);
                 foreach(string key in new[]{"material_fall","material_winter"})if(draft.Assets.TryGetValue(key,out string? seasonMaterial))data["seasons"]![key]=Material(seasonMaterial);
-                if(draft.Assets.TryGetValue("preview",out string? preview))data["preview"]=Path.GetFileName(folder)+"/"+Add(preview);
+                if(draft.GeneratedPreview==null&&draft.Assets.TryGetValue("preview",out string? preview))data["preview"]=Path.GetFileName(folder)+"/"+Add(preview);
                 if(draft.Assets.TryGetValue("preview_top",out string? top))data["preview_top"]=Path.GetFileName(folder)+"/"+Add(top);
                 if((draft.IsNew||draft.Existing?.IsNative==true)&&draft.Template is {} template)foreach(var asset in draft.OriginalAssets){
                     string filename=Path.GetFileName(asset.Key);
@@ -249,6 +251,15 @@ internal sealed class TreeContentLibrary
                     Directory.Move(stageFolder,folder);createdFolder=folder;stageFolder=null;
                     createdFiles=createdFiles.Select(p=>Path.Combine(folder,Path.GetFileName(p))).ToList();
                 }
+            }
+            if(draft.GeneratedPreview is {} generated){
+                // Publish a new front image atomically with the catalogue reference. A
+                // preview-only edit keeps native model paths, top views and billboards.
+                if(!Directory.Exists(folder)){Directory.CreateDirectory(folder);createdFolder=folder;}
+                string filename="preview_"+Guid.NewGuid().ToString("N")[..12]+".png";
+                string path=Configuration.Within(folder,filename);
+                using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write)){createdFiles.Add(path);stream.Write(generated);}
+                data["preview"]=Path.GetFileName(folder)+"/"+filename;
             }
             string[] obsolete=draft.Existing is {} owned&&appearanceChanged?GeneratedBillboards(owned).ToArray():[];
             if(!draft.AssetsChanged&&obsolete.Length>0){

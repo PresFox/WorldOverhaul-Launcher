@@ -13,6 +13,8 @@ internal static partial class SurfaceLibraryTests
     private const uint DdsMagic=0x20534444,Dxt1=0x31545844,Dxt3=0x33545844,Dxt5=0x35545844,Dx10=0x30315844;
     private const int HeaderBytes=128;
     private const string CostUnit="resources per metre of road length, per metre of lane width - multiply by the lane $WIDTH";
+    // A small PNG stands in for a captured frame in tests that exercise disk publication.
+    internal static readonly byte[] FramePng=Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGN0yqxhAAMmCMXAwAAAFMABKyPmMCkAAAAASUVORK5CYII=");
 
     private static void Check(bool ok,string message){ if(!ok) throw new IOException("Surface library: "+message); }
 
@@ -101,12 +103,20 @@ internal static partial class SurfaceLibraryTests
         foreach(string key in original.Phases.SelectMany(p=>p.Cost.Keys).Distinct(StringComparer.OrdinalIgnoreCase))
             File.WriteAllBytes(Path.Combine(resources,key+".png"),new byte[]{137,80,78,71});
         var library=new SurfaceLibrary(runtime);var draft=library.Edit(library.Load().Single());
+        byte[] originalCatalogue=File.ReadAllBytes(Path.Combine(catalogue,"surfaces.json"));
         byte[] before=File.ReadAllBytes(draft.Existing!.PreviewPath);
-        draft.Name+=" test rename";library.Save(draft);
-        Check(before.SequenceEqual(File.ReadAllBytes(draft.Existing.PreviewPath)),"installed authored preview changed on rename");
+        draft.Name+=" test rename";
+        Throws<InvalidDataException>(()=>library.Save(draft,true,FramePng[..^10]),"a native frame with an incomplete PNG trailer was accepted");
+        Throws<InvalidDataException>(()=>library.Save(draft,true,[..FramePng[..35],..FramePng[^12..]]),"a native frame without image data was accepted");
+        Check(originalCatalogue.SequenceEqual(File.ReadAllBytes(Path.Combine(catalogue,"surfaces.json")))&&before.SequenceEqual(File.ReadAllBytes(draft.Existing.PreviewPath)),"invalid native frame changed the catalogue or preview");
+        library.Save(draft,false,FramePng);
+        Check(FramePng.SequenceEqual(File.ReadAllBytes(draft.Existing.PreviewPath)),"confirmed rename did not save the supplied native frame");
         draft=library.Edit(library.Load().Single());draft.AmbientStrength=Math.Min(2,draft.AmbientStrength+.1);
-        var expected=SurfaceLibrary.SavedPreview(draft);library.Save(draft);
-        Check(expected.SequenceEqual(File.ReadAllBytes(draft.Existing!.PreviewPath)),"installed material adjustment differs from saved preview");
+        draft.Description="Updated description";draft.Set="Fixture set";draft.Tags=["brick","historic","road"];
+        library.Save(draft,false,before);
+        Check(before.SequenceEqual(File.ReadAllBytes(draft.Existing!.PreviewPath)),"appearance edit did not save the new frame verbatim");
+        var reopened=library.Edit(library.Load().Single());
+        Check(reopened.Description==draft.Description&&reopened.Set==draft.Set&&reopened.Tags.SequenceEqual(draft.Tags),"general settings changed after reopening");
     }
 
     private static bool IsAtOrUnder(string path,string parent)=>
@@ -163,12 +173,13 @@ internal static partial class SurfaceLibraryTests
     {
         string path=Path.Combine(Path.GetDirectoryName(folder)!,"surfaces.json");
         var root=File.Exists(path)?JsonNode.Parse(File.ReadAllText(path))!.AsObject():new JsonObject{["surfaces"]=new JsonArray()};
-        var array=root["surfaces"]!.AsArray();string id=(string)entry["id"]!;
+        var array=root["surfaces"]!.AsArray();string id=Path.GetFileName(folder);
         entry=(JsonObject)entry.DeepClone();
+        var old=array.OfType<JsonObject>().SingleOrDefault(n=>(string?)n["asset_directory"]==id);
+        entry["id"]=old?["id"]?.DeepClone()??JsonValue.Create(CatalogueIdentity.NextId(array));
+        entry["internal_name"]??=id;
         entry["asset_directory"]=Path.GetFileName(folder);entry["material"]=id+".mtl";entry["diffuse"]=id+".dds";
-        entry["spec"]=id+"_spec.dds";entry["bump"]=id+"_bump.dds";entry["preview"]="preview.png";entry["source"]??="Native";
-        if(entry["material_definition"]==null)CatalogueMaterial.Set(entry,File.ReadAllText(Path.Combine(folder,id+".mtl")));
-        var old=array.OfType<JsonObject>().SingleOrDefault(n=>(string?)n["id"]==id);
+        entry["spec"]=id+"_spec.dds";entry["bump"]=id+"_bump.dds";entry["preview"]="preview.png";entry["source"]??=(bool?)entry["native"]==false?"Custom":"Native";
         if(old!=null)array[array.IndexOf(old)]=entry;else array.Add(entry);
         File.WriteAllText(path,root.ToJsonString(new JsonSerializerOptions(JsonSerializerOptions.Default){WriteIndented=true}));
     }
@@ -203,12 +214,13 @@ internal static partial class SurfaceLibraryTests
     private static void SeedRoadCatalogueMetadata(string surfaces)
     {
         string content=Path.GetDirectoryName(surfaces)!;
-        string props=Path.Combine(content,"props"),lights=Path.Combine(content,"lights"),markings=Path.Combine(content,"markings");
-        foreach(string folder in new[]{props,lights,markings})Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(props,"props.json"),"{\"props\":[],\"lane_types\":[]}");
-        File.WriteAllText(Path.Combine(lights,"lights.json"),"{\"lights\":[]}");
-        File.WriteAllBytes(Path.Combine(markings,"direction_arrow.png"),new byte[]{137,80,78,71,13,10,26,10});
-        File.WriteAllText(Path.Combine(markings,"markings.json"),"{\"markings\":[{\"id\":\"direction_arrow\",\"preview\":\"direction_arrow.png\"}]}");
+        foreach(var (folder,key) in new[]{("barriers","barriers"),("lights","lights"),("overlays","overlays"),("poles","tram_poles"),("poles","trolley_poles")}){
+            string directory=Path.Combine(content,folder);Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory,key+".json"),new JsonObject{[key]=new JsonArray()}.ToJsonString());
+        }
+        string markings=Path.Combine(content,"markings");string arrow=Path.Combine(markings,"direction_arrow_1");Directory.CreateDirectory(arrow);
+        File.WriteAllBytes(Path.Combine(arrow,"direction_arrow.png"),FramePng);
+        File.WriteAllText(Path.Combine(markings,"markings.json"),"{\"markings\":[{\"id\":1,\"internal_name\":\"direction_arrow\",\"asset_directory\":\"direction_arrow_1\",\"preview\":\"direction_arrow.png\"}]}");
     }
     private static void TextureValidation(SurfaceLibrary library,string assets,string diffuse512,string diffuse128,string spec512)
     {
@@ -259,7 +271,7 @@ internal static partial class SurfaceLibraryTests
         draft.Phases.Add(new SurfacePhaseDraft{Token="PHASE_ROAD",ShowChannel=2,Cost=new(){{"workers",0.2}}});
         Check(library.Validate(draft)==null,"a complete draft with the blank optional maps was rejected: "+library.Validate(draft));
         draft.Id="fixture-draft-lane";
-        Check(library.Validate(draft)!=null,"a hyphenated identifier was accepted");
+        Check(library.Validate(draft)==null,"a valid hyphenated identifier was rejected");
         draft.Id="fixture_draft_lane";draft.RenderChannel=999;
         Check(library.Validate(draft)!=null,"an out of range render channel was accepted");
         draft.RenderChannel=2;draft.Name="";
@@ -276,19 +288,19 @@ internal static partial class SurfaceLibraryTests
 
     private static void NativeProtection(SurfaceLibrary library,string surfaces)
     {
-        var native=library.Load().Single(entry=>entry.Id=="native_lane");
+        var native=library.Load().Single(entry=>entry.Id=="native_lane_1");
         Check(!native.IsCustom,"the seeded native surface was reported as custom");
         var draft=library.Edit(native);draft.SpecularStrength=1.5;
-        var savedEntry=library.Save(draft);
+        var savedEntry=library.Save(draft,false,FramePng);
         Check(!savedEntry.IsCustom,"native edit changed removal eligibility");
         Check(!ReadFixtureEntry(native.Folder).ContainsKey("native"),"missing native flag was not preserved");
         Throws<InvalidDataException>(()=>library.Remove(native),"removing a native surface must be refused");
         var duplicate=library.NewDraft();
         duplicate.Id="native_lane";duplicate.Name="Duplicate native";
         Check(library.Validate(duplicate)!=null,"a duplicate native identifier was accepted for creation");
-        var stale=new SurfaceEntry(Path.Combine(surfaces,"native_lane"),"native_lane","Native lane","",true);
+        var stale=native with { IsCustom=true };
         Throws<InvalidDataException>(()=>library.Remove(stale),"removing a native surface through a stale custom selection must be refused");
-        var staleDraft=library.Edit(stale);library.Save(staleDraft);
+        var staleDraft=library.Edit(stale);library.Save(staleDraft,false,FramePng);
         Check(!library.Load().Single(e=>e.Id==native.Id).IsCustom,"stale selection converted native to custom");
     }
     private static void CreateDiscoverRemove(SurfaceLibrary library,string game,string runtime,string surfaces,string diffuse512)
@@ -297,20 +309,21 @@ internal static partial class SurfaceLibraryTests
         var draft=library.NewDraft();
         draft.Id=id;draft.Name="Fixture created lane";draft.DiffusePath=diffuse512;
         draft.Phases.Add(new SurfacePhaseDraft{Token="PHASE_ROAD",ShowChannel=2,Cost=new(){{"workers",0.2}}});
-        var entry=library.Save(draft);
-        Check(entry.IsCustom&&entry.Id==id,"the created entry is wrong");
+        var entry=library.Save(draft,false,FramePng);
+        Check(entry.IsCustom&&entry.Id.StartsWith(id+"_",StringComparison.Ordinal)&&entry.Id==draft.Id,"the created entry has no allocated numeric identity");
+        id=entry.Id;
         Check(entry.Folder.Equals(Path.Combine(surfaces,id),StringComparison.OrdinalIgnoreCase),"the created folder is wrong");
         Check(File.Exists(Path.Combine(entry.Folder,id+".mtl")),"the material file was not written");
         Check(File.Exists(Path.Combine(entry.Folder,id+".dds")),"the diffuse map was not written");
         Check(File.Exists(Path.Combine(entry.Folder,id+"_spec.dds")),"the specular map was not written");
         Check(File.Exists(Path.Combine(entry.Folder,id+"_bump.dds")),"the bump map was not written");
-        Check(File.Exists(Path.Combine(entry.Folder,"preview.png")),"the preview was not written");
+        Check(File.ReadAllBytes(entry.PreviewPath).SequenceEqual(FramePng),"the created entry did not publish the captured PNG");
         string material=File.ReadAllText(Path.Combine(entry.Folder,id+".mtl"));
         Check(material.StartsWith("\n$SUBMATERIAL road1\n",StringComparison.Ordinal)&&material.EndsWith("$END\n",StringComparison.Ordinal),"the material file does not match the expected layout");
         var json=ReadFixtureEntry(entry.Folder);
         Check((bool?)json["native"]==false,"the created surface is not marked native:false");
         Check(json["cost_unit"]!.GetValue<string>()==CostUnit,"the created cost unit text is wrong");
-        Check(Math.Abs(json["construction_cost"]!["workers"]!.GetValue<double>()-0.2)<1e-9,"the created aggregate cost is wrong");
+        Check(Math.Abs(json["construction_phases"]![0]!["cost"]!["workers"]!.GetValue<double>()-0.2)<1e-9,"the new phase's workers amount is wrong");
 
         var catalogue=new RoadCatalogue(runtime);
         Check(catalogue.Surfaces.Any(s=>s.Id==id),"RoadCatalogue did not discover the created surface");
@@ -358,12 +371,12 @@ internal static partial class SurfaceLibraryTests
         };
         WriteFixtureEntry(folder,json);
 
-        var entry=library.Load().Single(item=>item.Id==id);
+        var entry=library.Load().Single(item=>item.Folder==folder);
         Check(entry.IsCustom,"the seeded custom surface was reported native");
         var draft=library.Edit(entry);
         draft.Name="Fixture edit lane edited";
         draft.Phases[0].Cost["workers"]=0.35;
-        library.Save(draft);
+        library.Save(draft,false,FramePng);
 
         var saved=ReadFixtureEntry(folder);
         Check(saved["custom_root_flag"]!.GetValue<string>()=="keep-me","an unknown root key was lost on edit");
@@ -374,38 +387,38 @@ internal static partial class SurfaceLibraryTests
         Check(phase["role"]!.GetValue<string>()=="base","per-phase role was lost on edit");
         Check(Math.Abs(phase["cost"]!.AsObject()["workers"]!.GetValue<double>()-0.35)<1e-9,"the per-phase cost was not updated");
         Check(Math.Abs(saved["construction_cost"]!.AsObject()["workers"]!.GetValue<double>()-0.35)<1e-9,"construction_cost was not aggregated on edit");
-        Check(saved["cost_unit"]!.GetValue<string>()==CostUnit,"the cost unit text is wrong");
+        Check(saved["cost_unit"]!.GetValue<string>()=="stale unit text","the authored cost unit was overwritten");
         Check(File.Exists(Path.Combine(folder,"notes.txt"))&&File.ReadAllText(Path.Combine(folder,"notes.txt"))=="keep this user file","an unrelated user file was lost on edit");
 
-        Check(File.ReadAllBytes(Path.Combine(folder,"preview.png")).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}),"unrelated edit replaced authored preview bytes");
+        Check(File.ReadAllBytes(Path.Combine(folder,"preview.png")).SequenceEqual(FramePng),"confirmed metadata edit did not publish its frame");
         // Same-token phases must carry their own metadata through removal/reordering.
         var first=saved["construction_phases"]!.AsArray()[0]!.DeepClone().AsObject();
         var second=first.DeepClone().AsObject();second["role"]="second";
         var third=first.DeepClone().AsObject();third["role"]="third";
         saved["construction_phases"]=new JsonArray(first,second,third);WriteFixtureEntry(folder,saved);
-        var reordered=library.Edit(library.Load().Single(item=>item.Id==id));
-        reordered.Phases.RemoveAt(0);reordered.Phases.Reverse();library.Save(reordered);
+        var reordered=library.Edit(library.Load().Single(item=>item.Id==entry.Id));
+        reordered.Phases.RemoveAt(0);reordered.Phases.Reverse();library.Save(reordered,false,FramePng);
         var resulting=ReadFixtureEntry(folder)["construction_phases"]!.AsArray();
         Check((string?)resulting[0]!["role"]=="third"&&(string?)resulting[1]!["role"]=="second","phase metadata moved to another phase");
-        // A valid authored image remains the reference for material adjustments.
+        // A previous thumbnail is replaced by the captured frame without blending.
         File.WriteAllBytes(Path.Combine(folder,"preview.png"),library.Preview(Path.Combine(folder,id+".dds")));
-        var adjusted=library.Edit(library.Load().Single(item=>item.Id==id));
+        var adjusted=library.Edit(library.Load().Single(item=>item.Id==entry.Id));
         adjusted.DiffuseStrength=.5;
-        byte[] expected=SurfaceLibrary.SavedPreview(adjusted);library.Save(adjusted);
-        Check(File.ReadAllBytes(Path.Combine(folder,"preview.png")).SequenceEqual(expected),"appearance save differs from reference-adjusted material render");
+        library.Save(adjusted,false,FramePng);
+        Check(File.ReadAllBytes(Path.Combine(folder,"preview.png")).SequenceEqual(FramePng),"appearance edit saved different pixels from the supplied frame");
 
-        var entry2=library.Load().Single(item=>item.Id==id);
+        var entry2=library.Load().Single(item=>item.Id==entry.Id);
         var draft2=library.Edit(entry2);
         var changed=ReadFixtureEntry(folder);
         changed["changed_outside"]=true;
         WriteFixtureEntry(folder,changed);
-        Throws<IOException>(()=>library.Save(draft2),"saving after the surface changed outside the editor must be refused");
+        Throws<IOException>(()=>library.Save(draft2,false,FramePng),"saving after the surface changed outside the editor must be refused");
     }
     private static void ValidationRejections(SurfaceLibrary library,string diffuse512)
     {
         var draft=library.NewDraft();
         draft.Id="fixture_invalid_lane";draft.Name="Fixture invalid lane";draft.DiffusePath=diffuse512;
-        Check(library.Validate(draft)!=null,"a draft with no construction phases was accepted");
+        Check(library.Validate(draft)==null,"a surface with an empty construction recipe was rejected");
         draft.Phases.Add(new SurfacePhaseDraft{Token="PHASE_ROAD",ShowChannel=2,Cost=new()});
         Check(library.Validate(draft)!=null,"a phase with no materials was accepted");
         draft.Phases[0].Cost["workers"]=0;
@@ -433,7 +446,7 @@ internal static partial class SurfaceLibraryTests
         Throws<InvalidDataException>(()=>library.Remove(new SurfaceEntry(traversing,"escape","Escape","",true)),"removing a traversing folder");
         var draft=library.NewDraft();draft.Id="../escape";draft.Name="Escape";
         Check(library.Validate(draft)!=null,"a traversal identifier passed validation");
-        Throws<InvalidDataException>(()=>library.Save(draft),"saving a traversal identifier");
+        Throws<InvalidDataException>(()=>library.Save(draft,false,FramePng),"saving a traversal identifier");
         string malformed=Path.Combine(surfaces,"fixture_malformed_lane");
         Directory.CreateDirectory(malformed);
         string catalogue=Path.Combine(surfaces,"surfaces.json");
@@ -472,7 +485,7 @@ internal static partial class SurfaceLibraryTests
         }
         try
         {
-            var entry=new SurfaceEntry(folder,id,"Fixture link lane",Path.Combine(folder,"preview.png"),true);
+            var entry=library.Load().Single(item=>item.Folder==folder);
             Throws<IOException>(()=>library.Edit(entry),"editing a surface that contains a nested link must be refused");
         }
         finally

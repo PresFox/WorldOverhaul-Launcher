@@ -233,7 +233,7 @@ public sealed partial class MainWindow
         BorderBrush=Brush.Parse("#D8CFBE"),BorderThickness=new(1),CornerRadius=new(3)
     };
     private static TextBlock CoreDescription(string text)=>new() {Text=text,FontSize=15,Foreground=Brush.Parse("#40392F"),TextWrapping=TextWrapping.Wrap};
-    private static async Task<bool> ConfirmCoreAction(Window owner,string title,string message,string accept,string confirmRole="confirmDangerAction")
+    internal static async Task<bool> ConfirmCoreAction(Window owner,string title,string message,string accept,string confirmRole="confirmDangerAction")
     {
         var dialog=new Window {Title=title,Width=460,SizeToContent=SizeToContent.Height,CanResize=false,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         var body=new StackPanel {Margin=new(24),Spacing=20};body.Children.Add(CoreDescription(message));

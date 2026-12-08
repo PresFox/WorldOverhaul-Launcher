@@ -12,19 +12,19 @@ internal static partial class SurfaceLibraryTests
 
     private static void MaterialAndRoadUpdates(SurfaceLibrary library,string runtime,string installed)
     {
-        var entry=library.Load().Single(e=>e.Id=="native_lane");
+        var entry=library.Load().Single(e=>e.Id=="native_lane_1");
         var draft=library.Edit(entry);
         Check(draft.DiffuseColor.Zip(new[]{1.0,.75,.5,.75}).All(v=>Math.Abs(v.First-v.Second)<1e-12)&&draft.DiffuseStrength==.8&&draft.SpecularPower==24,"MTL values did not load");
         Check(draft.SpecularPath.EndsWith("native_lane_spec.dds")&&draft.BumpPath.EndsWith("native_lane_bump.dds"),"catalogue texture references did not take precedence");
         draft.DiffuseStrength=.5;draft.SpecularStrength=2;draft.AmbientStrength=0;draft.SpecularPower=64;
-        library.Save(draft);
+        library.Save(draft,false,FramePng);
         var reopened=library.Edit(library.Load().Single(e=>e.Id==entry.Id));
         Check(reopened.DiffuseColor.Zip(new[]{1.0,.75,.5,.75}).All(v=>Math.Abs(v.First-v.Second)<1e-12),"diffuse RGB strength or alpha did not persist");
         Check(reopened.SpecularColor.SequenceEqual(new[]{1.0,1,1,1})&&reopened.AmbientColor.SequenceEqual(new[]{1.0,1,1,1}),"specular/ambient strengths did not persist");
         Check(reopened.DiffuseStrength==.5&&reopened.SpecularStrength==2&&reopened.AmbientStrength==0&&reopened.SpecularPower==64,"reopening did not retain material intensity");
-        Check(File.ReadAllText(Path.Combine(entry.Folder,entry.Id+".mtl")).Contains("# Preserve this material comment"),"unrelated MTL comment lost");
+        Check(File.ReadAllText(Path.Combine(entry.Folder,draft.MaterialName)).Contains("# Preserve this material comment"),"unrelated MTL comment lost");
         var json=ReadFixtureEntry(entry.Folder);json["native"]=true;WriteFixtureEntry(entry.Folder,json);
-        library.Save(library.Edit(entry));
+        library.Save(library.Edit(entry),false,FramePng);
         Check((bool?)ReadFixtureEntry(entry.Folder)["native"]==true,"explicit native:true lost");
         // Restore missing-marker case for the independent native-protection section.
         json=ReadFixtureEntry(entry.Folder);json.Remove("native");WriteFixtureEntry(entry.Folder,json);
@@ -46,10 +46,11 @@ internal static partial class SurfaceLibraryTests
             string ini=Path.Combine(target,"road_onelane.ini");
             // Exercise legacy copied-material propagation explicitly. Current installed
             // roads use catalogue IDs, which resolve the edited catalogue directly.
-            string text=File.ReadAllText(ini).Replace("asphalt_lane.mtl","native_lane.mtl")
-                .Replace("$SURFACE asphalt_lane","$SURFACE_TEXTURE native_lane.mtl")
-                .Replace("$FOUNDATION_SURFACE road_foundation","$FOUNDATION_TEXTURE native_lane.dds")
-                .Replace("$IS_ROUNDABOUT roundabout_one_lane.png","");
+            string text=System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(ini),@"(?m)^\$SURFACE[ \t]+[^\r\n]+","$$SURFACE_TEXTURE native_lane.mtl");
+            text=System.Text.RegularExpressions.Regex.Replace(text,@"(?m)^\$FOUNDATION_SURFACE[ \t]+[^\r\n]+","$$FOUNDATION_TEXTURE native_lane.dds");
+            // The installed one-lane road is a ramp. This fixture models a legacy
+            // ordinary road so validators predating road ramps can parse it too.
+            text=System.Text.RegularExpressions.Regex.Replace(text,@"(?m)^\$IS_RAMP[ \t]*\r?$","");
             // Discovery covers all three families; parser validation below uses the
             // real road family, keeping the fixture's original production grammar.
             File.WriteAllText(ini,text);targets.Add(ini);
@@ -66,11 +67,11 @@ internal static partial class SurfaceLibraryTests
             .SequenceEqual(targets.Take(1).Select(Path.GetFullPath),StringComparer.OrdinalIgnoreCase),"filename presence matched an unrelated lane");
         string road=Path.GetDirectoryName(targets[0])!,mtl=Path.Combine(road,"native_lane.mtl");
         File.WriteAllText(mtl,"old copied material");
-        var before=FolderHashes(road);draft=library.Edit(entry);draft.SpecularPower=47;library.Save(draft);
+        var before=FolderHashes(road);draft=library.Edit(entry);draft.SpecularPower=47;library.Save(draft,false,FramePng);
         Check(SameHashes(before,FolderHashes(road)),"opt-out changed copied assets");
         byte[] iniBefore=File.ReadAllBytes(targets[0]);
         var otherBefore=FolderHashes(Path.Combine(root,"footpaths"));
-        draft=library.Edit(entry);draft.SpecularPower=48;library.Save(draft,true);
+        draft=library.Edit(entry);draft.SpecularPower=48;library.Save(draft,true,FramePng);
         Check(File.ReadAllText(mtl)==File.ReadAllText(Path.Combine(entry.Folder,"native_lane.mtl")),"opt-in did not copy material");
         Check(File.ReadAllBytes(targets[0]).SequenceEqual(iniBefore),"opt-in rewrote INI/layout/costs");
         Check(SameHashes(otherBefore,FolderHashes(Path.Combine(root,"footpaths"))),"opt-in modified unrelated definition");
@@ -79,7 +80,7 @@ internal static partial class SurfaceLibraryTests
         File.WriteAllText(targets[0],File.ReadAllText(targets[0]).Replace("$ICON icon.png","$ICON missing-test-icon.png"));
         before=FolderHashes(road);var libraryBefore=FolderHashes(entry.Folder);
         draft=library.Edit(entry);draft.SpecularPower=49;
-        Throws<IOException>(()=>library.Save(draft,true),"invalid affected definition passed launcher parser");
+        Throws<IOException>(()=>library.Save(draft,true,FramePng),"invalid affected definition passed launcher parser");
         Check(SameHashes(before,FolderHashes(road))&&SameHashes(libraryBefore,FolderHashes(entry.Folder)),"parser rejection changed originals");
         File.WriteAllBytes(targets[0],iniBefore);
 

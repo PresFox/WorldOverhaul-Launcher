@@ -28,7 +28,10 @@ internal static class CurrentRoadContentTests
             Check(saved.Id==original.Id,"Rename changed identity.");
             var savedAppearance=saved.Data["era"]?["default"]??saved.Data;Check(savedAppearance["derived_from"]?.GetValue<string>()=="preserve-authored-metadata"&&savedAppearance["offset"]?.GetValue<double>()==0.31&&savedAppearance["width_m"]?.GetValue<double>()==123.0,"Unedited metadata deleted.");
             foreach(var file in files)Check(File.ReadAllBytes(file.Key).AsSpan().SequenceEqual(file.Value),"Unrelated owned asset changed: "+file.Key);
-            if(edit.Eras.Count>0)foreach(string era in new[]{"old","mid","late"})Check(saved.Data["era"]![era]!.ToJsonString()==before["era"]![era]!.ToJsonString(),"Unselected era changed.");
+            if(edit.Eras.Count>0){
+                Check(edit.SelectedEra=="mid"&&JsonNode.DeepEquals(saved.Data["era"]!["default"],saved.Data["era"]!["mid"]),"Edited Mid must also be the stored Default.");
+                foreach(string era in new[]{"old","late"})Check(JsonNode.DeepEquals(saved.Data["era"]![era],before["era"]![era]),"Unselected era changed: "+era);
+            }
             Check(!saved.Data.ToJsonString().Contains("material_definition"),"Inline material generated.");
             var copy=library.CopyDraft(saved);var copied=library.Save(copy);
             Check(copied.Id!=saved.Id&&copied.Folder!=saved.Folder,"Copy reused identity or folder.");

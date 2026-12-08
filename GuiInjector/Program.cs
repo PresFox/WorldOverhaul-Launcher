@@ -14,6 +14,16 @@ internal static class Program
     public static int Main(string[] args)
     {
         if(args.Contains("--launcher-mode-test"))return LauncherModeTests.Run(args);
+        if (args.Contains("--assembly-catalogue-test"))
+        {
+            try
+            {
+                AssemblyCatalogueTests.Run(Argument(args, "--runtime-root") ?? throw new ArgumentException("--runtime-root required"),
+                    Argument(args, "--output") ?? throw new ArgumentException("--output required"), Argument(args, "--validator"));
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
         if(args.Contains("--launcher-settings-test")) {
             try {
                 string output=Path.GetFullPath(Argument(args,"--output")??throw new ArgumentException("--output required"));

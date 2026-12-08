@@ -19,17 +19,18 @@ internal static class SurfaceMarkingRefreshTests
             File.Copy(draft.DiffusePath,replacement);
             Check(surfaces.ValidateDraftTexture(draft,replacement,false)==null,"replacement dimensions "+entry.Id);
             if(draft.OriginalTextureWidth==2048||draft.OriginalTextureHeight==1024){
-                draft.DiffusePath=replacement;surfaces.Save(draft);
+                draft.DiffusePath=replacement;surfaces.Save(draft,false,SurfaceLibraryTests.FramePng);
                 Check(surfaces.Edit(surfaces.Load().Single(e=>e.Id==entry.Id)).OriginalTextureWidth==draft.OriginalTextureWidth,"authored dimension round trip");
             }
         }
         var one=surfaces.Load().First(e=>surfaces.Edit(e).BlueprintPath.Length>0);
         var blueprint=surfaces.Edit(one);string importedBlueprint=Path.Combine(imports,"blueprint.dds");
         File.Copy(blueprint.BlueprintPath,importedBlueprint);blueprint.BlueprintPath=importedBlueprint;blueprint.Phases=[];
-        surfaces.Save(blueprint);
+        surfaces.Save(blueprint,false,SurfaceLibraryTests.FramePng);
         Check(surfaces.Edit(surfaces.Load().Single(e=>e.Id==one.Id)).Phases.Count==0,"empty construction recipe");
         var scene=surfaces.NativePreview(surfaces.Edit(surfaces.Load().Single(e=>e.Id==one.Id)));
-        Check(scene.Surfaces?.Count==1&&scene.Surfaces[0].MaterialText!.Contains("$TEXTURE_MTL 0 \""),"native surface receives draft MTL");
+        Check(scene.RoadSurface is {} road && road.MaterialText.Contains(" 0 \"") && scene.Surfaces is null,
+            "surface draft goes to the native two-lane road renderer");
         string json=Path.Combine(fixture,"vfx/infrastructure/content/surfaces/surfaces.json");
         var document=JsonNode.Parse(File.ReadAllText(json))!;var metadata=document["surfaces"]!.AsArray()[0]!;metadata["source"]="BlenderCodex";
         File.WriteAllText(json,document.ToJsonString());Check(surfaces.Load().Single(e=>e.Id==CatalogueIdentity.Reference(metadata.AsObject())).IsCustom,"named author is editable");

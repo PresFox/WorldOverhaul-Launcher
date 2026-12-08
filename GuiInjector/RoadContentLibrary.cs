@@ -1,6 +1,7 @@
 ﻿using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using WorldOverhaul.BuildingEditor.Formats;
 using SkiaSharp;
@@ -20,7 +21,12 @@ internal sealed class RoadContentDraft
     internal JsonObject Data=new();
     internal static readonly string[] EraNames=["default","old","mid","late"];
     internal Dictionary<string,RoadContentDraft> Eras=new();
-    internal string SelectedEra="default",AssetSuffix="";
+    private string selectedEra="default";
+    internal string SelectedEra {
+        get=>selectedEra;
+        set=>selectedEra=value=="default"&&Eras.ContainsKey("mid")?"mid":value;
+    }
+    internal string AssetSuffix="";
     internal bool EraSupported;
     internal string? OriginalEraJson;
     internal RoadContentDraft Active=>Eras.GetValueOrDefault(SelectedEra)??this;
@@ -32,6 +38,7 @@ internal sealed class RoadContentDraft
     internal string PreviewTopPath {get=>Active==this?previewTopPath:Active.PreviewTopPath;set{if(Active==this)previewTopPath=value;else Active.PreviewTopPath=value;}}
     internal sealed record SeasonMaterial(string Path,string OriginalPath,bool Imported);
     internal string SelectedSeason="grow";
+    internal string MaterialRole => Data["material_variants"] is JsonObject ? SelectedSeason : "default";
     internal Dictionary<string,SeasonMaterial> SeasonalMaterials=new();
     internal void SelectSeason(string season)
     {
@@ -44,6 +51,7 @@ internal sealed class RoadContentDraft
     }
     internal string CatalogueMaterialPath="";
     internal bool MaterialImported,SharedMaterial,SharedModel;
+    internal HashSet<string> SharedSeasonalPaths=new(StringComparer.OrdinalIgnoreCase);
     internal Dictionary<string,byte[]> OriginalFiles=new(StringComparer.OrdinalIgnoreCase);
     internal byte[]? OriginalCatalogue;
 }
@@ -118,7 +126,7 @@ internal sealed partial class RoadContentLibrary
         if(IsPole(kind)){
             draft.Data["category"]=kind==RoadContentKind.TramPoles?"tram":"trolley";
             var defaults=TypeDefaults(kind,propType);
-            draft.Data["wire_height"]=(defaults?["era"]?["default"]?["wire_height"]??defaults?["wire_height"])?.DeepClone()??JsonValue.Create(5.0);
+            draft.Data["wire_height"]=(defaults?["era"]?["mid"]?["wire_height"]??defaults?["wire_height"])?.DeepClone()??JsonValue.Create(5.0);
         }
         if(kind==RoadContentKind.Lights){draft.Data["lamps"]=new JsonArray(new JsonObject{["offset_x"]=0,["offset_y"]=5,["offset_z"]=0,["radius"]=5});draft.Data["construction_phases"]=DefaultPhases(kind,propType);draft.Data["render_channel"]=4;}
         else {draft.Data["construction_phases"]=DefaultPhases(kind,propType);if(kind==RoadContentKind.TreeHoles){draft.Data["category"]="tree_hole";draft.Data["verticalOffset"]=0;}else draft.Data["render_channel"]=4;}
@@ -136,24 +144,32 @@ internal sealed partial class RoadContentLibrary
         else {draft.ModelPath=Configuration.Within(entry.Folder,Text(entry.Data,"model"));draft.MaterialPath=Configuration.Within(entry.Folder,AppearanceMaterial(entry.Data));draft.PreviewPath=entry.PreviewPath;draft.PreviewTopPath=entry.Data["preview_top"] is JsonValue top?Configuration.Within(entry.Folder,top.GetValue<string>()):"";draft.CatalogueMaterialPath=draft.MaterialPath;InitializeSeasons(draft,entry.Folder);}
         return draft;
     }
-    static readonly string[] EraFields=["model","material","material_variants","preview","preview_top","textures","dimensions","lamps","construction_phases","verticalOffset","wire_height"];
+    static readonly string[] EraFields=["model","material","material_variants",CatalogueMaterialTuning.Key,"preview","preview_top","textures","dimensions","lamps","construction_phases","verticalOffset","wire_height"];
     void InitializeEras(RoadContentDraft draft)
     {
         var eras=draft.Data["era"] as JsonObject;
         if(eras==null){eras=new JsonObject();foreach(string era in RoadContentDraft.EraNames){var values=new JsonObject();foreach(string key in EraFields)if(draft.Data[key]!=null)values[key]=draft.Data[key]!.DeepClone();eras[era]=values;}draft.Data["era"]=eras;foreach(string key in EraFields)draft.Data.Remove(key);}
         var appearances=RoadContentDraft.EraNames.Select(era=>eras[era]?.AsObject()??throw new IOException("Missing content era: "+era)).ToArray();
+        // Default always follows Mid at publication. Only independently editable
+        // appearances can require a private material when they share an asset.
+        var editableAppearances=RoadContentDraft.EraNames.Where(era=>era!="default").Select(era=>eras[era]!.AsObject()).ToArray();
+        var sharedSeasonalPaths=editableAppearances.Where(a=>a["material_variants"] is JsonObject)
+            .SelectMany(a=>a["material_variants"]!.AsObject().Select(p=>p.Value!.GetValue<string>()))
+            .GroupBy(path=>path,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach(string era in RoadContentDraft.EraNames){
             var values=eras[era]?.AsObject()??throw new IOException("Missing content era: "+era);
-            var child=new RoadContentDraft{Kind=draft.Kind,Data=values,AssetSuffix=era+"/",OriginalFiles=draft.OriginalFiles,OriginalEraJson=draft.Existing==null?null:values.ToJsonString()};
+            var child=new RoadContentDraft{Kind=draft.Kind,Data=values,AssetSuffix=era+"/",OriginalFiles=draft.OriginalFiles,OriginalEraJson=values.ToJsonString()};
+            child.SharedSeasonalPaths=sharedSeasonalPaths;
             if(draft.Existing is {} entry){
                 child.ModelPath=Configuration.Within(entry.Folder,Text(values,"model"));child.MaterialPath=Configuration.Within(entry.Folder,AppearanceMaterial(values));child.PreviewPath=PreviewPath(entry.Folder,values);child.PreviewTopPath=values["preview_top"] is JsonValue top?Configuration.Within(entry.Folder,top.GetValue<string>()):"";child.CatalogueMaterialPath=child.MaterialPath;InitializeSeasons(child,entry.Folder);
                 child.SharedModel=appearances.Count(a=>string.Equals(Text(a,"model"),Text(values,"model"),StringComparison.OrdinalIgnoreCase))>1;
-                child.SharedMaterial=appearances.Count(a=>string.Equals(AppearanceMaterial(a),AppearanceMaterial(values),StringComparison.OrdinalIgnoreCase))>1;
+                child.SharedMaterial=editableAppearances.Count(a=>string.Equals(AppearanceMaterial(a),AppearanceMaterial(values),StringComparison.OrdinalIgnoreCase))>1;
                 var original=(JsonObject)values.DeepClone();original["id"]=entry.Data["id"]!.DeepClone();original["internal_name"]=entry.Data["internal_name"]?.DeepClone();original["category"]=entry.Data["category"]?.DeepClone();original["name"]=entry.Name;original["source"]=draft.Data["source"]?.DeepClone();
                 child.Existing=entry with {Data=original};
             }
             draft.Eras[era]=child;
         }
+        draft.SelectedEra="mid";
     }
 
     internal RoadContentDraft CopyDraft(RoadContentEntry entry)
@@ -181,7 +197,7 @@ internal sealed partial class RoadContentLibrary
         return (kind is RoadContentKind.Barriers or RoadContentKind.Props)&&File.Exists(file)
             ?ReadJson(file)["lane_types"]?.AsArray().OfType<JsonObject>().FirstOrDefault(e=>e["id"]?.GetValue<string>()==type):null;
     }
-    JsonArray DefaultPhases(RoadContentKind kind,string type){var defaults=TypeDefaults(kind,type);return (defaults?["era"]?["default"]?["construction_phases"]??defaults?["construction_phases"])?.DeepClone() as JsonArray??new JsonArray();}
+    JsonArray DefaultPhases(RoadContentKind kind,string type){var defaults=TypeDefaults(kind,type);return (defaults?["era"]?["mid"]?["construction_phases"]??defaults?["construction_phases"])?.DeepClone() as JsonArray??new JsonArray();}
     internal void SetPropType(RoadContentDraft draft,string type)
     {
         if(type is not ("barrier" or "other"))throw new ArgumentException("Invalid prop type.",nameof(type));
@@ -198,17 +214,27 @@ internal sealed partial class RoadContentLibrary
             draft.Data["render_channel"]??=4;
         }
     }
-    internal string MaterialText(RoadContentDraft draft)
+    internal string OriginalMaterialText(RoadContentDraft draft)
     {
         draft=draft.Active;
         bool imported=draft.MaterialImported||draft.CatalogueMaterialPath.Length==0||!draft.MaterialPath.Equals(draft.CatalogueMaterialPath,StringComparison.OrdinalIgnoreCase);
         return imported?ReadMaterial(draft.MaterialPath):Encoding.UTF8.GetString(ReadBytes(draft.MaterialPath,2*1024*1024));
     }
+    internal string MaterialText(RoadContentDraft draft) => CatalogueMaterialBlocks.ApplyColours(
+        OriginalMaterialText(draft), CatalogueMaterialTuning.Records(draft.Active.Data,draft.Active.MaterialRole));
+
+    internal IReadOnlyDictionary<string,CatalogueNormalAdjustment>? NormalMaps(RoadContentDraft draft)
+    {
+        var appearance = draft.Active;
+        var settings = CatalogueMaterialTuning.Records(appearance.Data,appearance.MaterialRole);
+        return settings == null ? null : CatalogueMaterialTuning.NormalMaps(settings,OriginalMaterialText(appearance),
+            appearance.MaterialPath,appearance.AssetSource?.Folder,media);
+    }
     internal void ValidateMaterial(string path)
     {
         string material=ReadMaterial(path);
-        foreach(Match match in Regex.Matches(material,@"(?m)^\s*\$(TEXTURE(?:_MTL)?(?:_NOMIP)?|TEXTURE_NOMIP_MTL)\s+(\d+)\s+([^\r\n]+)")){
-            string file=Configuration.Within(match.Groups[1].Value.Contains("MTL")?Path.GetDirectoryName(path)!:media,match.Groups[3].Value.Trim());
+        foreach(Match match in CatalogueMaterialTuning.TextureLine.Matches(material)){
+            string file=CatalogueMaterialTuning.TexturePath(match,path,media);
             RequireExtension(file,".dds");var bytes=ReadBytes(file,64*1024*1024);
             if(bytes.Length<128)throw new IOException("DDS header is truncated.");
             uint w=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(16)),h=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12));
@@ -260,22 +286,27 @@ internal sealed partial class RoadContentLibrary
         
         string sourceName=Text(draft.Data,"source");if(string.IsNullOrWhiteSpace(sourceName)||sourceName.Length>120||sourceName.Any(char.IsControl))throw new IOException("Enter a valid source.");
         var data=(JsonObject)draft.Data.DeepClone();var assets=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
-        foreach(var pair in draft.Eras){
-            var child=pair.Value;
-            // A blank new group starts with one design; unspecified eras receive their own copies.
-            if(child.ModelPath.Length==0&&pair.Key!="default"){
-                var source=draft.Eras["default"];child.ModelPath=source.ModelPath;child.MaterialPath=source.MaterialPath;child.PreviewPath=source.PreviewPath;child.PreviewTopPath=source.PreviewTopPath;child.MaterialImported=source.MaterialImported;child.CatalogueMaterialPath=source.CatalogueMaterialPath;
-                foreach(string key in EraFields)if(source.Data[key]!=null&&(key!="wire_height"||child.Data[key]==null))child.Data[key]=source.Data[key]!.DeepClone();
+        foreach(string era in new[]{"mid","old","late"}){
+            var child=draft.Eras[era];
+            // A new group needs only a Mid design. Leave optional eras detached until publication.
+            if(era!="mid"&&child.AssetSource==null&&child.ModelPath.Length==0){
+                if(child.MaterialPath.Length>0||child.PreviewPath.Length>0||child.PreviewTopPath.Length>0||
+                    child.Data.ToJsonString()!=child.OriginalEraJson)
+                    throw new IOException($"Choose a model for the edited {era} appearance to keep its changes.");
+                data["era"]![era]=data["era"]!["mid"]!.DeepClone();
+                continue;
             }
             foreach(string key in new[]{"id","internal_name","category","name","source","native"}){if(draft.Data[key]!=null)child.Data[key]=draft.Data[key]!.DeepClone();else child.Data.Remove(key);}
             Prepared prepared;
             try{prepared=PrepareFlat(child);}
             finally{foreach(string key in new[]{"id","internal_name","category","name","source","native"})child.Data.Remove(key);}
             foreach(string key in new[]{"id","internal_name","category","name","source","native"})prepared.Data.Remove(key);
-            data["era"]![pair.Key]=prepared.Data;
+            data["era"]![era]=prepared.Data;
             foreach(var asset in prepared.Assets){if(assets.TryGetValue(asset.Key,out var prior)&&!prior.AsSpan().SequenceEqual(asset.Value))throw new IOException("Content eras must not share different asset bytes: "+asset.Key);assets[asset.Key]=asset.Value;}
         }
-        
+        // The game reads the default slot with eras disabled. Both records reference the
+        // same published assets, including seasonal materials and generated DDS files.
+        data["era"]!["default"]=data["era"]!["mid"]!.DeepClone();
         return new(data,assets);
     }
     Prepared PrepareFlat(RoadContentDraft draft)
@@ -302,6 +333,8 @@ internal sealed partial class RoadContentLibrary
         if(model.Bounds.IsEmpty||!float.IsFinite(extent.X)||!float.IsFinite(extent.Y)||!float.IsFinite(extent.Z)||extent.X<=0||extent.Z<=0||extent.Y<0||(extent.Y==0&&draft.Kind!=RoadContentKind.TreeHoles))throw new IOException("The model must have nonzero finite dimensions (tree holes may be flat).");
         if(draft.Kind==RoadContentKind.TreeHoles&&data["verticalOffset"]!=null)Number(data,"verticalOffset",-1000,1000);
         var assetSource=draft.AssetSource;
+        bool TuningChanged(string role) => !JsonNode.DeepEquals(CatalogueMaterialTuning.Records(draft.Data,role),
+            assetSource == null ? null : CatalogueMaterialTuning.Records(assetSource.Data,role));
         if(assetSource==null||draft.ModelPath!=Configuration.Within(assetSource.Folder,Text(assetSource.Data,"model")))data["dimensions"]=new JsonObject{["width_m"]=(double)extent.X,["height_m"]=(double)extent.Y,["length_m"]=(double)extent.Z};
         byte[]? png=null;
         if(draft.PreviewPath.Length>0){
@@ -323,7 +356,8 @@ internal sealed partial class RoadContentLibrary
         }
         if(assetSource!=null&&draft.AssetSuffix.Length>0){
             if(draft.SharedModel&&draft.ModelPath!=Configuration.Within(assetSource.Folder,modelName))modelName=IndependentAsset("model",".nmf");
-            if(draft.SharedMaterial&&(draft.MaterialImported||draft.MaterialPath!=draft.CatalogueMaterialPath))materialName=IndependentAsset(seasonal?draft.SelectedSeason+"_material":"material",".mtl");
+            if(!seasonal&&draft.SharedMaterial&&(draft.MaterialImported||draft.MaterialPath!=draft.CatalogueMaterialPath||TuningChanged("default")))
+                materialName=IndependentAsset("material",".mtl");
         }
         string previewName=assetSource?.Data["preview"]?.GetValue<string>()??draft.AssetSuffix+"preview.png";
         if(assetSource!=null&&draft.AssetSuffix.Length>0&&draft.PreviewPath.Length>0&&draft.PreviewPath!=PreviewPath(assetSource.Folder,assetSource.Data))previewName=IndependentAsset("preview",".png");
@@ -349,27 +383,43 @@ internal sealed partial class RoadContentLibrary
             if(assets.TryGetValue(name,out var existing)&&!existing.AsSpan().SequenceEqual(bytes))throw new IOException("Content assets must not share different bytes: "+name);
             assets[name]=bytes;
         }
-        void Material(string path,string target,string text,bool retainedSource,string texturePrefix){
+        void Material(string path,string target,string text,bool retainedSource,string texturePrefix,string role){
             RequireExtension(path,".mtl");RequireExtension(target,".mtl");
+            var settings=CatalogueMaterialTuning.Records(data,role);
+            bool tuningChanged=TuningChanged(role);
+            string originalText=text;
+            if(tuningChanged)text=CatalogueMaterialBlocks.ApplyColours(text,settings);
             _=NormalizeMaterial(text);
             var definitions=MtlMaterials.Parse(text.Replace("$TEXTURE_NOMIP_MTL","$TEXTURE_MTL").Replace("$TEXTURE_MTL_NOMIP","$TEXTURE_MTL").Replace("$TEXTURE_NOMIP","$TEXTURE"));
             if(definitions.Count==0||definitions.Select(m=>m.Name.Trim('"')).Distinct(StringComparer.Ordinal).Count()!=definitions.Count)throw new IOException("The material must contain at least one uniquely named submaterial: "+Path.GetFileName(path));
-            int textureIndex=0;bool changed=false;
-            string material=Regex.Replace(text,@"(?m)^(\s*)\$(TEXTURE(?:_MTL)?(?:_NOMIP)?|TEXTURE_NOMIP_MTL)\s+(\d+)\s+([^\r\n]+)",match=>{
-                string token=match.Groups[2].Value,reference=match.Groups[4].Value.Trim();
-                string texture=Configuration.Within(token.Contains("MTL")?Path.GetDirectoryName(path)!:media,reference);
+            int textureIndex=0;
+            bool changed=text!=originalText;
+            string targetFolder=Path.GetDirectoryName(target)?.Replace('\\','/')??"";
+            string Sibling(string file)=>targetFolder.Length==0?file:targetFolder+"/"+file;
+            bool sameDirectory=assetSource!=null&&string.Equals(Path.GetDirectoryName(Configuration.Within(assetSource.Folder,target)),Path.GetDirectoryName(path),StringComparison.OrdinalIgnoreCase);
+            string material=CatalogueMaterialBlocks.Map(text,(submaterial,body)=>CatalogueMaterialTuning.TextureLine.Replace(body,match=>{
+                string token=match.Groups["kind"].Value.ToUpperInvariant(),slot=match.Groups["slot"].Value;
+                string texture=CatalogueMaterialTuning.TexturePath(match,path,media);
                 RequireExtension(texture,".dds");byte[] bytes=ReadBytes(texture,64*1024*1024);if(bytes.Length<128)throw new IOException("DDS header is truncated.");uint w=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(16)),h=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12));if(w==0||h==0||w>4096||h>4096||(long)w*h>16777216)throw new IOException("DDS textures must be at most 4096 pixels per side.");DdsImage.Decode(bytes,texture);
-                bool retained=retainedSource&&token.Contains("MTL");
-                string local=retained?Path.GetRelativePath(assetSource!.Folder,texture).Replace('\\','/'):draft.AssetSuffix+texturePrefix+"texture_"+textureIndex+".dds";textureIndex++;AddAsset(local,bytes);if(textureNames.Add(local))textures.Add(local);
+                bool retained=retainedSource&&sameDirectory&&token.Contains("MTL");
+                string local=retained?Path.GetRelativePath(assetSource!.Folder,texture).Replace('\\','/'):Sibling(texturePrefix+"texture_"+textureIndex+".dds");
+                if(slot=="2"&&tuningChanged&&CatalogueMaterialTuning.PackNormal(settings?[submaterial] as JsonObject,assetSource?.Folder,texture,AddAsset) is {} derived){
+                    bytes=derived;
+                    // This material slot owns one derivative across repeated saves.
+                    string identity=target+"\n"+submaterial;
+                    local=Sibling("wo_normal_"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..20].ToLowerInvariant()+".dds");
+                    retained=false;
+                }
+                textureIndex++;AddAsset(local,bytes);if(textureNames.Add(local))textures.Add(local);
                 if(retained)return match.Value;
                 changed=true;
-                return match.Groups[1].Value+(token.Contains("NOMIP")?"$TEXTURE_NOMIP_MTL ":"$TEXTURE_MTL ")+match.Groups[3].Value+" "+Path.GetRelativePath(Path.GetDirectoryName(Configuration.Within(root,target))!,Configuration.Within(root,local)).Replace('\\','/');
-            });
+                return match.Groups["indent"].Value+(token.Contains("NOMIP")?"$TEXTURE_NOMIP_MTL ":"$TEXTURE_MTL ")+slot+" "+Path.GetFileName(local)+match.Groups["tail"].Value;
+            }));
             if(textureIndex==0)throw new IOException("Material must reference at least one DDS texture.");
             replaceTextureList|=!retainedSource||changed;
             AddAsset(target,retainedSource&&!changed?ReadBytes(path,2*1024*1024):Encoding.UTF8.GetBytes(material));
         }
-        if(!seasonal)Material(draft.MaterialPath,materialName,MaterialText(draft),assetSource!=null&&!draft.MaterialImported&&draft.MaterialPath==draft.CatalogueMaterialPath,"");
+        if(!seasonal)Material(draft.MaterialPath,materialName,OriginalMaterialText(draft),assetSource!=null&&!draft.MaterialImported&&draft.MaterialPath==draft.CatalogueMaterialPath,"","default");
         else {
             var variants=data["material_variants"]!.AsObject();
             foreach(string season in new[]{"grow","harvest","winter"}){
@@ -378,9 +428,10 @@ internal sealed partial class RoadContentLibrary
                 string relative=Text(variants,season);
                 // An imported season owns a new MTL and textures, even if authored
                 // eras/seasons previously shared the same material reference.
-                if(!retained)relative=IndependentAsset(season+"_material",".mtl");
+                bool shared=draft.SharedSeasonalPaths.Contains(relative)||draft.SeasonalMaterials.Values.Count(s=>s.OriginalPath.Equals(state.OriginalPath,StringComparison.OrdinalIgnoreCase))>1;
+                if(!retained||shared&&TuningChanged(season))relative=IndependentAsset(season+"_material",".mtl");
                 string text=retained?Encoding.UTF8.GetString(ReadBytes(state.Path,2*1024*1024)):ReadMaterial(state.Path);
-                Material(state.Path,relative,text,retained,Path.GetFileNameWithoutExtension(relative)+"_");
+                Material(state.Path,relative,text,retained,Path.GetFileNameWithoutExtension(relative)+"_",season);
                 variants[season]=relative;
             }
         }

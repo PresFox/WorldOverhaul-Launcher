@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Interactivity;
@@ -18,7 +18,7 @@ internal static class RoadContentRefreshTests
         if(Path.Exists(output))throw new IOException("Choose a fresh content refresh test output.");
         string fixture=Path.Combine(output,"WorldOverhaul"),root=Path.Combine(fixture,"vfx/infrastructure/content");
         var sourceHashes=new Dictionary<string,string>();
-        foreach(string group in new[]{"lights","props","barriers","tree_holes"}){
+        foreach(string group in new[]{"lights","props","barriers","tree_holes","poles"}){
             string source=Path.Combine(runtime,"vfx/infrastructure/content",group);
             foreach(string file in Directory.GetFiles(source,"*",SearchOption.AllDirectories)){
                 sourceHashes[file]=Hash(file);string copy=Path.Combine(root,group,Path.GetRelativePath(source,file));Directory.CreateDirectory(Path.GetDirectoryName(copy)!);File.Copy(file,copy);
@@ -55,11 +55,12 @@ internal static class RoadContentRefreshTests
         imported=Path.Combine(importFolder,Path.GetFileName(draft.MaterialPath));File.AppendAllText(imported,"\n# independent winter edit\n");
         draft.MaterialPath=imported;draft.Active.MaterialImported=true;
         draft.SelectSeason("grow");draft.SelectSeason("winter");Check(draft.MaterialPath==imported,"season selection retains import");
-        draft.ActiveData["construction_phases"]=new JsonArray(new JsonObject{["phase"]="TEST_PHASE",["future_phase"]=17,["cost"]=new JsonObject{["steel"] = .25}});
+        draft.ActiveData["construction_phases"]=new JsonArray(new JsonObject{["phase"]="TEST_PHASE",["future_phase"]=17,["cost"]=new JsonObject{["steel"] = .25,["workers"]=1}});
         draft.Data["description"]="Description edit";draft.Data["set"]="Test set";
         var saved=library.Save(draft);var reopen=library.Edit(saved);reopen.SelectedEra="old";reopen.SelectSeason("winter");
         Check(File.ReadAllText(reopen.MaterialPath).Contains("# independent winter edit"),"season MTL saved");
-        foreach(string era in new[]{"default","mid","late"})Check(JsonNode.DeepEquals(saved.Data["era"]![era],prop.Data["era"]![era]),"other era preserved: "+era);
+        Check(JsonNode.DeepEquals(saved.Data["era"]!["default"],saved.Data["era"]!["mid"]),"default mirrors Mid");
+        foreach(string era in new[]{"mid","late"})Check(JsonNode.DeepEquals(saved.Data["era"]![era],prop.Data["era"]![era]),"other era preserved: "+era);
         foreach(string season in new[]{"grow","harvest"})Check(JsonNode.DeepEquals(saved.Data["era"]!["old"]!["material_variants"]![season],prop.Data["era"]!["old"]!["material_variants"]![season]),"other season reference preserved");
         foreach(var file in original)Check(Hash(Path.Combine(prop.Folder,file.Key))==file.Value,"authored asset unchanged: "+file.Key);
         Check(saved.Data["era"]!["old"]!["construction_phases"]![0]!["future_phase"]!.GetValue<int>()==17,"phase metadata preserved");
@@ -78,38 +79,45 @@ internal static class RoadContentRefreshTests
         var dialogDraft=library.Edit(saved);var dialog=new RoadContentEditorDialog(library,dialogDraft,fixture);dialog.Show();Pump();
         try{
             T Find<T>(string name)where T:Control=>dialog.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
+            Find<Button>("CatalogueNext").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Check(Find<TextBox>("ContentCategory").IsReadOnly,"category read-only");
             Check(Find<TextBox>("ContentDescription").Text=="Description edit","description populated");
+            Find<Button>("CatalogueBack").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Check(Find<TextBox>("ContentPreviewTop").IsReadOnly,"explicit authored top import");
-            Find<ComboBox>("ContentEra").SelectedIndex=1;Find<ComboBox>("ContentSeason").SelectedIndex=2;Pump();
+            Find<Button>("CatalogueEraOld").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Find<ComboBox>("ContentSeason").SelectedIndex=2;Pump();
             Check(dialogDraft.Active.SelectedSeason=="winter","winter material selectable");
             using var bitmap=new RenderTargetBitmap(new PixelSize(1080,840),new Vector(96,96));bitmap.Render(dialog);bitmap.Save(Path.Combine(output,"furniture-editor.png"));
             dialog.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="CancelRoadContent").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
             Check(!dialog.IsVisible,"viewing era/season alone does not mark dirty");
         }finally{dialog.Close();Pump();}
-        foreach(var kind in new[]{RoadContentKind.Lights,RoadContentKind.TreeHoles}){
+        foreach(var kind in new[]{RoadContentKind.Lights,RoadContentKind.TreeHoles,RoadContentKind.TramPoles,RoadContentKind.TrolleyPoles}){
             var entry=library.Load(kind).First();var uiDraft=library.Edit(entry);string baseline=uiDraft.Data.ToJsonString();
             var view=new RoadContentEditorDialog(library,uiDraft,fixture);view.Show();Pump();
             try{
-                var era=view.GetVisualDescendants().OfType<ComboBox>().Single(c=>c.Name=="ContentEra");era.SelectedIndex=1;Pump();
-                Check(view.GetVisualDescendants().OfType<NumericUpDown>().Any(c=>kind==RoadContentKind.Lights?c.Name=="Lamp1Strength":c.Name=="TreeHoleVerticalOffset"),"current appearance controls visible");
-                var scroll=view.GetVisualDescendants().OfType<ScrollViewer>().Single(c=>c.Name=="ContentBodyScroll");scroll.Offset=new Vector(0,10000);Pump();
+                view.GetVisualDescendants().OfType<Button>().Single(c=>c.Name=="CatalogueEraOld").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+                Check(view.GetVisualDescendants().OfType<NumericUpDown>().Any(c=>c.Name==(kind==RoadContentKind.Lights?"Lamp1Strength":kind==RoadContentKind.TreeHoles?"TreeHoleVerticalOffset":"PoleWireHeight")),"current appearance controls visible");
                 using var image=new RenderTargetBitmap(new PixelSize(1080,840),new Vector(96,96));image.Render(view);image.Save(Path.Combine(output,kind+"-controls.png"));
                 view.GetVisualDescendants().OfType<Button>().Single(b=>b.Name=="CancelRoadContent").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
                 Check(!view.IsVisible&&uiDraft.Data.ToJsonString()==baseline,"open/cancel unchanged: "+kind);
             }finally{view.Close();Pump();}
         }
-        var recipeData=new JsonObject{["construction_phases"]=new JsonArray()};
-        var recipe=new CatalogueRecipeEditor(recipeData);var recipeHost=new Window{Content=recipe};recipeHost.Show();Pump();
+        var recipeData=new JsonObject{["construction_phases"]=new JsonArray(new JsonObject{
+            ["phase"]="TEST_PHASE",["future_metadata"]=23,["cost"]=new JsonObject{["workers"]=1,["steel"]=.25}})};
+        using var recipe=new CatalogueRecipeEditor(recipeData);
+        var recipeHost=new Window{Content=recipe};recipeHost.Show();Pump();
         try{
-            void Click(string text){recipe.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()==text).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();}
-            Click("Add phase");var phase=recipeData["construction_phases"]![0]!.AsObject();phase["future_metadata"]=23;
-            recipe.GetVisualDescendants().OfType<TextBox>().Single(b=>b.Watermark=="Phase ID").Text="TEST_PHASE";Pump();
-            recipe.GetVisualDescendants().OfType<TextBox>().Single(b=>b.Watermark=="Resource ID").Text="steel";Pump();Click("Add resource");
-            recipe.GetVisualDescendants().OfType<NumericUpDown>().Single().Value=.5m;
+            Button ButtonNamed(string name)=>recipe.GetVisualDescendants().OfType<Button>().Single(b=>b.Name==name);
+            var phase=recipeData["construction_phases"]![0]!.AsObject();
+            recipe.GetVisualDescendants().OfType<NumericUpDown>().Single(b=>b.Name=="ContentCost_steel").Value=.5m;
             CatalogueRecipeEditor.Validate(recipeData);Check(phase["cost"]!["steel"]!.GetValue<double>()==.5&&phase["future_metadata"]!.GetValue<int>()==23,"recipe controls preserve metadata");
-            Click("Remove resource");Check(phase["cost"]!.AsObject().Count==0,"remove resource");Click("Remove phase");Check(recipeData["construction_phases"]!.AsArray().Count==0,"remove final phase");
+            recipe.GetVisualDescendants().OfType<Button>().Single(b=>Avalonia.Automation.AutomationProperties.GetName(b)=="Delete steel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(phase["cost"]!.AsObject().Count==1,"remove resource");
+            ButtonNamed("DeleteCataloguePhase").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(recipeData["construction_phases"]!.AsArray().Count==0,"remove final phase");
+            ButtonNamed("ResetCatalogueConstruction").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            Check(recipeData["construction_phases"]![0]!["cost"]!["steel"]!.GetValue<double>()==.25,"restore original recipe");
         }finally{recipeHost.Close();Pump();}
+        RoadContentEraTests.Run(Path.Combine(output,"light-eras"),runtime);
         foreach(var file in sourceHashes)Check(Hash(file.Key)==file.Value,"installed source unchanged");
         Console.WriteLine("PASS road content refresh: all current entries, season/era isolation, authored previews, metadata, recipes, identities, conflicts and headless controls.");
     }

@@ -11,11 +11,13 @@ namespace WorldOverhaul.Injector;
 internal sealed record NativeAssetModel(string Id, string Model, string Material, string? MaterialText = null,
     NativeViewerVector Position = default, NativeViewerVector Rotation = default,
     NativeViewerModelShaderProfile Shader = NativeViewerModelShaderProfile.Infrastructure,
-    float Scale = 1, int MeshPart = -1, NativeViewerVector? AxisScale = null);
+    float Scale = 1, int MeshPart = -1, NativeViewerVector? AxisScale = null,
+    IReadOnlyDictionary<string, CatalogueNormalAdjustment>? NormalMaps = null);
 internal sealed record NativeAssetSurface(NativeViewerSurfaceLayer Layer, string? MaterialText = null);
+internal sealed record NativeRoadSurfaceMaterial(string Path, string MaterialText, CatalogueNormalAdjustment? Normal = null);
 internal sealed record NativeAssetScene(IReadOnlyList<NativeAssetModel> Models,
     IReadOnlyList<NativeAssetSurface>? Surfaces = null, IReadOnlyList<NativeViewerPrimitive>? Markers = null,
-    IReadOnlyList<NativeViewerBillboard>? Lights = null);
+    IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null);
 
 /// <summary>One private native process per editor. Draft files never replace catalogue assets.</summary>
 internal sealed class NativeAssetPreview : Border, IDisposable
@@ -29,6 +31,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
     (JsonObject Data, IReadOnlyDictionary<string,string> Assets)? requestedTree;
     NativeViewerClient? owned;
     long revision, rendered = -1;
+    long renderedSceneRevision;
     long frameRequest, framed;
     bool busy, loaded, disposed;
     Task pending = Task.CompletedTask;
@@ -54,7 +57,10 @@ internal sealed class NativeAssetPreview : Border, IDisposable
             ContentRoot = Path.Combine(gameRoot, "WorldOverhaul"), CameraMode = NativeViewerCameraMode.CenterOrbit,
             Interactive = true, TimeOfDay = 12, LightControl = lightControl, SeasonControl = seasonControl,
             EraControl = eraControl, ResetViewControl = true, Season = NativeViewerSeason.Spring };
-        Viewport.Ready += client => { owned = client; if (!busy) pending = FlushAsync(); };
+        Viewport.Ready += client => {
+            owned = client; loaded = false; rendered = -1; renderedSceneRevision = 0;
+            if (!busy) pending = FlushAsync();
+        };
         Viewport.InitializationFailed += Fail;
         Viewport.Failed += Fail;
         Viewport.Clicked += value => Clicked?.Invoke(value);
@@ -78,6 +84,27 @@ internal sealed class NativeAssetPreview : Border, IDisposable
     internal NativeAssetPreview(Func<NativeAssetScene,bool,Task> transport) : this(Path.GetTempPath(), true) { testTransport = transport; }
     internal Task FlushPendingAsync() { debounce.Stop(); if (!busy) pending = FlushAsync(); return pending; }
 
+    internal Task<byte[]> CaptureRoadSurfacePreviewAsync() => CapturePreviewAsync(roadSurface:true);
+    internal Task<byte[]> CaptureModelPreviewAsync() => CapturePreviewAsync(roadSurface:false);
+
+    async Task<byte[]> CapturePreviewAsync(bool roadSurface)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (Viewport is null || (requested is null && requestedTree is null) || (requested?.RoadSurface is not null) != roadSurface)
+            throw new InvalidOperationException("Open the selected asset in the native viewer to generate its preview.");
+        long requestedRevision = revision;
+        if (await Viewport.Initialization is {} failure)
+            throw new IOException("The native viewer could not initialize.", failure);
+        await FlushPendingAsync();
+        if (disposed || rendered != requestedRevision || revision != requestedRevision || Viewport.Client is not {} client || renderedSceneRevision <= 0)
+            throw new IOException(Error ?? "Wait for the selected asset to finish rendering, then try again.");
+        long sceneRevision = renderedSceneRevision;
+        byte[] png = roadSurface ? await client.CaptureRoadSurfacePreviewAsync(sceneRevision) : await client.CaptureAssetPreviewAsync(sceneRevision);
+        if (disposed || revision != requestedRevision || Viewport.Client != client || sceneRevision != client.RoadSceneRevision)
+            throw new IOException("The asset changed while its preview was being captured. Generate the preview again.");
+        return png;
+    }
+
     internal void ShowTree(JsonObject data, IReadOnlyDictionary<string,string> assets, bool preserveView = true)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -88,11 +115,12 @@ internal sealed class NativeAssetPreview : Border, IDisposable
 
     async Task FlushAsync()
     {
-        var client = Viewport?.Client;
-        if (busy || disposed || (testTransport == null && (owned == null || client == null))) return;
+        if (busy || disposed) return;
         busy = true;
         try {
             while (!disposed && (requested != null || requestedTree != null) && rendered != revision) {
+                var client = owned;
+                if (testTransport == null && (client == null || client != Viewport?.Client)) return;
                 long current = revision;
                 var next = requested; var tree = requestedTree;
                 long frame = frameRequest;
@@ -105,18 +133,28 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                         string catalogue = await Task.Run(() => files.StageTree(species.Data, species.Assets));
                         if (disposed) return;
                         if (current != revision) continue;
-                        await client!.RefreshTreesAsync(catalogue, [new("tree", "preview", new(0,10,0))], preserveView:preserve);
+                        var reply = await client!.RefreshTreesAsync(catalogue, [new("tree", "preview", new(0,10,0))], preserveView:preserve);
+                        renderedSceneRevision = reply.TryGetProperty("roadSceneRevision",out var value) ? value.GetInt64() : 0;
                     } else {
                         var staged = await Task.Run(() => files.Stage(next!));
                         if (disposed) return;
                         if (current != revision) continue;
-                        await client!.ReplaceAssetSceneAsync(staged.Models, staged.Surfaces, next!.Markers ?? [], staged.Lights, preserve);
+                        if (staged.RoadSurfaceMaterial is {} material) {
+                            var reply = await client!.SetRoadSurfacePreviewAsync(material, preserve);
+                            renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
+                        } else {
+                            var reply = await client!.ReplaceAssetSceneAsync(staged.Models, staged.Surfaces, next!.Markers ?? [], staged.Lights, preserve);
+                            // Older helpers can display a model, but cannot take a revision-checked catalogue image.
+                            renderedSceneRevision = reply.TryGetProperty("roadSceneRevision",out var value) ? value.GetInt64() : 0;
+                        }
                     }
+                    if (client != owned) continue;
                     loaded = true;
                     framed = frame;
                     if (current == revision) { rendered = current; Error = null; status.IsVisible = false; }
                 } catch (Exception error) {
                     if (disposed) return;
+                    if (client != owned) continue;
                     if (current == revision) { Fail(error); break; }
                 }
             }

@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
@@ -43,7 +44,18 @@ internal static class TreeContentEditorTests
             using(var capture=new RenderTargetBitmap(new PixelSize(1100,980),new Vector(96,96))){capture.Render(window);capture.Save(Path.Combine(output,"tree-editor.png"));}
             advanced.BringIntoView();Pump();
             using(var capture=new RenderTargetBitmap(new PixelSize(1100,980),new Vector(96,96))){capture.Render(window);capture.Save(Path.Combine(output,"tree-rendering-controls.png"));}
-            editor.GetVisualDescendants().OfType<Button>().Single(c=>c.Name=="SaveTreeContent").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            var preview=Find<NativeAssetPreview>(editor,"TreeNativePreview");
+            var next=Find<Button>(editor,"CatalogueNext");
+            Check(preview.IsEffectivelyVisible && !Find<Button>(editor,"SaveTreeContent").IsEffectivelyVisible,
+                "Appearance shows the viewer and advances to details");
+            Click(next);
+            Check(!preview.IsEffectivelyVisible && Find<TextBox>(editor,"TreeContentName").IsEffectivelyVisible,
+                "Details shows the name");
+            Click(Find<Button>(editor,"CatalogueBack"));
+            Check(ReferenceEquals(preview,Find<NativeAssetPreview>(editor,"TreeNativePreview")) &&
+                controls["TreeValue_color_variation0"].Value==.65m,"returning keeps the viewer and draft edits");
+            Click(next);
+            Click(Find<Button>(editor,"SaveTreeContent"));
             Check(saved!=null&&confirms==1,"existing tree shared-save confirmation");
             var reopened=library.Edit(library.Resolve(saved!.Reference)!);
             Check(TreeContentLibrary.Number(reopened.Data["color_variation"]![0],"red")==.65&&TreeContentLibrary.Number(reopened.Data["clip_offset_high"],"clip")==-.2,"UI changes save and reopen");
@@ -58,12 +70,54 @@ internal static class TreeContentEditorTests
             Check(nativeEditor.GetVisualDescendants().OfType<Expander>().Single(c=>c.Name=="TreeRenderingAdvanced").IsExpanded,
                 "reopening the tree editor must remember its rendering options in the same session");
             Check(nativeDraft.IsNew&&!nativeEditor.IsDirty&&sourceCatalogue.SequenceEqual(File.ReadAllBytes(catalogue)),"opening native edit creates only an in-memory copy");
-            nativeEditor.GetVisualDescendants().OfType<Button>().Single(c=>c.Name=="SaveTreeContent").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            var seasonal=Find<CheckBox>(nativeEditor,"TreeSeasonal");
+            Check(seasonal.IsChecked==true,"native test tree has authored seasonal materials");
+            Click(Find<ToggleButton>(nativeEditor,"CatalogueSeasonFall"));
+            Check(Find<TextBlock>(nativeEditor,"TreeAsset_material_fall").IsEffectivelyVisible &&
+                !Find<TextBlock>(nativeEditor,"TreeAsset_material").IsEffectivelyVisible &&
+                !nativeEditor.IsDirty,"Fall shows the authored material without editing the tree");
+            Click(Find<ToggleButton>(nativeEditor,"CatalogueSeasonWinter"));
+            Check(Find<TextBlock>(nativeEditor,"TreeAsset_material_winter").IsEffectivelyVisible,"Winter material selected");
+            seasonal.IsChecked=false;Pump();
+            Check(Find<ToggleButton>(nativeEditor,"CatalogueSeasonGrow").IsChecked==true &&
+                !nativeEditor.GetVisualDescendants().OfType<ToggleButton>().Any(button=>button.Name=="CatalogueSeasonWinter") &&
+                Find<TextBlock>(nativeEditor,"TreeAsset_material").IsEffectivelyVisible,"single-material tree exposes only Grow");
+            seasonal.IsChecked=true;Pump();
+            Check(!nativeEditor.IsDirty && nativeDraft.Assets.ContainsKey("material_winter"),"reenabling seasons retains authored data");
+            Click(Find<Button>(nativeEditor,"CatalogueNext"));
+            Click(Find<Button>(nativeEditor,"SaveTreeContent"));
             Check(copied!=null&&!copied.IsNative&&copied.Id!=native.Id&&nativeConfirms==0,"native copy saves a fresh identity without shared warning");
             Check(library.Resolve(native.Reference)!.IsNative,"native source entry retained after UI save");
-        }finally{nativeWindow.Close();launcher.Close();Pump();}
+        }finally{nativeWindow.Close();Pump();}
+        var sharedDraft=library.EditShared(native);
+        var source=(JsonObject)sharedDraft.Data.DeepClone();
+        byte[] beforeCapture=File.ReadAllBytes(catalogue);
+        byte[] png=File.ReadAllBytes(native.PreviewPath);
+        var cache=Path.Combine(library.RuntimeRoot,"cache/core/trees");Directory.CreateDirectory(cache);
+        string billboard=Path.Combine(cache,native.InternalName+"_diffuse_winter.dds");
+        byte[] billboardData=[12,23,34];File.WriteAllBytes(billboard,billboardData);
+        TreeContentEntry? captured=null;
+        using var sharedEditor=new TreeContentEditor(library,sharedDraft,e=>captured=e,()=>{},()=>Task.FromResult(true),
+            headless:true,owner:launcher,capturePreview:()=>Task.FromResult(png));
+        var sharedWindow=new Window{Width=850,Height=760,Content=sharedEditor};sharedWindow.Show();Pump();
+        try{
+            Click(Find<Button>(sharedEditor,"GenerateTreePreview"));
+            Check(sharedEditor.IsDirty&&sharedDraft.GeneratedPreview?.SequenceEqual(png)==true&&
+                File.ReadAllBytes(catalogue).SequenceEqual(beforeCapture),"generating previews modifies only the draft");
+            Click(Find<Button>(sharedEditor,"CatalogueNext"));Click(Find<Button>(sharedEditor,"SaveTreeContent"));
+            Check(captured!=null&&captured.IsNative&&captured.PreviewPath!=native.PreviewPath&&
+                File.ReadAllBytes(captured.PreviewPath).SequenceEqual(png),"native shared tree saves only its new catalogue photo");
+            var updated=(JsonObject)captured!.Data.DeepClone();
+            source.Remove("preview");updated.Remove("preview");
+            Check(JsonNode.DeepEquals(source,updated)&&captured.TopPreviewPath==native.TopPreviewPath&&
+                File.ReadAllBytes(native.PreviewPath).SequenceEqual(png)&&File.ReadAllBytes(billboard).SequenceEqual(billboardData),
+                "front capture preserves all authored fields, the previous image, top image path and billboard cache");
+        }finally{sharedWindow.Close();launcher.Close();Pump();}
         File.WriteAllText(Path.Combine(output,"passed.txt"),"Tree rendering validation, UI fields, draft preview binding, shared save and reopen passed.");
     }
     static void Pump()=>Dispatcher.UIThread.RunJobs();
+    static T Find<T>(Control parent,string name) where T:Control =>
+        parent.GetVisualDescendants().OfType<T>().Single(control=>control.Name==name);
+    static void Click(Button button) { button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump(); }
     static void Check(bool value,string message){if(!value)throw new IOException("Tree editor test failed: "+message);}
 }

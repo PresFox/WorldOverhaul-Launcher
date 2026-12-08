@@ -53,11 +53,13 @@ public sealed partial class MainWindow
             DisposeSurfacePreviews();page.Children.Clear();EditorFooter(true);
             ElectricityContentEditor? editor=null;
             void Complete(){editor?.Dispose();leaveDefinitionEditor=null;definitionDirty=null;ElectricityContentOverview();}
-            editor=new ElectricityContentEditor(library,draft,RuntimeRoot,Complete,Complete,
+            void Cancel(){if(editor?.IsDirty==true)_=ConfirmDefinitionLeave(Complete);else Complete();}
+            editor=new ElectricityContentEditor(library,draft,RuntimeRoot,Complete,Cancel,
                 ()=>ConfirmCoreAction(this,"Save electricity model","Saving this catalogue model affects definitions that reference it. Continue?","Save","saveAction"));
             WorldOverhaul.BuildingEditor.Viewport.NativeViewer.NativeViewerViewport.SetCloseEditorOnInitializationFailure(editor,Complete);
             definitionDirty=()=>editor.IsDirty;
             leaveDefinitionEditor=()=>{editor.Dispose();EditorFooter(false);definitionDirty=null;leaveDefinitionEditor=null;};
+            CatalogueEditorLayout.FitLauncherPage(editor,pageScroll);
             page.Children.Add(editor);
         }catch(Exception e){page.Children.Add(Text("Cannot edit electricity model: "+e.Message));}
     }

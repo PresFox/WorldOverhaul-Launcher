@@ -88,7 +88,8 @@ struct FrameStream::Impl {
     }
 };
 
-FrameStream::FrameStream(const std::string& name, unsigned width, unsigned height, ID3D11Resource* resource)
+FrameStream::FrameStream(const std::string& name, unsigned width, unsigned height, ID3D11Resource* resource,
+                         std::int64_t initial_sequence)
     : impl_() {
     if (!valid_mapping_name(name)) throw std::invalid_argument("Invalid editor frame mapping name");
     impl_ = std::make_unique<Impl>(width, height, resource);
@@ -98,9 +99,11 @@ FrameStream::FrameStream(const std::string& name, unsigned width, unsigned heigh
     const size_t size = sizeof(FrameHeader) + size_t(width) * height * 4;
     s.header = static_cast<FrameHeader*>(MapViewOfFile(s.mapping, FILE_MAP_WRITE, 0, 0, size));
     if (!s.header) throw std::system_error(GetLastError(), std::system_category(), "Map editor frame pixels");
-    InterlockedExchange64(&s.header->sequence, 0);
+    s.sequence = initial_sequence;
+    InterlockedExchange64(&s.header->sequence, s.sequence);
 }
 FrameStream::~FrameStream() = default;
+std::int64_t FrameStream::sequence() const noexcept { return impl_->sequence; }
 
 FrameReadback::Mapping FrameReadback::map(bool center_crop) {
     auto& s = *impl_;

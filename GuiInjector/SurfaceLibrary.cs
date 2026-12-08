@@ -183,6 +183,7 @@ internal sealed partial class SurfaceLibrary
         if(string.IsNullOrWhiteSpace(draft.Source)||draft.Source.Length>120||draft.Source.Any(char.IsControl))return "Enter a source of at most 120 characters.";
         string? materialProblem=ValidateMaterial(draft);
         if(materialProblem!=null)return materialProblem;
+        if(!double.IsFinite(draft.BumpStrength)||draft.BumpStrength<0||draft.BumpStrength>2)return "Bump strength must be between 0 and 2.";
         string name=(draft.Name??"").Trim();
         if(name.Length==0)return "Enter a name.";
         if(name.Length>MaxNameLength)return "The name must be at most 120 characters.";
@@ -210,7 +211,7 @@ internal sealed partial class SurfaceLibrary
         }
 
         if(draft.Phases==null)return "The construction recipe is missing.";
-        if(!draft.Phases.Any(phase=>phase!=null&&phase.Cost!=null&&phase.Cost.Any(cost=>cost.Key.Equals("workers",StringComparison.OrdinalIgnoreCase)&&double.IsFinite(cost.Value)&&cost.Value>0)))return "Add a positive workers amount before saving.";
+        if(draft.Phases.Count>0&&!draft.Phases.Any(phase=>phase!=null&&phase.Cost!=null&&phase.Cost.Any(cost=>cost.Key.Equals("workers",StringComparison.OrdinalIgnoreCase)&&double.IsFinite(cost.Value)&&cost.Value>0)))return "Add a positive workers amount before saving.";
         var knownPhases=new HashSet<string>(PhaseOptions.Select(option=>option.Token),StringComparer.OrdinalIgnoreCase);
         var knownResources=new HashSet<string>(Resources.Select(resource=>resource.Id),StringComparer.OrdinalIgnoreCase);
         for(int index=0;index<draft.Phases.Count;index++)
@@ -303,10 +304,25 @@ internal sealed partial class SurfaceLibrary
     // requires the surface to remain unchanged since Edit.
     internal IReadOnlyList<string> FindAffectedRoads(SurfaceDraft draft)=>FindSurfaceRoads(MaterialName(draft),draft.Id);
 
-    internal SurfaceEntry Save(SurfaceDraft draft,bool updateExistingRoads=false)
+    internal SurfaceEntry Save(SurfaceDraft draft,bool updateExistingRoads,byte[] nativePreviewPng)
     {
         ArgumentNullException.ThrowIfNull(draft);
-        return SaveCentral(draft,updateExistingRoads);
+        if(nativePreviewPng==null||nativePreviewPng.Length==0||nativePreviewPng.Length>MaxSnapshotFileBytes)
+            throw new InvalidDataException("A native viewer PNG of up to 64 MiB is required to save the surface.");
+        // Skia can decode all rows before the capture has finished writing the IEND chunk.
+        ReadOnlySpan<byte> pngEnd=[0,0,0,0,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82];
+        if(!nativePreviewPng.AsSpan().EndsWith(pngEnd))
+            throw new InvalidDataException("The native viewer returned an incomplete preview image. Capture it again before saving.");
+        using(var stream=new SKMemoryStream(nativePreviewPng))
+        using(var codec=SKCodec.Create(stream)){
+            if(codec==null||codec.EncodedFormat!=SKEncodedImageFormat.Png||
+               codec.Info.Width is <1 or >4096||codec.Info.Height is <1 or >4096)
+                throw new InvalidDataException("The native viewer preview must be a PNG no larger than 4096 pixels per side.");
+            using var image=new SKBitmap(codec.Info.Width,codec.Info.Height,SKColorType.Rgba8888,SKAlphaType.Premul);
+            if(codec.GetPixels(image.Info,image.GetPixels())!=SKCodecResult.Success)
+                throw new InvalidDataException("The native viewer returned an incomplete preview image. Capture it again before saving.");
+        }
+        return SaveCentral(draft,updateExistingRoads,nativePreviewPng);
     }
 
     internal void Remove(SurfaceEntry entry)
@@ -358,7 +374,7 @@ internal sealed partial class SurfaceLibrary
         }
     }
 
-    private static Dictionary<string,byte[]> Snapshot(string folder)
+    internal static Dictionary<string,byte[]> Snapshot(string folder)
     {
         var result=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach(string file in EnumerateTree(folder))
@@ -405,6 +421,9 @@ internal sealed partial class SurfaceLibrary
             totals[pair.Key]=JsonValue.Create(pair.Value);
         root["source"]=JsonValue.Create(draft.Source.Trim());
         root["name"]=JsonValue.Create(draft.Name.Trim());
+        if(draft.Description.Length>0||root["description"]!=null)root["description"]=draft.Description;
+        if(draft.Set.Length>0||root["set"]!=null)root["set"]=draft.Set;
+        if(draft.Tags.Length>0||root["tags"]!=null)root["tags"]=JsonSerializer.SerializeToNode(draft.Tags);
         if(original==null)root["internal_name"]=CatalogueIdentity.NameSegment(draft.Name);
         root["render_channel"]=JsonValue.Create(draft.RenderChannel);
         root["construction_phases"]=phases;

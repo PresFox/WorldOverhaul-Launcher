@@ -150,11 +150,11 @@ internal sealed partial class SurfaceLibrary
         var power=directives.Where(d=>d.Key=="$SPECULARPOWER").ToArray();
         if(power.Length>1)throw new InvalidDataException("Repeated specular power.");
         if(power.Length==1)draft.SpecularPower=double.Parse(power[0].Value,CultureInfo.InvariantCulture);
-        foreach(var d in directives.Where(d=>d.Key is "$TEXTURE_MTL" or "$TEXTURE")) {
+        foreach(var d in directives.Where(d=>d.Key is "$TEXTURE_MTL" or "$TEXTURE" or "$TEXTURE_NOMIP_MTL" or "$TEXTURE_MTL_NOMIP" or "$TEXTURE_NOMIP")) {
             var parts=d.Value.Split((char[]?)null,2,StringSplitOptions.RemoveEmptyEntries);
             if(parts.Length!=2)throw new InvalidDataException("Invalid material texture reference.");
             string name=parts[1].Trim('"'),texture;
-            if(d.Key=="$TEXTURE") {
+            if(!d.Key.Contains("MTL",StringComparison.Ordinal)) {
                 if(parts[0]=="1"&&name.Equals("buildings/blankspecular.dds",StringComparison.OrdinalIgnoreCase))texture=BlankSpecularPath;
                 else if(parts[0]=="2"&&name.Equals("buildings/blankbump.dds",StringComparison.OrdinalIgnoreCase))texture=BlankBumpPath;
                 else throw new InvalidDataException("Unsupported native surface texture reference: "+name);
@@ -178,7 +178,7 @@ internal sealed partial class SurfaceLibrary
         string Color(double[] color,double strength)=>string.Join(" ",color.Select((v,i)=>Number(i<3?v*strength:v)));
         void Set(string token,string value,string? pattern=null) {
             var regex=new Regex(pattern??@"(?im)^[ \t]*"+Regex.Escape(token)+@"\b[^\r\n]*");
-            if(regex.IsMatch(text))text=regex.Replace(text,m=>{var comment=Regex.Match(m.Value,@"[ \t]+[;#].*$").Value;return token+" "+value+comment;});
+            if(regex.IsMatch(text))text=regex.Replace(text,m=>{var comment=Regex.Match(m.Value,@"[ \t]+[;#].*$").Value;string outputToken=token=="$TEXTURE_MTL"&&m.Groups["sampler"].Value.Contains("NOMIP",StringComparison.OrdinalIgnoreCase)?"$TEXTURE_NOMIP_MTL":token;return outputToken+" "+value+comment;});
             else {
                 var end=new Regex(@"(?im)^[ \t]*\$END\b");
                 text=end.IsMatch(text)?end.Replace(text,_=>token+" "+value+nl+"$END",1):text+nl+token+" "+value+nl;
@@ -188,7 +188,7 @@ internal sealed partial class SurfaceLibrary
         Set("$SPECULARCOLOR",Color(draft.SpecularColor,draft.SpecularStrength));
         Set("$AMBIENTCOLOR",Color(draft.AmbientColor,draft.AmbientStrength));
         Set("$SPECULARPOWER",Number(draft.SpecularPower));
-        for(int i=0;i<3;i++)Set("$TEXTURE_MTL",i+" "+Path.GetRelativePath(Path.GetDirectoryName(MaterialName(draft)) is { Length: >0 } dir?dir:".",i==0?DiffuseName(draft):i==1?SpecName(draft):BumpName(draft)).Replace('\\','/'),@"(?im)^[ \t]*\$TEXTURE(?:_MTL)?[ \t]+"+i+@"[ \t]+[^\r\n]*");
+        for(int i=0;i<3;i++)Set("$TEXTURE_MTL",i+" "+Path.GetRelativePath(Path.GetDirectoryName(MaterialName(draft)) is { Length: >0 } dir?dir:".",i==0?DiffuseName(draft):i==1?SpecName(draft):BumpName(draft)).Replace('\\','/'),@"(?im)^[ \t]*\$(?<sampler>TEXTURE(?:_NOMIP_MTL|_MTL_NOMIP|_NOMIP|_MTL)?)[ \t]+"+i+@"[ \t]+[^\r\n]*");
         return text;
     }
 }

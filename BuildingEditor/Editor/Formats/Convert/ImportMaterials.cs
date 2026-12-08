@@ -233,15 +233,29 @@ public static class ImportMaterials
         return new RgbaImage(image.Width, image.Height, bytes);
     }
 
-    static RgbaImage ScaleNormal(RgbaImage image, float scale, float ySign)
+    /// <summary>Scale a native RGB tangent-space normal map, preserving its alpha and normalizing each mip.</summary>
+    public static byte[] EncodeNormalStrength(RgbaImage image, float strength)
+    {
+        if (!float.IsFinite(strength) || strength < 0 || strength > 2)
+            throw new ArgumentOutOfRangeException(nameof(strength));
+        var scaled = ScaleNormal(image, strength, 1, preserveAlpha: true);
+        return DdsWriter.Encode(scaled, mip => Filter(mip, Math.Max(1, mip.Width / 2),
+            Math.Max(1, mip.Height / 2), srgb: false, normal: true, preserveNormalAlpha: true));
+    }
+
+    static RgbaImage ScaleNormal(RgbaImage image, float scale, float ySign, bool preserveAlpha = false)
     {
         var bytes = (byte[])image.Rgba.Clone();
-        for (int i = 0; i < bytes.Length; i += 4) WriteNormal(bytes, i, new Vector3((bytes[i] / 255f * 2 - 1) * scale, (bytes[i + 1] / 255f * 2 - 1) * scale * ySign, bytes[i + 2] / 255f * 2 - 1));
+        for (int i = 0; i < bytes.Length; i += 4)
+        {
+            WriteNormal(bytes, i, new Vector3((bytes[i] / 255f * 2 - 1) * scale, (bytes[i + 1] / 255f * 2 - 1) * scale * ySign, bytes[i + 2] / 255f * 2 - 1));
+            if (preserveAlpha) bytes[i + 3] = image.Rgba[i + 3];
+        }
         return new RgbaImage(image.Width, image.Height, bytes);
     }
 
     // Diffuse filtering is linear-light and alpha weighted; normal filtering averages vectors then renormalizes.
-    internal static RgbaImage Filter(RgbaImage image, int width, int height, bool srgb, bool normal)
+    internal static RgbaImage Filter(RgbaImage image, int width, int height, bool srgb, bool normal, bool preserveNormalAlpha = false)
     {
         if (width == image.Width && height == image.Height && !normal) return image;
         var bytes = new byte[width * height * 4];
@@ -259,7 +273,11 @@ public static class ImportMaterials
                 sum += v; weight += srgb ? a : 1; alpha += a; count++;
             }
             int at = (y * width + x) * 4;
-            if (normal) WriteNormal(bytes, at, sum);
+            if (normal)
+            {
+                WriteNormal(bytes, at, sum);
+                if (preserveNormalAlpha) bytes[at + 3] = Byte(alpha / count);
+            }
             else
             {
                 sum /= Math.Max(weight, 1e-8f);

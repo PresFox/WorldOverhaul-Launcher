@@ -12,7 +12,7 @@ internal sealed partial class RoadContentLibrary
     private static readonly Regex LampBlock=new(@"(?ms)^[ \t]*\$LAMP[ \t]*\r?\n.*?^[ \t]*\$LAMP_ADD[^\r\n]*(?:\r?\n|$)");
     private static string BlockValue(string block,string token)=>Regex.Match(block,@"(?m)^[ \t]*\$"+token+@"[ \t]+([^\r\n]+)").Groups[1].Value.Trim();
     private static bool ExportName(string libraryName,string installed)=>
-        installed.Equals(libraryName,StringComparison.OrdinalIgnoreCase)||Regex.IsMatch(installed,"^"+Regex.Escape(Path.GetFileNameWithoutExtension(libraryName))+"_[0-9a-f]{12}"+Regex.Escape(Path.GetExtension(libraryName))+"$",RegexOptions.IgnoreCase);
+        installed.Equals(Path.GetFileName(libraryName),StringComparison.OrdinalIgnoreCase)||Regex.IsMatch(installed,"^"+Regex.Escape(Path.GetFileNameWithoutExtension(libraryName))+"_[0-9a-f]{12}"+Regex.Escape(Path.GetExtension(libraryName))+"$",RegexOptions.IgnoreCase);
 
     private List<SurfaceLibrary.SurfaceFolderUpdate> PrepareDefinitionUpdates(RoadContentDraft draft,Prepared prepared,string staging)
     {
@@ -26,8 +26,8 @@ internal sealed partial class RoadContentLibrary
             prepared=new Prepared(era,prepared.Assets);
         }
         string infrastructure=Configuration.Within(runtime,"config/infrastructure");
-        string oldModel=Text(draft.Existing.Data,"model"),oldMaterial=Text(draft.Existing.Data,"material");
-        string modelName=Text(prepared.Data,"model"),materialName=Text(prepared.Data,"material");
+        string oldModel=Text(draft.Existing.Data,"model"),oldMaterial=AppearanceMaterial(draft.Existing.Data);
+        string modelName=Text(prepared.Data,"model"),materialName=AppearanceMaterial(prepared.Data);
         byte[] modelBytes=prepared.Assets[modelName],materialBytes=prepared.Assets[materialName];
         string config=Path.Combine(staging,"config");
         // The validator needs the same class/profile context as an ordinary definition save.
@@ -50,7 +50,7 @@ internal sealed partial class RoadContentLibrary
                     string model=BlockValue(block.Value,prefix+"MODEL"),material=BlockValue(block.Value,prefix+"MATERIAL");
                     if(!ExportName(oldModel,model)||!ExportName(oldMaterial,material))return false;
                     string path=RoadText.Asset(folder,model);
-                    if(!draft.OriginalFiles.TryGetValue(oldModel,out var original)||!ReadBytes(path,64*1024*1024).AsSpan().SequenceEqual(original))
+                    if(!draft.OriginalFiles.TryGetValue(oldModel.Replace('/',Path.DirectorySeparatorChar),out var original)||!ReadBytes(path,64*1024*1024).AsSpan().SequenceEqual(original))
                         throw new IOException("A copied model was independently changed. Resolve it before updating: "+path);
                     return true;
                 }
@@ -79,17 +79,17 @@ internal sealed partial class RoadContentLibrary
                 }
                 // A previous export or another placement may already use this texture name.
                 // Keep that copy intact and reference a content-addressed alias when needed.
-                var textureNames=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-                foreach(var texture in prepared.Data["textures"]!.AsArray()){
-                    string name=texture!.GetValue<string>();byte[] bytes=prepared.Assets[name];
-                    string path=RoadText.Asset(staged,name),target=name;
+                string localMaterial=CatalogueMaterialTuning.TextureLine.Replace(Encoding.UTF8.GetString(materialBytes),line=>{
+                    if(!line.Groups["kind"].Value.Contains("MTL",StringComparison.OrdinalIgnoreCase))return line.Value;
+                    string reference=line.Groups["file"].Value.Trim().Trim('"');
+                    string name=Path.Combine(Path.GetDirectoryName(materialName)??"",reference).Replace('\\','/');
+                    byte[] bytes=prepared.Assets[name];
+                    string target=Path.GetFileName(name),path=RoadText.Asset(staged,target);
                     if(File.Exists(path)&&!File.ReadAllBytes(path).AsSpan().SequenceEqual(bytes))
                         target=Path.GetFileNameWithoutExtension(name)+"_"+Convert.ToHexString(SHA256.HashData(bytes))[..12].ToLowerInvariant()+Path.GetExtension(name);
-                    WriteAsset(target,bytes,false);textureNames[name]=target;
-                }
-                string localMaterial=Regex.Replace(Encoding.UTF8.GetString(materialBytes),
-                    @"(?m)^([ \t]*\$TEXTURE(?:_NOMIP)?_MTL[ \t]+[0-9]+[ \t]+)([^\r\n]+)",
-                    m=>m.Groups[1].Value+textureNames.GetValueOrDefault(m.Groups[2].Value.Trim(),m.Groups[2].Value));
+                    WriteAsset(target,bytes,false);
+                    return line.Groups["indent"].Value+"$"+line.Groups["kind"].Value+" "+line.Groups["slot"].Value+" "+target+line.Groups["tail"].Value;
+                });
                 byte[] localMaterialBytes=Encoding.UTF8.GetBytes(localMaterial);
                 string nl=text.Contains("\r\n")?"\r\n":"\n";
                 string updated=PlacementBlock.Replace(text,block=>{

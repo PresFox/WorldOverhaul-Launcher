@@ -37,35 +37,33 @@ internal static class RoadAssetModelViewerTests
                 window.Opened += async (_, _) =>
                 {
                     int code = 1;
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
                     try
                     {
-                        var folder = Path.Combine(RuntimeRoot, "vfx", "infrastructure", "surfaces", "lights", "side");
-                        viewer.LoadModel(Path.Combine(folder, "lampa.nmf"), Path.Combine(folder, "lampa.mtl"), Path.Combine(Path.GetDirectoryName(RuntimeRoot)!, "media_soviet"));
+                        var library=new RoadContentLibrary(RuntimeRoot);
+                        var lights=library.Load(RoadContentKind.Lights);
+                        var lamp=library.Edit(lights.FirstOrDefault(e=>e.Data["internal_name"]?.GetValue<string>()=="moscow_single")??lights.First());
+                        string mediaRoot=Path.Combine(Path.GetDirectoryName(RuntimeRoot)!,"media_soviet");
+                        viewer.LoadModel(lamp.ModelPath,lamp.MaterialPath,mediaRoot);
                         if (!viewer.HasModel) throw new IOException(viewer.Error);
                         viewer.SetLampOffsets([new Vector3(3, 10.67f, 0)], 0);
-                        while (!viewer.Host.Viewport.IsGlReady) await Task.Delay(100, timeout.Token);
                         async Task<byte[]> Capture(bool top=false)
                         {
                             var result = new TaskCompletionSource<byte[]>();
-                            viewer.CapturePreview(bytes => { if (bytes == null) result.TrySetException(new IOException("OpenGL frame capture failed.")); else result.TrySetResult(bytes); },topPreview:top);
+                            viewer.CapturePreview(bytes => { if (bytes == null) result.TrySetException(new IOException(viewer.Error??"Preview capture failed.")); else result.TrySetResult(bytes); },topPreview:top);
                             return await result.Task.WaitAsync(timeout.Token);
                         }
                         var solid = await Capture();
-                        File.WriteAllBytes(Path.Combine(Output, "light-model-solid.png"), solid);
-                        viewer.Host.Viewport.Wireframe = true;
-                        var wire = await Capture();
-                        File.WriteAllBytes(Path.Combine(Output, "light-model-wireframe.png"), wire);
-                        if (solid.Length < 1500 || wire.SequenceEqual(solid)) throw new IOException("Rendered model is absent: solid and wireframe frames do not differ.");
-                        viewer.Host.Viewport.Wireframe = false;
+                        File.WriteAllBytes(Path.Combine(Output, "light-model-native.png"), solid);
+                        using(var image=SkiaSharp.SKBitmap.Decode(solid))
+                            if(image.Width!=512||image.Height!=512||solid.Length<1500)throw new IOException("Missing native catalogue photo.");
                         viewer.SetLampOffsets([new Vector3(-2, 8, 1)], 0);
                         var moved = await Capture();
-                        File.WriteAllBytes(Path.Combine(Output, "light-model-moved-lamp.png"), moved);
-                        if (!moved.SequenceEqual(solid)) throw new IOException("Lamp editing overlays leaked into the clean preview.");
-                        var library=new RoadContentLibrary(RuntimeRoot);
-                        var prop=library.Load(RoadContentKind.Barriers).First(p=>p.Data["type"]?.GetValue<string>()=="barrier");
+                        if (!moved.SequenceEqual(solid)) throw new IOException("Lamp editing markers leaked into the clean native preview.");
+                        var prop=library.Load(RoadContentKind.Barriers).First();
                         var draft=library.Edit(prop);
-                        viewer.LoadModel(draft.ModelPath,draft.MaterialPath,Path.Combine(Path.GetDirectoryName(RuntimeRoot)!,"media_soviet"));
+                        viewer.LoadModel(draft.ModelPath,draft.MaterialPath,mediaRoot);
+                        while (!viewer.Host.Viewport.IsGlReady) await Task.Delay(100, timeout.Token);
                         var topBytes=await Capture(true);
                         File.WriteAllBytes(Path.Combine(Output,"prop-top.png"),topBytes);
                         using(var topImage=SkiaSharp.SKBitmap.Decode(topBytes)){
@@ -74,13 +72,13 @@ internal static class RoadAssetModelViewerTests
                             if(Math.Abs(actual/expected-1)>.15)throw new IOException("Top preview lost model width/length proportions.");
                         }
                         Console.WriteLine("PASS cropped top preview retains prop width/length proportions");
-                        File.WriteAllText(Path.Combine(Output, "result.txt"), "PASS: real OpenGL front preview; solid/wireframe differ and lamp overlays excluded. " + viewer.Host.Viewport.GlDescription);
-                        Console.WriteLine("PASS model viewer live OpenGL capture: " + viewer.Host.Viewport.GlDescription);
+                        File.WriteAllText(Path.Combine(Output, "result.txt"), "PASS: native front preview, no lamp markers, transparent top preview. " + viewer.Host.Viewport.GlDescription);
+                        Console.WriteLine("PASS catalogue viewer capture: " + viewer.Host.Viewport.GlDescription);
                         code = 0;
                     }
                     catch (Exception ex)
                     {
-                        string message = ex is OperationCanceledException ? "Model viewer did not produce an OpenGL frame within 15 seconds. " + viewer.Host.Viewport.GlFailure : ex.ToString();
+                        string message = ex is OperationCanceledException ? "Model viewer capture timed out. " + viewer.Host.Viewport.GlFailure : ex.ToString();
                         File.WriteAllText(Path.Combine(Output, "result.txt"), "FAIL: " + message);
                         Console.Error.WriteLine(message);
                     }

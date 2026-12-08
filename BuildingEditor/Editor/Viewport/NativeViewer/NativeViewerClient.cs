@@ -316,7 +316,26 @@ public sealed class NativeViewerClient : IAsyncDisposable
             throw new IOException("Wait for the updated footpath preview before taking its picture.");
         int size = Math.Min(512, Math.Min(state.GetProperty("width").GetInt32(), state.GetProperty("height").GetInt32()));
         using var frame = new BuildingFrameStream(size, size);
-        return await frame.CaptureFootpathIconAsync(this, sceneRevision, token);
+        return await frame.CapturePreviewImageAsync(this, "captureFootpathIcon", sceneRevision, token);
+    }
+
+    /// <summary>Renders the draft material using the viewer's two adjoining 4.6 m road lanes.</summary>
+    public Task<JsonElement> SetRoadSurfacePreviewAsync(string material, bool preserveView = true, CancellationToken token = default) =>
+        SendAsync("setRoadSurfacePreview", new { material = Path.GetFullPath(material), preserveView }, token);
+
+    /// <summary>Captures a square catalogue image of the specified road-surface revision at noon.</summary>
+    public Task<byte[]> CaptureRoadSurfacePreviewAsync(long sceneRevision, CancellationToken token = default) =>
+        CaptureCataloguePreviewAsync("captureRoadSurfacePreview",sceneRevision,token);
+
+    /// <summary>Photographs a model or ribbon from the current native camera, without editing markers.</summary>
+    public Task<byte[]> CaptureAssetPreviewAsync(long sceneRevision, CancellationToken token = default) =>
+        CaptureCataloguePreviewAsync("captureAssetPreview",sceneRevision,token);
+
+    async Task<byte[]> CaptureCataloguePreviewAsync(string command,long sceneRevision,CancellationToken token)
+    {
+        if (sceneRevision <= 0) throw new ArgumentOutOfRangeException(nameof(sceneRevision));
+        using var frame = new BuildingFrameStream(512, 512);
+        return await frame.CapturePreviewImageAsync(this, command, sceneRevision, token);
     }
 
     public Task<JsonElement> SetCameraModeAsync(NativeViewerCameraMode mode, CancellationToken token = default) => SendAsync("setCameraMode", new { mode = CameraModeToken(mode) }, token);

@@ -9,13 +9,13 @@ internal enum CatalogueEditChoice { Cancel, Edit, Copy }
 
 internal static class CatalogueItemDialogs
 {
-    internal static async Task<CatalogueEditChoice> ChooseEditAsync(Window owner,string noun)
+    internal static async Task<CatalogueEditChoice> ChooseEditAsync(Window owner,string noun,string consumers="roads")
     {
         var dialog=new Window{Name="CatalogueEditChoice",Title="Edit "+noun,Width=560,SizeToContent=SizeToContent.Height,
             CanResize=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Background=Brush.Parse("#F5EFE1"),Icon=owner.Icon};
         var body=new StackPanel{Margin=new(20),Spacing=18};
-        body.Children.Add(new TextBlock{Text=$"Editing this {noun} will change all roads currently using it. Do you want to make a copy instead?",
+        body.Children.Add(new TextBlock{Text=$"Editing this {noun} will change all {consumers} currently using it. Do you want to make a copy instead?",
             FontSize=15,Foreground=Brush.Parse("#252B26"),TextWrapping=TextWrapping.Wrap});
         var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Spacing=8};
         Button Action(string text,string name,string style,CatalogueEditChoice choice) {

@@ -13,14 +13,16 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
     readonly JsonObject appearance;
     readonly string heading, gameRoot;
     readonly Func<string> era;
+    readonly Func<string,string>? newPhaseBasis;
     readonly JsonNode? original;
     readonly bool originallyPresent;
     readonly StackPanel totals = new();
     readonly TextBlock error = new(){TextWrapping=TextWrapping.Wrap};
     readonly List<Bitmap> images = new();
-    internal CatalogueRecipeEditor(JsonObject appearance,string title="Construction",string gameRoot="",Func<string>? era=null)
+    internal CatalogueRecipeEditor(JsonObject appearance,string title="Construction",string gameRoot="",Func<string>? era=null,
+        Func<string,string>? newPhaseBasis=null)
     {
-        this.appearance=appearance;heading=title;this.gameRoot=gameRoot;this.era=era??(()=>"default");
+        this.appearance=appearance;heading=title;this.gameRoot=gameRoot;this.era=era??(()=>"default");this.newPhaseBasis=newPhaseBasis;
         originallyPresent=appearance.ContainsKey("construction_phases");original=appearance["construction_phases"]?.DeepClone();
         Spacing=8;Refresh();
     }
@@ -38,14 +40,16 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
         Children.Clear();
         var header=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
         header.Children.Add(new TextBlock{Text="Construction Phases",FontSize=19});
-        header.Children.Add(ConstructionCostPresentation.Info("CatalogueConstructionInfo","Amounts use the basis stated for each phase; the default is per metre. A recipe containing phases needs a positive workers amount in at least one phase. Reset restores this appearance's recipe from when the editor was opened."));
+        header.Children.Add(ConstructionCostPresentation.Info("CatalogueConstructionInfo","The unit below each phase determines how its costs scale. At least one phase in a construction recipe needs workdays. Reset restores this appearance’s opening recipe."));
         Children.Add(header);
         if(heading!="Construction")Children.Add(new TextBlock{Text=heading});
         var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
         actions.Children.Add(AsyncAction("Add new phase","AddCataloguePhase","primary",async()=>{
             string? selected=await ConstructionPickers.Phase(Owner(),gameRoot);if(selected==null)return;
             if(appearance["construction_phases"] is not JsonArray)appearance["construction_phases"]=new JsonArray();
-            appearance["construction_phases"]!.AsArray().Add(new JsonObject{["phase"]=selected,["cost"]=new JsonObject()});Refresh();
+            var phase=new JsonObject{["phase"]=selected,["cost"]=new JsonObject()};
+            if(newPhaseBasis!=null) phase["amount_basis"]=newPhaseBasis(selected);
+            appearance["construction_phases"]!.AsArray().Add(phase);Refresh();
         }));
         actions.Children.Add(Action("Reset changes","ResetCatalogueConstruction","neutral",()=>{
             if(originallyPresent)appearance["construction_phases"]=original?.DeepClone();else appearance.Remove("construction_phases");Refresh();

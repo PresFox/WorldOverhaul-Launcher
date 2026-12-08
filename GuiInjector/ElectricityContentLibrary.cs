@@ -269,6 +269,7 @@ internal sealed class ElectricityContentLibrary
         foreach (var asset in assets) draft.PendingAssets[asset.Key] = asset.Value;
         owner["materials"]![role] = material; draft.ImportedMaterials[ElectricityContentDraft.MaterialKey(role, variantId)] = Path.GetFullPath(path);
         draft.ImportedMaterialTexts[ElectricityContentDraft.MaterialKey(role, variantId)] = originalText;
+        CatalogueMaterialTuning.Clear(owner, role);
         var list = owner["textures"] as JsonArray ?? new JsonArray();
         if (list.Parent == null) owner["textures"] = list;
         foreach (string texture in textures) if (!list.Any(n => n?.GetValue<string>() == texture)) list.Add(texture);
@@ -325,6 +326,76 @@ internal sealed class ElectricityContentLibrary
         var info = new FileInfo(path); if (!info.Exists || info.Length == 0 || info.Length > 64 * 1024 * 1024) throw new IOException("Missing or oversized imported asset.");
         return File.ReadAllBytes(path);
     }
+    // Keep an adjusted MTL beside the original so its unchanged texture references still
+    // resolve. Bind only the edited appearance and part to the new MTL.
+    void PrepareAdjustedMaterials(ElectricityContentDraft draft, JsonObject data, Dictionary<string, byte[]> assets)
+    {
+        void Stage(string relative, byte[] bytes)
+        {
+            if (draft.OriginalAssets.TryGetValue(relative.Replace('/', Path.DirectorySeparatorChar), out var hash)) {
+                if (!System.Security.Cryptography.SHA256.HashData(bytes).AsSpan().SequenceEqual(hash))
+                    throw new IOException("Adjusted asset conflicts with an existing file: " + relative);
+            } else if (assets.TryGetValue(relative, out var other)) {
+                if (!bytes.AsSpan().SequenceEqual(other)) throw new IOException("Conflicting adjusted asset: " + relative);
+            } else assets.Add(relative, bytes);
+        }
+        string Store(string directory, string prefix, string extension, byte[] bytes)
+        {
+            string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..12].ToLowerInvariant();
+            string filename = prefix + digest + extension;
+            Stage(directory + filename, bytes);
+            return filename;
+        }
+
+        void PrepareOwner(JsonObject owner, JsonObject? original)
+        {
+            if (owner[CatalogueMaterialTuning.Key] is not JsonObject adjustments) return;
+            foreach (var (role, node) in adjustments) {
+                if (node is not JsonObject records) continue;
+                var binding = owner["materials"]?[role]?.AsObject() ?? throw new IOException("Missing adjusted material role: " + role);
+                string relative = Text(binding, "material");
+                bool sameBinding = relative == original?["materials"]?[role]?["material"]?.GetValue<string>();
+                var previous = sameBinding ? original?[CatalogueMaterialTuning.Key]?[role] as JsonObject : null;
+                if (JsonNode.DeepEquals(records, previous)) continue;
+
+                string directory = (Path.GetDirectoryName(relative) ?? "").Replace('\\','/');
+                if (directory.Length > 0) directory += "/";
+                string path = draft.Local(relative);
+                string material = assets.TryGetValue(relative, out var pending)
+                    ? Encoding.UTF8.GetString(pending) : CatalogueMaterial.Read(binding, draft.Entry.Folder);
+                material = CatalogueMaterialBlocks.ApplyColours(material, records);
+                material = CatalogueMaterialBlocks.Map(material, (name, body) => {
+                    if (records[name] is not JsonObject record || record["normal_strength"] == null ||
+                        JsonNode.DeepEquals(record["normal_strength"], previous?[name]?["normal_strength"])) return body;
+                    return CatalogueMaterialTuning.TextureLine.Replace(body, line => {
+                        if (line.Groups["slot"].Value != "2") return line.Value;
+                        string map = CatalogueMaterialTuning.TexturePath(line, path, media);
+                        var normal = CatalogueMaterialTuning.Normal(record, draft.Entry.Folder, map)!;
+                        string source = Path.GetRelativePath(draft.Entry.Folder, normal.Source).Replace('\\','/');
+                        byte[] bytes = assets.TryGetValue(source, out var staged) ? staged : CatalogueNormalMap.ReadSource(normal.Source);
+                        byte[] adjusted = CatalogueMaterialTuning.PackNormal(record, bytes, Stage)!;
+                        string filename = Store(directory, "n_", ".dds", adjusted);
+                        var textures = (owner["textures"] ??= new JsonArray()).AsArray();
+                        if (!textures.Any(item => item?.GetValue<string>() == directory + filename)) textures.Add(directory + filename);
+                        string directive = line.Groups["kind"].Value.Contains("NOMIP", StringComparison.OrdinalIgnoreCase)
+                            ? "$TEXTURE_NOMIP_MTL" : "$TEXTURE_MTL";
+                        return line.Groups["indent"].Value + directive + " 2 " + filename + line.Groups["tail"].Value;
+                    });
+                });
+                ValidateMaterialText(material);
+                binding["material"] = directory + Store(directory, "m_", ".mtl", Encoding.UTF8.GetBytes(material));
+            }
+        }
+        PrepareOwner(data, draft.Entry.Data);
+        if (data["variants"] is JsonArray variants) {
+            var originals = (draft.Entry.Data["variants"] as JsonArray)?.OfType<JsonObject>();
+            foreach (var variant in variants.OfType<JsonObject>()) {
+                var original = originals?.FirstOrDefault(candidate => JsonNode.DeepEquals(candidate["id"], variant["id"]));
+                PrepareOwner(variant, original);
+            }
+        }
+    }
+
     internal ElectricityContentEntry Save(ElectricityContentDraft draft)
     {
         Check(draft.OriginalCatalogue); draft.CheckAssets(); draft.ValidateAssets();
@@ -354,6 +425,8 @@ internal sealed class ElectricityContentLibrary
             if (image == null || image.Width > 4096 || image.Height > 4096) throw new IOException("Invalid or oversized preview image.");
             previewName = "preview_" + Guid.NewGuid().ToString("N") + ".png"; data["preview"] = previewName;
         }
+        var assets = new Dictionary<string,byte[]>(draft.PendingAssets,StringComparer.OrdinalIgnoreCase);
+        PrepareAdjustedMaterials(draft,data,assets);
         string? stage = null; bool published = false;
         var written = new List<string>();
         try {
@@ -367,7 +440,7 @@ internal sealed class ElectricityContentLibrary
                     File.Copy(draft.Local(asset.Key), destination);
                 }
             }
-            foreach (var asset in draft.PendingAssets) {
+            foreach (var asset in assets) {
                 string target = Configuration.Within(writeFolder, asset.Key);
                 if (File.Exists(target)) throw new IOException("Imported asset destination already exists.");
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.WriteAllBytes(target, asset.Value); written.Add(target);

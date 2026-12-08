@@ -13,7 +13,7 @@ internal static partial class DefinitionSaveTests
         surface.DiffusePath=Path.Combine(runtime,"vfx/infrastructure/content/surfaces/asphalt_lane/asphalt_lane.dds");
         surface.Phases.Add(new SurfacePhaseDraft{Token="SOVIET_CONSTRUCTION_GRAVEL_LAYING",ShowChannel=1,Cost=new(){{"workers",.2},{"gravel",.1}}});
         surface.Phases.Add(new SurfacePhaseDraft{Token="SOVIET_CONSTRUCTION_ASPHALT_ROLLING",ShowChannel=2,Cost=new(){{"workers",.15}}});
-        var entry=library.Save(surface);Check(entry.IsCustom,"created surface not custom");
+        var entry=library.Save(surface,false,SurfaceLibraryTests.FramePng);Check(entry.IsCustom,"created surface not custom");
         var catalogue=new RoadCatalogue(runtime);Check(catalogue.Surfaces.Any(s=>s.Id==surface.Id),"new surface not discoverable by road editor");
         foreach(string family in new[]{"roads","footpaths","road_bridges"}) {
             var source=InfrastructureDefinitions.Read(root,family).First();
@@ -31,10 +31,10 @@ internal static partial class DefinitionSaveTests
         var materials=roads.Select(path=>Path.Combine(Path.GetDirectoryName(path)!,surface.Id+".mtl")).ToArray();
         var materialBefore=materials.ToDictionary(path=>path,File.ReadAllBytes);
         var appearance=library.Edit(entry);appearance.SpecularPower=60;appearance.DiffuseStrength=.65;
-        library.Save(appearance,false);
+        library.Save(appearance,false,SurfaceLibraryTests.FramePng);
         Check(materialBefore.All(pair=>File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)),"opt-out modified existing road assets");
         appearance=library.Edit(entry);appearance.SpecularPower=74;appearance.SpecularStrength=1.25;
-        library.Save(appearance,true);
+        library.Save(appearance,true,SurfaceLibraryTests.FramePng);
         var expectedMaterial=File.ReadAllBytes(Path.Combine(entry.Folder,surface.Id+".mtl"));
         Check(materials.All(path=>File.ReadAllBytes(path).SequenceEqual(expectedMaterial)),"opt-in did not copy updated material");
         Check(iniBefore.All(pair=>File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)),"surface update rewrote road INI");

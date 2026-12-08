@@ -2,9 +2,28 @@
 import argparse
 import copy
 import json
+import mmap
+import struct
+import uuid
 import time
 from pathlib import Path
 from api_smoke import Viewer
+from road_surface_editor_smoke import mapped_frame, view, SIZE
+
+
+def photograph(viewer, revision):
+    name = "Local\\WO-Building-" + uuid.uuid4().hex
+    before = viewer.state()
+    with mmap.mmap(-1, 64 + SIZE * SIZE * 4, tagname=name) as shared:
+        viewer.command("captureAssetPreview", expected=False, sceneRevision=revision - 1, name=name, size=SIZE)
+        assert struct.unpack_from("<q", shared)[0] == 0
+        reply = viewer.command("captureAssetPreview", sceneRevision=revision, name=name, size=SIZE)
+        image = mapped_frame(shared, reply, SIZE, SIZE)
+        assert image.convert("RGB").getextrema() != ((0, 0), (0, 0), (0, 0))
+    after = viewer.state()
+    assert view(before) == view(after)
+    assert before["roadSceneRevision"] == after["roadSceneRevision"]
+    return image
 
 
 def run(executable, root, output):
@@ -22,7 +41,10 @@ def run(executable, root, output):
                    vertices=[dict(x=x,y=10.03,z=z,u=u,v=v) for x,z,u,v in [(-2,-2,0,0),(2,-2,1,0),(2,2,1,1),(-2,2,0,1)]],
                    indices=[0,2,1,0,3,2])
         scene = dict(instances=[instance], layers=[layer], primitives=[p], billboards=[], preserveView=False)
-        viewer.command('replaceAssetScene', **scene)
+        revision=viewer.command('replaceAssetScene', **scene)['roadSceneRevision']
+        output.mkdir(parents=True, exist_ok=True)
+        photograph(viewer, revision).save(output/'asset-preview.png')
+        results.append('native catalogue PNG, stale revision rejected and editor camera restored')
         before=viewer.state()
         assert before['primitiveCount']==1 and before['modelInstances'][0]['id']=='lamp'
         assert before['surfaceLayers']==[dict(id='surface',shaderProfile='road')]

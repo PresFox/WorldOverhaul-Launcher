@@ -13,8 +13,14 @@ class TerrainScene;
 class RoadLayer;
 class BillboardLayer;
 class SurfaceSheetImage;
+struct CameraState;
 struct SheetMaterial;
 struct RoadSheetOptions;
+// The editor uses the same native lane mesh and UV convention as the material
+// sheet, without any catalogue accessories, divider or painted overlays.
+updater::Json install_road_surface_preview(const std::filesystem::path& material,
+    const std::filesystem::path& runtime_root, RoadLayer& roads);
+CameraState road_surface_preview_camera();
 struct SheetPhase {
     GamePhase phase;
     std::wstring_view label;

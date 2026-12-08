@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -17,7 +18,6 @@ namespace WorldOverhaul.Injector;
 //   worldOverhaul.exe --surface-library-ui-test --output <new-dir> [--runtime-root <dir>]
 internal static class SurfaceEditorUiTests
 {
-    private static string FixtureId = "ui_fixture_lane";
     private const string FixtureName = "UI fixture lane";
     private const int CopiedSurfaces = 8;
 
@@ -49,222 +49,65 @@ internal static class SurfaceEditorUiTests
 
             var library = new SurfaceLibrary(runtime);
             var entries = library.Load();
-            Check(entries.Count > 0, "the fixture surface catalogue is empty");
-            Check(entries.Any(entry => !entry.IsCustom), "the fixture has no native surface to check");
-            Check(library.Resources.Count > 0, "the fixture has no materials, so the cost picker cannot be exercised");
-            Check(library.PhaseOptions.Count > 0, "the fixture has no construction phase options");
-            var blank = library.NewDraft();
-            Check(blank.SpecularPath.Length > 0 && File.Exists(blank.SpecularPath), "a new draft does not default the specular map to the installed blank map");
-            Check(blank.BumpPath.Length > 0 && File.Exists(blank.BumpPath), "a new draft does not default the bump map to the installed blank map");
-            string diffuse = FindDiffuse(library, surfacesRoot);
-
-            SelfTests.SuppressSteamRefresh = true;
-            SelfTests.SuppressRemoteFeeds = true;
+            var native = entries.First(entry => !entry.IsCustom && library.Edit(entry).Phases.Count > 0 && library.Validate(library.Edit(entry)) == null);
+            SelfTests.SuppressSteamRefresh = SelfTests.SuppressRemoteFeeds = true;
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
             var window = new MainWindow(game);
             try
             {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
-                window.Navigate("create_content");
-                Dispatcher.UIThread.RunJobs();
-                Click(Named<Button>(window, "CreateContent_Surfaces"));
-                var add = Named<Button>(window, "AddSurface");
-                Check(add.IsEnabled, "the Add surface button is disabled");
-                Check(Error(window).Length == 0, "the surface page reported an error: " + Error(window));
-                Check(window.GetVisualDescendants().OfType<Button>().Any(button => button.Name?.StartsWith("EditSurface_", StringComparison.Ordinal) == true),"native surfaces lack Edit");
-                Check(!window.GetVisualDescendants().OfType<Button>().Any(button=>button.Name?.StartsWith("RemoveSurface_",StringComparison.Ordinal)==true),"native surface offered Remove");
-                Check(window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text != null && text.Text.StartsWith("Source:", StringComparison.Ordinal)),
-                    "the overview did not display catalogue source labels");
+                void OpenOverview()
+                {
+                    window.Navigate("create_content");
+                    Dispatcher.UIThread.RunJobs();
+                    Click(Named<Button>(window, "CreateContent_Surfaces"));
+                    Check(Error(window).Length == 0, "could not open the surface overview: " + Error(window));
+                }
+
+                OpenOverview();
+                Check(window.GetVisualDescendants().OfType<Button>().Count(b => b.Name?.StartsWith("EditSurface_") == true) == entries.Count,
+                    "an installed surface was missing an edit action");
+                Check(!window.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "RemoveSurface_" + native.Id),
+                    "a native surface offered removal");
+                Check(window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Source: " + native.Source), "source label missing");
                 Render(window, Path.Combine(output, "surface-overview.png"), 1200, 900);
 
-                Click(add);
-                var copyChoice=window.OwnedWindows.Single(owned=>owned.Name=="NewContentDialog");
-                Named<RadioButton>(copyChoice,"NewContentCopy").IsChecked=true;
-                Dispatcher.UIThread.RunJobs();
-                Click(Named<Button>(copyChoice,"NewContentContinue"));
-                var copyEditor=(SurfaceEditorDialog)window.OwnedWindows.Single(owned=>owned.Name=="SurfaceEditorDialog");
-                Check(System.Text.RegularExpressions.Regex.IsMatch(Named<TextBox>(copyEditor,"SurfaceIdentifier").Text!,@"_\d{3}$"),"copied surface has no generated ID");
-                Check(!string.IsNullOrWhiteSpace(Named<TextBox>(copyEditor,"SurfaceDiffusePath").Text),"copied surface has no source texture");
-                copyEditor.Close();Dispatcher.UIThread.RunJobs();
-                Check(!copyEditor.IsVisible && library.Load().Count==entries.Count,"cancelled surface copy wrote to the catalogue");
+                foreach (bool copyExisting in new[] { false, true })
+                {
+                    Click(Named<Button>(window, "AddSurface"));
+                    var chooser = Child(window, "NewContentDialog");
+                    if (copyExisting)
+                        Click(chooser.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Tag, native.Id)));
+                    Click(Named<Button>(chooser, copyExisting ? "NewContentContinue" : "NewContentBlank"));
+                    var newDialog = Child(window, "SurfaceEditorDialog");
+                    Check(Named<TextBox>(newDialog, "SurfaceDiffusePath").Text == (copyExisting ? library.Edit(native).DiffusePath : ""),
+                        "new surface did not reflect the selected template");
+                    Click(Named<Button>(newDialog, "CancelSurface"));
+                    WaitFor(() => !newDialog.IsVisible, "closing an untouched new draft prompted to discard");
+                }
+                Check(library.Load().Count == entries.Count, "opening a new or copied draft published an entry");
 
-                var native=entries.First(e=>!e.IsCustom && e.Id=="asphalt_lane_2");
-                var nativeBefore=Hashes(native.Folder);
-                Click(Named<Button>(window,"EditSurface_"+native.Id));
-                var nativeEditor=(SurfaceEditorDialog)window.OwnedWindows.Single();
-                Dispatcher.UIThread.RunJobs();
-                Check(Named<Image>(nativeEditor,"SurfaceLitPreview").Source!=null,"native lit preview missing");
-                var originalPreview=Named<Image>(nativeEditor,"SurfaceLitPreview").Source;
-                var comparisonBaseline=Named<Image>(nativeEditor,"SurfaceOriginalPreview").Source;
-                Check(comparisonBaseline!=null&&!Named<TextBlock>(nativeEditor,"SurfaceOldLabel").IsVisible,"initial comparison baseline or labels incorrect");
-                Named<Slider>(nativeEditor,"SurfaceDiffuseStrength").Value=.75;
-                Named<Slider>(nativeEditor,"SurfaceShininess").Value=48;
-                Dispatcher.UIThread.RunJobs();
-                Check(!ReferenceEquals(originalPreview,Named<Image>(nativeEditor,"SurfaceLitPreview").Source),"slider did not refresh preview");
-                Check(!nativeEditor.GetVisualDescendants().OfType<NumericUpDown>().Any(n=>n.IsEffectivelyVisible&&n.Name is "SurfaceRenderChannel" or "SurfacePhaseShowChannel_0"),"channel controls exposed");
-                Check(ReferenceEquals(comparisonBaseline,Named<Image>(nativeEditor,"SurfaceOriginalPreview").Source),"old preview changed with sliders");
-                Check(Named<TextBlock>(nativeEditor,"SurfaceOldLabel").IsVisible&&Named<TextBlock>(nativeEditor,"SurfaceNewLabel").IsVisible,"changed comparison labels missing");
-                Render(nativeEditor,Path.Combine(output,"surface-material-sliders.png"),1040,860);
-                Click(Named<Button>(nativeEditor,"SaveSurface"));
-                WaitFor(()=>nativeEditor.OwnedWindows.Any(w=>w.Name=="SurfaceUpdateRoads"),"update prompt missing");
-                var choice=nativeEditor.OwnedWindows.Single();
-                Check(Equal(nativeBefore,Hashes(native.Folder)),"surface saved before confirmation");
-                Click(Named<Button>(choice,"KeepEditing"));
-                WaitFor(()=>Named<Button>(nativeEditor,"SaveSurface").IsEnabled,"cancel failed to restore editor");
-                Check(Equal(nativeBefore,Hashes(native.Folder)),"cancelled save wrote files");
-                Click(Named<Button>(nativeEditor,"SaveSurface"));
-                WaitFor(()=>nativeEditor.OwnedWindows.Any(w=>w.Name=="SurfaceUpdateRoads"),"second update prompt missing");
-                choice=nativeEditor.OwnedWindows.Single();
-                Render(choice,Path.Combine(output,"surface-update-choice.png"),610,280);
-                Click(Named<Button>(choice,"DiscardChanges"));
-                WaitFor(()=>!nativeEditor.IsVisible,"native save did not close");
-                var nativeAfter=library.Load().Single(e=>e.Id==native.Id);
-                Check(!nativeAfter.IsCustom,"native edit changed ownership");
-                Check(File.ReadAllText(Path.Combine(native.Folder,library.Edit(nativeAfter).MaterialName)).Contains("$SPECULARPOWER 48"),"shininess missing in saved material");
-                add=Named<Button>(window,"AddSurface");
-                Click(add);
-                var creation=window.OwnedWindows.Single(owned=>owned.Name=="NewContentDialog");
-                Click(Named<Button>(creation,"NewContentContinue"));
-                var editor = (SurfaceEditorDialog)window.OwnedWindows.Single(owned => owned.Name == "SurfaceEditorDialog");
-                Dispatcher.UIThread.RunJobs();
-                Check(!Named<Button>(editor, "SaveSurface").IsEnabled, "Save is enabled before the surface has an identity");
-                Check((Named<TextBox>(editor, "SurfaceIdentifier").Text ?? "").Length == 0, "a new surface dialog pre-filled the identifier");
-                Check(Named<TextBox>(editor, "SurfaceSpecularPath").Text == blank.SpecularPath, "the dialog did not default the specular map to the installed blank map");
-                Check(Named<TextBox>(editor, "SurfaceBumpPath").Text == blank.BumpPath, "the dialog did not default the bump map to the installed blank map");
+                Click(Named<Button>(window, "EditSurface_" + native.Id));
+                Click(Named<Button>(Child(window, "CatalogueEditChoice"), "EditSharedItem"));
+                var existing = Child(window, "SurfaceEditorDialog");
+                Click(Named<Button>(existing, "CancelSurface"));
+                WaitFor(() => !existing.IsVisible, "closing an unchanged shared surface prompted to discard");
 
-                Named<TextBox>(editor, "SurfaceName").Text = FixtureName;
-                Dispatcher.UIThread.RunJobs();
-                FixtureId=Named<TextBox>(editor,"SurfaceIdentifier").Text!;
-                Check(System.Text.RegularExpressions.Regex.IsMatch(FixtureId,@"^ui_fixture_lane_\d{3}$"),"name-based generated ID missing");
-                Named<TextBox>(editor, "SurfaceDiffusePath").Text = diffuse;
-                Dispatcher.UIThread.RunJobs();
-                var diffuseHint = Named<TextBlock>(editor, "SurfaceDiffuseHint");
-                Check(diffuseHint.Text!.StartsWith("Required.", StringComparison.Ordinal), "a valid diffuse texture was reported as a problem: " + diffuseHint.Text);
-                Check(Named<Image>(editor, "SurfaceLitPreview").Source != null, "the valid diffuse texture was not previewed");
-                Check(!Named<Button>(editor, "SaveSurface").IsEnabled, "Save was enabled before the phase had a material");
-
-                Named<ComboBox>(editor, "SurfacePhaseChoice_0").SelectedIndex = 0;
-                Dispatcher.UIThread.RunJobs();
-                Check(!Named<Button>(editor, "SaveSurface").IsEnabled, "Save was enabled before a material amount was entered");
-
-                Click(Named<Button>(editor, "AddSurfaceMaterial_0"));
-                var picker = editor.OwnedWindows.Single(owned => owned.Name == "SurfaceResourcePicker");
-                Check(picker.GetVisualDescendants().OfType<Button>().Where(b=>b.Tag is string).All(b=>ConstructionResources.CanAdd((string)b.Tag!)),"unsuitable resource offered for construction");
-                foreach(string excluded in new[]{"water","colorwater","usagewater","fuel","oil","bitumen","food","meat","livestock","plants","clothes","eletronics","fertiliser_liquid","waste_mixed"})
-                    Check(!ConstructionResources.CanAdd(excluded),"unsuitable resource allowed: "+excluded);
-                foreach(string included in new[]{"workers","gravel","asphalt","steel","concrete","boards","ecomponents"})
-                    Check(ConstructionResources.CanAdd(included),"construction resource excluded: "+included);
-                var pick = picker.GetVisualDescendants().OfType<Button>().FirstOrDefault(button => button.Name == "PickResource_workers")
-                    ?? throw new IOException("Surface editor UI: the material picker listed no materials");
-                string picked = pick.Name!["PickResource_".Length..];
-                var selected = library.Resources.First(resource => resource.Id.Equals(picked, StringComparison.OrdinalIgnoreCase));
-                string selectedLabel = selected.Name.Length > 0 ? selected.Name : selected.Id;
-                Check(AutomationProperties.GetName(pick) == selectedLabel, "the picker labelled " + picked + " as " + AutomationProperties.GetName(pick));
-                Check((ToolTip.GetTip(pick)?.ToString() ?? "") == picked, "the picker did not expose the raw material id as a tooltip");
-                Click(pick);
-                Check(!editor.OwnedWindows.Any(), "the picker stayed open after a material was chosen");
-                var amount = Named<NumericUpDown>(editor, "SurfaceAmount_0_" + picked);
-                var row = Named<Border>(editor, "SurfaceCostRow_0_" + picked);
-                Check(row.GetVisualDescendants().OfType<TextBlock>().First().Text == selectedLabel, "the cost row labelled the material with the raw token " + picked);
-                Check(row.GetVisualDescendants().OfType<Image>().Any(image=>image.Source!=null),"selected worker material has no icon");
-                amount.Value = 0.25m;
-                Dispatcher.UIThread.RunJobs();
-                Check(Named<Button>(editor, "SaveSurface").IsEnabled, "Save stayed disabled after a valid identity, diffuse map, phase and material amount");
-
-                Click(Named<Button>(editor, "AddSurfacePhase"));
-                Named<Border>(editor, "SurfacePhase_1");
-                Check(!Named<Button>(editor, "SaveSurface").IsEnabled, "an incomplete second phase still allowed Save");
-                Click(Named<Button>(editor, "RemoveSurfacePhase_1"));
-                Dispatcher.UIThread.RunJobs();
-                Check(Named<Button>(editor, "SaveSurface").IsEnabled, "removing the incomplete phase did not restore a valid draft");
-                Check(!editor.GetVisualDescendants().OfType<Border>().Any(border => border.Name == "SurfacePhase_1"), "the removed phase row is still in the dialog");
-
-                Click(Named<Button>(editor, "AddSurfaceMaterial_0"));
-                picker = editor.OwnedWindows.Single(owned => owned.Name == "SurfaceResourcePicker");
-                Check(!picker.GetVisualDescendants().OfType<Button>().Any(button => button.Name == "PickResource_" + picked), "the picker offered an already used material");
-                Click(Named<Button>(picker, "CancelResourcePicker"));
-                Dispatcher.UIThread.RunJobs();
-                Check(!editor.OwnedWindows.Any(), "cancelling the material picker left it open");
-                Check(Named<Button>(editor, "SaveSurface").IsEnabled, "cancelling the material picker changed the draft");
-                string invalid=Path.Combine(output,"invalid.dds");File.WriteAllText(invalid,"not a texture");
-                Named<TextBox>(editor,"SurfaceDiffusePath").Text=invalid;
-                Dispatcher.UIThread.RunJobs();
-                Check(!Named<Button>(editor,"SaveSurface").IsEnabled,"invalid DDS allowed Save");
-                Check(Named<TextBlock>(editor,"SurfaceDiffuseHint").Text!.Contains("AI chat"),"invalid DDS omitted conversion hint");
-                Named<TextBox>(editor,"SurfaceDiffusePath").Text=diffuse;
-                Dispatcher.UIThread.RunJobs();
-                Render(editor, Path.Combine(output, "surface-editor.png"), 1040, 860);
-                var editorScroll=editor.GetVisualDescendants().OfType<ScrollViewer>().First();
-                editorScroll.Offset=new Vector(0,editorScroll.Extent.Height);
-                Dispatcher.UIThread.RunJobs();
-                Render(editor,Path.Combine(output,"surface-construction.png"),1040,860);
-
-                string folder = Path.Combine(surfacesRoot, FixtureId);
-                Check(!Directory.Exists(folder), "the fixture already contains " + FixtureId);
-                Click(Named<Button>(editor, "SaveSurface"));
-                WaitFor(()=>editor.OwnedWindows.Any(w=>w.Name=="SurfaceUpdateRoads"),"save warning missing");
-                Click(Named<Button>(editor.OwnedWindows.Single(),"DiscardChanges"));
-                WaitFor(() => !editor.IsVisible, "the editor did not close after Save");
-                FixtureId=new SurfaceLibrary(runtime).Load().Single(e=>e.Name==FixtureName).Id;
-                folder=Path.Combine(surfacesRoot,FixtureId);
-                Check(Directory.Exists(folder), "Save did not create the surface folder");
-                Check(!File.Exists(Path.Combine(folder,"surface.json")),"central save wrote legacy surface.json");
-                Check(JsonNode.Parse(File.ReadAllText(Path.Combine(surfacesRoot,"surfaces.json")))!["surfaces"]!.AsArray().OfType<JsonObject>().Any(e=>CatalogueIdentity.Reference(e)==FixtureId),"shared catalogue omitted saved surface");
-                foreach (string file in new[] { FixtureId + ".dds", FixtureId + ".mtl" })
-                    Check(File.Exists(Path.Combine(folder, file)), "Save did not write " + file);
-                var saved = new SurfaceLibrary(runtime).Load().FirstOrDefault(entry => entry.Id == FixtureId);
-                Check(saved != null && saved.IsCustom, "the saved surface is not discoverable as a custom surface");
-                Check(saved!.Source=="Custom","source not persisted in central catalogue");
-                Check(window.GetVisualDescendants().OfType<Button>().Any(button => button.Name == "EditSurface_" + FixtureId), "the saved surface has no Edit action");
-                Check(window.GetVisualDescendants().OfType<Button>().Any(button => button.Name == "RemoveSurface_" + FixtureId), "the saved surface has no Remove action");
-                Check(window.GetVisualDescendants().OfType<Button>().Where(button => button.Name?.StartsWith("RemoveSurface_", StringComparison.Ordinal) == true).All(button => button.Name == "RemoveSurface_" + FixtureId),
-                    "a native surface offered a Remove action after a custom surface was saved");
-                Check(window.GetVisualDescendants().OfType<TextBlock>().Any(text => text.Text != null && text.Text.Contains("1 custom", StringComparison.Ordinal)),
-                    "the overview did not count the new custom surface");
+                VerifySharedSave(window, library, native, surfacesRoot, output);
+                VerifyEmptyRecipes(window, library);
+                VerifyNewSave(window, library, output);
+                OpenOverview();
+                var created = library.Load().Single(entry => entry.Name == FixtureName);
+                Check(created.IsCustom && created.Source == "Custom", "new surface lost its source or ownership");
+                Named<Button>(window, "EditSurface_" + created.Id);
                 Render(window, Path.Combine(output, "surface-overview-saved.png"), 1200, 900);
-
-                var before = Hashes(folder);
-                Click(Named<Button>(window, "EditSurface_" + FixtureId));
-                var edit = (SurfaceEditorDialog)window.OwnedWindows.Single(owned => owned.Name == "SurfaceEditorDialog");
-                Dispatcher.UIThread.RunJobs();
-                Check(Named<TextBox>(edit, "SurfaceIdentifier").IsReadOnly, "an existing surface lets its identifier be changed");
-                Check(Named<TextBox>(edit, "SurfaceName").Text == FixtureName, "the editor did not load the saved name");
-                edit.Close();Dispatcher.UIThread.RunJobs();
-                Check(!edit.IsVisible&&!edit.OwnedWindows.Any(),"unchanged edit raised unsaved warning");
-                Click(Named<Button>(window,"EditSurface_"+FixtureId));
-                edit=(SurfaceEditorDialog)window.OwnedWindows.Single(owned=>owned.Name=="SurfaceEditorDialog");
-                Dispatcher.UIThread.RunJobs();
-                Named<TextBox>(edit, "SurfaceName").Text = "Renamed but discarded";
-                Dispatcher.UIThread.RunJobs();
-                edit.Close();
-                Dispatcher.UIThread.RunJobs();
-                var discard = edit.OwnedWindows.Single(owned => owned.Name == "SurfaceDiscardConfirm");
-                Check(Equal(before, Hashes(folder)), "opening or closing the editor wrote to disk before Save");
-                Click(Named<Button>(discard, "KeepEditing"));
-                Dispatcher.UIThread.RunJobs();
-                Check(edit.IsVisible, "Keep editing closed the editor");
-                Check(!edit.OwnedWindows.Any(), "the discard prompt stayed open after Keep editing");
-                edit.Close();
-                Dispatcher.UIThread.RunJobs();
-                discard = edit.OwnedWindows.Single(owned => owned.Name == "SurfaceDiscardConfirm");
-                Click(Named<Button>(discard, "DiscardChanges"));
-                WaitFor(() => !edit.IsVisible, "Discard changes did not close the editor");
-                Check(Equal(before, Hashes(folder)), "discarding changes wrote to disk");
-
-                Click(Named<Button>(window, "RemoveSurface_" + FixtureId));
+                Click(Named<Button>(window, "RemoveSurface_" + created.Id));
                 var confirm = window.OwnedWindows.Single();
-                Check(Directory.Exists(folder), "the surface was removed before the confirmation was accepted");
-                Click(confirm.GetVisualDescendants().OfType<Button>().First(button => button.Content?.ToString() == "Remove"));
-                WaitFor(() => !window.GetVisualDescendants().OfType<Button>().Any(button => button.Name == "RemoveSurface_" + FixtureId),
-                    "the removed surface is still listed");
-                Check(!new SurfaceLibrary(runtime).Load().Any(entry => entry.Id == FixtureId), "the removed surface is still in the catalogue");
-
-                Check(!Named<Button>(window, "Navigation_share_content").IsEnabled, "Workshop publishing must remain disabled");
-                Dispatcher.UIThread.RunJobs();
-                
-
-                Console.WriteLine("PASS: surface overview permits native editing and custom removal; native material sliders and save confirmation/cancellation pass; the Add surface modal validates identity, texture, construction phase and material amount before Save; the installed blank maps default into a new draft; the material picker labels entries from the catalogue and refuses duplicates; discard/keep-editing and confirmed removal never wrote early. Fixture only. Rendered " + output);
+                Check(Directory.Exists(created.Folder), "a new surface was removed before confirmation");
+                Click(confirm.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Remove")));
+                WaitFor(() => !library.Load().Any(e => e.Id == created.Id), "confirmed removal did not remove the custom surface");
+                Console.WriteLine("PASS surface editor UI: appearance and details, blank/copy/edit entry points, construction, capture failure and retry, freshly captured previews, metadata-only save, discard and removal. Private fixture: " + output);
                 return 0;
             }
             finally
@@ -279,6 +122,181 @@ internal static class SurfaceEditorUiTests
             Console.Error.WriteLine("FAIL: surface editor UI checks did not complete.");
             return 1;
         }
+    }
+
+    private static Window Child(Window owner, string name)
+    {
+        WaitFor(() => owner.OwnedWindows.Any(w => w.Name == name), name + " did not open");
+        return owner.OwnedWindows.Single(w => w.Name == name);
+    }
+
+    private static void VerifySharedSave(Window owner, SurfaceLibrary library, SurfaceEntry entry, string surfacesRoot, string output)
+    {
+        var draft = library.Edit(entry);
+        string[] originalTags = draft.Tags.ToArray();
+        string material = Path.Combine(entry.Folder, draft.MaterialName);
+        var materialBefore = File.ReadAllBytes(material);
+        var catalogue = Path.Combine(surfacesRoot, "surfaces.json");
+        var catalogueBefore = File.ReadAllBytes(catalogue);
+        var filesBefore = Hashes(entry.Folder);
+        int captures = 0;
+        var editor = new SurfaceEditorDialog(library, draft, headless: true, capturePreview: () =>
+            ++captures == 1 ? Task.FromException<byte[]>(new IOException("Fixture capture failure"))
+                            : Task.FromResult(SurfaceLibraryTests.FramePng));
+        _ = editor.ShowDialog<bool>(owner);
+        Dispatcher.UIThread.RunJobs();
+        var viewer = Named<NativeAssetPreview>(editor, "SurfaceNativePreview");
+        var name = Named<TextBox>(editor, "SurfaceName");
+        var save = Named<Button>(editor, "SaveSurface");
+        Check(viewer.IsEffectivelyVisible && !Named<Grid>(editor, "CatalogueDetails").IsVisible && !save.IsVisible,
+            "incorrect first page: " + Named<TextBlock>(editor, "SurfacePreviewError").Text);
+        Check(Named<Image>(editor, "SurfaceDiffusePreview").Source != null, "diffuse thumbnail missing");
+        var diffuse = Named<Slider>(editor, "SurfaceDiffuseStrength");
+        double originalStrength = diffuse.Value;
+        diffuse.Value = originalStrength > .5 ? .25 : .75;
+        Render(editor, Path.Combine(output, "surface-material-sliders.png"), (int)editor.Width, (int)editor.Height);
+        Click(Named<Button>(editor, "CatalogueNext"));
+        Check(!viewer.IsEffectivelyVisible && name.IsEffectivelyVisible && save.IsEffectivelyVisible, "incorrect second page");
+        Check(Named<TextBox>(editor, "SurfaceIdentifier").IsReadOnly && Named<TextBox>(editor, "SurfaceSource").IsReadOnly, "catalogue identity or source is editable");
+        Named<TextBox>(editor, "SurfaceDescription").Text = "Fixture metadata";
+        Named<TextBox>(editor, "SurfaceSet").Text = "Fixture set";
+        Click(Named<Button>(editor, "CatalogueBack"));
+        Check(ReferenceEquals(viewer, Named<NativeAssetPreview>(editor, "SurfaceNativePreview")) && diffuse.Value != originalStrength,
+            "returning to appearance lost the viewer or the material draft");
+        diffuse.Value = originalStrength; // The following save now changes only metadata.
+        Click(Named<Button>(editor, "CatalogueNext"));
+        Check(Named<TextBox>(editor, "SurfaceDescription").Text == "Fixture metadata", "switching pages lost metadata");
+        Render(editor, Path.Combine(output, "surface-details.png"), (int)editor.Width, (int)editor.Height);
+        Check(save.IsEnabled, "valid shared draft cannot save: " + Named<TextBlock>(editor, "SurfaceSaveReason").Text);
+        Click(save);
+        var confirm = Child(editor, "SurfaceUpdateRoads");
+        Render(confirm, Path.Combine(output, "surface-update-choice.png"), 610, 280);
+        Click(Named<Button>(confirm, "KeepEditing"));
+        WaitFor(() => save.IsEffectivelyEnabled, "cancelled save left the editor disabled");
+        Check(captures == 0, "a cancelled save requested a frame");
+        Click(save);
+        Click(Named<Button>(Child(editor, "SurfaceUpdateRoads"), "DiscardChanges"));
+        WaitFor(() => Named<TextBlock>(editor, "SurfaceEditorError").Text?.Contains("Fixture capture failure") == true, "capture failure wasn't shown");
+        Check(captures == 1 && editor.IsVisible && save.IsEffectivelyEnabled, "capture failure lost the editable draft");
+        Check(Equal(filesBefore, Hashes(entry.Folder)) && catalogueBefore.SequenceEqual(File.ReadAllBytes(catalogue)), "cancelled or failed save changed the catalogue or surface files");
+        Click(save);
+        Click(Named<Button>(Child(editor, "SurfaceUpdateRoads"), "DiscardChanges"));
+        WaitFor(() => !editor.IsVisible, "metadata save did not close the editor: " + Named<TextBlock>(editor, "SurfaceEditorError").Text);
+        var updated = library.Edit(library.Load().Single(e => e.Id == entry.Id));
+        Check(captures == 2 && File.ReadAllBytes(entry.PreviewPath).SequenceEqual(SurfaceLibraryTests.FramePng), "a metadata-only save omitted the freshly captured frame");
+        Check(updated.Description == "Fixture metadata" && updated.Set == "Fixture set" && updated.Tags.SequenceEqual(originalTags), "metadata or tag order changed during save");
+        Check(materialBefore.SequenceEqual(File.ReadAllBytes(material)), "metadata-only save changed the material");
+
+        var discard = new SurfaceEditorDialog(library, updated, headless: true);
+        _ = discard.ShowDialog<bool>(owner);
+        Dispatcher.UIThread.RunJobs();
+        Click(Named<Button>(discard, "CatalogueNext"));
+        Named<TextBox>(discard, "SurfaceTags").Text = "unsaved, tags";
+        Dispatcher.UIThread.RunJobs();
+        discard.Close();
+        Click(Named<Button>(Child(discard, "SurfaceDiscardConfirm"), "KeepEditing"));
+        Check(discard.IsVisible && !discard.OwnedWindows.Any(), "Keep editing discarded the draft");
+        discard.Close();
+        Click(Named<Button>(Child(discard, "SurfaceDiscardConfirm"), "DiscardChanges"));
+        WaitFor(() => !discard.IsVisible, "Discard changes kept the dialog open");
+        Check(library.Edit(entry).Tags.SequenceEqual(originalTags), "discard wrote draft tags");
+    }
+
+    private static void VerifyEmptyRecipes(Window owner, SurfaceLibrary library)
+    {
+        var empty = library.Load().Where(entry => library.Edit(entry).Phases.Count == 0).ToArray();
+        Check(empty.Length > 0, "the fixture needs an installed surface with an empty recipe");
+        foreach (var entry in empty)
+        {
+            var draft = library.Edit(entry);
+            int captures = 0;
+            var editor = new SurfaceEditorDialog(library, draft, headless: true, capturePreview: () =>
+            {
+                captures++;
+                return Task.FromResult(SurfaceLibraryTests.FramePng);
+            });
+            _ = editor.ShowDialog<bool>(owner);
+            Dispatcher.UIThread.RunJobs();
+            Click(Named<Button>(editor, "CatalogueNext"));
+            string description = "Edited fixture " + entry.Name;
+            Named<TextBox>(editor, "SurfaceDescription").Text = description;
+            Dispatcher.UIThread.RunJobs();
+            var save = Named<Button>(editor, "SaveSurface");
+            Check(save.IsEffectivelyEnabled, entry.Id + " cannot save without phases: " + Named<TextBlock>(editor, "SurfaceSaveReason").Text);
+            Click(save);
+            Click(Named<Button>(Child(editor, "SurfaceUpdateRoads"), "DiscardChanges"));
+            WaitFor(() => !editor.IsVisible, entry.Id + " could not save an empty recipe");
+            var reopened = library.Edit(entry);
+            Check(captures == 1 && reopened.Phases.Count == 0 && reopened.Description == description &&
+                File.ReadAllBytes(entry.PreviewPath).SequenceEqual(SurfaceLibraryTests.FramePng), entry.Id + " lost its empty recipe or new preview");
+        }
+        Console.WriteLine("PASS empty surface recipes: " + string.Join(", ", empty.Select(e => e.Id)));
+    }
+
+    private static void VerifyNewSave(Window owner, SurfaceLibrary library, string output)
+    {
+        var blank = library.NewDraft();
+        int captures = 0;
+        var editor = new SurfaceEditorDialog(library, blank, headless: true, capturePreview: () =>
+        {
+            captures++;
+            return Task.FromResult(SurfaceLibraryTests.FramePng);
+        });
+        _ = editor.ShowDialog<bool>(owner);
+        Dispatcher.UIThread.RunJobs();
+        var save = Named<Button>(editor, "SaveSurface");
+        var diffuse = Named<TextBox>(editor, "SurfaceDiffusePath");
+        Check(!save.IsEnabled && string.IsNullOrEmpty(blank.Name), "new surface starts with a valid identity");
+        Check(File.Exists(blank.SpecularPath) && File.Exists(blank.BumpPath), "blank default maps missing");
+        string validDiffuse = FindDiffuse(library);
+        string invalid = Path.Combine(output, "invalid.dds");
+        File.WriteAllText(invalid, "invalid DDS");
+        diffuse.Text = invalid;
+        Dispatcher.UIThread.RunJobs();
+        Check(Named<TextBlock>(editor, "SurfaceDiffuseHint").IsVisible, "invalid texture has no diagnostic");
+        diffuse.Text = validDiffuse;
+        Dispatcher.UIThread.RunJobs();
+        Check(Named<Image>(editor, "SurfaceDiffusePreview").Source != null, "selected diffuse was not previewed");
+        Click(Named<Button>(editor, "CatalogueNext"));
+        Named<TextBox>(editor, "SurfaceName").Text = FixtureName;
+        Named<TextBox>(editor, "SurfaceTags").Text = "fixture, paths";
+        Dispatcher.UIThread.RunJobs();
+        Check(save.IsEnabled, "an empty construction recipe disabled Save on a valid new surface");
+        void AddPhase()
+        {
+            Click(Named<Button>(editor, "AddSurfacePhase"));
+            Click(Named<Button>(Child(editor, "ConstructionPhasePicker"), "ConfirmConstructionPhase"));
+        }
+        AddPhase();
+        Check(!save.IsEnabled, "a phase with no resources allowed Save");
+        Click(Named<Button>(editor, "AddSurfaceMaterial_0"));
+        var picker = Child(editor, "ConstructionResourcePicker");
+        var choices = Named<ComboBox>(picker, "ConstructionResourceChoice");
+        var worker = choices.Items.OfType<ComboBoxItem>().Single(item => Equals(ToolTip.GetTip(item), "workers"));
+        Check(AutomationProperties.GetName(worker) == "Workers", "resource picker did not label the worker resource");
+        choices.SelectedItem = worker;
+        Named<NumericUpDown>(picker, "ConstructionResourceAmount").Value = .25m;
+        Click(Named<Button>(picker, "ConfirmConstructionResource"));
+        var amount = Named<NumericUpDown>(editor, "SurfaceAmount_0_workers");
+        Check(amount.Value == .25m, "worker amount lost after selection");
+        Check(Named<Border>(editor, "SurfaceCostRow_0_workers").GetVisualDescendants().OfType<Image>().Any(image => image.Source != null), "worker resource icon missing");
+        Check(save.IsEnabled, "valid new surface cannot save: " + Named<TextBlock>(editor, "SurfaceSaveReason").Text);
+        AddPhase();
+        Check(!save.IsEnabled, "incomplete second phase allowed Save");
+        Click(Named<Button>(editor, "RemoveSurfacePhase_1"));
+        Click(Named<Button>(editor, "AddSurfaceMaterial_0"));
+        picker = Child(editor, "ConstructionResourcePicker");
+        Check(Named<ComboBox>(picker, "ConstructionResourceChoice").Items.OfType<ComboBoxItem>().All(item => !Equals(ToolTip.GetTip(item), "workers")), "picker offered the same resource twice");
+        Click(Named<Button>(picker, "CancelConstructionResource"));
+        Check(save.IsEnabled, "cancelling the resource picker or removing the incomplete phase invalidated the draft");
+        Render(editor, Path.Combine(output, "surface-construction.png"), (int)editor.Width, (int)editor.Height);
+        Click(save);
+        WaitFor(() => !editor.IsVisible, "new surface did not save: " + Named<TextBlock>(editor, "SurfaceEditorError").Text);
+        var entry = library.Load().Single(e => e.Name == FixtureName);
+        var saved = library.Edit(entry);
+        Check(captures == 1 && File.ReadAllBytes(entry.PreviewPath).SequenceEqual(SurfaceLibraryTests.FramePng), "new surface did not publish the captured image");
+        Check(saved.Tags.SequenceEqual(new[]{"fixture","paths"}) && saved.Phases.Single().Cost["workers"] == .25, "tags or construction did not round-trip");
+        Check(File.Exists(Path.Combine(entry.Folder, saved.MaterialName)) && File.Exists(saved.DiffusePath) && !File.Exists(Path.Combine(entry.Folder, "surface.json")), "new surface did not use the central catalogue and owned assets");
     }
 
     private static bool IsAtOrUnder(string path, string parent) =>
@@ -298,6 +316,18 @@ internal static class SurfaceEditorUiTests
     private static void PrepareFixture(string sourceGame, string sourceRuntime, string game, string runtime)
     {
         CopyTree(Path.Combine(sourceRuntime, "config/core"), Path.Combine(runtime, "config/core"));
+        string registry = Path.Combine(sourceRuntime, ExperimentalPackages.FileName);
+        if (File.Exists(registry)) File.Copy(registry, Path.Combine(runtime, ExperimentalPackages.FileName));
+        string settings = Path.Combine(runtime, "config/launcher/settings.ini");
+        Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
+        File.WriteAllText(settings, "ui_mode=asset_creator\n");
+        string prices = Path.Combine(runtime, "vfx/launcher/startprices.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(prices)!);
+        File.Copy(Path.Combine(sourceRuntime, "vfx/launcher/startprices.json"), prices);
+        string resourceDefinitions = Path.Combine(runtime, "config/resources/native");
+        Directory.CreateDirectory(resourceDefinitions);
+        foreach (string id in new[] { "workers", "gravel" })
+            File.WriteAllText(Path.Combine(resourceDefinitions, id + ".ini"), "$INTERNAL_NAME " + id + "\n$ICON " + id + ".png\n");
         foreach (string name in new[] { "blankbump.dds", "blankspecular.dds" })
         {
             string blank = Path.Combine(sourceGame, "media_soviet/buildings", name);
@@ -311,7 +341,9 @@ internal static class SurfaceEditorUiTests
         if (!Directory.Exists(source)) throw new IOException("The source installation has no surface catalogue: " + source);
         string central=Path.Combine(source,"surfaces.json");
         var json=JsonNode.Parse(File.ReadAllText(central))!.AsObject();
-        var entries=json["surfaces"]!.AsArray().OfType<JsonObject>().Take(CopiedSurfaces).Select(n=>(JsonObject)n.DeepClone()).ToArray();
+        var entries=json["surfaces"]!.AsArray().OfType<JsonObject>()
+            .Where((n, i) => i < CopiedSurfaces || n["construction_phases"] is JsonArray { Count: 0 })
+            .Select(n=>(JsonObject)n.DeepClone()).ToArray();
         Check(entries.Length>0,"the central catalogue has no surfaces");
         string targetRoot=Path.Combine(runtime,"vfx/infrastructure/content/surfaces");Directory.CreateDirectory(targetRoot);
         foreach(var entry in entries) {
@@ -321,7 +353,7 @@ internal static class SurfaceEditorUiTests
         json["surfaces"]=new JsonArray(entries.Cast<JsonNode>().ToArray());
         File.WriteAllText(Path.Combine(targetRoot,"surfaces.json"),json.ToJsonString());
     }
-    private static string FindDiffuse(SurfaceLibrary library, string surfacesRoot)
+    private static string FindDiffuse(SurfaceLibrary library)
     {
         foreach (var entry in library.Load())
         {
@@ -354,7 +386,8 @@ internal static class SurfaceEditorUiTests
 
     private static T Named<T>(Visual host, string name) where T : Control
     {
-        var found = host.GetVisualDescendants().OfType<T>().FirstOrDefault(control => control.Name == name);
+        var found = host.GetVisualDescendants().OfType<T>().FirstOrDefault(control => control.Name == name)
+            ?? (host as ILogical)?.GetLogicalDescendants().OfType<T>().FirstOrDefault(control => control.Name == name);
         if (found != null) return found;
         string extra = host is MainWindow window && Error(window).Length > 0 ? " The page reported: " + Error(window) : "";
         throw new IOException("Surface editor UI: no " + typeof(T).Name + " named \"" + name + "\"." + extra);

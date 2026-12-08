@@ -74,6 +74,7 @@ internal sealed partial class SurfaceLibrary
         ExclusiveFolder(root,current);
         using var doc=JsonDocument.Parse(node.ToJsonString());
         var d=new SurfaceDraft{Id=current.Id,Name=current.Name,Source=current.Source,Existing=current,OriginalCatalogue=bytes,OriginalEntry=System.Text.Encoding.UTF8.GetBytes(node.ToJsonString()),
+            Description=(string?)node["description"]??"",Set=(string?)node["set"]??"",Tags=node["tags"]?.Deserialize<string[]>()??[],
             RenderChannel=Int(doc.RootElement,"render_channel",2),Phases=ReadPhases(doc.RootElement),OriginalFiles=Snapshot(current.Folder),
             MaterialName=AssetName((string?)node["material"]??current.Id+".mtl"),DiffuseName=AssetName((string?)node["diffuse"]??current.Id+".dds"),SpecularName=AssetName((string?)node["spec"]??current.Id+"_spec.dds"),BumpName=AssetName((string?)node["bump"]??current.Id+"_bump.dds"),PreviewName=AssetName((string?)node["preview"]??"preview.png")};
         d.MaterialTemplate=Utf8NoBom.GetBytes(CatalogueMaterial.Read(node,current.Folder));
@@ -82,39 +83,19 @@ internal sealed partial class SurfaceLibrary
         d.DiffusePath=Configuration.Within(current.Folder,d.DiffuseName);
         d.SpecularPath=Configuration.Within(current.Folder,d.SpecularName);
         d.BumpPath=Configuration.Within(current.Folder,d.BumpName);
+        CatalogueNormalMap.ReadSurface(d,node,current.Folder);
         if(ReadTextureFile(d.DiffusePath,out var originalTexture,out _)==null)
             DescribeDds(originalTexture,out d.OriginalTextureWidth,out d.OriginalTextureHeight,out _);
         if(node["blueprint"] is JsonValue blueprint){d.BlueprintName=AssetName(blueprint.GetValue<string>());d.BlueprintPath=Configuration.Within(current.Folder,d.BlueprintName);}
         d.OriginalAppearance=AppearanceSnapshot(d);
-        if(File.Exists(current.PreviewPath))d.OriginalPreview=File.ReadAllBytes(current.PreviewPath);
         return d;
     }
     private static SurfaceDraft AppearanceSnapshot(SurfaceDraft d)=>new(){
         DiffusePath=d.DiffusePath,SpecularPath=d.SpecularPath,BumpPath=d.BumpPath,
         DiffuseColor=d.DiffuseColor.ToArray(),SpecularColor=d.SpecularColor.ToArray(),AmbientColor=d.AmbientColor.ToArray(),
-        DiffuseStrength=d.DiffuseStrength,SpecularStrength=d.SpecularStrength,AmbientStrength=d.AmbientStrength,SpecularPower=d.SpecularPower
+        DiffuseStrength=d.DiffuseStrength,SpecularStrength=d.SpecularStrength,AmbientStrength=d.AmbientStrength,SpecularPower=d.SpecularPower,
+        BumpStrength=d.BumpStrength,OriginalNormalSource=d.OriginalNormalSource
     };
-    internal static byte[] SavedPreview(SurfaceDraft d)
-    {
-        var old=d.OriginalAppearance;
-        bool sameTextures=old!=null&&string.Equals(old.DiffusePath,d.DiffusePath,StringComparison.OrdinalIgnoreCase)
-            &&string.Equals(old.SpecularPath,d.SpecularPath,StringComparison.OrdinalIgnoreCase)&&string.Equals(old.BumpPath,d.BumpPath,StringComparison.OrdinalIgnoreCase);
-        bool sameAppearance=sameTextures&&old!.DiffuseColor.SequenceEqual(d.DiffuseColor)&&old.SpecularColor.SequenceEqual(d.SpecularColor)
-            &&old.AmbientColor.SequenceEqual(d.AmbientColor)&&old.DiffuseStrength==d.DiffuseStrength&&old.SpecularStrength==d.SpecularStrength
-            &&old.AmbientStrength==d.AmbientStrength&&old.SpecularPower==d.SpecularPower;
-        // Preserve the authored image byte-for-byte for identity/construction-only saves.
-        if(sameAppearance&&d.OriginalPreview!=null)return d.OriginalPreview;
-        using var renderer=new SurfaceMaterialPreview();
-        var current=renderer.Render(d);
-        if(sameTextures&&d.OriginalPreview!=null){
-            // Older catalogues may contain an incomplete/missing image. It is not
-            // a usable lighting reference, but must not block an appearance save.
-            SkiaSharp.SKBitmap? reference=null;
-            try{reference=SkiaSharp.SKBitmap.Decode(d.OriginalPreview);}catch(ArgumentException){ }
-            using(reference){if(reference!=null)return SurfaceMaterialPreview.AdjustReference(d.OriginalPreview,renderer.Render(old!),current);}
-        }
-        return current;
-    }
     private void CheckCatalogue(byte[] before)
     {
         if(!File.Exists(CentralPath)||!ReadCentralBytes().AsSpan().SequenceEqual(before))throw new IOException("The surface catalogue changed outside the editor. Reopen it before saving.");
@@ -124,7 +105,7 @@ internal sealed partial class SurfaceLibrary
         string temp=CentralPath+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{File.WriteAllBytes(temp,bytes);File.Move(temp,CentralPath,true);}finally{if(File.Exists(temp))File.Delete(temp);}
     }
-    private SurfaceEntry SaveCentral(SurfaceDraft d,bool updateRoads)
+    private SurfaceEntry SaveCentral(SurfaceDraft d,bool updateRoads,byte[] nativePreviewPng)
     {
         string? problem=Validate(d);if(problem!=null)throw new InvalidDataException(problem);
         byte[] before=d.OriginalCatalogue??throw new IOException("Reopen this surface before saving.");CheckCatalogue(before);
@@ -154,10 +135,12 @@ internal sealed partial class SurfaceLibrary
                 string target=Path.Combine(publication,pair.Item1);File.Copy(pair.Item2,target,true);RequireStaged(target,pair.Item2,pair.Item3,pair.Item1,d.OriginalTextureWidth>0||IsRetainedTexture(d,pair.Item2));
             }
             if(d.BlueprintPath.Length>0){string target=Configuration.Within(publication,d.BlueprintName);File.Copy(d.BlueprintPath,target,true);RequireStaged(target,d.BlueprintPath,true,"blueprint",true);}
-            File.WriteAllBytes(Path.Combine(publication,d.PreviewName),SavedPreview(d));
+            CatalogueNormalMap.WriteSurface(d,node,publication,BumpName(d));
+            File.WriteAllBytes(Configuration.Within(publication,d.PreviewName),nativePreviewPng);
             var changes=updateRoads?PrepareRoadUpdates(d,publication,staging):new List<SurfaceFolderUpdate>();
             changes.Add(new(folder,publication,editing?d.OriginalFiles:null));
             byte[] after=System.Text.Encoding.UTF8.GetBytes(root.ToJsonString(Indented)+"\n");
+            if(after.Length>MaxJsonBytes)throw new InvalidDataException("The edited surface catalogue exceeds 2 MiB.");
             string backup=Path.Combine(runtimeRoot,"backups/surfaces",operation);Directory.CreateDirectory(backup);File.WriteAllBytes(Path.Combine(backup,"surfaces.json"),before);
             CommitFolders(changes,backup,()=>{CheckCatalogue(before);if(!editing&&d.CopyFolder!=null)RequireUnchanged(d,d.CopyFolder);ReplaceCatalogue(after);published=true;},()=>{if(published)ReplaceCatalogue(before);});
             return entry;

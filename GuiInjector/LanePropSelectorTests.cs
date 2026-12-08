@@ -478,18 +478,21 @@ internal static class LanePropSelectorTests
         int count = library.Load(contentKind).Count;
         var create = OpenDialog(); Click(Find<Button>(create.Dialog, "Create" + prefix + "Content"));
         var newEditor = create.Dialog.OwnedWindows.OfType<RoadContentEditorDialog>().Single();
+        Click(Find<Button>(newEditor, "CatalogueNext"));
         Check(!newEditor.RequiresSharedSaveConfirmation && Find<TextBox>(newEditor, "ContentName").Text == "", "Create new did not hand off an empty independent draft");
         CloseEditor(newEditor); Wait(() => Find<Button>(create.Dialog, "Apply" + prefix).IsEnabled); create.Dialog.Close(); Pump();
         Check(library.Load(contentKind).Count == count, "cancelled Create published an entry");
 
         var copy = OpenDialog(); Click(Find<Button>(copy.Dialog, "Edit" + prefix));
         var nested = copy.Dialog.OwnedWindows.OfType<RoadContentEditorDialog>().Single();
+        Click(Find<Button>(nested, "CatalogueNext"));
         Check(!nested.RequiresSharedSaveConfirmation && Find<TextBox>(nested, "ContentName").Text?.EndsWith(" - Copy") == true, "Native edit is not a copy draft");
         CloseEditor(nested); Wait(() => Find<Button>(copy.Dialog, "Apply" + prefix).IsEnabled); copy.Dialog.Close(); Pump();
         Check(library.Load(contentKind).Count == count, "cancelled Native editor published a copy");
 
         var saveCopy = OpenDialog(); Click(Find<Button>(saveCopy.Dialog, "Edit" + prefix));
         var saveEditor = saveCopy.Dialog.OwnedWindows.OfType<RoadContentEditorDialog>().Single();
+        Click(Find<Button>(saveEditor, "CatalogueNext"));
         Find<TextBox>(saveEditor, "ContentName").Text = "Saved in picker " + kind;
         Click(Find<Button>(saveEditor, "SaveRoadContent"));
         Wait(() => !saveEditor.IsVisible || Find<Button>(saveEditor, "SaveRoadContent").IsEnabled);
@@ -502,6 +505,7 @@ internal static class LanePropSelectorTests
 
         var shared = OpenDialog(); Click(Find<Button>(shared.Dialog, prefix + "Choice_" + savedId)); Click(Find<Button>(shared.Dialog, "Edit" + prefix));
         var sharedEditor = shared.Dialog.OwnedWindows.OfType<RoadContentEditorDialog>().Single();
+        Click(Find<Button>(sharedEditor, "CatalogueNext"));
         Check(sharedEditor.RequiresSharedSaveConfirmation, "non-Native edit bypasses shared save confirmation");
         Find<TextBox>(sharedEditor, "ContentName").Text = "Shared save " + kind; Click(Find<Button>(sharedEditor, "SaveRoadContent"));
         var confirmation = sharedEditor.OwnedWindows.Single(w => w.Name == "RoadContentSaveConfirmation");

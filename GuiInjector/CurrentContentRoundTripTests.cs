@@ -82,7 +82,7 @@ internal static class CurrentContentRoundTripTests
                 Check(library.Validate(draft)!=null,"Newly selected mismatched-width optional map was accepted.");
                 draft.SpecularPath=retainedSpecular;
             }
-            var saved=library.Save(draft);var reopened=library.Edit(saved);var after=JsonNode.Parse(reopened.OriginalEntry!)!.AsObject();
+            var saved=library.Save(draft,false,File.ReadAllBytes(entry.PreviewPath));var reopened=library.Edit(saved);var after=JsonNode.Parse(reopened.OriginalEntry!)!.AsObject();
             Check(after["id"]!.ToJsonString()==before["id"]!.ToJsonString()&&after["internal_name"]!.ToJsonString()==before["internal_name"]!.ToJsonString(),"Surface identity changed.");
             foreach(string key in new[]{"blueprint","description","set","source","cost_unit","construction_phases"})Check(JsonNode.DeepEquals(before[key],after[key]),"Surface metadata changed: "+entry.Id+" "+key);
             SameAssets(entry.Folder,assets);

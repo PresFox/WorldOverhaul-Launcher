@@ -1,45 +1,27 @@
-# Content catalogue contract
+# Content catalogue editors
 
-Runtime root: `WorldOverhaul/vfx/infrastructure/content`.
+Infrastructure discovers its catalogues under `WorldOverhaul/vfx/infrastructure/content`. Core trees live under `WorldOverhaul/vfx/core/trees`. Each shared editor keeps its draft while the user moves between Appearance and Details. Appearance holds the assets, native preview and object controls. Details holds the name, other catalogue metadata and applicable construction costs. Saving an existing entry preserves its identity.
 
-| Category | Authoritative file | Entry array |
-|---|---|---|
-| Surfaces | `surfaces/surfaces.json` | `surfaces` |
-| Lights | `lights/lights.json` | `lights` |
-| Props | `props/props.json` | `props` |
-| Markings | `markings/markings.json` | `markings` |
+| Catalogue files | Appearance and controls |
+|---|---|
+| `surfaces/surfaces.json` | Diffuse, specular and normal textures on two adjoining 4.6 m road lanes. Save captures the edited material in the native viewer for the catalogue PNG. |
+| `lights/lights.json` | Model and material with selectable lamps, offsets, radius, colour and strength. |
+| `props/props.json`, `barriers/barriers.json`, `tree_holes/tree_holes.json` | Roadside assets. A barrier can preview a run of sections at its placement spacing. The authored road top view has its own image. |
+| `poles/tram_poles.json`, `poles/trolley_poles.json` | Road transit poles and their wire height. |
+| `electricity/electricity.json` | Overhead pylons and underground cables, role and material variants, wire attachments and cable parameters. |
+| `fences/fences.json`, `heating/heating.json`, `industrial_pipes/industrial_pipes.json`, `conveyors/conveyors.json` | Choose a model role such as primary span, secondary span, pillar or portal. Heating roles use a common material when the catalogue provides a single MTL. |
+| `plumbing/plumbing.json`, `foot_bridges/foot_bridges.json` | Individual parts, their models, materials and applicable construction recipes. |
+| `road_bridges/bridges.json` | Existing bridge types, deck and pillar assets, optional railings, usable deck fraction and speed/width limits. The directory identifies the preset. The blank definition INI and its required-token overrides determine the effective model and material filenames. |
+| `factory_connections/factory_connections.json` | Procedural ribbon materials, including foundation, edges, arrows and blueprint layers. The selected material appears on a native demonstration strip. |
+| `junctions/junctions.json` | Signal poles and heads, priority signs and optional pedestrian signals. The signal controls edit lamps, emissives, phases and authored transforms. |
+| Core `trees.json` | Tree model, seasonal materials and forestry settings. Seasonal species offer Grow, Fall and Winter in the preview. |
 
-These are the only JSON files beneath `content`. Asset directories contain models,
-textures, previews and generated materials, not individual entry JSON files.
-`asset_directory` resolves relative to the category directory; entry asset filenames
-resolve relative to that directory. Marking assets resolve directly under `markings`.
+## Materials, eras and costs
 
-- Common identity: `id`, `name`, `source`; explicit `native: false` permits deletion.
-- Surfaces: diffuse/spec/bump, material and preview assets, render channel,
-  `construction_phases` and construction metadata.
-- Lights: model/material/textures/preview, `dimensions`, `lamps` with
-  `offset_x`, `offset_y` (height), `offset_z`, `radius`, and inline construction.
-- Props: `type` (`barrier`, `tram`, `trolley`, `other`), model/material/textures,
-  `dimensions`, `preview`, `preview_top`, and inline construction. Pole entries
-  include their lane token/render channel. The same props JSON also contains
-  `lane_types` for default tram/trolley lane metadata and construction without a
-  selected pole; no external special-lanes catalogue is needed.
-- Markings: token, preview, colour/style, texture, width, stripe and gap lengths.
-  Direction arrows are texture entries rather than `$ADD_LINES` profiles.
+An entry’s asset directory is relative to the catalogue folder. Its model and material references are relative to that asset directory. Within an MTL, native-media texture directives resolve under the selected installation’s `media_soviet`. MTL-relative directives resolve beside the material. Some older catalogues also carry a `material_definition` array of MTL lines. The editor uses the entry’s referenced MTL and preserves the format expected by that catalogue when it saves.
 
-`material_definition` is an ordered JSON array of MTL lines. It owns all material
-values, texture slots, submaterials and otherwise unknown directives. Existing MTL
-files are derivatives; they must not override JSON when editing or exporting.
-Explicitly importing an MTL captures its complete definition into JSON. Generated
-MTL texture references are rewritten together with copied textures. Native-media
-texture references resolve under the game's `media_soviet` directory.
+Model material adjustments are scoped to the selected role, named submaterial and appearance. Diffuse and specular gains produce real MTL colour values. Normal strength produces a derived DDS and retains a copy of the original normal for later adjustments. Models that reference the same physical asset can have independent appearances when the catalogue gives them separate material fields.
 
-The marking INI at `config/infrastructure/_profiles/line_profiles.ini` is a generated
-runtime derivative of markings JSON. Editable construction data is inline, not an
-external `special_lanes.json` reference. Unknown entry and root metadata survive
-catalogue saves, including `lane_types`; external edits prevent stale drafts saving.
+Era-enabled records expose Old, Mid and Late. The game also reads `era.default` with eras disabled and as its fallback. Saving writes Mid into that slot. Old and Late keep their own assets and recipes. Construction amounts retain their authored quantity basis, such as a metre of span, a fence mesh quantity or a bridge support.
 
-Parser fallback assets (track DDS files, default poles, wires and similar defaults)
-remain directly under `vfx/infrastructure`. They are not moved into this library.
-Road definitions continue to own their exported asset copies; catalogue updates
-use the existing confirmation and propagation paths.
+The existing marking profile editor continues to handle line width, colour, texture and dash spacing. It generates `config/infrastructure/_profiles/line_profiles.ini`. Road definitions continue to own their exported asset copies and use their existing confirmation and propagation paths.

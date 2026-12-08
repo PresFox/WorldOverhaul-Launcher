@@ -362,6 +362,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     unsigned frame_limit=0,width=1100,height=760,requested_frames=0;
     bool height_explicit=false;
     std::filesystem::path capture_frame_path;
+    std::filesystem::path surface_preview_material;
     std::filesystem::path sheet_material,sheet_output;
     std::optional<std::wstring> comparison_name;
     std::optional<float> road_sheet_heading;
@@ -382,6 +383,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         for(int i=1;i<argc;++i){
             const std::wstring_view arg=argv[i];
             if(arg==L"--stdio")stdio_mode=automatic=true;
+            if(arg==L"--road-surface-preview"){initial_mode="center-orbit";interactive=true;}
             // --road <definition.ini> is also the interactive editor's entry point.
             const bool road_mtl = arg==L"--road" && i+1<argc &&
                 _wcsicmp(std::filesystem::path(argv[i+1]).extension().c_str(),L".mtl")==0;
@@ -433,6 +435,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             else if(arg==L"--phase" && i+1<argc)initial_phase=native_viewer::parse_game_phase(lighting_argument(argv[++i]));
             else if(arg==L"--content-root" && i+1<argc)content_root=std::filesystem::absolute(argv[++i]);
             else if(arg==L"--road" && i+1<argc)road=std::filesystem::absolute(argv[++i]);
+            else if(arg==L"--road-surface-preview" && i+1<argc)surface_preview_material=std::filesystem::absolute(argv[++i]);
             else if(arg==L"--road-source" && i+1<argc)road_source=std::filesystem::absolute(argv[++i]);
             else if(arg==L"--rail" && i+1<argc)rail=std::filesystem::absolute(argv[++i]);
             else if(arg==L"--rail-source" && i+1<argc)rail_source=std::filesystem::absolute(argv[++i]);
@@ -485,7 +488,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             height=comparison_name?1600:400;
             initial_mode="Off";
         }
-        if((!road.empty()?1:0)+(!rail.empty()?1:0)+(!bridge.empty()?1:0)+(!model.empty()?1:0)>1)throw std::runtime_error("Choose only one of --road, --rail, --bridge or --model");
+        if((!road.empty()?1:0)+(!rail.empty()?1:0)+(!bridge.empty()?1:0)+(!model.empty()?1:0)+(!surface_preview_material.empty()?1:0)>1)
+            throw std::runtime_error("Choose only one of --road, --rail, --bridge, --model or --road-surface-preview");
         if((!road.empty()||!rail.empty()||!bridge.empty())&&initial_top&&!height_explicit)height=350;
         if(!capture_frame_path.empty()) {
             if(!frame_limit || _wcsicmp(capture_frame_path.extension().c_str(),L".png")!=0 ||
@@ -598,6 +602,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::vector<native_viewer::BillboardState> road_light_states;float road_light_factor=-1;
         std::vector<native_viewer::BillboardState> asset_light_states;float asset_light_factor=-1;
         std::uint64_t road_scene_revision{};
+        std::optional<std::uint64_t> surface_preview_revision,asset_preview_revision;
+        Json surface_preview_layout=Json::Null();
+        const auto surface_preview_active=[&]{return surface_preview_revision==road_scene_revision;};
         std::vector<native_viewer::RoadPreviewEditTarget> road_edit_targets;
         std::map<float,float> bridge_walk_profile;
         std::map<std::string,std::size_t> road_edit_ids;
@@ -906,6 +913,31 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(!road.empty()){if(!model.empty())throw std::runtime_error("Choose either --road or --model");load_road(road,road_era,road_length,false,road_source,road_junction_scene);}
         if(!rail.empty())load_road(rail,rail_era,rail_length,false,rail_source,false,true,rail_form);
         if(!bridge.empty())load_road(bridge,bridge_era,bridge_length,false,bridge_source,false,false,"auto",true,bridge_height);
+        const auto load_surface_preview=[&](const std::filesystem::path& mtl,bool preserve){
+            const bool keep_camera=preserve&&surface_preview_active();
+            auto candidate=std::make_unique<native_viewer::RoadLayer>(terrain_cache.directory(),visuals);
+            candidate->initialize(engine);
+            auto layout=native_viewer::install_road_surface_preview(mtl,
+                content_root.empty()?root/L"WorldOverhaul":content_root,*candidate);
+            // Validate and load the replacement before changing the current scene.
+            clear_road();
+            scene.clear_model();scene.replace_primitives({});billboards.replace({});
+            asset_light_states.clear();asset_light_factor=-1;
+            if(forest&&!tree_instances.empty())forest->replace_instances({});
+            tree_instances.clear();footpath_loaded=false;
+            roads.swap(candidate);
+            surface_preview_layout=std::move(layout);
+            surface_preview_revision=road_scene_revision;
+            const float half_width=static_cast<float>(surface_preview_layout.at("widthMeters").as_number())*.5f;
+            const float half_length=static_cast<float>(surface_preview_layout.at("lengthMeters").as_number())*.5f;
+            const float surface_y=roads->layers().front().vertices.front().y;
+            const float low[]{-half_width,surface_y,-half_length},high[]{half_width,surface_y,half_length};
+            controller.set_model_bounds(low,high,float(width)/height,false,keep_camera);
+            reset_camera=native_viewer::road_surface_preview_camera();
+            if(!keep_camera)controller.set_camera(reset_camera);
+            scene.set_camera(controller.camera());
+        };
+        if(!surface_preview_material.empty())load_surface_preview(surface_preview_material,false);
         const auto change_camera_mode=[&](const std::string& mode){
             const bool was_ground=ground_mode||editor_mode;
             const bool was_editor=editor_mode;
@@ -951,7 +983,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             scene.shutdown();
             engine.shutdown();
         };
-        const auto initialize_renderer=[&](unsigned w,unsigned h) {
+        const auto initialize_renderer=[&](unsigned w,unsigned h,std::int64_t frame_sequence=0) {
             engine.initialize(window.value,root,w,h);
             scene.set_viewport(w,h);
             scene.initialize(engine);
@@ -962,7 +994,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 forest->replace_instances(combined_trees(road_trees));
             }
             if(!frame_stream_name.empty())
-                frame_stream=std::make_unique<native_viewer::FrameStream>(frame_stream_name,w,h,scene.frame_device_resource());
+                frame_stream=std::make_unique<native_viewer::FrameStream>(frame_stream_name,w,h,scene.frame_device_resource(),frame_sequence);
         };
         const auto switch_terrain=[&](native_viewer::TerrainPreset preset) {
             const auto previous=scene.terrain_preset();
@@ -995,8 +1027,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 std::rethrow_exception(failure);
             }
         };
-        const auto draw_scene = [&](float dt,bool footpath_icon=false) {
-            auto* visible_forest=footpath_icon?nullptr:forest.get();
+        const auto draw_scene = [&](float dt,bool clean_photo=false,bool include_forest=false) {
+            auto* visible_forest=(!clean_photo||include_forest)?forest.get():nullptr;
             engine.begin_frame();scene.render(dt,
                 [&](){
                     roads->draw_late(scene.native_shadows(),&scene);
@@ -1004,7 +1036,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 },
                 [&](){if(visible_forest)visible_forest->refresh(scene.native_shadows());},
                 [&](unsigned cascade){if(visible_forest)visible_forest->draw_shadow(cascade);},
-                [&](){roads->draw_early(scene.native_shadows(),&scene);},footpath_icon,
+                [&](){roads->draw_early(scene.native_shadows(),&scene);},clean_photo,
                 [&](const native_viewer::ParticleDepth& depth){
                     billboards.draw(scene.native_camera(),scene.native_lighting(),scene.clock_lighting().darkness,depth);
                 });
@@ -1072,6 +1104,47 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             response.set("sectionStart",vector_json(composition.section_start));
             response.set("sectionEnd",vector_json(composition.section_end));
         };
+        const auto capture_catalogue_preview=[&](const Json& request,std::int64_t id,Json& response,bool road_surface) {
+            const bool active=road_surface?surface_preview_active():asset_preview_revision==road_scene_revision;
+            if(!active||request.at("sceneRevision").as_int64()!=static_cast<std::int64_t>(road_scene_revision))
+                throw std::runtime_error("The catalogue preview has changed. Wait for the selected asset before taking its picture.");
+            const auto size=dimension(request,"size");
+            if(size!=512)throw std::invalid_argument("Catalogue previews are 512 by 512 pixels");
+            const auto name=request.string_at("name");
+            const auto prior_camera=scene.camera();const auto prior_environment=scene.environment();
+            const auto prior_season=scene.season();const auto prior_hour=scene.time_of_day();
+            const auto prior_phase=scene.selected_phase();const bool prior_underground=scene.underground();
+            const auto prior_mapping=frame_stream_name;
+            const auto prior_sequence=frame_stream?frame_stream->sequence():0;
+            const auto capture_camera=road_surface?native_viewer::road_surface_preview_camera():prior_camera;
+            const bool capture_tree=!road_surface&&!tree_instances.empty();
+            const auto restore=[&]{
+                release_renderer();frame_stream_name=prior_mapping;
+                initialize_renderer(width,height,prior_sequence);
+                scene.set_season(prior_season);scene.set_environment(prior_environment);
+                if(prior_phase)scene.set_phase(*prior_phase);else scene.set_time_of_day(prior_hour);
+                scene.set_underground(prior_underground);scene.set_camera(prior_camera);
+            };
+            std::exception_ptr failure;
+            try{
+                // Start with a fresh HDR history even when the editor is already square.
+                // The first render of a new native timer has no previous frame interval.
+                // Later frames adapt exposure according to real elapsed time.
+                // The backbuffer size is independent of the embedded child HWND.
+                release_renderer();frame_stream_name.clear();initialize_renderer(size,size);
+                if(road_surface){
+                    scene.set_underground(false);scene.set_season(native_viewer::SceneSeason::Grow);
+                    scene.set_environment({true,true,true,"day"});scene.set_time_of_day(12);
+                }
+                scene.set_camera(capture_camera);
+                native_viewer::FrameStream photo(name,size,size,scene.frame_device_resource());
+                draw_scene(0,true,capture_tree);
+                response.set("frameSequence",Json::Integer(photo.publish(id)));
+                response.set("captureCamera",camera_json(capture_camera));
+            }catch(...){failure=std::current_exception();}
+            try{restore();}catch(...){running=false;throw std::runtime_error("Could not restore the editor after the catalogue photo");}
+            if(failure)std::rethrow_exception(failure);
+        };
         const auto execute=[&](const std::string& line,bool startup_command){
             auto id=Json::Null();auto response=Json::Object();
             try{
@@ -1084,6 +1157,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 const auto command=request.string_at("command");
                 if(command=="ping")response.set("protocol",Json::Integer(1));
                 else if(command=="getState"){
+                    response.set("roadSurfacePreview",surface_preview_active()?surface_preview_layout:Json::Null());
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                     response.set("inputSuspended",Json::Bool(input_suspended));
                     response.set("camera",camera_json(scene.camera()));response.set("environment",environment_json(scene.environment()));
@@ -1163,6 +1237,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     load_road(std::filesystem::u8path(road_path),std::wstring(era.begin(),era.end()),road_length,true,road_source_path,road_junction_scene);reset_input();
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                 }
+                else if(command=="setRoadSurfacePreview"){
+                    const bool preserve=!request.find("preserveView")||request.at("preserveView").as_bool();
+                    load_surface_preview(std::filesystem::u8path(request.string_at("material")),preserve);
+                    response.set("roadSceneRevision",Json::Integer(road_scene_revision));reset_input();
+                }
                 else if(command=="loadRail"){
                     const auto era=request.find("era")?request.string_at("era"):"default";
                     const auto source=request.find("sourceDefinition")?std::filesystem::u8path(request.string_at("sourceDefinition")):std::filesystem::path{};
@@ -1223,9 +1302,19 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                     auto all=candidate;all.insert(all.end(),road_trees.begin(),road_trees.end());
                     forest->replace_instances(all);tree_instances=std::move(candidate);response.set("treeCount",Json::Integer(all.size()));
+                    if(asset_preview_revision==road_scene_revision)++road_scene_revision;
                 }
-                else if(command=="clearTrees"){if(!forest)throw std::runtime_error("Tree catalogue is not enabled; start with --trees or --tree-catalogue");forest->replace_instances(road_trees);tree_instances.clear();}
-                else if(command=="loadModel"){const auto profile=request.find("shaderProfile")?native_viewer::parse_model_shader_profile(request.string_at("shaderProfile")):native_viewer::ModelShaderProfile::Generic;scene.load_model(request.string_at("model"),request.string_at("material"),profile);if(!request.find("preserveView")||!request.at("preserveView").as_bool())frame_model();}
+                else if(command=="clearTrees"){
+                    if(!forest)throw std::runtime_error("Tree catalogue is not enabled; start with --trees or --tree-catalogue");
+                    forest->replace_instances(road_trees);tree_instances.clear();
+                    if(asset_preview_revision==road_scene_revision)++road_scene_revision;
+                }
+                else if(command=="loadModel"){
+                    const auto profile=request.find("shaderProfile")?native_viewer::parse_model_shader_profile(request.string_at("shaderProfile")):native_viewer::ModelShaderProfile::Generic;
+                    scene.load_model(request.string_at("model"),request.string_at("material"),profile);
+                    if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;
+                    if(!request.find("preserveView")||!request.at("preserveView").as_bool())frame_model();
+                }
                 else if(command=="replaceAssetScene"){
                     const auto& values=request.at("instances");
                     if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("instances must be an array of at most 4096 models");
@@ -1261,6 +1350,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         else{auto& b=*bounds;b.minimum={std::min(b.minimum.x,point.x),std::min(b.minimum.y,point.y),std::min(b.minimum.z,point.z)};b.maximum={std::max(b.maximum.x,point.x),std::max(b.maximum.y,point.y),std::max(b.maximum.z,point.z)};}
                     };
                     for(const auto& layer:layers)for(const auto& v:layer.vertices)include({v.x,v.y,v.z});
+                    if(bounds)asset_preview_revision=road_scene_revision;
+                    response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                     // Markers must not enlarge otherwise well-defined asset framing.
                     if(!bounds)for(const auto& p:primitives)if(p.visible)include(p.position);
                     if(bounds){const float low[]{bounds->minimum.x,bounds->minimum.y,bounds->minimum.z},high[]{bounds->maximum.x,bounds->maximum.y,bounds->maximum.z};
@@ -1284,6 +1375,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     road_base_instances.clear();for(auto& season:road_citizen_instances)season.clear();road_lights.clear();road_light_states.clear();road_light_factor=-1;
                     asset_light_states.clear();asset_light_factor=-1;
                     if(!tree_instances.empty()){
+                        asset_preview_revision=road_scene_revision;
                         float low[]{1000000,1000000,1000000},high[]{-1000000,-1000000,-1000000};
                         for(const auto& tree:tree_instances){
                             const auto type=std::find_if(tree_catalogue->types.begin(),tree_catalogue->types.end(),[&](const auto& t){return t.internal_name==tree.type;});
@@ -1295,6 +1387,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         controller.set_model_bounds(low,high,float(width)/height,!preserve,preserve);scene.set_camera(controller.camera());
                         auto fitted=controller;fitted.set_model_bounds(low,high,float(width)/height,true);reset_camera=fitted.camera();
                     }
+                    response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                 }
                 else if(command=="replaceModelInstances"){
                     const auto& values=request.at("instances");if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("instances must be an array of at most 4096 models");
@@ -1307,7 +1400,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     auto candidate=surface_layers_value(request.at("layers"),visuals);roads->replace(candidate);clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
                 }
                 else if(command=="clearSurfaceLayers"){roads->clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();}
-                else if(command=="clearModel"){scene.clear_model();controller.clear_model();}
+                else if(command=="clearModel"){scene.clear_model();controller.clear_model();if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;}
                 else if(command=="setTerrainPreset"){
                     const auto preset=native_viewer::parse_terrain_preset(request.string_at("preset"));switch_terrain(preset);
                     controller.set_camera(scene.camera());scene.set_camera(controller.camera());reset_input();
@@ -1362,6 +1455,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 else if(command=="captureFootpathIcon"){
                     capture_footpath_icon(request,candidate.as_int64(),response);
+                }
+                else if(command=="captureRoadSurfacePreview"||command=="captureAssetPreview"){
+                    capture_catalogue_preview(request,candidate.as_int64(),response,command=="captureRoadSurfacePreview");
                 }
                 else if(command=="captureEditorFrame"){
                     if(!frame_stream)throw std::runtime_error("Set an editor frame mapping before capturing");
@@ -1480,6 +1576,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("resetTerrainEdits"));
             capabilities.push(Json::String("captureEditorFrame"));
             capabilities.push(Json::String("captureFootpathIcon"));
+            capabilities.push(Json::String("setRoadSurfacePreview"));
+            capabilities.push(Json::String("captureRoadSurfacePreview"));
+            capabilities.push(Json::String("captureAssetPreview"));
             ready.set("capabilities",std::move(capabilities));commands->send(ready.dump());
         }
         auto previous=std::chrono::steady_clock::now();unsigned frames=0;
@@ -1499,7 +1598,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(!input_suspended&&(ground_mode||editor_mode)&&(input.ground_exit_requested||(owner_active&&escape_down&&!ground_escape_down)))change_camera_mode("center-orbit");
             ground_escape_down=escape_down;
             if(scene_active){
-                const bool orbit_content_ready=controller.mode()!=native_viewer::CameraMode::CenterOrbit||!road_path.empty()||scene.model_bounds().has_value();
+                const bool orbit_content_ready=controller.mode()!=native_viewer::CameraMode::CenterOrbit||!road_path.empty()||surface_preview_active()||scene.model_bounds().has_value();
                 if(mouse_orbit_mode&&!orbit_tip_sent&&orbit_content_ready){send_control_tip("orbit");orbit_tip_sent=true;}
                 if((ground_mode||editor_mode)&&startup_ground_tip_pending){send_control_tip(editor_mode?"FirstPersonEditor":"ground");startup_ground_tip_pending=false;}
             }

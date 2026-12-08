@@ -37,11 +37,13 @@ private:
 // One slot shared with the editor. Commands and D3D work execute on the render thread.
 class FrameStream {
 public:
-    FrameStream(const std::string& name, unsigned width, unsigned height, ID3D11Resource* device_resource);
+    FrameStream(const std::string& name, unsigned width, unsigned height, ID3D11Resource* device_resource,
+                std::int64_t initial_sequence = 0);
     ~FrameStream();
     FrameStream(const FrameStream&) = delete;
     FrameStream& operator=(const FrameStream&) = delete;
     std::int64_t publish(std::int64_t request_id, bool center_crop = false);
+    std::int64_t sequence() const noexcept;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

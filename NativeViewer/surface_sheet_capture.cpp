@@ -62,13 +62,17 @@ RoadSheetSample surface_sample(const std::filesystem::path& material, const Shee
             registry::SurfaceLongitudinalRepeatMeters(width, registry::ReadDdsDimensions(surface.paths[0]));
         return lane;
     };
-    const auto lane = strip(lane_width, sample);
+    auto lane = strip(lane_width, sample);
+    lane.direction = L"A_TO_B";
+    lane.directionValue = registry::LaneDirection::AToB;
     road.layout.lanes.push_back(lane);
     if (!asphalt_path.empty()) {
         auto divider = strip(divider_width, asphalt);
         divider.kind = L"LANE_DIVIDER";
         road.layout.lanes.push_back(divider);
     }
+    lane.direction = L"B_TO_A";
+    lane.directionValue = registry::LaneDirection::BToA;
     road.layout.lanes.push_back(lane);
 
     std::vector<probe::RoadProbeSample> samples;
@@ -171,6 +175,23 @@ updater::Json install_sheet_streetlights(const RoadPreviewData& fixture, float s
     return details;
 }
 
+}
+
+CameraState road_surface_preview_camera() {
+    return SheetRoadFrame(0).camera({6.f, 8.f, 10.f}, {0, 0, 0});
+}
+
+updater::Json install_road_surface_preview(const std::filesystem::path& material,
+    const std::filesystem::path& runtime_root, RoadLayer& roads) {
+    if (!material.is_absolute() || _wcsicmp(material.extension().c_str(), L".mtl") != 0 ||
+        !std::filesystem::is_regular_file(material))
+        throw std::invalid_argument("Road surface preview requires an existing absolute .mtl path");
+    const auto prepared = roads.load_sheet_material(material);
+    auto sample = surface_sample(material, prepared, {}, prepared, 2 * lane_width,
+        runtime_root / L"config/infrastructure/builder_constants.ini", SheetRoadFrame(0));
+    roads.replace(sample.layers, {{material, prepared.native}});
+    sample.layout.set("material", updater::Json::String(registry::OfflineUtf8(material.wstring())));
+    return std::move(sample.layout);
 }
 
 void present_sheet_frames(EngineHost& engine, const std::function<void(float)>& draw_scene, unsigned count) {

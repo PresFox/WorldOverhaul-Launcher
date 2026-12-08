@@ -21,19 +21,18 @@ internal static partial class SurfaceLibraryTests
         File.Move(Path.Combine(folder,"native_lane.mtl"),Path.Combine(folder,"finish.mtl"));
         File.Move(Path.Combine(folder,"preview.png"),Path.Combine(folder,"thumb.png"));
         File.WriteAllText(Path.Combine(folder,"finish.mtl"),File.ReadAllText(Path.Combine(folder,"finish.mtl")).Replace("native_lane.dds","paint.dds"));
-        CatalogueMaterial.Set(item,File.ReadAllText(Path.Combine(folder,"finish.mtl")));
         item["asset_directory"]="native_lane";item["diffuse"]="paint.dds";item["material"]="finish.mtl";
         item["preview"]="thumb.png";item["bump"]="native_lane_bump.dds";item["spec"]="native_lane_spec.dds";
-        item["source"]="Native test collection";item["unknown_entry"]=new JsonObject{{"keep",17}};
+        item["source"]="Native";item["unknown_entry"]=new JsonObject{{"keep",17}};
         item["construction_phases"]![0]!["role"]="foundation";
-        var sibling=(JsonObject)item.DeepClone();sibling["id"]="unrelated_lane";sibling["asset_directory"]="unrelated_lane";
+        var sibling=(JsonObject)item.DeepClone();sibling["id"]=2;sibling["internal_name"]="unrelated_lane";sibling["asset_directory"]="unrelated_lane";
         string siblingFolder=Path.Combine(surfaces,"unrelated_lane");Directory.CreateDirectory(siblingFolder);
         foreach(string file in Directory.GetFiles(folder))File.Copy(file,Path.Combine(siblingFolder,Path.GetFileName(file)));
         var document=new JsonObject{["schemaVersion"]=3,["unrelated_root"]=new JsonArray("preserve",17),["surfaces"]=new JsonArray(item,sibling)};
         string path=Path.Combine(surfaces,"surfaces.json");
         void Write(JsonObject json)=>File.WriteAllText(path,json.ToJsonString(new JsonSerializerOptions(JsonSerializerOptions.Default){WriteIndented=true}));
         JsonObject Read()=>JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-        JsonObject Entry(string id)=>Read()["surfaces"]!.AsArray().OfType<JsonObject>().Single(n=>(string?)n["id"]==id);
+        JsonObject Entry(string folderName)=>Read()["surfaces"]!.AsArray().OfType<JsonObject>().Single(n=>(string?)n["asset_directory"]==folderName);
         Write(document);
         var library=new SurfaceLibrary(runtime);
         // Removed per-folder metadata must never become an alternate catalogue.
@@ -45,37 +44,39 @@ internal static partial class SurfaceLibraryTests
             Throws<IOException>(()=>library.Load(),"missing central catalogue silently fell back");
             Throws<IOException>(()=>library.NewDraft(),"new surface draft bypassed missing central catalogue");
         } finally {File.WriteAllBytes(path,authoritative);}
-        var native=library.Load().Single(e=>e.Id=="native_lane");
-        Check(native.Source=="Native test collection"&&!native.IsCustom,"central source/native metadata not loaded");
+        var native=library.Load().Single(e=>e.Id=="native_lane_1");
+        Check(native.Source=="Native"&&!native.IsCustom,"central source/native metadata not loaded");
         Check(SamePath(native.PreviewPath,Path.Combine(folder,"thumb.png")),"explicit preview path ignored");
-        // A missing/stale generated MTL must not become a second source of truth.
-        File.Delete(Path.Combine(folder,"finish.mtl"));
+        string mtl=Path.Combine(folder,"finish.mtl");byte[] authored=File.ReadAllBytes(mtl);
+        File.Delete(mtl);
+        try { Throws<IOException>(()=>library.Edit(native),"missing authored MTL was silently accepted"); }
+        finally { File.WriteAllBytes(mtl,authored); }
         var draft=library.Edit(native);
         Check(SamePath(draft.DiffusePath,Path.Combine(folder,"paint.dds")),"explicit diffuse ignored");
         Check(draft.SpecularPower==24,"explicit material not read");
         string siblingBefore=Entry("unrelated_lane").ToJsonString();
-        draft.Source="Updated source";draft.Name="Updated native";draft.SpecularPower=52;draft.Phases[0].Cost["workers"]=.4;
-        library.Save(draft);
+        draft.Name="Updated native";draft.SpecularPower=52;draft.Phases[0].Cost["workers"]=.4;
+        library.Save(draft,false,FramePng);
         Check(File.ReadAllText(Path.Combine(folder,"finish.mtl")).Contains("$SPECULARPOWER 52"),"declared material not updated");
         Check(!File.Exists(Path.Combine(folder,"surface.json"))&&!File.Exists(Path.Combine(folder,"native_lane.mtl")),"central edit created legacy metadata or inferred material");
         var changed=Entry("native_lane");
-        Check(CatalogueMaterial.Read(changed).Contains("$SPECULARPOWER 52"),"edited material values were not saved to JSON");
-        Check((string?)changed["source"]=="Updated source"&&(string?)changed["diffuse"]=="paint.dds"&&(string?)changed["material"]=="finish.mtl","source/explicit paths not preserved");
+        Check(CatalogueMaterial.Read(changed,folder).Contains("$SPECULARPOWER 52")&&!changed.ContainsKey("material_definition"),"edited MTL was not authoritative");
+        Check((string?)changed["source"]=="Native"&&(string?)changed["diffuse"]=="paint.dds"&&(string?)changed["material"]=="finish.mtl","source/explicit paths not preserved");
         Check((int?)changed["unknown_entry"]?["keep"]==17&&(string?)changed["construction_phases"]?[0]?["role"]=="foundation","entry/phase metadata lost");
         Check(Entry("unrelated_lane").ToJsonString()==siblingBefore&&Read()["unrelated_root"]!.ToJsonString()==document["unrelated_root"]!.ToJsonString(),"unrelated catalogue metadata changed");
-        Throws<InvalidDataException>(()=>library.Remove(library.Load().Single(e=>e.Id=="native_lane")),"native entry removal allowed");
-        var stale=library.Edit(library.Load().Single(e=>e.Id=="native_lane"));
+        Throws<InvalidDataException>(()=>library.Remove(library.Load().Single(e=>e.Id==native.Id)),"native entry removal allowed");
+        var stale=library.Edit(library.Load().Single(e=>e.Id==native.Id));
         var external=Read();external["external_writer"]=true;Write(external);
         var folderBefore=FolderHashes(folder);byte[] catalogueBefore=File.ReadAllBytes(path);
         stale.SpecularPower=99;
-        Throws<IOException>(()=>library.Save(stale),"stale central edit overwrote other writer");
+        Throws<IOException>(()=>library.Save(stale,false,FramePng),"stale central edit overwrote other writer");
         Check(SameHashes(folderBefore,FolderHashes(folder))&&catalogueBefore.SequenceEqual(File.ReadAllBytes(path)),"stale save changed assets/catalogue");
         var add=library.NewDraft();add.Id="central_custom";add.Name="Central custom";add.Source="Test author";
         add.DiffusePath=Path.Combine(folder,"paint.dds");add.Phases.Add(new SurfacePhaseDraft{Token="PHASE_ROAD",ShowChannel=2,Cost=new(){{"workers",.2}}});
         var staleAdd=library.NewDraft();staleAdd.Id="stale_custom";staleAdd.Name="Stale custom";
         staleAdd.DiffusePath=add.DiffusePath;staleAdd.Phases.Add(new SurfacePhaseDraft{Token="PHASE_ROAD",ShowChannel=2,Cost=new(){{"workers",.2}}});
-        var created=library.Save(add);
-        Throws<IOException>(()=>library.Save(staleAdd),"new draft with stale central snapshot overwrote another addition");
+        var created=library.Save(add,false,FramePng);
+        Throws<IOException>(()=>library.Save(staleAdd,false,FramePng),"new draft with stale central snapshot overwrote another addition");
         Check(!Directory.Exists(Path.Combine(surfaces,staleAdd.Id)),"stale creation left published assets");
         Check(created.IsCustom&&created.Source=="Test author"&&(bool?)Entry(add.Id)["native"]==false,"new central ownership/source wrong");
         Check(!File.Exists(Path.Combine(created.Folder,"surface.json")),"central add wrote legacy metadata");
@@ -84,10 +85,10 @@ internal static partial class SurfaceLibraryTests
         var blocked=library.Edit(created);blocked.SpecularPower=77;
         folderBefore=FolderHashes(created.Folder);catalogueBefore=File.ReadAllBytes(path);
         using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
-            Throws<IOException>(()=>library.Save(blocked),"locked shared catalogue save unexpectedly succeeded");
+            Throws<IOException>(()=>library.Save(blocked,false,FramePng),"locked shared catalogue save unexpectedly succeeded");
         Check(SameHashes(folderBefore,FolderHashes(created.Folder))&&catalogueBefore.SequenceEqual(File.ReadAllBytes(path)),"publication failure did not preserve originals");
         library.Remove(library.Load().Single(e=>e.Id==add.Id));
-        Check(!Read()["surfaces"]!.AsArray().OfType<JsonObject>().Any(n=>(string?)n["id"]==add.Id)&&!Directory.Exists(created.Folder),"central removal left metadata/assets");
+        Check(!Read()["surfaces"]!.AsArray().OfType<JsonObject>().Any(n=>CatalogueIdentity.Reference(n)==add.Id)&&!Directory.Exists(created.Folder),"central removal left metadata/assets");
         Check(Entry("unrelated_lane").ToJsonString()==siblingBefore,"custom removal altered unrelated entry");
         Console.WriteLine("PASS central surfaces: explicit assets/source, unknown metadata, native protection, shared add/remove, stale writer rejection and publication rollback.");
     }

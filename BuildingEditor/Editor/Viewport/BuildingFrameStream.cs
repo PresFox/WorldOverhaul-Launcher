@@ -53,9 +53,9 @@ internal sealed class BuildingFrameStream : IDisposable
         return true;
     }
 
-    internal async Task<byte[]> CaptureFootpathIconAsync(NativeViewerClient client, long sceneRevision, CancellationToken token)
+    internal async Task<byte[]> CapturePreviewImageAsync(NativeViewerClient client, string command, long sceneRevision, CancellationToken token)
     {
-        var reply = await client.SendAsync("captureFootpathIcon", new { name, size = Width, sceneRevision }, token);
+        var reply = await client.SendAsync(command, new { name, size = Width, sceneRevision }, token);
         token.ThrowIfCancellationRequested();
         ReadFrame(reply);
         using var png = new MemoryStream();

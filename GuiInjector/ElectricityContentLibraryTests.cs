@@ -65,16 +65,37 @@ internal static class ElectricityContentLibraryTests
         string otherVariant = variantDraft.Data["variants"]![1]!.ToJsonString();
         library.ImportMaterial(variantDraft, variantRole, variantDraft.MaterialPath(variantRole, variantId), variantId);
         CheckPreviewReferences(variantDraft,variantRole,Path.Combine(Path.GetDirectoryName(fixture)!,"media_soviet"),variantId);
+        const string materialName = "cable";
+        var adjustments = CatalogueMaterialTuning.Edit(variantDraft.Owner(variantId), variantRole, materialName);
+        adjustments["diffuse"] = new JsonObject { ["strength"] = .65, ["tint"] = new JsonArray(1.0, .5, .25, 1.0) };
+        adjustments["normal_strength"] = .5;
+        string originalNormal = CatalogueMaterialTuning.TexturePath(
+            CatalogueMaterialTuning.TextureLine.Matches(CatalogueMaterialBlocks.Read(variantDraft.MaterialText(variantRole,variantId))[materialName]).First(line=>line.Groups["slot"].Value=="2"),
+            variantDraft.MaterialPath(variantRole,variantId),Path.Combine(Path.GetDirectoryName(fixture)!,"media_soviet"));
+        byte[] sourceNormal = File.ReadAllBytes(originalNormal);
         variantDraft.Data["diameter_m"] = .75;
         variantDraft.Owner(variantId)["construction_phases"]!.AsArray().Add(new JsonObject{["phase"]="SOVIET_CONSTRUCTION_WIRE_LAYING",["cost"]=new JsonObject{["workers"]=2.5},["amount_basis"]="length",["unknown_fixture"]=true});
         var variantSaved = library.Save(variantDraft); var variantRead = library.Edit(variantSaved);
+        string tunedBody = CatalogueMaterialBlocks.Read(variantRead.MaterialText(variantRole,variantId))[materialName];
+        Require(CatalogueMaterialBlocks.ReadColour(tunedBody,"diffuse").SequenceEqual(new[]{.65,.325,.1625,1.0}),"Selected variant game MTL contains edited diffuse colour");
+        var normalLine = CatalogueMaterialTuning.TextureLine.Matches(tunedBody).First(line=>line.Groups["slot"].Value=="2");
+        string tunedNormal = CatalogueMaterialTuning.TexturePath(normalLine,variantRead.MaterialPath(variantRole,variantId),Path.Combine(Path.GetDirectoryName(fixture)!,"media_soviet"));
+        Require(File.ReadAllBytes(tunedNormal).AsSpan().SequenceEqual(CatalogueNormalMap.Bake(sourceNormal,.5)), "Selected variant uses the edited normal DDS");
+        string savedNormal = CatalogueMaterialTuning.Records(variantRead.Owner(variantId),variantRole)![materialName]!["normal_source"]!.GetValue<string>();
+        Require(File.ReadAllBytes(variantRead.Local(savedNormal)).AsSpan().SequenceEqual(sourceNormal), "Original normal retained for further edits");
         Require(variantRead.Data["materials"]!.ToJsonString() == defaultMaterial, "Variant edit preserves default");
         Require(variantRead.Data["variants"]![1]!.ToJsonString() == otherVariant, "Variant edit preserves other variant");
         Require(variantRead.Owner(variantId)["construction_phases"]!.AsArray().Last()!["unknown_fixture"]!.GetValue<bool>(), "Recipe unknown metadata roundtrip");
         Require(variantRead.Data["diameter_m"]!.GetValue<double>() == .75 && variantRead.Data["era"] == null, "Diameter roundtrip without era expansion");
+        CatalogueMaterialTuning.Records(variantRead.Owner(variantId),variantRole)![materialName]!["normal_strength"]=1.0;
         variantRead.Owner(variantId)["construction_phases"] = new JsonArray();
         var emptySaved = library.Save(variantRead);
         Require(library.Edit(emptySaved).Owner(variantId)["construction_phases"]!.AsArray().Count == 0, "Empty construction recipe roundtrip");
+        var restored=library.Edit(emptySaved);
+        var restoredBody=CatalogueMaterialBlocks.Read(restored.MaterialText(variantRole,variantId))[materialName];
+        string restoredNormal=CatalogueMaterialTuning.TexturePath(CatalogueMaterialTuning.TextureLine.Matches(restoredBody).First(line=>line.Groups["slot"].Value=="2"),
+            restored.MaterialPath(variantRole,variantId),Path.Combine(Path.GetDirectoryName(fixture)!,"media_soviet"));
+        Require(File.ReadAllBytes(restoredNormal).AsSpan().SequenceEqual(sourceNormal),"Reopened bump slider restores original DDS exactly");
         var slotCandidate = library.Load().SelectMany(e => library.Edit(e).Roles.Select(r => (Entry:e, Role:r)))
             .First(candidate => WorldOverhaul.BuildingEditor.Formats.NmfReader.Read(File.ReadAllBytes(library.Edit(candidate.Entry).Asset(candidate.Role)), "fixture").Meshes.SelectMany(m=>m.Ranges).Any(r=>r.MaterialIndex>0));
         var fallbackDraft=library.Edit(library.Load().Single(e=>e.Id==native.Id));

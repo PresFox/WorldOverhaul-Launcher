@@ -21,6 +21,34 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     NativeAssetModel? nativeModel;
     string? nativeMediaRoot;
     bool nativeFrameRequested;
+    int previewSections = 1;
+    float previewSpacing;
+    internal float ModelLength => scene?.Bounds.Extent.Z ?? 0;
+    internal void ClearModel()
+    {
+        scene=null;
+        nativeModel=null;
+        native?.ShowScene(new([]));
+        ApplyScene();
+    }
+    internal void SetPreviewRun(int sections, float spacing)
+    {
+        if (previewSections == sections && previewSpacing == spacing) return;
+        previewSections = sections;
+        previewSpacing = spacing;
+        nativeFrameRequested = true;
+        RefreshNative();
+    }
+
+    internal IReadOnlyList<NativeAssetModel> PreviewModels()
+    {
+        if (nativeModel == null) return [];
+        if (previewSections == 1 || previewSpacing <= 0) return [nativeModel];
+        int half = previewSections / 2;
+        return Enumerable.Range(-half, previewSections).Select(i => i == 0 ? nativeModel : nativeModel with {
+            Id = "repeat-" + i, Position = nativeModel.Position with { Z = nativeModel.Position.Z + i * previewSpacing }
+        }).ToArray();
+    }
     TextBlock? inputHelp;
     NativeViewerColor[] lampColors = [];
     float[] lampStrengths = [];
@@ -122,7 +150,8 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         status.Text = "Choose an NMF model to preview.";
     }
 
-    internal void LoadModel(string nmfPath, string? materialPath = null, string? mediaRoot = null, string? materialText = null)
+    internal void LoadModel(string nmfPath, string? materialPath = null, string? mediaRoot = null, string? materialText = null,
+        IReadOnlyDictionary<string, CatalogueNormalAdjustment>? normalMaps = null)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         try
@@ -143,7 +172,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
                 nativeMediaRoot = mediaRoot;
                 nativeFrameRequested |= nativeModel?.Model != nmfPath || nativeModel?.MeshPart != MeshPart;
                 nativeModel = new("asset", nmfPath, materialPath, materialText, new(0, 10 + VerticalOffset, 0),
-                    Shader:Shader, MeshPart:MeshPart, AxisScale:AxisScale);
+                    Shader:Shader, MeshPart:MeshPart, AxisScale:AxisScale, NormalMaps:normalMaps);
             }
             Error = null;
             var size = scene.Bounds.Extent;
@@ -153,7 +182,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            scene = null;
+            ClearModel();
             Error = ex.Message;
             status.Text = "Model preview unavailable: " + ex.Message;
         }
@@ -224,18 +253,31 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         return window;
     }
 
-    // Capture is asynchronous because the existing GL renderer owns its frame buffer.
-    // Null means no GL frame was available; callers must never save a blank fallback.
+    // Catalogue photos come from the C3D child. Calibrated transparent plan images use
+    // the authored top-view path with its existing scale and crop contract.
     internal void CapturePreview(Action<byte[]?> completed, bool topPreview=false)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        if (!topPreview) {
+            _ = CaptureNativeAsync();
+            return;
+        }
+        async Task CaptureNativeAsync()
+        {
+            byte[]? png = null;
+            try {
+                if (native != null && scene != null) png = await native.CaptureModelPreviewAsync();
+            } catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or TimeoutException) {
+                Error = ex.Message;
+            }
+            completed(disposed ? null : png);
+        }
         host.Viewport.RequestScreenshot(bitmap =>
         {
             using (bitmap)
             {
                 if (bitmap == null) { completed(null); return; }
                 using var bytes = new MemoryStream(); bitmap.Save(bytes);
-                if(!topPreview){completed(bytes.ToArray());return;}
                 using var image=SkiaSharp.SKBitmap.Decode(bytes.ToArray());
                 int left=image.Width,top=image.Height,right=-1,bottom=-1;
                 for(int y=0;y<image.Height;y++)for(int x=0;x<image.Width;x++)if(image.GetPixel(x,y).Alpha>0){left=Math.Min(left,x);right=Math.Max(right,x);top=Math.Min(top,y);bottom=Math.Max(bottom,y);}
@@ -253,7 +295,8 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         lamps = source.lamps.ToArray(); lampRadii=source.lampRadii.ToArray(); selectedLamp = source.selectedLamp;
         lampColors=source.lampColors.ToArray();lampStrengths=source.lampStrengths.ToArray();
         Shader=source.Shader;MeshPart=source.MeshPart;AxisScale=source.AxisScale;VerticalOffset=source.VerticalOffset;
-        if(source.nativeModel is {} model) LoadModel(model.Model,model.Material,source.nativeMediaRoot,model.MaterialText);
+        previewSections=source.previewSections;previewSpacing=source.previewSpacing;
+        if(source.nativeModel is {} model) LoadModel(model.Model,model.Material,source.nativeMediaRoot,model.MaterialText,model.NormalMaps);
         else ApplyScene();
     }
     void ApplyScene() { host.Viewport.Scene = scene; UpdateOverlay(); Fit(); }
@@ -302,7 +345,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
             lights.Add(new("ground-" + i, "", new(p.X,10,p.Z), lampRadii[i]*2, lampRadii[i]*2, colour, Pickable:false,
                 Style:NativeViewerBillboardStyle.GroundLight, Strength:strength));
         }
-        native.ShowScene(new([nativeModel], Markers:markers, Lights:lights), preserveView:!nativeFrameRequested);
+        native.ShowScene(new(PreviewModels(), Markers:markers, Lights:lights), preserveView:!nativeFrameRequested);
         nativeFrameRequested = false;
     }
     internal static OverlayBatch BuildOverlay(IReadOnlyList<Vector3> offsets, int selectedIndex, float axis, IReadOnlyList<float>? radii=null)

@@ -8,6 +8,7 @@ internal static class NativeAssetPreviewTests
 {
     internal static void Run(string root)
     {
+        CatalogueMaterialAdjustmentTests.Run(root);
         string game = Path.Combine(root, "asset-preview"), media = Path.Combine(game,"media_soviet"), source = Path.Combine(game,"source");
         Directory.CreateDirectory(media); Directory.CreateDirectory(source);
         string mesh = Path.Combine(source,"mesh.nmf"), material = Path.Combine(source,"material.mtl");
