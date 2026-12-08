@@ -45,7 +45,7 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
         Children.Add(header);
         if(heading!="Construction")Children.Add(new TextBlock{Text=heading});
         var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
-        actions.Children.Add(AsyncAction("Add new phase","AddCataloguePhase","primary",async()=>{
+        actions.Children.Add(AsyncAction("Add new phase","AddCataloguePhase","create",async()=>{
             string? selected=await ConstructionPickers.Phase(Owner(),gameRoot);if(selected==null)return;
             if(appearance["construction_phases"] is not JsonArray)appearance["construction_phases"]=new JsonArray();
             var phase=new JsonObject{["phase"]=selected,["cost"]=new JsonObject()};

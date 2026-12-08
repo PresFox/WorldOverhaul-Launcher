@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 
@@ -76,7 +77,9 @@ internal sealed class CatalogueIssueIcon : Border
         ToolTip.SetTip(this, message);
         AutomationProperties.SetHelpText(this, message ?? "");
         IsVisible = message != null;
-        this.FindAncestorOfType<CatalogueEditorLayout>()?.QueueNavigationUpdate();
+        // A hidden tab's ScrollViewer may not have created its presenter yet.
+        (this.FindLogicalAncestorOfType<CatalogueEditorLayout>() ??
+            this.FindAncestorOfType<CatalogueEditorLayout>())?.QueueNavigationUpdate();
     }
 
     internal static StackPanel Caption(string label, CatalogueIssueIcon icon) => new()

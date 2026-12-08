@@ -143,9 +143,14 @@ internal sealed partial class JunctionSignalsEditor
             if (groups[name] is not JsonObject group) throw new InvalidDataException("Missing crossing signal group " + name + ".");
             if (!groupPhases.Contains((name, "wait")) || !groupPhases.Contains((name, "go")))
                 throw new InvalidDataException(name + " needs both a red and a green lamp.");
-            if (group.ContainsKey("glow")) CheckMagnitude(group["glow"], name + " glow", positive: false);
-            if (group.ContainsKey("lens_size")) CheckMagnitude(group["lens_size"], name + " lens size", positive: true);
+            ValidateGroupLighting(group, name);
         }
+    }
+
+    static void ValidateGroupLighting(JsonObject group, string name)
+    {
+        if (group.ContainsKey("glow")) CheckMagnitude(group["glow"], name + " glow", positive: false);
+        if (group.ContainsKey("lens_size")) CheckMagnitude(group["lens_size"], name + " lens size", positive: true);
     }
 
     static void CheckVector(JsonNode? node, string label)

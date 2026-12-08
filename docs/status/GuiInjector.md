@@ -6252,3 +6252,13 @@ The shared catalogue editors fill the launcher's client area. The Appearance pan
 The brick road preview occupied 24.5% of the Appearance panel at launcher size. At a 780 × 580 editor size, a real Moscow single lamp occupied 22.1%, with its lamp position, radius and colour controls accessible below. A Windows check at 143.75% display scaling verified that the editor followed the launcher through move, resize, maximize and restore, and that the picker regained focus on close.
 
 The managed launcher DLL was installed in gameDev. All 12 catalogue, preview and settings checks passed through the installed launcher. Post-run verification matched all 29 catalogue manifests and all 1,192 files under the installation's configuration directory.
+
+## Road-style catalogue tabs and fields (8 December 2026)
+
+Appearance and Details use the road editor's tab styling. Cancel and Save stay in the top-right corner on both pages. A tab flags missing fields, eras or seasons, including those on an unopened page. Changing tabs retains the draft and native preview. Related settings share rows, and expandable sections hold specialist material, tree and signal controls.
+
+The shared Create new picker can display very thin authored top views. Scaling a 2048 × 5 barrier preview now produces a 256 × 1 thumbnail. An unreadable image falls back to the next available preview or icon.
+
+Private launcher captures verified the brick surface and the Moscow single light with C3D rendering. The tab and action edges aligned exactly on both pages at 143.75% display scaling. The road editor's existing pointer and keyboard navigation, button placement and tab appearance matched the previous build across six states.
+
+The managed launcher DLL was installed in gameDev. The 12 catalogue, native preview and settings suites passed through the installed launcher, as did the barrier and furniture picker workflow and the road header comparison. The picker fixture verified 253 source files after the run.

@@ -24,13 +24,14 @@ internal static class ElectricityContentUiTests
    if(editor.IsDirty)throw new Exception("Opening editor changed draft");
    if(!draft.RequiresSharedSaveConfirmation)throw new Exception("Existing edit lost shared-save confirmation");
    var viewer=editor.Viewer;
-   if(!Find<Button>("CatalogueNext").IsEffectivelyVisible || Find<Button>("SaveElectricityContent").IsEffectivelyVisible)
-    throw new Exception("Appearance should offer Next and keep Save on the Details step");
-   Click("CatalogueNext");
+   CatalogueTabTests.CheckHeader(editor,0,"SaveElectricityContent","CancelElectricityContent");
+   var previewSize=viewer.Bounds.Size;
+   CatalogueTabTests.Details(editor);
+   CatalogueTabTests.CheckHeader(editor,1,"SaveElectricityContent","CancelElectricityContent");
    if(!Find<TextBox>("ElectricityContentName").IsEffectivelyVisible || Find<ComboBox>("ElectricityModelRole").IsEffectivelyVisible)
     throw new Exception("Details should expose metadata, while model part belongs to Appearance");
-   Click("CatalogueBack");
-   if(editor.IsDirty || confirmations!=0)throw new Exception("Navigating the steps modified or submitted the draft");
+   CatalogueTabTests.Appearance(editor);
+   if(editor.IsDirty || confirmations!=0 || viewer.Bounds.Size!=previewSize)throw new Exception("Switching tabs changed the draft, submitted it or resized the preview");
    if(category=="underground"){
     Find<NumericUpDown>("Electricity_diameter_m").Value=.625m;
     if(draft.Data["diameter_m"]!.GetValue<double>()!=.625)throw new Exception("Diameter edit missing");
@@ -50,20 +51,22 @@ internal static class ElectricityContentUiTests
     Find<ComboBox>("ElectricityVariant").SelectedIndex=1;Dispatcher.UIThread.RunJobs();
     if(!editor.Viewer.HasModel)throw new Exception("Portal model failed");
    }
+   editor.GetVisualDescendants().OfType<Expander>().Single(e=>Equals(e.Header,"Material adjustments")).IsExpanded=true;
+   Dispatcher.UIThread.RunJobs();
    var diffuse=Find<Slider>("CatalogueDiffuseStrength");
    diffuse.Value=diffuse.Value==.4 ? .35 : .4;
    string modelRole=(string)Find<ComboBox>("ElectricityModelRole").SelectedItem!;
    string? appearance=category=="underground"?draft.Data["variants"]![0]!["id"]!.GetValue<string>():null;
    if(CatalogueMaterialTuning.Records(draft.Owner(appearance),modelRole)==null)throw new Exception("Adjustments did not reach the selected model and appearance");
-   Click("CatalogueNext");
+   CatalogueTabTests.Details(editor);
    if(!editor.GetVisualDescendants().OfType<CatalogueRecipeEditor>().Any(recipe=>recipe.IsEffectivelyVisible))
     throw new Exception("Missing construction recipe on Details");
    Find<TextBox>("ElectricityContentdescription").Text="Edited description";Dispatcher.UIThread.RunJobs();
    Click("SaveElectricityContent");
    if(confirmations!=1 || !editor.IsDirty || !editor.IsEnabled)throw new Exception("Declining a shared save should keep the editable draft");
-   Click("CatalogueBack");
+   CatalogueTabTests.Appearance(editor);
    if(!ReferenceEquals(viewer,editor.Viewer) || !viewer.IsEffectivelyVisible || !viewer.HasModel)
-    throw new Exception("Moving between steps replaced or cleared the viewer");
+    throw new Exception("Switching tabs replaced or cleared the viewer");
    if(category=="underground" && (Find<ComboBox>("ElectricityModelRole").SelectedIndex!=1 ||
     Find<ComboBox>("ElectricityVariant").SelectedIndex!=1 || Find<NumericUpDown>("Electricity_diameter_m").Value!=.625m))
     throw new Exception("Returning to Appearance lost cable diameter, portal role or appearance");
@@ -76,7 +79,7 @@ internal static class ElectricityContentUiTests
   if(copy.RequiresSharedSaveConfirmation)throw new Exception("New copy would show shared confirmation");
   CheckBlankDrafts(library,captures);
   Console.WriteLine("Headless captures: "+captures);
-  Console.WriteLine("Electricity editor headless checks passed (both steps, save confirmation, model materials, attachments, cable diameter, portal and variant selection, required fields and blank creation).");return 0;
+  Console.WriteLine("Electricity editor headless checks passed (Appearance and Details tabs, save confirmation, model materials, attachments, cable diameter, portal and variant selection, required fields and blank creation).");return 0;
  }
 
  static void CheckBlankDrafts(ElectricityContentLibrary installed,string testRoot)
@@ -99,9 +102,15 @@ internal static class ElectricityContentUiTests
    T Find<T>(string name) where T:Control=>editor.GetVisualDescendants().OfType<T>().Single(x=>x.Name==name);
    bool Marked(string field)=>editor.GetVisualDescendants().OfType<CatalogueIssueIcon>().Any(icon=>AutomationProperties.GetName(icon)==field&&icon.IsVisible);
    var save=Find<Button>("SaveElectricityContent");
-   if(!Marked("Details")||ToolTip.GetTip(Find<Button>("CatalogueNext"))?.ToString()?.Contains("name",StringComparison.OrdinalIgnoreCase)!=true)
-    throw new Exception("Next should point to the missing name before opening Details for the first time");
-   Find<Button>("CatalogueNext").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+   var detailsTab=CatalogueTabTests.Tab(editor,1);
+   var appearanceTab=CatalogueTabTests.Tab(editor,0);
+   if(!Marked("Details")||!Marked("Appearance")||
+      AutomationProperties.GetHelpText(detailsTab)?.Contains("name",StringComparison.OrdinalIgnoreCase)!=true||
+      string.IsNullOrEmpty(AutomationProperties.GetHelpText(appearanceTab))||
+      !Equals(ToolTip.GetTip(appearanceTab),AutomationProperties.GetHelpText(appearanceTab))||
+      !Equals(ToolTip.GetTip(detailsTab),AutomationProperties.GetHelpText(detailsTab)))
+    throw new Exception("Both tabs should identify their missing fields before the first visit to Details");
+   CatalogueTabTests.Details(editor);
    if(save.IsEnabled||!Marked("Name")||!Marked("Model")||!Marked("Material")||Marked("Construction")||Marked("Wire material")!=(category=="overhead"))
     throw new Exception("Blank "+category+" completion (Save enabled="+save.IsEnabled+"): "+
       string.Join(", ",editor.GetVisualDescendants().OfType<CatalogueIssueIcon>().Select(icon=>AutomationProperties.GetName(icon)+"="+(icon.Issue??"complete"))));
@@ -114,7 +123,7 @@ internal static class ElectricityContentUiTests
    if(!File.ReadAllBytes(catalog).AsSpan().SequenceEqual(original)||!Directory.GetDirectories(folder).SequenceEqual(directories))
     throw new Exception("Rejected backend save wrote a catalogue row or folder");
    Find<TextBox>("ElectricityContentName").Text="Test "+category;Dispatcher.UIThread.RunJobs();
-   Find<Button>("CatalogueBack").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+   CatalogueTabTests.Appearance(editor);
    if(Marked("Name")||save.IsEnabled)throw new Exception("Fixing the name should clear only its own requirement");
    foreach(string role in draft.Roles){
     library.ImportModel(draft,role,source.Asset(role));
@@ -126,9 +135,15 @@ internal static class ElectricityContentUiTests
     if(!Marked("Wire material")||save.IsEnabled)throw new Exception("Overhead wires need their own material");
     library.ImportMaterial(draft,"wires",source.MaterialPath("wires"));editor.RefreshAssets();
    }
+   Dispatcher.UIThread.RunJobs();
    if(!save.IsEnabled||Marked("Material")||Marked("Model")||Marked("Wire material")||!Find<Button>("GenerateElectricityPreview").IsEnabled)
     throw new Exception("A complete electricity item with an optional, uncaptured thumbnail should be ready");
-   Find<Button>("CatalogueNext").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+   if(Marked("Appearance")||Marked("Details")||!string.IsNullOrEmpty(AutomationProperties.GetHelpText(detailsTab))||
+      !string.IsNullOrEmpty(AutomationProperties.GetHelpText(appearanceTab))||
+      !string.IsNullOrEmpty(ToolTip.GetTip(appearanceTab)?.ToString())||
+      !string.IsNullOrEmpty(ToolTip.GetTip(detailsTab)?.ToString()))
+    throw new Exception("The completed tabs retained obsolete validation warnings");
+   CatalogueTabTests.Details(editor);
    if(category=="overhead"){
     var workdays=Find<NumericUpDown>("ContentCost_workers");
     workdays.Value=0;Dispatcher.UIThread.RunJobs();
@@ -142,6 +157,8 @@ internal static class ElectricityContentUiTests
    // The native renderer is unavailable on the headless platform. Supply its PNG output
    // to verify publication for one item; the other deliberately has no generated image.
    if(category=="overhead")draft.PendingPreview=SurfaceLibraryTests.FramePng;
+   CatalogueTabTests.Appearance(editor);
+   CatalogueTabTests.CheckHeader(editor,0,"SaveElectricityContent","CancelElectricityContent");
    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
    var written=library.Load().Single(entry=>entry.Category==category);
    if(saved!=1||!Directory.Exists(written.Folder)||Path.Exists(draft.Entry.Folder))throw new Exception("Completed item saved to an unexpected folder");

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Controls;
@@ -82,6 +83,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     {
         attachmentMode=true;addLamp.Content="+ Add attachment";
         ToolTip.SetTip(removeLamp,"Remove selected attachment");
+        AutomationProperties.SetName(removeLamp,"Remove selected attachment");
         if(radiusField!=null)radiusField.IsVisible=false;
         depthLabel.Text="Z (m)";heightLabel.Text="Height / Y (m)";
         radiusControls.ColumnDefinitions=new(pointControlsInViewer?"Auto,*,*,*,0,Auto":"*,*,*");
@@ -115,9 +117,13 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         host.MinHeight=pointControlsInViewer?250:0;
         PointControls.Children.Add(radiusControls);
         addLamp.Classes.Add("editorAction");
+        addLamp.Classes.Add("saveAction");
         removeLamp.Classes.Add("editorAction");removeLamp.Classes.Add("dangerAction");
         ToolTip.SetTip(removeLamp,"Remove selected lamp");
-        Control Field(TextBlock label,NumericUpDown input)=>new StackPanel{Spacing=3,Children={label,input}};
+        AutomationProperties.SetName(removeLamp,"Remove selected lamp");
+        Control Field(TextBlock label,NumericUpDown input)=>pointControlsInViewer
+            ?new StackPanel{Spacing=3,Children={label,input}}
+            :CatalogueEditorFields.Field(label,input);
         var fields=new[]{Field(new(){Text="X (m)",FontSize=12},posX),Field(depthLabel,posY),Field(heightLabel,height),Field(new(){Text="Radius (m)",FontSize=12},radiusControl)};
         radiusField=fields[3];
         if(pointControlsInViewer){

@@ -36,14 +36,14 @@ internal static class AssemblyRequiredFieldsTests
                 !Find<Button>(editor, "ChooseAssemblyModel").IsEffectivelyEnabled &&
                 !Find<Button>(editor, "ChooseAssemblyMaterial").IsEffectivelyEnabled,
                 "An explicit Mid choice must display its completed read-only appearance");
-            Click(editor, "CatalogueNext");
+            CatalogueTabTests.Details(editor);
             var name = Find<TextBox>(editor, "AssemblyName");
             string originalName = name.Text!;
             name.Text = " "; Pump();
             Check(Marked(editor, "Name") && !save.IsEnabled, "An empty name must flag the field and disable Save");
             name.Text = originalName; Pump();
             Check(!Marked(editor, "Name") && save.IsEnabled, "The name mark must clear when corrected");
-            Click(editor, "CatalogueBack");
+            CatalogueTabTests.Appearance(editor);
             choice.IsChecked = false; Click(editor, "CatalogueUseMid");
             Check(!draft.UsesMid("old") && !save.IsEnabled && Marked(editor, "Model"),
                 "Disabling Use Mid must restore the unfinished pillar draft");

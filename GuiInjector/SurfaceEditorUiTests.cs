@@ -176,19 +176,19 @@ internal static class SurfaceEditorUiTests
             Check(!editor.GetVisualDescendants().OfType<Control>().Any(c => c.Name == "CatalogueEraSelector"),
                 "the surface editor offered an era selector for a flat catalogue");
             const string missingName = "Enter a name.", missingDiffuse = "Choose a diffuse texture.";
-            CheckBadges(editor, ("Diffuse", missingDiffuse), ("Details", "Details · " + missingName));
+            CheckBadges(editor, ("Diffuse", missingDiffuse), ("Appearance", "Appearance · " + missingDiffuse), ("Details", "Details · " + missingName));
             Render(editor, Path.Combine(output, "surface-blank-appearance.png"), (int)editor.Width, (int)editor.Height);
-            Click(Named<Button>(editor, "CatalogueNext"));
-            CheckBadges(editor, ("Name", missingName), ("Appearance", "Appearance · " + missingDiffuse));
+            CatalogueTabTests.Details(editor);
+            CheckBadges(editor, ("Name", missingName), ("Details", "Details · " + missingName), ("Appearance", "Appearance · " + missingDiffuse));
             Render(editor, Path.Combine(output, "surface-blank-details.png"), (int)editor.Width, (int)editor.Height);
             name.Text = "Unsaved surface";
             CheckBadges(editor, ("Appearance", "Appearance · " + missingDiffuse));
-            Click(Named<Button>(editor, "CatalogueBack"));
+            CatalogueTabTests.Appearance(editor);
             string invalid = Path.Combine(game, "invalid.dds");
             File.WriteAllText(invalid, "broken texture");
             diffuse.Text = invalid;
             string invalidReason = library.ValidateTexture(invalid) ?? throw new IOException("Malformed fixture texture passed validation");
-            CheckBadges(editor, ("Diffuse", invalidReason));
+            CheckBadges(editor, ("Diffuse", invalidReason), ("Appearance", "Appearance · " + invalidReason));
             Check(!save.IsEnabled, "a name and an invalid texture enabled Save");
             diffuse.Text = validDiffuse;
             CheckBadges(editor);
@@ -230,9 +230,9 @@ internal static class SurfaceEditorUiTests
         Check(previewSize.Width >= panelSize.Width * .45 && previewSize.Width <= panelSize.Width * .5 + 1 &&
               previewSize.Height >= panelSize.Height * .45 && previewSize.Height <= panelSize.Height * .5 + 1,
               "the surface preview must fit the top-right quarter of the Appearance panel");
-        Click(Named<Button>(editor, "CatalogueNext"));
+        CatalogueTabTests.Details(editor);
         var save = Named<Button>(editor, "SaveSurface");
-        CheckBadges(editor, ("Name", "Enter a name."));
+        CheckBadges(editor, ("Name", "Enter a name."), ("Details", "Details · Enter a name."));
         Check(!save.IsEnabled, "an unnamed first surface can be saved");
         Click(save); // Force the event to verify the command independently rechecks validity.
         Check(captures == 0 && Equal(originalFiles, Hashes(shelf)), "saving incomplete input captured or published a frame");
@@ -280,23 +280,23 @@ internal static class SurfaceEditorUiTests
         var viewer = Named<NativeAssetPreview>(editor, "SurfaceNativePreview");
         var name = Named<TextBox>(editor, "SurfaceName");
         var save = Named<Button>(editor, "SaveSurface");
-        Check(viewer.IsEffectivelyVisible && !Named<Grid>(editor, "CatalogueDetails").IsVisible && !save.IsVisible,
+        Check(viewer.IsEffectivelyVisible && !Named<Grid>(editor, "CatalogueDetails").IsVisible && save.IsEffectivelyVisible,
             "incorrect first page: " + Named<TextBlock>(editor, "SurfacePreviewError").Text);
         Check(Named<Image>(editor, "SurfaceDiffusePreview").Source != null, "diffuse thumbnail missing");
         var diffuse = Named<Slider>(editor, "SurfaceDiffuseStrength");
         double originalStrength = diffuse.Value;
         diffuse.Value = originalStrength > .5 ? .25 : .75;
         Render(editor, Path.Combine(output, "surface-material-sliders.png"), (int)editor.Width, (int)editor.Height);
-        Click(Named<Button>(editor, "CatalogueNext"));
+        CatalogueTabTests.Details(editor);
         Check(!viewer.IsEffectivelyVisible && name.IsEffectivelyVisible && save.IsEffectivelyVisible, "incorrect second page");
         Check(Named<TextBox>(editor, "SurfaceIdentifier").IsReadOnly && Named<TextBox>(editor, "SurfaceSource").IsReadOnly, "catalogue identity or source is editable");
         Named<TextBox>(editor, "SurfaceDescription").Text = "Fixture metadata";
         Named<TextBox>(editor, "SurfaceSet").Text = "Fixture set";
-        Click(Named<Button>(editor, "CatalogueBack"));
+        CatalogueTabTests.Appearance(editor);
         Check(ReferenceEquals(viewer, Named<NativeAssetPreview>(editor, "SurfaceNativePreview")) && diffuse.Value != originalStrength,
             "returning to appearance lost the viewer or the material draft");
         diffuse.Value = originalStrength; // The following save now changes only metadata.
-        Click(Named<Button>(editor, "CatalogueNext"));
+        CatalogueTabTests.Details(editor);
         Check(Named<TextBox>(editor, "SurfaceDescription").Text == "Fixture metadata", "switching pages lost metadata");
         Render(editor, Path.Combine(output, "surface-details.png"), (int)editor.Width, (int)editor.Height);
         Check(save.IsEnabled, "valid shared draft cannot save: " + Named<TextBlock>(editor, "SurfaceSaveReason").Text);
@@ -322,7 +322,7 @@ internal static class SurfaceEditorUiTests
         var discard = new SurfaceEditorDialog(library, updated, headless: true);
         _ = discard.ShowDialog<bool>(owner);
         Dispatcher.UIThread.RunJobs();
-        Click(Named<Button>(discard, "CatalogueNext"));
+        CatalogueTabTests.Details(discard);
         Named<TextBox>(discard, "SurfaceTags").Text = "unsaved, tags";
         Dispatcher.UIThread.RunJobs();
         discard.Close();
@@ -349,7 +349,7 @@ internal static class SurfaceEditorUiTests
             });
             _ = editor.ShowDialog<bool>(owner);
             Dispatcher.UIThread.RunJobs();
-            Click(Named<Button>(editor, "CatalogueNext"));
+            CatalogueTabTests.Details(editor);
             string description = "Edited fixture " + entry.Name;
             Named<TextBox>(editor, "SurfaceDescription").Text = description;
             Dispatcher.UIThread.RunJobs();
@@ -389,7 +389,7 @@ internal static class SurfaceEditorUiTests
         diffuse.Text = validDiffuse;
         Dispatcher.UIThread.RunJobs();
         Check(Named<Image>(editor, "SurfaceDiffusePreview").Source != null, "selected diffuse was not previewed");
-        Click(Named<Button>(editor, "CatalogueNext"));
+        CatalogueTabTests.Details(editor);
         Named<TextBox>(editor, "SurfaceName").Text = FixtureName;
         Named<TextBox>(editor, "SurfaceTags").Text = "fixture, paths";
         Dispatcher.UIThread.RunJobs();

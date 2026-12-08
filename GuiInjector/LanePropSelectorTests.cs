@@ -112,15 +112,20 @@ internal static class LanePropSelectorTests
         string furniture = library.Load(RoadContentKind.Props).First(e => LaneLightDialog.IsNative(e)).Id;
         string lane(string content) => "$LANE_SPECIAL_DIVIDER\n# keep lane comment\n$WIDTH 3\n$SURFACE " + catalogue.Surfaces[0].Id +
             "\n$DIRECTION NONE\n$SUPPORTS NONE\n$CROSSING NONE\n$FUTURE_LANE keep\n" + content + "$LANE_ADD\n";
-        text ??= "$INTERNAL_NAME lane_prop_fixture\n$NAME_STR \"Lane prop fixture\"\n$FUTURE_TOP keep\n$ROAD_LAYOUT_START\n" +
-            lane(Mesh("BARRIER_MODEL", barrier, "RIGHT", ".35", "17.25", "12", "target_barrier") +
-                 Mesh("PROP_MODEL", furniture, "LEFT", ".45", "21.5", "35", "target_furniture") +
-                 "$TREE\n$TREE_TYPE preserve_tree\n$FUTURE_TREE keep\n$TREE_ADD\n") +
-            lane(Mesh("BARRIER_MODEL", barrier, "RIGHT", ".7", "19", "20", "other_barrier") +
-                 Mesh("PROP_MODEL", furniture, "LEFT", ".8", "23", "40", "other_furniture")) +
-            "$ROAD_LAYOUT_END\n$MESH\n$MODEL unrelated.nmf\n$MATERIAL unrelated.mtl\n$DISTANCE 33\n$FUTURE_GLOBAL keep\n$MESH_ADD\n" +
-            "$PHASE SOVIET_CONSTRUCTION_STEEL_LAYING\n$COST_RESOURCE steel 100 # manual base\n" +
-            "$PHASE SOVIET_CONSTRUCTION_STEEL_LAYING\n$COST_RESOURCE steel 23 # repeated phase\n";
+        if (text == null) {
+            text = "$INTERNAL_NAME lane_prop_fixture\n$NAME_STR \"Lane prop fixture\"\n$FUTURE_TOP keep\n$ROAD_LAYOUT_START\n" +
+                lane(Mesh("BARRIER_MODEL", barrier, "RIGHT", ".35", "17.25", "12", "target_barrier") +
+                     Mesh("PROP_MODEL", furniture, "LEFT", ".45", "21.5", "35", "target_furniture") +
+                     "$TREE\n$TREE_TYPE preserve_tree\n$FUTURE_TREE keep\n$TREE_ADD\n") +
+                lane(Mesh("BARRIER_MODEL", barrier, "RIGHT", ".7", "19", "20", "other_barrier") +
+                     Mesh("PROP_MODEL", furniture, "LEFT", ".8", "23", "40", "other_furniture")) +
+                "$ROAD_LAYOUT_END\n$MESH\n$MODEL unrelated.nmf\n$MATERIAL unrelated.mtl\n$DISTANCE 33\n$FUTURE_GLOBAL keep\n$MESH_ADD\n" +
+                "$PHASE SOVIET_CONSTRUCTION_STEEL_LAYING\n$COST_RESOURCE steel 100 # manual base\n" +
+                "$PHASE SOVIET_CONSTRUCTION_STEEL_LAYING\n$COST_RESOURCE steel 23 # repeated phase\n";
+            // The authored road already contains one contribution per placed barrier.
+            for (int laneIndex = 0; laneIndex < 2; laneIndex++)
+                text = DefinitionCatalogueReferences.AdjustBase(text, runtime, "roads", "BARRIER_MODEL", null, barrier, "\n");
+        }
         var source = new InfrastructureDefinition(Path.Combine(root, "roads/custom/lane_prop_fixture/road.ini"), "Fixture", "", "", false, text);
         var draft = new DefinitionDraft(root, "roads", source);
         var result = new RoadLayoutDraft(draft, catalogue); draft.Layout = result; return result;
@@ -477,25 +482,35 @@ internal static class LanePropSelectorTests
 
         int count = library.Load(contentKind).Count;
         var create = OpenDialog(); Click(Find<Button>(create.Dialog, "Create" + prefix + "Content"));
+        var templates = create.Dialog.OwnedWindows.Single(w => w.Name == "NewContentDialog");
+        var tiles = templates.GetVisualDescendants().OfType<Button>().Where(b => b.Name?.StartsWith("NewContentTemplate_") == true).ToArray();
+        Check(tiles.Length == count, "Create new omitted a catalogue item: " + kind);
+        foreach (var entry in library.Load(contentKind).Where(e => File.Exists(CatalogueItemDialogs.TopPreviewPath(e.Folder, e.Data)))) {
+            var tile = tiles.Single(b => Equals(b.Tag, entry.Id));
+            Check(tile.GetVisualDescendants().OfType<Image>().Any(image => image.Source != null), "Authored top preview missing in Create new: " + entry.Name);
+        }
+        Click(Find<Button>(templates, "NewContentBlank"));
         var newEditor = create.Dialog.OwnedWindows.OfType<RoadContentEditorDialog>().Single();
-        Click(Find<Button>(newEditor, "CatalogueNext"));
+        CatalogueTabTests.Details(newEditor);
         Check(!newEditor.RequiresSharedSaveConfirmation && Find<TextBox>(newEditor, "ContentName").Text == "", "Create new did not hand off an empty independent draft");
         CloseEditor(newEditor); Wait(() => Find<Button>(create.Dialog, "Apply" + prefix).IsEnabled); create.Dialog.Close(); Pump();
         Check(library.Load(contentKind).Count == count, "cancelled Create published an entry");
 
         var copy = OpenDialog(); Click(Find<Button>(copy.Dialog, "Edit" + prefix));
+        Click(Find<Button>(copy.Dialog.OwnedWindows.Single(w => w.Name == "CatalogueEditChoice"), "CopyCatalogueItem"));
         var nested = copy.Dialog.OwnedWindows.OfType<RoadContentEditorDialog>().Single();
-        Click(Find<Button>(nested, "CatalogueNext"));
+        CatalogueTabTests.Details(nested);
         Check(!nested.RequiresSharedSaveConfirmation && Find<TextBox>(nested, "ContentName").Text?.EndsWith(" - Copy") == true, "Native edit is not a copy draft");
         CloseEditor(nested); Wait(() => Find<Button>(copy.Dialog, "Apply" + prefix).IsEnabled); copy.Dialog.Close(); Pump();
         Check(library.Load(contentKind).Count == count, "cancelled Native editor published a copy");
 
         var saveCopy = OpenDialog(); Click(Find<Button>(saveCopy.Dialog, "Edit" + prefix));
+        Click(Find<Button>(saveCopy.Dialog.OwnedWindows.Single(w => w.Name == "CatalogueEditChoice"), "CopyCatalogueItem"));
         var saveEditor = saveCopy.Dialog.OwnedWindows.OfType<RoadContentEditorDialog>().Single();
-        Click(Find<Button>(saveEditor, "CatalogueNext"));
+        CatalogueTabTests.Details(saveEditor);
         Find<TextBox>(saveEditor, "ContentName").Text = "Saved in picker " + kind;
         Click(Find<Button>(saveEditor, "SaveRoadContent"));
-        Wait(() => !saveEditor.IsVisible || Find<Button>(saveEditor, "SaveRoadContent").IsEnabled);
+        Wait(() => !saveEditor.IsVisible || Find<Button>(saveEditor, "SaveRoadContent").IsEffectivelyEnabled);
         Check(!saveEditor.IsVisible && saveEditor.SavedEntry is { }, "nested copy Save failed: " + FindError(saveEditor));
         Wait(() => Find<Button>(saveCopy.Dialog, "Apply" + prefix).IsEnabled);
         string savedId = saveEditor.SavedEntry!.Id;
@@ -504,18 +519,19 @@ internal static class LanePropSelectorTests
         Check(layout.Draft.Text == baseline && library.Load(contentKind).Any(e => e.Id == savedId), "picker Cancel undid saved catalogue content");
 
         var shared = OpenDialog(); Click(Find<Button>(shared.Dialog, prefix + "Choice_" + savedId)); Click(Find<Button>(shared.Dialog, "Edit" + prefix));
+        Click(Find<Button>(shared.Dialog.OwnedWindows.Single(w => w.Name == "CatalogueEditChoice"), "EditSharedItem"));
         var sharedEditor = shared.Dialog.OwnedWindows.OfType<RoadContentEditorDialog>().Single();
-        Click(Find<Button>(sharedEditor, "CatalogueNext"));
+        CatalogueTabTests.Details(sharedEditor);
         Check(sharedEditor.RequiresSharedSaveConfirmation, "non-Native edit bypasses shared save confirmation");
         Find<TextBox>(sharedEditor, "ContentName").Text = "Shared save " + kind; Click(Find<Button>(sharedEditor, "SaveRoadContent"));
         var confirmation = sharedEditor.OwnedWindows.Single(w => w.Name == "RoadContentSaveConfirmation");
         Click(Find<Button>(confirmation, "CancelContentSave"));
-        Wait(() => Find<Button>(sharedEditor, "SaveRoadContent").IsEnabled);
+        Wait(() => Find<Button>(sharedEditor, "SaveRoadContent").IsEffectivelyEnabled);
         Check(library.Load(contentKind).Single(e => e.Id == savedId).Name == "Saved in picker " + kind, "cancelled shared confirmation saved data");
         Click(Find<Button>(sharedEditor, "SaveRoadContent"));
         var confirmed = sharedEditor.OwnedWindows.Single(w => w.Name == "RoadContentSaveConfirmation");
         Click(Find<Button>(confirmed, "ConfirmContentSave"));
-        Wait(() => !sharedEditor.IsVisible || Find<Button>(sharedEditor, "SaveRoadContent").IsEnabled);
+        Wait(() => !sharedEditor.IsVisible || Find<Button>(sharedEditor, "SaveRoadContent").IsEffectivelyEnabled);
         Check(!sharedEditor.IsVisible && sharedEditor.SavedEntry?.Id == savedId, "confirmed shared Save failed: " + FindError(sharedEditor));
         Wait(() => Find<Button>(shared.Dialog, "Apply" + prefix).IsEnabled);
         Check(savedEvents == 2 && library.Load(contentKind).Single(e => e.Id == savedId).Name == "Shared save " + kind && PreviewPlacement().CatalogueId == savedId,

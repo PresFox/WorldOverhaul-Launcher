@@ -47,16 +47,15 @@ internal static class TreeContentEditorTests
             advanced.BringIntoView();Pump();
             using(var capture=new RenderTargetBitmap(new PixelSize(1100,980),new Vector(96,96))){capture.Render(window);capture.Save(Path.Combine(output,"tree-rendering-controls.png"));}
             var preview=Find<NativeAssetPreview>(editor,"TreeNativePreview");
-            var next=Find<Button>(editor,"CatalogueNext");
-            Check(preview.IsEffectivelyVisible && !Find<Button>(editor,"SaveTreeContent").IsEffectivelyVisible,
-                "Appearance shows the viewer and advances to details");
-            Click(next);
+            Check(preview.IsEffectivelyVisible && Find<Button>(editor,"SaveTreeContent").IsEffectivelyVisible,
+                "Appearance shows the viewer and Save");
+            CatalogueTabTests.Details(editor);
             Check(!preview.IsEffectivelyVisible && Find<TextBox>(editor,"TreeContentName").IsEffectivelyVisible,
                 "Details shows the name");
-            Click(Find<Button>(editor,"CatalogueBack"));
+            CatalogueTabTests.Appearance(editor);
             Check(ReferenceEquals(preview,Find<NativeAssetPreview>(editor,"TreeNativePreview")) &&
                 controls["TreeValue_color_variation0"].Value==.65m,"returning keeps the viewer and draft edits");
-            Click(next);
+            CatalogueTabTests.CheckHeader(editor,0,"SaveTreeContent","CancelTreeContent");
             Click(Find<Button>(editor,"SaveTreeContent"));
             Check(saved!=null&&confirms==1,"existing tree shared-save confirmation");
             var reopened=library.Edit(library.Resolve(saved!.Reference)!);
@@ -86,7 +85,7 @@ internal static class TreeContentEditorTests
                 Find<TextBlock>(nativeEditor,"TreeAsset_material").IsEffectivelyVisible,"single-material tree exposes only Grow");
             seasonal.IsChecked=true;Pump();
             Check(!nativeEditor.IsDirty && nativeDraft.Assets.ContainsKey("material_winter"),"reenabling seasons retains authored data");
-            Click(Find<Button>(nativeEditor,"CatalogueNext"));
+            CatalogueTabTests.Details(nativeEditor);
             Click(Find<Button>(nativeEditor,"SaveTreeContent"));
             Check(copied!=null&&!copied.IsNative&&copied.Id!=native.Id&&nativeConfirms==0,"native copy saves a fresh identity without shared warning");
             Check(library.Resolve(native.Reference)!.IsNative,"native source entry retained after UI save");
@@ -106,7 +105,7 @@ internal static class TreeContentEditorTests
             Click(Find<Button>(sharedEditor,"GenerateTreePreview"));
             Check(sharedEditor.IsDirty&&sharedDraft.GeneratedPreview?.SequenceEqual(png)==true&&
                 File.ReadAllBytes(catalogue).SequenceEqual(beforeCapture),"generating previews modifies only the draft");
-            Click(Find<Button>(sharedEditor,"CatalogueNext"));Click(Find<Button>(sharedEditor,"SaveTreeContent"));
+            CatalogueTabTests.Details(sharedEditor);Click(Find<Button>(sharedEditor,"SaveTreeContent"));
             Check(captured!=null&&captured.IsNative&&captured.PreviewPath!=native.PreviewPath&&
                 File.ReadAllBytes(captured.PreviewPath).SequenceEqual(png),"native shared tree saves only its new catalogue photo");
             var updated=(JsonObject)captured!.Data.DeepClone();
@@ -136,7 +135,7 @@ internal static class TreeContentEditorTests
                 Check(!save.IsEnabled&&Find<Button>(editor,"ChooseTree_model").IsEnabled,"blank tree keeps its shared model chooser and disables save");
                 Check(Badge(editor,"Model").IsEffectivelyVisible&&Badge(editor,"Grow material").IsEffectivelyVisible&&
                     Badge(editor,"Grow season").IsEffectivelyVisible,"required file fields and the Grow selector are marked");
-                Click(Find<Button>(editor,"CatalogueNext"));
+                CatalogueTabTests.Details(editor);
                 Check(Find<TextBox>(editor,"TreeContentName").IsEffectivelyVisible,"incomplete new tree can navigate to Details");
                 Find<TextBox>(editor,"TreeContentName").Text="Only a name";Pump();
                 Check(!Badge(editor,"Name").IsVisible,"typing a valid name clears its badge");
@@ -151,11 +150,11 @@ internal static class TreeContentEditorTests
         using(var editor=new TreeContentEditor(library,grow,_=>saved=true,()=>{},()=>Task.FromResult(true),headless:true)){
             var window=new Window{Width=850,Height=760,Content=editor};window.Show();Pump();
             try{
-                var save=Find<Button>(editor,"SaveTreeContent");Click(Find<Button>(editor,"CatalogueNext"));
+                var save=Find<Button>(editor,"SaveTreeContent");CatalogueTabTests.Details(editor);
                 Check(!save.IsEnabled,"nameless Grow-only tree cannot save");
                 Find<TextBox>(editor,"TreeContentName").Text="Evergreen";Pump();
                 Check(save.IsEnabled,"a named tree with only a Grow material needs no seasonal or preview files");
-                Click(Find<Button>(editor,"CatalogueBack"));
+                CatalogueTabTests.Appearance(editor);
                 var seasonal=Find<CheckBox>(editor,"TreeSeasonal");seasonal.IsChecked=true;Pump();
                 Check(!save.IsEnabled,"missing Fall and Winter prevent seasonal tree save");
                 Check(Badge(editor,"Fall season").IsEffectivelyVisible&&Badge(editor,"Winter season").IsEffectivelyVisible&&

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
-using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -9,6 +8,7 @@ using Avalonia.Platform.Storage;
 using WorldOverhaul.BuildingEditor.Formats.Convert;
 using WorldOverhaul.BuildingEditor.Ui;
 using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
+using static WorldOverhaul.Injector.CatalogueEditorFields;
 
 namespace WorldOverhaul.Injector;
 
@@ -69,13 +69,13 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             if (!populatingParts && parts.SelectedIndex >= 0 && parts.SelectedIndex < available.Count)
                 Select(available[parts.SelectedIndex]);
         };
-        modelField = AssetField("Model", modelName, "Change model", "ChooseAssemblyModel", () => Run(PickModel));
+        modelField = AssetField("Model", modelName, "Choose model", "ChooseAssemblyModel", () => Run(PickModel));
         modelField = Required("Model", modelField, () => selected?.ModelKey != null && !draft.Exists(selected.Model) ? "Choose the model for this part." : null);
         assets.Children.Add(modelField);
-        materialField = Required("Material", AssetField("Material", materialName, "Change material", "ChooseAssemblyMaterial", () => Run(PickMaterial)),
+        materialField = Required("Material", AssetField("Material", materialName, "Choose material", "ChooseAssemblyMaterial", () => Run(PickMaterial)),
             () => selected != null && !draft.Exists(selected.Material) ? "Choose the material for this part." : null);
         assets.Children.Add(materialField);
-        generate = ActionButton("Use viewer image", "GenerateAssemblyPreview", "secondaryAction", () => _ = Run(Capture));
+        generate = ActionButton("Use viewer image", "GenerateAssemblyPreview", "saveAction", () => _ = Run(Capture));
         ToolTip.SetTip(generate, "Use the displayed part for this appearance’s catalogue thumbnail.");
         var previewRow = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 10 };
         previewRow.Children.Add(thumbnail);
@@ -84,10 +84,9 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         save = ActionButton("Save changes", "SaveAssembly", "saveAction", () => _ = Run(Save));
         var cancel = ActionButton("Cancel", "CancelAssembly", "secondaryAction", () => Close(false));
         var details = new StackPanel { Spacing = 12 };
-        var identity = new StackPanel { Spacing = 8 };
-        TextField(identity, "name", "Name");
-        TextField(identity, "description", "Description");
-        TextField(identity, "set", "Set");
+        details.Children.Add(Pair(TextField("name", "Name"), TextField("set", "Set")));
+        details.Children.Add(TextField("description", "Description"));
+        var classification = new List<Control>();
         if (draft.Data["tags"] is JsonArray tags && tags.All(tag => tag is JsonValue value && value.TryGetValue<string>(out _)))
         {
             string previous = string.Join(", ", tags.Select(t => t!.GetValue<string>()));
@@ -100,21 +99,28 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Select(s => (JsonNode?)JsonValue.Create(s)).ToArray());
             };
-            identity.Children.Add(Field("Tags (comma-separated)", input));
+            classification.Add(Field("Tags (comma-separated)", input));
         }
         foreach (var key in new[] { "category", "type", "bridge_type", "medium" })
             if (draft.Data[key] is JsonValue value && value.TryGetValue<string>(out var text))
-                identity.Children.Add(Field(DefinitionDraft.Label(key), Label(DefinitionDraft.Label(text))));
-        details.Children.Add(MainWindow.ComponentSettingsRow(identity));
+                classification.Add(Field(DefinitionDraft.Label(key), Label(DefinitionDraft.Label(text))));
         if (draft.Catalogue.Family == "road_bridges")
         {
-            var limits = new StackPanel { Spacing = 8 };
-            AddLimit(limits, "max_width_m", "Maximum combined lane width (m)", optional: true);
-            AddLimit(limits, "max_speed_kmh", "Maximum speed (km/h)", optional: true);
-            AddLimit(limits, "usableDeck", "Usable deck width (%)", optional: false, percent: true);
-            details.Children.Add(MainWindow.ComponentSettingsRow(limits));
+            details.Children.Add(Pair(
+                Limit("max_width_m", "Maximum combined lane width (m)", optional: true),
+                Limit("max_speed_kmh", "Maximum speed (km/h)", optional: true)));
+            details.Children.Add(Limit("usableDeck", "Usable deck width (%)", optional: false, percent: true));
         }
         details.Children.Add(Required("Construction", MainWindow.ComponentSettingsRow(construction), () => draft.RecipeIssue(era)));
+        if (classification.Count > 0)
+        {
+            var fields = new StackPanel { Spacing = 8 };
+            for (int i = 0; i < classification.Count; i += 2)
+                fields.Children.Add(i + 1 < classification.Count ? Pair(classification[i], classification[i + 1]) : classification[i]);
+            var advanced = Advanced("Catalogue classification", fields);
+            advanced.Name = "AssemblyClassification";
+            details.Children.Add(advanced);
+        }
         status.Name = "AssemblyStatus";
         eraSelector = eras ? CatalogueEditorLayout.EraSelector(era, SelectEra) : null;
         Control? appearanceChoices = eraSelector;
@@ -354,7 +360,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         finally { busy = false; if (!closed) layout.IsEnabled = true; }
     }
 
-    void TextField(StackPanel parent, string key, string caption)
+    Control TextField(string key, string caption)
     {
         var input = new TextBox { Name = "Assembly" + caption, Text = draft.Data[key]?.GetValue<string>() ?? "",
             AcceptsReturn = key == "description", TextWrapping = TextWrapping.Wrap };
@@ -364,10 +370,10 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             UpdateSave();
         };
         var field = Field(caption, input);
-        parent.Children.Add(key == "name" ? Required(caption, field, draft.NameIssue) : field);
+        return key == "name" ? Required(caption, field, draft.NameIssue) : field;
     }
 
-    void AddLimit(StackPanel parent, string key, string caption, bool optional, bool percent = false)
+    Control Limit(string key, string caption, bool optional, bool percent = false)
     {
         double? value = draft.Data[key]?.GetValue<double>() ?? (percent ? 1d : null);
         double factor = percent ? 100 : 1;
@@ -393,7 +399,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             status.Text = invalidLimits.Count == 0 ? "" : "Enter a positive limit. Usable deck width must be at most 100%.";
             UpdateSave();
         };
-        parent.Children.Add(Field(caption, input));
+        return Field(caption, input);
     }
 
     Control Required(string label, Control field, Func<string?> issue) =>
@@ -417,12 +423,6 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     }
     static string FileLabel(string? file) => string.IsNullOrWhiteSpace(file) ? "Choose a file" : Path.GetFileName(file);
     static TextBlock Label(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
-    static Control Field(string title, Control control)
-    {
-        AutomationProperties.SetName(control, title);
-        return new StackPanel { Spacing = 4, Children = { new TextBlock { Text = title, FontWeight = FontWeight.SemiBold }, control } };
-    }
-
     static Control AssetField(string title, TextBlock value, string action, string id, Func<Task> choose)
     {
         var row = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };

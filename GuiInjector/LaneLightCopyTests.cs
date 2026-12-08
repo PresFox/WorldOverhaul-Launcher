@@ -51,7 +51,8 @@ internal static class LaneLightCopyTests
         Check(Path.GetFileName(saved.Folder)==saved.Id,"copy folder is not its combined identifier");
         Check(saved.Data["future_metadata"]!.ToJsonString()==original.Data["future_metadata"]!.ToJsonString(),"copy lost unrelated entry metadata");
         foreach(string era in RoadContentDraft.EraNames){
-            var before=original.Data["era"]![era]!;var after=saved.Data["era"]![era]!;
+            // The editor publishes Mid as the default appearance.
+            var before=original.Data["era"]![era=="default"?"mid":era]!;var after=saved.Data["era"]![era]!;
             Check(after["future_era_data"]!.ToJsonString()==before["future_era_data"]!.ToJsonString(),"copy lost unknown era data: "+era);
             Check(after["construction_phases"]!.ToJsonString()==before["construction_phases"]!.ToJsonString(),"copy lost the era recipe: "+era);
             foreach(string key in new[]{"model","material","preview"})if(before[key]!=null){

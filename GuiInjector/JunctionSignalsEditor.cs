@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using static WorldOverhaul.Injector.CatalogueEditorFields;
 
 namespace WorldOverhaul.Injector;
 
@@ -104,6 +105,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
                 value => { lamp["face"] = value; RefreshLabel(); changed(); });
             fields.Children.Add(Pair(Field("Phase", phase), Field("Face", face)));
             var id = Input("JunctionLampId", Text(lamp["id"]), value => { lamp["id"] = value; RefreshLabel(); changed(); });
+            Control? groupLighting = null;
             if (crossing)
             {
                 var groupPicker = Choice("JunctionGroup", group, Groups, DefinitionDraft.Label,
@@ -114,8 +116,15 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
                         ? "Enter a unique ID for this crossing lamp." : null) ?? (Control)idField;
                 fields.Children.Add(Pair(requiredId, Field("Group", groupPicker)));
                 if (head["lamp_groups"]?[group] is JsonObject groupSettings)
-                    fields.Children.Add(Pair(Scalar(groupSettings, "glow", "Group glow", lampChecks, "Use signal glow"),
+                {
+                    var advanced = Advanced("Signal group lighting", Pair(
+                        Scalar(groupSettings, "glow", "Group glow", lampChecks, "Use signal glow"),
                         Scalar(groupSettings, "lens_size", "Group lens size (m)", lampChecks, "Game default")));
+                    advanced.Name = "JunctionGroupLighting";
+                    groupLighting = lampChecks?.Field("Signal group lighting", advanced,
+                        () => advanced.IsExpanded ? null : Issue(() => ValidateGroupLighting(groupSettings, "Group"))) ?? (Control)advanced;
+                    advanced.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty) lampChecks?.Refresh(); };
+                }
             }
             else fields.Children.Add(Field("Lamp ID", id));
             fields.Children.Add(Coordinates(lamp, "offset", "Lamp offset (m)", lampChecks));
@@ -140,6 +149,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
             var textureField = Field("Emissive texture", asset);
             fields.Children.Add(lampChecks?.Field("Emissive texture", textureField,
                 () => HasEmissive(lamp, assetExists!) ? null : "Choose the DDS that glows when this lamp is lit.") ?? (Control)textureField);
+            if (groupLighting != null) fields.Children.Add(groupLighting);
             lampChecks?.Refresh();
         }
         void Refresh(int index)
@@ -173,12 +183,6 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
         $"{index + 1}. {(string.IsNullOrEmpty(Text(lamp["id"])) ? "Lamp" : Text(lamp["id"]))} · {PhaseName(Text(lamp["light"]))}";
     static string PhaseName(string phase) => phase switch { "wait" => "Red (stop)", "pause" => "Amber", "go" => "Green (go)", _ => phase };
     static string FileLabel(JsonObject lamp) => string.IsNullOrEmpty(Text(lamp["emissive"])) ? "No texture selected" : Path.GetFileName(Text(lamp["emissive"]));
-    static StackPanel Field(string title, Control input) => new() { Spacing = 2, Children = { new TextBlock { Text = title }, input } };
-    static Grid Pair(Control a, Control b)
-    {
-        var row = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 8 };
-        row.Children.Add(a); Grid.SetColumn(b, 1); row.Children.Add(b); return row;
-    }
     static Button Button(string label, string name, string style) => new() { Name = name, Content = label, Classes = { "editorAction", style } };
 
     static ComboBox Choice(string name, string current, IEnumerable<string> values, Func<string, string> label, Action<string> select)

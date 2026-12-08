@@ -2,7 +2,6 @@ using WorldOverhaul.BuildingEditor.Ui;
 using WorldOverhaul.BuildingEditor.Formats.Convert;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -99,21 +98,7 @@ public sealed partial class MainWindow
                     Grid.SetRow(roadTabPages,1);content.Children.Add(roadTabPages);
                     roadTabs=new TabControl {Name="RoadEditorTabs",SelectedIndex=0,VerticalAlignment=VerticalAlignment.Center};
                     string[] tabTitles=footpath?["Footpath layout","Construction costs"]:[roadBridge?"Bridge layout":"Road layout","Settings","Construction costs"];
-                    foreach(string title in tabTitles) {
-                        var tab=new TabItem {Header=title,FontSize=15,FontWeight=FontWeight.SemiBold,Height=42,Margin=new(0,0,6,0)};
-                        tab.Template=new FuncControlTemplate<TabItem>((control,_)=> {
-                            var caption=new TextBlock {Text=title,FontSize=15,FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center};
-                            var border=new Border {Padding=new(14,7),CornerRadius=new(4),BorderThickness=new(2),Child=caption};
-                            void RefreshTab() {
-                                border.Background=Brush.Parse(control.IsSelected?"#454C3C":control.IsPointerOver?"#EEE4CD":"#DFD8C6");
-                                border.BorderBrush=Brush.Parse(control.IsSelected||control.IsKeyboardFocusWithin?"#B49A58":"#B4AD96");
-                                caption.Foreground=control.IsSelected?Brushes.White:Brush.Parse("#353D30");
-                            }
-                            control.PropertyChanged+=(_,e)=>{if(e.Property==TabItem.IsSelectedProperty||e.Property==Control.IsPointerOverProperty||e.Property==Control.IsKeyboardFocusWithinProperty)RefreshTab();};
-                            RefreshTab();return border;
-                        });
-                        roadTabs.Items.Add(tab);
-                    }
+                    foreach(string title in tabTitles)roadTabs.Items.Add(DefinitionEditorHeader.Tab(title));
                     roadTabs.SelectedIndex=0;
                     roadTabs.SelectionChanged+=(_,e)=> {
                         if(e.Source!=roadTabs)return;
@@ -232,15 +217,10 @@ public sealed partial class MainWindow
             };
             if(compactRoad) {
                 buttons.Children.Remove(save);
-                save.Name="SaveRoadDefinition";save.Classes.Add("roadSaveAction");
+                save.Name="SaveRoadDefinition";
                 save.IsEnabled=false;ToolTip.SetShowOnDisabled(save,true);ToolTip.SetShowDelay(save,200);
-                save.FontSize=14;save.FontWeight=FontWeight.SemiBold;save.MinWidth=112;save.Height=42;save.Padding=new(10,4);
-                save.HorizontalContentAlignment=HorizontalAlignment.Center;save.VerticalContentAlignment=VerticalAlignment.Center;
-                var cancel=ActionButton("Cancel",()=>Complete(false));cancel.Name="CancelRoadDefinition";cancel.IsCancel=true;cancel.MinWidth=112;
-                cancel.FontSize=14;cancel.FontWeight=FontWeight.SemiBold;cancel.Height=42;cancel.Padding=new(10,4);
-                cancel.HorizontalContentAlignment=HorizontalAlignment.Center;cancel.VerticalContentAlignment=VerticalAlignment.Center;
-                cancel.Classes.Add("editorAction");cancel.Classes.Add("roadCancelAction");
-                var actions=new StackPanel {Orientation=Orientation.Horizontal,Spacing=8,Children={cancel,save}};
+                var cancel=ActionButton("Cancel",()=>Complete(false));cancel.Name="CancelRoadDefinition";cancel.IsCancel=true;
+                var actions=DefinitionEditorHeader.Actions(cancel,save);
                 var tabBar=new Grid {ColumnDefinitions=new("Auto,*,Auto"),ColumnSpacing=12};
                 tabBar.Children.Add(roadTabs!);Grid.SetColumn(actions,2);tabBar.Children.Add(actions);headerArea.Children.Insert(0,tabBar);
                 if(!footpath) {

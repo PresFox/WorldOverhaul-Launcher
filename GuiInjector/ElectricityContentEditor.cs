@@ -27,8 +27,8 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
     private readonly Button save;
     private readonly CatalogueCompletion completion=new();
     private string? modelIssue,materialIssue,wireIssue;
-    private readonly ComboBox role=new(){Name="ElectricityModelRole",MinWidth=180};
-    private readonly ComboBox variant=new(){Name="ElectricityVariant",MinWidth=180};
+    private readonly ComboBox role=new(){Name="ElectricityModelRole",HorizontalAlignment=HorizontalAlignment.Stretch};
+    private readonly ComboBox variant=new(){Name="ElectricityVariant",HorizontalAlignment=HorizontalAlignment.Stretch};
     private readonly List<string?> variantIds=[null];
     private readonly Image preview=new(){Height=110,Stretch=Stretch.Uniform};
     private Avalonia.Media.Imaging.Bitmap? previewBitmap;
@@ -48,42 +48,44 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         save=Button("Save changes",()=>{},"SaveElectricityContent","saveAction");
         var name=new TextBox{Name="ElectricityContentName",Text=draft.Name};
         name.TextChanged+=(_,_)=>{draft.Name=name.Text??"";RefreshCompletion();};
-        details.Children.Add(Label("Name"));details.Children.Add(Required("Name",name,draft.NameIssue));
-        details.Children.Add(Label($"Category: {draft.Entry.Category}"));
+        var set=new TextBox{Name="ElectricityContentset",Text=draft.Data["set"]?.GetValue<string>()??""};
+        set.TextChanged+=(_,_)=>draft.Data["set"]=set.Text??"";
+        details.Children.Add(CatalogueEditorFields.Pair(CatalogueEditorFields.Field("Name",Required("Name",name,draft.NameIssue)),
+            CatalogueEditorFields.Field("Set",set)));
+        var description=new TextBox{Name="ElectricityContentdescription",Text=draft.Data["description"]?.GetValue<string>()??""};
+        description.TextChanged+=(_,_)=>draft.Data["description"]=description.Text??"";
+        details.Children.Add(CatalogueEditorFields.Field("Description",description));
+        details.Children.Add(CatalogueEditorFields.Field("Category",Label(DefinitionDraft.Label(draft.Entry.Category))));
         if(draft.IsNew)details.Children.Add(Label("Saving creates an independent catalogue entry."));
-        foreach(string key in new[]{"description","set"}){
-            var input=new TextBox{Name="ElectricityContent"+key,Text=draft.Data[key]?.GetValue<string>()??""};
-            input.TextChanged+=(_,_)=>draft.Data[key]=input.Text??"";
-            details.Children.Add(Label(key=="set"?"Set":"Description"));details.Children.Add(input);
-        }
         var dimensions=new WrapPanel{Orientation=Orientation.Horizontal};
         foreach(var (key,label) in new[]{("diameter_m","Cable diameter (m)"),("model_extent_factor","Model extent factor")}){
             if(key=="diameter_m"&&draft.Entry.Category!="underground")continue;
             if(key=="model_extent_factor"&&draft.Entry.Category!="overhead"&&!draft.Data.ContainsKey(key))continue;
             var input=new NumericUpDown{Name="Electricity_"+key,Value=draft.Data[key] is JsonValue v?(decimal)v.GetValue<double>():null,Minimum=.000001m,Maximum=10000,Increment=.01m,Width=150};
             input.ValueChanged+=(_,_)=>{if(input.Value is decimal value)draft.Data[key]=(double)value;else draft.Data.Remove(key);RefreshCompletion();};
-            dimensions.Children.Add(new StackPanel{Spacing=4,Margin=new(0,0,16,0),Children={Label(label),Required(label,input,()=>draft.DimensionIssue(key))}});
+            var field=CatalogueEditorFields.Field(label,Required(label,input,()=>draft.DimensionIssue(key)));
+            field.Margin=new(0,0,8,2);dimensions.Children.Add(field);
         }
         settings.Children.Add(dimensions);
         var assets=new StackPanel{Spacing=8};
         role.ItemsSource=draft.Roles.ToArray();role.SelectedIndex=0;
         role.SelectionChanged+=(_,_)=>{RefreshModel();materialControls.RefreshSelection();};
-        assets.Children.Add(Label("Model part"));assets.Children.Add(role);
         var variantNames=new List<string>{"Default"};
         if(draft.Data["variants"] is JsonArray variants)foreach(var item in variants.OfType<JsonObject>()){variantIds.Add(item["id"]?.GetValue<string>());variantNames.Add(item["name"]?.GetValue<string>()??item["id"]?.GetValue<string>()??"Variant");}
         variant.ItemsSource=variantNames;variant.SelectedIndex=0;variant.SelectionChanged+=(_,_)=>{RefreshModel();materialControls.RefreshSelection();RefreshRecipe();};
-        if(variantIds.Count>1){assets.Children.Add(Label("Appearance"));assets.Children.Add(variant);}
+        var modelPart=CatalogueEditorFields.Field("Model part",role);
+        assets.Children.Add(variantIds.Count>1?CatalogueEditorFields.Pair(modelPart,CatalogueEditorFields.Field("Appearance",variant)):modelPart);
         assets.Children.Add(files);
-        var modelButton=Button("Change model",()=>_ = Import(false),"ChangeElectricityModel");
-        assets.Children.Add(Required("Model",modelButton,()=>modelIssue));
-        var changeMaterial=Button("Change material",()=>_ = Import(true),"ChangeElectricityMaterial");
-        assets.Children.Add(Required("Material",changeMaterial,()=>materialIssue));
+        var modelButton=Button("Change model",()=>_ = Import(false),"ChangeElectricityModel","secondaryAction");
+        var changeMaterial=Button("Change material",()=>_ = Import(true),"ChangeElectricityMaterial","secondaryAction");
+        assets.Children.Add(CatalogueEditorFields.Pair(Required("Model",modelButton,()=>modelIssue),
+            Required("Material",changeMaterial,()=>materialIssue)));
         if(draft.Data["materials"]?["wires"]!=null){
-            var wireButton=Button("Change wire material",()=>_ = Import(true,"wires"),"ChangeWireMaterial");
+            var wireButton=Button("Change wire material",()=>_ = Import(true,"wires"),"ChangeWireMaterial","secondaryAction");
             assets.Children.Add(Required("Wire material",wireButton,()=>wireIssue));
         }
         if(File.Exists(draft.Entry.PreviewPath)){try{previewBitmap=new Avalonia.Media.Imaging.Bitmap(draft.Entry.PreviewPath);preview.Source=previewBitmap;}catch(IOException){}}
-        generatePreview=Button("Generate preview",Capture,"GenerateElectricityPreview","secondaryAction");
+        generatePreview=Button("Generate preview",Capture,"GenerateElectricityPreview","saveAction");
         assets.Children.Add(generatePreview);assets.Children.Add(preview);
         bool overhead=draft.Entry.Category=="overhead";
         Viewer.UseWireAttachments();Viewer.AllowLampEditing=overhead;
@@ -97,17 +99,16 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
             settings.Children.Add(Viewer.PointControls);
             settings.Children.Add(pointRows);
             if(draft.WireReference is Vector3 reference){
-                settings.Children.Add(Label("Wire reference (model coordinates)"));
-                var referenceRow=new WrapPanel();
+                var referenceRow=new Grid{ColumnDefinitions=new("*,*,*"),ColumnSpacing=6};
                 foreach(var (label,value,index) in new[]{("X",reference.X,0),("Height / Y",reference.Y,1),("Z",reference.Z,2)}){
-                    var input=new NumericUpDown{Name="WireReference"+index,Value=(decimal)value,Minimum=-1000,Maximum=1000,Increment=.1m,Width=125};
+                    var input=new NumericUpDown{Name="WireReference"+index,Value=(decimal)value,Minimum=-1000,Maximum=1000,Increment=.1m,HorizontalAlignment=HorizontalAlignment.Stretch};
                     input.ValueChanged+=(_,_)=>{if(input.Value is not decimal number)return;var r=draft.WireReference??Vector3.Zero;if(index==0)r.X=(float)number;else if(index==1)r.Y=(float)number;else r.Z=(float)number;draft.WireReference=r;};
-                    referenceRow.Children.Add(new StackPanel{Spacing=4,Margin=new(0,0,8,4),Children={Label(label),input}});
+                    var field=CatalogueEditorFields.Field(label,input);Grid.SetColumn(field,index);referenceRow.Children.Add(field);
                 }
-                settings.Children.Add(referenceRow);
+                settings.Children.Add(CatalogueEditorFields.Advanced("Wire reference (model coordinates)",referenceRow));
             }
         }
-        details.Children.Add(Label("Viewing era for construction prices"));details.Children.Add(costEra);
+        details.Children.Add(CatalogueEditorFields.Field("Era for construction prices",costEra));
         costEra.SelectionChanged+=(_,_)=>{foreach(var editor in recipeEditors.Values)editor.RefreshTotals();};
         details.Children.Add(Required("Construction",recipe,()=>Issue(draft.ValidateRecipes)));
         save.Click+=async(_,_)=>{
@@ -122,7 +123,8 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         };
         var cancel=Button("Cancel",cancelled,"CancelElectricityContent","secondaryAction");
         string title=(draft.IsNew?"Create ":"Edit ")+(overhead?"overhead pylon":"underground cable");
-        Content=new CatalogueEditorLayout(title,save,cancel,assets,Viewer,details,materialControls,settings,status:error);
+        var adjustments=CatalogueEditorFields.Advanced("Material adjustments",materialControls);
+        Content=new CatalogueEditorLayout(title,save,cancel,assets,Viewer,details,adjustments,settings,status:error);
         RefreshAssets();RefreshPoints();RefreshRecipe();baseline=Signature();
     }
     private Control Required(string label,Control content,Func<string?> issue) =>

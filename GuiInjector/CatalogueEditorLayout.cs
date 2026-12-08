@@ -1,12 +1,10 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
-using Avalonia.Input;
 using Avalonia.Layout;
-using Avalonia.Media;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 
 namespace WorldOverhaul.Injector;
 
@@ -15,52 +13,38 @@ namespace WorldOverhaul.Injector;
 internal sealed class CatalogueEditorLayout : Grid
 {
     readonly Grid appearance, detailsPage;
-    readonly Button back, next;
+    readonly TabItem appearanceTab, detailsTab;
+    readonly Control? appearanceSelector;
     readonly CatalogueIssueIcon appearanceIssue = new("Appearance"), detailsIssue = new("Details");
     bool navigationUpdateQueued;
+    internal string EditorTitle { get; }
 
     internal CatalogueEditorLayout(string title, Button save, Button cancel,
         Control assets, Control viewer, Control details, Control? adjustments = null,
         Control? objectSettings = null, Control? eraSelector = null, Control? status = null)
     {
+        EditorTitle = title;
+        AutomationProperties.SetName(this, title);
         Margin = new Thickness(14);
         RowDefinitions = new RowDefinitions("Auto,*,Auto");
         RowSpacing = 10;
 
-        var header = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 14 };
-        var step = new TextBlock { Text = "1 of 2 · Appearance", FontSize = 14 };
-        header.Children.Add(new StackPanel
+        appearanceTab = DefinitionEditorHeader.Tab("Appearance", "CatalogueAppearanceTab", CatalogueIssueIcon.Caption("Appearance", appearanceIssue));
+        detailsTab = DefinitionEditorHeader.Tab("Details", "CatalogueDetailsTab", CatalogueIssueIcon.Caption("Details", detailsIssue));
+        // Override Fluent's larger tab minimum to align both tabs with Cancel and Save.
+        appearanceTab.MinHeight = appearanceTab.Height;
+        detailsTab.MinHeight = detailsTab.Height;
+        var tabs = new TabControl { Name = "CatalogueTabs", Items = { appearanceTab, detailsTab }, SelectedIndex = 0 };
+        // Fluent leaves a gap below the headers for its selected-content pane.
+        // Our pages live in the row below, so only the headers belong in this row.
+        tabs.TemplateApplied += (_, e) =>
         {
-            Spacing = 2,
-            VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                new TextBlock { Text = title, FontSize = 23, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
-                step
-            }
-        });
-        if (eraSelector != null)
-        {
-            SetColumn(eraSelector, 1);
-            header.Children.Add(eraSelector);
-        }
-
-        back = NavigationButton("CatalogueBack", "Back", "secondaryAction");
-        next = NavigationButton("CatalogueNext", "Next", "saveAction");
-        back.Content = CatalogueIssueIcon.Caption("Back", appearanceIssue);
-        next.Content = CatalogueIssueIcon.Caption("Next", detailsIssue);
-        AutomationProperties.SetName(back, "Back");
-        AutomationProperties.SetName(next, "Next");
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-            Spacing = 8,
-            Children = { back, next, save, cancel }
+            if (e.NameScope.Find<ItemsPresenter>("PART_ItemsPresenter") is {} headers) headers.Margin = default;
         };
-        SetColumn(actions, 2);
-        header.Children.Add(actions);
-        Children.Add(header);
+        appearanceSelector = eraSelector;
+        save.Content = "Save";
+        cancel.IsCancel = true;
+        Children.Add(new Header(tabs, eraSelector, DefinitionEditorHeader.Actions(cancel, save)));
 
         appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,*"), ColumnSpacing = 12 };
         var materials = new StackPanel { Spacing = 10, Children = { assets } };
@@ -81,7 +65,7 @@ internal sealed class CatalogueEditorLayout : Grid
         SetRow(appearance, 1);
         Children.Add(appearance);
 
-        detailsPage = new Grid { Name = "CatalogueDetails" };
+        detailsPage = new Grid { Name = "CatalogueDetails", IsVisible = false };
         var detailsScroll = Scroll(details);
         detailsScroll.Name = "ContentBodyScroll";
         detailsPage.Children.Add(detailsScroll);
@@ -93,51 +77,30 @@ internal sealed class CatalogueEditorLayout : Grid
             Children.Add(status);
         }
 
-        void ShowDetails(bool selected)
+        tabs.SelectionChanged += (_, e) =>
         {
-            step.Text = selected ? "2 of 2 · Details" : "1 of 2 · Appearance";
-            appearance.IsVisible = next.IsVisible = !selected;
-            detailsPage.IsVisible = back.IsVisible = save.IsVisible = selected;
-            next.IsDefault = !selected;
-            save.IsDefault = selected;
+            if (e.Source != tabs) return;
+            appearance.IsVisible = tabs.SelectedIndex == 0;
+            detailsPage.IsVisible = tabs.SelectedIndex == 1;
             QueueNavigationUpdate();
-        }
-        next.Click += (_, _) =>
-        {
-            ShowDetails(true);
-            // The first time Details opens its scroll presenter has not arranged its fields yet.
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (!detailsPage.IsEffectivelyVisible) return;
-                var firstField = details.GetSelfAndVisualDescendants().OfType<Control>()
-                    .FirstOrDefault(field => field.Focusable && field.IsEffectivelyVisible && field.IsEffectivelyEnabled);
-                if (firstField?.Focus(NavigationMethod.Tab) != true) back.Focus(NavigationMethod.Tab);
-            }, DispatcherPriority.Loaded);
         };
-        back.Click += (_, _) =>
-        {
-            ShowDetails(false);
-            next.Focus(NavigationMethod.Tab);
-        };
-        ShowDetails(false);
         AttachedToVisualTree += (_, _) => QueueNavigationUpdate();
     }
 
-    // Both pages stay attached. Indicate the first incomplete setting on the
-    // other page so a disabled Save also has a visible route to its cause.
+    // Both pages report the first field that prevents saving, even before visiting the tab.
     internal void QueueNavigationUpdate()
     {
         if (navigationUpdateQueued) return;
         navigationUpdateQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
-            SetPageIssue(appearance, back, appearanceIssue, "Appearance");
-            SetPageIssue(detailsPage, next, detailsIssue, "Details");
+            SetPageIssue(appearance, appearanceTab, appearanceIssue, "Appearance", appearanceSelector);
+            SetPageIssue(detailsPage, detailsTab, detailsIssue, "Details");
             navigationUpdateQueued = false;
         }, DispatcherPriority.Loaded);
     }
 
-    static void SetPageIssue(Grid page, Button navigation, CatalogueIssueIcon badge, string title)
+    static void SetPageIssue(Grid page, TabItem tab, CatalogueIssueIcon badge, string title, Control? selector = null)
     {
         // A ScrollViewer on the unopened step has content before its presenter
         // exists. Follow the controls the editor supplied, including that content.
@@ -152,11 +115,12 @@ internal sealed class CatalogueEditorLayout : Grid
                     if (FindIssue(item) is {} issue) return issue;
             return null;
         }
-        var first = page.Children.Select(FindIssue).FirstOrDefault(icon => icon != null);
+        var first = page.Children.Select(FindIssue).FirstOrDefault(icon => icon != null)
+            ?? (selector == null ? null : FindIssue(selector));
         string? message = first == null ? null : title + " · " + first.Issue;
         badge.ShowIssue(message);
-        ToolTip.SetTip(navigation, message);
-        AutomationProperties.SetHelpText(navigation, message ?? "");
+        ToolTip.SetTip(tab, message);
+        AutomationProperties.SetHelpText(tab, message ?? "");
     }
 
     internal static CheckBox UseMid(Action<bool> changed)
@@ -221,13 +185,60 @@ internal sealed class CatalogueEditorLayout : Grid
 
     private static ScrollViewer Scroll(Control child) => new()
     {
-        Content = child, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        Content = new Border { Padding = new(0, 0, 14, 0), Child = child },
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto
     };
 
-    private static Button NavigationButton(string name, string label, string style) => new()
+    // Reserve room for both actions. A long era/season picker has its own row
+    // whenever it cannot fit between the tabs and actions at the current width.
+    private sealed class Header : Panel
     {
-        Name = name, Content = label, Classes = { "editorAction", style },
-        MinWidth = 74, Padding = new Thickness(12, 8), HorizontalContentAlignment = HorizontalAlignment.Center
-    };
+        const double Gap = 8;
+        readonly Control tabs, actions;
+        readonly Control? selector;
+
+        internal Header(Control tabs, Control? selector, Control actions)
+        {
+            this.tabs = tabs; this.selector = selector; this.actions = actions;
+            Children.Add(tabs);
+            if (selector != null) Children.Add(selector);
+            Children.Add(actions);
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            foreach (var child in Children) child.Measure(Size.Infinity);
+            double width = Math.Min(availableSize.Width, Children.Sum(c => c.DesiredSize.Width) + Gap * (Children.Count - 1));
+            return new Size(width, Layout(width, arrange: false));
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            Layout(finalSize.Width, arrange: true);
+            return finalSize;
+        }
+
+        double Layout(double width, bool arrange)
+        {
+            Size t = tabs.DesiredSize, a = actions.DesiredSize, s = selector?.DesiredSize ?? default;
+            bool wrapActions = t.Width + Gap + a.Width > width;
+            bool wrapSelector = selector != null && t.Width + Gap + s.Width + Gap + a.Width > width;
+            double row = Math.Max(t.Height, wrapActions ? 0 : a.Height);
+            if (!wrapSelector) row = Math.Max(row, s.Height);
+            void Place(Control control, double x, double y)
+            {
+                if (arrange) control.Arrange(new Rect(new Point(Math.Max(0, x), y), control.DesiredSize));
+            }
+            Place(tabs, 0, (row - t.Height) / 2);
+            if (!wrapActions) Place(actions, width - a.Width, (row - a.Height) / 2);
+            if (selector != null)
+            {
+                if (wrapSelector) { Place(selector, 0, row + Gap); row += Gap + s.Height; }
+                else Place(selector, (width + t.Width - a.Width - s.Width) / 2, (row - s.Height) / 2);
+            }
+            if (wrapActions) { Place(actions, width - a.Width, row + Gap); row += Gap + a.Height; }
+            return row;
+        }
+    }
 }

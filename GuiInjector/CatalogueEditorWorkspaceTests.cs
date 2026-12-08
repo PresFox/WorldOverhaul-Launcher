@@ -50,7 +50,7 @@ internal static class CatalogueEditorWorkspaceTests
         Check(footer.IsEffectivelyVisible==footerVisible,"viewer failure restores the original route");
 
         window.OpenElectricityContentEditor(electricity,electricity.NewDraft("underground"));
-        var cable=(ElectricityContentEditor)window.Content!;CheckEditor(cable);Click(cable,"CatalogueNext");
+        var cable=(ElectricityContentEditor)window.Content!;CheckEditor(cable);CatalogueTabTests.Details(cable);
         cable.GetVisualDescendants().OfType<TextBox>().Single(c=>c.Name=="ElectricityContentName").Text="Unsaved cable";
         window.Navigate("infra_asset_core_trees");Pump();
         var prompt=window.OwnedWindows.Single(w=>w.Title=="Unsaved changes");
@@ -62,7 +62,7 @@ internal static class CatalogueEditorWorkspaceTests
         var copy=trees.NewDraft(trees.Load().First(t=>t.IsNative));copy.Name="Workspace saved tree";
         window.OpenTreeContentEditor(trees,copy);
         tree=(TreeContentEditor)window.Content!;CheckEditor(tree);
-        Click(tree,"CatalogueNext");Click(tree,"SaveTreeContent");
+        CatalogueTabTests.CheckHeader(tree,0,"SaveTreeContent","CancelTreeContent");Click(tree,"SaveTreeContent");
         CheckShell();
         Check(window.GetVisualDescendants().OfType<Control>().Any(c=>c.Name=="TreeContentCards")&&
             trees.Load().Any(t=>t.Name=="Workspace saved tree"),"save returns to the refreshed tree catalogue");

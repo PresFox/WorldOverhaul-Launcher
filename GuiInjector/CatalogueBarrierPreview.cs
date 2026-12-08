@@ -15,8 +15,7 @@ internal sealed class CatalogueBarrierPreview : StackPanel
     {
         this.viewer = viewer;
         Spacing = 5;
-        Children.Add(new TextBlock { Text = "Barrier sections in preview", FontSize = 17 });
-        Children.Add(sections);
+        Children.Add(CatalogueEditorFields.Field("Barrier sections in preview",sections));
         Children.Add(length);
         sections.SelectionChanged += (_, _) => RenderRun();
     }

@@ -90,10 +90,10 @@ internal static class RoadContentRefreshTests
         var dialogDraft=library.Edit(saved);var dialog=new RoadContentEditorDialog(library,dialogDraft,fixture);dialog.Show();Pump();
         try{
             T Find<T>(string name)where T:Control=>dialog.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
-            Find<Button>("CatalogueNext").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            CatalogueTabTests.Details(dialog);
             Check(Find<TextBox>("ContentCategory").IsReadOnly,"category read-only");
             Check(Find<TextBox>("ContentDescription").Text=="Description edit","description populated");
-            Find<Button>("CatalogueBack").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();
+            CatalogueTabTests.Appearance(dialog);
             Check(Find<TextBox>("ContentPreviewTop").IsReadOnly,"explicit authored top import");
             Find<Button>("CatalogueEraOld").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Find<ComboBox>("ContentSeason").SelectedIndex=2;Pump();
             Check(dialogDraft.Active.SelectedSeason=="winter","winter material selectable");

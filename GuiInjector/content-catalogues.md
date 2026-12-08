@@ -2,7 +2,7 @@
 
 Infrastructure discovers its catalogues under `WorldOverhaul/vfx/infrastructure/content`. Core trees live under `WorldOverhaul/vfx/core/trees`. Each shared editor keeps its draft while the user moves between Appearance and Details. Appearance holds the assets, native preview and object controls. Details holds the name, other catalogue metadata and applicable construction costs. Saving an existing entry preserves its identity.
 
-The editor uses the full launcher window. On Appearance, the live viewer occupies the upper-right quarter. The asset fields and the settings below the viewer scroll independently. Save or Cancel returns to the catalogue or picker that opened the editor.
+The editor uses the full launcher window. Select **Appearance** or **Details** in the top bar to switch pages. On Appearance, the live viewer occupies the upper-right quarter. The asset fields and the settings below the viewer scroll independently. **Cancel** and **Save** stay at the upper right on both tabs. Either returns to the catalogue or picker when complete.
 
 | Catalogue files | Appearance and controls |
 |---|---|
@@ -20,7 +20,7 @@ The editor uses the full launcher window. On Appearance, the live viewer occupie
 
 ## Start a new item
 
-Choose **Create new**, then **Start blank** to open an unnamed draft. **Copy definition** starts the same editor with the selected item’s assets. An amber exclamation mark identifies a required setting or appearance that needs attention. Hover over the mark for the reason. The marker on Next or Back points to a missing setting on the other page.
+Choose **Create new**, then **Start blank** to open an unnamed draft. **Copy definition** starts the same editor with the selected item’s assets. An amber exclamation mark identifies a required setting or appearance that needs attention. The corresponding tab carries the same mark. Hover over it for the reason. Once both pages are complete, you can save from either one.
 
 For a new era-enabled item, complete Mid and then select Old and Late. Each can have its own assets or use **Use Mid appearance**. Switching that choice off before saving restores that era’s draft. A tree with seasonal materials uses Grow, Fall and Winter instead.
 

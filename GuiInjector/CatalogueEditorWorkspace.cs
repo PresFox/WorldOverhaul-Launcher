@@ -15,6 +15,7 @@ public sealed partial class MainWindow
         var previousDirty=definitionDirty;
         bool finished=false;
         T? editor=null;
+        Action? restoreTitle=null;
 
         void Leave()
         {
@@ -24,6 +25,7 @@ public sealed partial class MainWindow
                 leaveDefinitionEditor=previousLeave;
                 definitionDirty=previousDirty;
                 if(ReferenceEquals(Content,editor))Content=shell;
+                restoreTitle?.Invoke();
             }finally{editor?.Dispose();}
         }
         void Saved()
@@ -35,6 +37,8 @@ public sealed partial class MainWindow
 
         editor=create(Saved,Leave);
         try{
+            if(editor is ContentControl { Content: CatalogueEditorLayout layout })
+                restoreTitle=CatalogueEditorWindow.ShowEditorTitle(this,layout.EditorTitle);
             NativeViewerViewport.SetCloseEditorOnInitializationFailure(editor,Leave);
             definitionDirty=()=>isDirty(editor);
             leaveDefinitionEditor=()=>{Leave();previousLeave?.Invoke();};

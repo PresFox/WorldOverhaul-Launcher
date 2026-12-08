@@ -2,11 +2,13 @@ using WorldOverhaul.BuildingEditor.Ui;
 using WorldOverhaul.BuildingEditor.Formats.Convert;
 using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using static WorldOverhaul.Injector.CatalogueEditorFields;
 
 namespace WorldOverhaul.Injector;
 
@@ -49,7 +51,7 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this,cancelled);
         nativePreview=new NativeAssetPreview(Path.GetDirectoryName(library.RuntimeRoot)!,headless:headless){Name="TreeNativePreview"};
         this.capturePreview=capturePreview??nativePreview.CaptureModelPreviewAsync;
-        generatePreview=ActionButton("Generate preview","GenerateTreePreview",()=>_ = GeneratePreviewAsync());
+        generatePreview=ActionButton("Generate preview","GenerateTreePreview",()=>_ = GeneratePreviewAsync(),"saveAction");
         generatePreview.HorizontalAlignment=HorizontalAlignment.Right;
         if (nativePreview.Viewport is {} viewport)
             viewport.Ready += client => { if (viewport.SelectedSeason != selectedSeason) seasonReady=ApplySeasonAsync(client, selectedSeason); };
@@ -57,8 +59,9 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         if(draft.IsNew&&draft.Template?.IsNative==true)details.Children.Add(Label("Saving creates an independent local tree."));
         var name=new TextBox{Name="TreeContentName",Text=draft.Name};
         name.TextChanged+=(_,_)=>{draft.Name=name.Text??"";RefreshCompletion();};
-        var nameField=new StackPanel{Spacing=3,Children={Label("Name"),name}};
-        details.Children.Add(completion?.Field("Name",nameField,()=>string.IsNullOrWhiteSpace(draft.Name)?"Enter a tree name.":null)??nameField);
+        var nameField=Field("Name",name);
+        var identity=completion?.Field("Name",nameField,()=>string.IsNullOrWhiteSpace(draft.Name)?"Enter a tree name.":null)??nameField;
+        details.Children.Add(Pair(identity,AssetRow("preview_top","Top preview")));
         var assets=new StackPanel{Spacing=8};
         assets.Children.Add(AssetRow("model","Model"));
         var seasonRows = TreeSeasons.ToDictionary(item => item.Key, item => AssetRow(item.Key, "Material"));
@@ -66,8 +69,10 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         var seasonal=new CheckBox{Name="TreeSeasonal",Content="Seasonal materials",IsChecked=draft.Seasonal};
         assets.Children.Add(seasonal);
         assets.Children.Add(AssetRow("preview","Front preview"));
-        assets.Children.Add(generatePreview);
-        assets.Children.Add(preview);
+        var previewRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
+        previewRow.Children.Add(preview);
+        Grid.SetColumn(generatePreview, 1); previewRow.Children.Add(generatePreview);
+        assets.Children.Add(previewRow);
         void SelectSeason(string role)
         {
             ++previewRevision;
@@ -95,12 +100,10 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
             draft.Seasonal=seasonal.IsChecked==true;RefreshSeasons();RefreshAssetIssues();RefreshNativePreview();
         };
         RefreshSeasons();
-        details.Children.Add(AssetRow("preview_top","Top preview"));
-        details.Children.Add(Label("Mature height guides lane placement. Initial size and growth are set when placing a tree."));
-        var values=new WrapPanel{Orientation=Orientation.Horizontal,ItemSpacing=8,LineSpacing=6};
-        void Number(string key,string label,double min,double max,double step=0.1,int? index=null,string? explanation=null,Panel? group=null){
+        Control Number(string key,string label,double min,double max,double step=0.1,int? index=null,string? explanation=null,
+            List<Func<string?>>? groupIssues=null){
             var node=index==null?draft.Data[key]:draft.Data[key]?[index.Value];double value=node==null?min:TreeContentLibrary.Number(node,key);
-            var control=new NumericUpDown{Name="TreeValue_"+key+(index?.ToString()??""),Minimum=(decimal)Math.Min(min,value),Maximum=(decimal)Math.Max(max,value),Increment=(decimal)step,Value=(decimal)value,Width=135};
+            var control=new NumericUpDown{Name="TreeValue_"+key+(index?.ToString()??""),Minimum=(decimal)Math.Min(min,value),Maximum=(decimal)Math.Max(max,value),Increment=(decimal)step,Value=(decimal)value,HorizontalAlignment=HorizontalAlignment.Stretch};
             if(explanation!=null)ToolTip.SetTip(control,explanation);
             control.ValueChanged+=(_,_)=>{
                 if(control.Value is decimal n){
@@ -112,32 +115,51 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
                 }else return;
                 RefreshNativePreview();
             };
-            var field=new StackPanel{Spacing=3,Children={Label(label),control}};
+            var field=Field(label,control);
             string? Issue(){
                 if(control.Value==null)return "Enter a value for "+label+".";
                 try{TreeContentLibrary.ValidateRenderingValue(draft.Data,key);return null;}
                 catch(IOException ex){return ex.Message;}
             }
-            (group??values).Children.Add(completion?.Field(label,field,Issue)??field);
+            groupIssues?.Add(Issue);
+            return completion?.Field(label,field,Issue)??field;
         }
-        Number("mature_height_m","Mature height (m)",.01,1000,explanation:"Placement height metadata; this does not rescale the model or simulate growth.");
-        Number("scale","Scale minimum",.01,100,0.05,0);Number("scale","Scale maximum",.01,100,0.05,1);
-        Number("color","Brightness minimum",0,10,.05,0);Number("color","Brightness maximum",0,10,.05,1);
-        Number("color_variation","Red variation",0,10,.05,0);Number("color_variation","Green variation",0,10,.05,1);Number("color_variation","Blue variation",0,10,.05,2);
-        Number("billboard_distance","Billboard distance (m)",0,10000,10);
-        Number("billboard_variations","Billboard variations",1,5,1,explanation:"Number of generated billboard views, from 1 to 5.");
-        Number("wind_factor","Wind factor",0,100,.05);
-        var advanced=new WrapPanel{Orientation=Orientation.Horizontal,ItemSpacing=8,LineSpacing=6};
-        foreach(var (key,label) in new[]{("clip_offset_high","High-detail clip"),("clip_offset_billboard","Billboard clip"),("clip_offset_shot_diff","Diffuse capture clip"),("clip_offset_shot_bump","Bump capture clip"),("optimization_clip_x","Optimization clip X"),("optimization_clip_y","Optimization clip Y")})
-            Number(key,label,-100,100,.01,explanation:"Signed native clipping parameter.",group:advanced);
-        var renderingOptions=new Expander{Name="TreeRenderingAdvanced",Header="Rendering and clipping",Content=advanced};
+        var values = new StackPanel { Spacing = 8 };
+        values.Children.Add(Pair(Number("mature_height_m", "Mature height (m)", .01, 1000,
+            explanation:"Sets the mature height used for lane placement. Model scale and growth are set separately."),
+            Number("wind_factor", "Wind factor", 0, 100, .05)));
+        values.Children.Add(Label("Mature height guides lane placement. Initial size and growth are set when placing a tree."));
+        values.Children.Add(Pair(Number("scale", "Scale minimum", .01, 100, .05, 0), Number("scale", "Scale maximum", .01, 100, .05, 1)));
+        values.Children.Add(Pair(Number("color", "Brightness minimum", 0, 10, .05, 0), Number("color", "Brightness maximum", 0, 10, .05, 1)));
+        var colour = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 8 };
+        foreach (var (index, label) in new[] { (0, "Red variation"), (1, "Green variation"), (2, "Blue variation") })
+        {
+            var channel = Number("color_variation", label, 0, 10, .05, index);
+            Grid.SetColumn(channel, index); colour.Children.Add(channel);
+        }
+        values.Children.Add(colour);
+        values.Children.Add(Pair(Number("billboard_distance", "Billboard distance (m)", 0, 10000, 10),
+            Number("billboard_variations", "Billboard variations", 1, 5, 1, explanation:"Number of generated billboard views, from 1 to 5.")));
+        var clipIssues = new List<Func<string?>>();
+        Control Clip(string key, string label) => Number(key, label, -100, 100, .01,
+            explanation:"Signed native clipping parameter.", groupIssues:clipIssues);
+        var clips = new StackPanel { Spacing = 8, Children = {
+            Pair(Clip("clip_offset_high", "High-detail clip"), Clip("clip_offset_billboard", "Billboard clip")),
+            Pair(Clip("clip_offset_shot_diff", "Diffuse capture clip"), Clip("clip_offset_shot_bump", "Bump capture clip")),
+            Pair(Clip("optimization_clip_x", "Optimization clip X"), Clip("optimization_clip_y", "Optimization clip Y"))
+        } };
+        var renderingOptions = Advanced("Rendering and clipping", clips);
+        renderingOptions.Name = "TreeRenderingAdvanced";
         for(var window=owner;window!=null;window=window.Owner as Window){
             if(window is MainWindow launcher){
                 launcher.RememberExpander("TreeRenderingAdvanced",renderingOptions);
                 break;
             }
         }
-        var renderingSettings = new StackPanel { Spacing = 8, Children = { values, renderingOptions } };
+        var clipping = completion?.Field("Rendering and clipping", renderingOptions,
+            () => renderingOptions.IsExpanded ? null : clipIssues.Select(validate => validate()).FirstOrDefault(issue => issue != null)) ?? (Control)renderingOptions;
+        renderingOptions.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty) RefreshCompletion(); };
+        var renderingSettings = new StackPanel { Spacing = 8, Children = { values, clipping } };
         save.Click+=async(_,_)=>{
             if(busy||capturing||disposed||!save.IsEnabled)return;
             try{
@@ -180,11 +202,14 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
     Control AssetRow(string key,string label)
     {
         var filename=new TextBlock{Name="TreeAsset_"+key,Text=draft.Assets.TryGetValue(key,out var path)?Path.GetFileName(path):"Not selected",VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};assetLabels[key]=filename;
-        var row=new Grid{ColumnDefinitions=new("110,*,Auto"),ColumnSpacing=8};row.Children.Add(Label(label));Grid.SetColumn(filename,1);row.Children.Add(filename);
-        var choose=ActionButton("Choose…","ChooseTree_"+key,()=>_ = Choose(key));Grid.SetColumn(choose,2);row.Children.Add(choose);
-        if(completion==null||key.StartsWith("preview",StringComparison.Ordinal))return row;
-        string fieldLabel=key=="model"?label:TreeSeasons.Single(season=>season.Key==key).Label+" material";
-        return completion.Field(fieldLabel,row,()=>assetIssues.GetValueOrDefault(key));
+        var row=new Grid{ColumnDefinitions=new("*,Auto"),ColumnSpacing=8};row.Children.Add(filename);
+        var choose=ActionButton("Choose…","ChooseTree_"+key,()=>_ = Choose(key));Grid.SetColumn(choose,1);row.Children.Add(choose);
+        string fieldLabel = key.StartsWith("material", StringComparison.Ordinal)
+            ? TreeSeasons.Single(season => season.Key == key).Label + " material" : label;
+        AutomationProperties.SetName(choose, "Choose " + fieldLabel);
+        var field=Field(label,row);
+        if(completion==null||key.StartsWith("preview",StringComparison.Ordinal))return field;
+        return completion.Field(fieldLabel,field,()=>assetIssues.GetValueOrDefault(key));
     }
     async Task Choose(string key)
     {

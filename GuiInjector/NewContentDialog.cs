@@ -1,9 +1,12 @@
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using SkiaSharp;
 
 namespace WorldOverhaul.Injector;
 
@@ -86,12 +89,35 @@ internal sealed class NewContentDialog : Window
         string[] candidates=[item.TopPreviewPath,folder==null?"":Path.Combine(folder,"preview_top.png"),item.PreviewPath,folder==null?"":Path.Combine(folder,"icon.png")];
         foreach(string path in candidates.Where(path=>!string.IsNullOrWhiteSpace(path)).Distinct(StringComparer.OrdinalIgnoreCase)){
             try{
-                if(!File.Exists(path)||new FileInfo(path).Length>32*1024*1024)continue;
+                if(!File.Exists(path))continue;
                 using var stream=File.OpenRead(path);
-                var bitmap=Bitmap.DecodeToWidth(stream,256);bitmaps.Add(bitmap);return bitmap;
+                if(stream.Length is <=0 or >32*1024*1024)continue;
+                var bitmap=DecodeThumbnail(stream);
+                if(bitmap==null)continue;
+                bitmaps.Add(bitmap);return bitmap;
             }catch(Exception ex)when(ex is IOException or ArgumentException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException){ }
         }
         return null;
+    }
+
+    private static Bitmap? DecodeThumbnail(Stream stream)
+    {
+        using var codec=SKCodec.Create(stream);
+        if(codec==null)return null;
+        int width=codec.Info.Width,height=codec.Info.Height;
+        if(width<1||height<1||(long)width*height>4096L*4096)return null;
+        var sourceInfo=new SKImageInfo(width,height,SKColorType.Bgra8888,SKAlphaType.Premul);
+        using var source=new SKBitmap(sourceInfo);
+        if(codec.GetPixels(sourceInfo,source.GetPixels())!=SKCodecResult.Success)return null;
+
+        // A 2048 × 5 authored barrier plan still needs a one-pixel row in its thumbnail.
+        double scale=Math.Min(1,256d/Math.Max(width,height));
+        int targetWidth=Math.Max(1,(int)Math.Round(width*scale));
+        int targetHeight=Math.Max(1,(int)Math.Round(height*scale));
+        using var thumbnail=source.Resize(sourceInfo.WithSize(targetWidth,targetHeight),SKFilterQuality.Medium);
+        if(thumbnail==null)return null;
+        return new Bitmap(PixelFormat.Bgra8888,AlphaFormat.Premul,thumbnail.GetPixels(),
+            new PixelSize(targetWidth,targetHeight),new Vector(96,96),thumbnail.RowBytes);
     }
 
     private void ClearCards()

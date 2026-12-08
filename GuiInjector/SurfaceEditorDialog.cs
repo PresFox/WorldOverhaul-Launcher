@@ -172,7 +172,7 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         this.capturePreview=capturePreview??nativePreview.CaptureRoadSurfacePreviewAsync;
         WorldOverhaul.BuildingEditor.Viewport.NativeViewer.NativeViewerViewport.SetCloseEditorOnInitializationFailure(this,()=>{closeAllowed=true;Close(false);});
         Title=existing?"Edit surface":"Add surface";Name="SurfaceEditorDialog";
-        Background=Brush.Parse("#F0E9D8");FontSize=15;
+        Background=Brush.Parse("#F0E9D8");FontSize=14;
         originalRecipe=draft.Phases.Select(ClonePhase).ToList();
         phaseChoices=SafePhaseChoices(library);
         resources=SafeResources(library);
@@ -204,26 +204,28 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         blankSpecular=ResetButton("BlankSurfaceSpecular","Use standard blank",()=>specular.Text=blankSpecularPath);
         blankBump=ResetButton("BlankSurfaceBump","Use standard blank",()=>bump.Text=blankBumpPath);
 
-        var textures=new StackPanel{Spacing=10,Margin=new(0,0,14,0)};
-        textures.Children.Add(new TextBlock{Text="Textures",FontSize=18,FontWeight=FontWeight.SemiBold});
+        var textures=new StackPanel{Spacing=8};
+        textures.Children.Add(new TextBlock{Text="Textures",FontSize=16,FontWeight=FontWeight.SemiBold});
         textures.Children.Add(Field(SurfaceField.Diffuse,TextureBlock("Diffuse · required",diffuse,"BrowseSurfaceDiffuse",()=>Browse(diffuse),null,diffuseHint,diffusePreview)));
         textures.Children.Add(Field(SurfaceField.Specular,TextureBlock("Specular · optional",specular,"BrowseSurfaceSpecular",()=>Browse(specular),blankSpecular,specularHint,null)));
         textures.Children.Add(Field(SurfaceField.Bump,TextureBlock("Bump · optional",bump,"BrowseSurfaceBump",()=>Browse(bump),blankBump,bumpHint,null)));
         textures.Children.Add(Field(SurfaceField.Blueprint,TextureBlock("Blueprint · optional",blueprint,"BrowseSurfaceBlueprint",()=>Browse(blueprint),ResetButton("ClearSurfaceBlueprint","None",()=>blueprint.Text=""),Hint("SurfaceBlueprintHint"),null)));
         var requirements=new TextBlock{Name="SurfaceTextureRequirements",Text=library.TextureRequirementsFor(draft),FontSize=13,TextWrapping=TextWrapping.Wrap};
         ToolTip.SetTip(requirements,Requirements(library));textures.Children.Add(requirements);
-        var adjustments=new StackPanel{Spacing=4,Margin=new(0,0,14,0)};
+        var adjustments=new StackPanel{Spacing=4};
         materialSliders=new CatalogueMaterialSliders("Surface",draft.DiffuseStrength,draft.SpecularStrength,draft.BumpStrength,()=>{
             if(ready){RefreshValidation();RefreshMaterialPreview();}
         });
         adjustments.Children.Add(materialSliders);
-        ambientStrength=MaterialSlider(adjustments,"SurfaceAmbientStrength","Ambient",draft.AmbientStrength,0,2,.01,true);
-        shininess=MaterialSlider(adjustments,"SurfaceShininess","Reflection sharpness",draft.SpecularPower,1,128,1,false);
+        var advancedMaterial=new StackPanel{Spacing=4};
+        ambientStrength=MaterialSlider(advancedMaterial,"SurfaceAmbientStrength","Ambient",draft.AmbientStrength,0,2,.01,true);
+        shininess=MaterialSlider(advancedMaterial,"SurfaceShininess","Reflection sharpness",draft.SpecularPower,1,128,1,false);
         ToolTip.SetTip(shininess,"Higher values make sunlight reflections smaller and sharper. Lower values spread reflections over a wider area.");
+        adjustments.Children.Add(CatalogueEditorFields.Advanced("Advanced material settings",advancedMaterial));
         materialError.PropertyChanged+=(_,e)=>{if(e.Property==TextBlock.TextProperty)materialError.IsVisible=!string.IsNullOrEmpty(materialError.Text);};materialError.IsVisible=false;
         var viewer=new Grid{Background=nativePreview.Background,Children={nativePreview,materialError}};
         var construction=new StackPanel{Spacing=6};
-        addPhase=ConstructionCostPresentation.Button("+ Add new phase","AddSurfacePhase","create");
+        addPhase=ConstructionCostPresentation.Button("+ Add phase","AddSurfacePhase","create");
         addPhase.Click+=async(_,_)=>{
             try {
                 var token=await ConstructionPickers.Phase(this,library.GameRoot);
@@ -231,10 +233,12 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
             }catch(Exception ex){error.Text="The construction phase could not be added: "+ex.Message;}
         };
         var constructionHead=new Grid{ColumnDefinitions=new("*,Auto")};
-        constructionHead.Children.Add(new TextBlock{Text="Construction Phases",FontSize=18,FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+        var constructionHeading=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,VerticalAlignment=VerticalAlignment.Center};
+        constructionHeading.Children.Add(new TextBlock{Text="Construction phases",FontSize=16,FontWeight=FontWeight.SemiBold});
+        constructionHeading.Children.Add(ConstructionCostPresentation.Info("SurfaceCostHelp","Leave the recipe empty if this surface has no construction cost of its own. Surface costs use road length × lane width unless a phase specifies a different quantity basis. A recipe with phases needs workers in at least one phase."));
+        constructionHead.Children.Add(constructionHeading);
         Grid.SetColumn(addPhase,1);constructionHead.Children.Add(addPhase);construction.Children.Add(Field(SurfaceField.Construction,constructionHead));
-        construction.Children.Add(ConstructionCostPresentation.Info("SurfaceCostHelp","Leave the recipe empty if this surface has no construction cost of its own. Surface costs use road length × lane width unless a phase specifies a different quantity basis. A recipe with phases needs workers in at least one phase."));
-        var resetRecipe=ConstructionCostPresentation.Button("Reset changes","ResetSurfaceConstruction","danger");
+        var resetRecipe=ConstructionCostPresentation.Button("Reset changes","ResetSurfaceConstruction","neutral");
         resetRecipe.Click+=(_,_)=>{
             renumbering=true;
             try{phases.Clear();phaseList.Children.Clear();foreach(var phase in originalRecipe)AddPhase(ClonePhase(phase));}
@@ -245,19 +249,21 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         priceEra.SelectionChanged+=(_,_)=>RefreshValidation();
         construction.Children.Add(phaseList);
         construction.Children.Add(constructionTotals);
-        var details=new StackPanel{Spacing=10};
-        details.Children.Add(Field(SurfaceField.Name,Labeled("Name",name)));
-        details.Children.Add(Labeled("Description",description));
-        details.Children.Add(Labeled("Set",set));
-        details.Children.Add(Labeled("Tags",tags));
-        details.Children.Add(Labeled("Source",source));
+        var details=new StackPanel{Spacing=8};
+        details.Children.Add(CatalogueEditorFields.Pair(
+            Field(SurfaceField.Name,CatalogueEditorFields.Field("Name",name)),
+            CatalogueEditorFields.Field("Source",source)));
+        details.Children.Add(CatalogueEditorFields.Field("Description",description));
+        details.Children.Add(CatalogueEditorFields.Pair(
+            CatalogueEditorFields.Field("Set",set),
+            CatalogueEditorFields.Field("Tags",tags)));
         details.Children.Add(construction);
         details.Children.Add(saveReason);
         // The catalogue assigns a new ID at save time. Keep that working value and
         // the original render channel out of the editable fields.
         details.Children.Add(new StackPanel{IsVisible=false,Children={identifier,diffuse,specular,bump,renderChannel}});
         cancel=EditorButton("CancelSurface","Cancel",()=>Close(false),"secondaryAction");
-        save=EditorButton("SaveSurface",existing?"Save changes":"Save surface",()=>_=SaveAsync(),"saveAction");
+        save=EditorButton("SaveSurface","Save",()=>_=SaveAsync(),"saveAction");
         Content=editContent=new CatalogueEditorLayout(Title!,save,cancel,textures,viewer,details,adjustments:adjustments,status:error);
 
         diffuse.TextChanged+=(_,_)=>{RefreshPreview();RefreshValidation();RefreshMaterialPreview();};
@@ -507,7 +513,7 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
             working=false;closeAllowed=true;Close(true);
         }catch(Exception ex){error.Text="The surface could not be saved: "+ex.Message;}
         finally {
-            working=false;editContent.IsEnabled=true;cancel.IsEnabled=true;save.Content=existing?"Save changes":"Save surface";
+            working=false;editContent.IsEnabled=true;cancel.IsEnabled=true;save.Content="Save";
             if(!closeAllowed)RefreshValidation();
         }
     }
@@ -570,8 +576,6 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
 
     private static TextBlock Hint(string name)=>new(){Name=name,FontSize=14,TextWrapping=TextWrapping.Wrap,IsVisible=false};
 
-    private static StackPanel Labeled(string title,Control control)=>new(){Spacing=3,Children={new TextBlock{Text=title,FontSize=14},control}};
-
     private static Button ResetButton(string name,string label,Action action)
     {
         var button=new Button{Name=name,Content=label,FontSize=14,Classes={"editorAction","secondaryAction"}};
@@ -598,18 +602,18 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
     private Control TextureBlock(string title,TextBox path,string browseName,Func<Task> browse,Button? reset,TextBlock hint,Image? preview)
     {
         var panel=new StackPanel{Spacing=4};
-        panel.Children.Add(new TextBlock{Text=title,FontSize=14,FontWeight=FontWeight.SemiBold});
         var row=new Grid{ColumnDefinitions=new("*,Auto,Auto"),ColumnSpacing=6};
-        var filename=new TextBlock{VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=14};
-        var browseButton=EditorAsyncButton(browseName,"Choose texture",browse);browseButton.Padding=new(9,5);browseButton.FontSize=14;
+        var filename=new TextBlock{VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,FontSize=13};
+        var browseButton=EditorAsyncButton(browseName,"Choose texture",browse);browseButton.Padding=new(8,3);browseButton.FontSize=13;
         void Update(){filename.Text=string.IsNullOrEmpty(path.Text)?"No texture selected":Path.GetFileName(path.Text);browseButton.Content=string.IsNullOrEmpty(path.Text)?"Choose texture":"Change texture";}
         Update();path.TextChanged+=(_,_)=>Update();
         if(preview!=null){
             var file=new Grid{ColumnDefinitions=new("Auto,*"),ColumnSpacing=6};
             file.Children.Add(preview);Grid.SetColumn(filename,1);file.Children.Add(filename);row.Children.Add(file);
         }else row.Children.Add(filename);
-        Grid.SetColumn(browseButton,1);row.Children.Add(browseButton);panel.Children.Add(row);
-        if(reset!=null){reset.Content=ReferenceEquals(path,blueprint)?"None":"Use blank";reset.Padding=new(8,3);reset.HorizontalAlignment=HorizontalAlignment.Right;Grid.SetColumn(reset,2);row.Children.Add(reset);}
+        Grid.SetColumn(browseButton,1);row.Children.Add(browseButton);
+        if(reset!=null){reset.Content=ReferenceEquals(path,blueprint)?"None":"Use blank";reset.Padding=new(8,3);reset.FontSize=13;reset.HorizontalAlignment=HorizontalAlignment.Right;Grid.SetColumn(reset,2);row.Children.Add(reset);}
+        panel.Children.Add(CatalogueEditorFields.Field(title,row));
         panel.Children.Add(hint);return panel;
     }
 }

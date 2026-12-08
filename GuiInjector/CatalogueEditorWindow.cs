@@ -8,6 +8,7 @@ namespace WorldOverhaul.Injector;
 internal class CatalogueEditorWindow : Window
 {
     Window? host;
+    Action? restoreHostTitle;
     bool queued, fitting;
 
     internal CatalogueEditorWindow()
@@ -36,6 +37,7 @@ internal class CatalogueEditorWindow : Window
         {
             Detach();
             host = owner;
+            restoreHostTitle = ShowEditorTitle(host, Title);
             WindowStartupLocation = WindowStartupLocation.Manual;
             SystemDecorations = SystemDecorations.None;
             ShowInTaskbar = false;
@@ -81,7 +83,21 @@ internal class CatalogueEditorWindow : Window
         host.PositionChanged -= BoundsChanged;
         host.ScalingChanged -= BoundsChanged;
         ScalingChanged -= BoundsChanged;
+        restoreHostTitle?.Invoke();
+        restoreHostTitle = null;
         host = null;
+    }
+
+    // Both inline and borderless editors use the title bar that remains visible.
+    internal static Action? ShowEditorTitle(Window host, string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return null;
+        var previous = host.Title;
+        host.SetCurrentValue(TitleProperty, title);
+        return () =>
+        {
+            if (host.Title == title) host.SetCurrentValue(TitleProperty, previous);
+        };
     }
 
     protected override void OnClosed(EventArgs e)

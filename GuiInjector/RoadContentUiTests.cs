@@ -32,7 +32,7 @@ internal static class RoadContentUiTests
                     ??lights.First(e=>e.Data["era"]?["mid"]?["lamps"] is JsonArray lamps&&lamps.Count>0);
                 Check(entry.Id==CatalogueIdentity.Reference(entry.Data),"numeric combined identity");
                 var draft=library.Edit(entry);var editor=new RoadContentEditorDialog(library,draft,runtime);_=editor.ShowDialog<bool>(owner);Pump();
-                Check(draft.SelectedEra=="mid"&&Find<Grid>(editor,"CatalogueAppearance").IsVisible&&!Find<Button>(editor,"SaveRoadContent").IsVisible,"opens on Mid appearance");
+                Check(draft.SelectedEra=="mid"&&Find<Grid>(editor,"CatalogueAppearance").IsVisible&&Find<Button>(editor,"SaveRoadContent").IsEffectivelyVisible,"opens on Mid appearance");
                 foreach(string era in new[]{"Old","Mid","Late"})Check(Find<Button>(editor,"CatalogueEra"+era).IsEffectivelyVisible,era+" era available");
                 Check(!editor.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="CatalogueEraDefault"),"no separate default era");
                 Check(Find<Image>(editor,"SelectedContentPreview").Source!=null,"authored nested preview visible");
@@ -51,16 +51,16 @@ internal static class RoadContentUiTests
                 Find<NumericUpDown>(editor,"SelectedLampRadius").Value=6.25m;
                 Find<NumericUpDown>(editor,"SelectedLampHeight").Value=8m;
                 Check(JsonNode.DeepEquals(originalMid,draft.Eras["mid"].Data),"old-era controls do not alter Mid");
-                Click(Find<Button>(editor,"CatalogueNext"));
-                Check(Find<TextBox>(editor,"ContentName").IsEffectivelyVisible&&Find<Button>(editor,"SaveRoadContent").IsVisible,"details and Save visible on step two");
+                CatalogueTabTests.Details(editor);
+                Check(Find<TextBox>(editor,"ContentName").IsEffectivelyVisible&&Find<Button>(editor,"SaveRoadContent").IsEffectivelyVisible,"Details tab shows the name field and Save");
                 var oldRecipe=editor.GetVisualDescendants().OfType<CatalogueRecipeEditor>().Single();
                 Click(Find<Button>(editor,"CatalogueEraMid"));
                 Check(oldRecipe!=editor.GetVisualDescendants().OfType<CatalogueRecipeEditor>().Single(),"details switches to the selected era recipe");
                 Render(editor,output,"light-editor-details");
-                Click(Find<Button>(editor,"CatalogueEraOld"));Click(Find<Button>(editor,"CatalogueBack"));
+                Click(Find<Button>(editor,"CatalogueEraOld"));CatalogueTabTests.Appearance(editor);
                 Check(ReferenceEquals(viewer,editor.GetVisualDescendants().OfType<RoadAssetModelViewer>().Single()),"page changes preserve the viewer");
                 Check(Find<NumericUpDown>(editor,"Lamp1Colour0").Value==23&&Find<NumericUpDown>(editor,"Lamp1Strength").Value==2.5m,"switching eras retains unsaved values");
-                Render(editor,output,"old-era-lamp-controls");Click(Find<Button>(editor,"CatalogueNext"));
+                Render(editor,output,"old-era-lamp-controls");CatalogueTabTests.Details(editor);
                 Click(Find<Button>(editor,"SaveRoadContent"));Pump();Click(Find<Button>(editor.OwnedWindows.Single(),"CancelContentSave"));Pump();Check(editor.IsVisible,"cancel save keeps editor open");
                 Click(Find<Button>(editor,"SaveRoadContent"));Pump();Click(Find<Button>(editor.OwnedWindows.Single(),"ConfirmContentSave"));Wait(()=>!editor.IsVisible||Find<Button>(editor,"SaveRoadContent").IsEffectivelyEnabled);
                 if(editor.IsVisible)throw new IOException(Find<TextBlock>(editor,"RoadContentError").Text);
@@ -77,7 +77,7 @@ internal static class RoadContentUiTests
                 var repeated=Find<RoadAssetModelViewer>(barrierEditor,"ContentViewer").PreviewModels();
                 double spacing=barrier.Data["dimensions"]!["length_m"]!.GetValue<double>();
                 Check(repeated.Count==3&&Math.Abs(repeated[2].Position.Z-repeated[1].Position.Z-spacing)<.001,"barrier preview follows catalogue repeat length");
-                Render(barrierEditor,output,"barrier-editor");Click(Find<Button>(barrierEditor,"CatalogueNext"));
+                Render(barrierEditor,output,"barrier-editor");CatalogueTabTests.Details(barrierEditor);
                 Find<TextBox>(barrierEditor,"ContentName").Text="Unsaved name";Click(Find<Button>(barrierEditor,"CancelRoadContent"));
                 var discard=barrierEditor.OwnedWindows.Single();Click(discard.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()=="Discard changes"));Check(!barrierEditor.IsVisible,"discard closes");
                 Check(library.Load(RoadContentKind.Barriers).Single(e=>e.Id==barrier.Id).Name==barrier.Name,"cancel does not save");
@@ -136,8 +136,6 @@ internal static class RoadContentUiTests
             window.MouseUp(point,MouseButton.Left,RawInputModifiers.None);Pump();
             Check(choice.IsChecked==value,"Use Mid click changed the selected era");
         }
-        void Next(Window w)=>Click(Find<Button>(w,"CatalogueNext"));
-        void Back(Window w)=>Click(Find<Button>(w,"CatalogueBack"));
         void Select(Window w,string era)=>Click(Find<Button>(w,"CatalogueEra"+era));
         bool CanSave(Window w)=>Find<Button>(w,"SaveRoadContent").IsEffectivelyEnabled;
 
@@ -146,7 +144,7 @@ internal static class RoadContentUiTests
         Check(!empty.GetVisualDescendants().OfType<CheckBox>().Any(c=>c.Name=="CatalogueUseMid"&&c.IsEffectivelyVisible),"Mid itself cannot inherit Mid");
         var appearance=Find<Grid>(empty,"CatalogueAppearance");
         Check(appearance.GetVisualDescendants().OfType<Control>().Count(c=>c.Classes.Contains("catalogueIssue")&&c.IsVisible)>=2,"missing model and material have field warnings");
-        Next(empty);
+        CatalogueTabTests.Details(empty);
         Check(!CanSave(empty),"empty draft cannot save");
         Check(Find<Grid>(empty,"CatalogueDetails").GetVisualDescendants().OfType<Control>().Any(c=>c.Classes.Contains("catalogueIssue")&&c.IsVisible),"missing name is marked on Details");
         Click(Find<Button>(empty,"CancelRoadContent"));Check(!empty.IsVisible,"reviewing warnings does not dirty the draft");
@@ -159,18 +157,18 @@ internal static class RoadContentUiTests
         Select(editor,"Old");SetUseMid(editor,true);
         Check(!EraMissing(editor,"Old")&&EraMissing(editor,"Late"),"Old can explicitly inherit Mid independently");
         Select(editor,"Late");SetUseMid(editor,true);
-        Next(editor);
+        CatalogueTabTests.Details(editor);
         Check(!CanSave(editor),"complete eras still require a name");
         Find<TextBox>(editor,"ContentName").Text="Explicit era selection";Pump();
         Check(CanSave(editor),"new named light can save after choosing both inherited appearances");
-        Back(editor);Select(editor,"Old");SetUseMid(editor,false);
+        CatalogueTabTests.Appearance(editor);Select(editor,"Old");SetUseMid(editor,false);
         Check(EraMissing(editor,"Old")&&!EraMissing(editor,"Late"),"clearing Old restores its incomplete draft only");
-        Next(editor);Check(!CanSave(editor),"unresolved Old blocks Save on Details");
-        Back(editor);SetUseMid(editor,true);Next(editor);
+        CatalogueTabTests.Details(editor);Check(!CanSave(editor),"unresolved Old blocks Save on Details");
+        CatalogueTabTests.Appearance(editor);SetUseMid(editor,true);CatalogueTabTests.Details(editor);
         Click(Find<Button>(editor,"SaveRoadContent"));Wait(()=>!editor.IsVisible||CanSave(editor));
         Check(!editor.IsVisible&&editor.SavedEntry!=null,"save explicit Mid selections from the editor");
 
-        var copy=Open(library.CopyDraft(source));Next(copy);
+        var copy=Open(library.CopyDraft(source));CatalogueTabTests.Details(copy);
         Check(CanSave(copy),"an intact catalogue copy is immediately ready");
         Find<TextBox>(copy,"ContentName").Text="  ";Pump();Check(!CanSave(copy),"removing a copy name disables Save");
         Find<TextBox>(copy,"ContentName").Text="Copy ready";Pump();Check(CanSave(copy),"a replacement name enables Save");
