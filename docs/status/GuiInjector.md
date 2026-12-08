@@ -1,3 +1,9 @@
+## Component buttons follow the selected release catalogue (8 December 2026)
+
+The left sidebar reads the selected branch's component IDs from the latest validated `version.json` for the current installation and feed. Buttons show Enabled or Disabled from the installed registration and DLL. A catalogued component with a missing DLL opens an explanatory page. The opt-in DLL mods utility is under Settings & support.
+
+An isolated Windows x64 Release build passed. The headless component-menu suite passed 46 assertions, including channel-specific lists, Enabled and Disabled subtitles, immediate switch updates and missing registrations. Core layout passed 88 checks and optional components passed 33. A 1200×900 render using the repository's Stable catalogue and copies of five installed DLLs showed four component buttons. Dronecam was disabled in that fixture and Easy Start was absent from the menu.
+
 ## Component registry generated after preparation (8 December 2026)
 
 After Workshop updates and subscription retirement, the launcher scans component DLLs in `WorldOverhaul/bin` before enabling Play. The root `wo_packages.ini` records each component ID and binary, with new components enabled. Reconciliation preserves existing enablement, delay, order and Loader settings. Workshop manifests cannot overwrite or remove the registry. Manual DLL imports share the preparation lock and enable a new component.

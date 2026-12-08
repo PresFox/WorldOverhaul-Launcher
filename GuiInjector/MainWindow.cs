@@ -263,6 +263,7 @@ public sealed partial class MainWindow : Window
     }
     private void BuildNavigation()
     {
+        var previouslySelected = componentConfigRoutes.FirstOrDefault(c => c.Route == currentPage);
         EnsureInfrastructureMenu(); EnsureCoreMenu();
         RefreshComponentConfigMenus();
         foreach(var route in new[]{new MenuEntry("core_general","core","General settings"),
@@ -272,15 +273,25 @@ public sealed partial class MainWindow : Window
         nav.Children.Clear(); navButtons.Clear();
         foreach (var item in new[] { new MenuEntry("screenshots", "root", "Screenshots"), new MenuEntry("create_content", "root", "Create content"), new MenuEntry("share_content", "root", "Share content"), new MenuEntry("building_editor", "root", "Building editor") })
             if (!menu.Any(x => x.Id == item.Id)) menu.Add(item);
-        void AddButton(StackPanel target, string id, string? label = null, LauncherMode? audience = null)
+        void AddButton(StackPanel target, string id, string? label = null, LauncherMode? audience = null, bool? componentEnabled = null)
         {
             var entry = menu.FirstOrDefault(x => x.Id == id);
             if (entry == null) return;
             var button = new Button { Name = "Navigation_" + id, Content = label ?? entry.Label, Classes = { "nav" }, Padding = new(9,4), MinHeight = 32, FontSize = 14 };
-            if(id is "building_editor" or "share_content") {
+            bool comingSoon = id is "building_editor" or "share_content";
+            if (comingSoon || componentEnabled.HasValue) {
+                string title = label ?? entry.Label;
+                string state = comingSoon ? "Coming soon" : componentEnabled == true ? "Enabled" : "Disabled";
+                button.Content = new StackPanel { Spacing = 0, Children = {
+                    new TextBlock { Text=title, Foreground=Brushes.White },
+                    new TextBlock { Name="NavigationStatus_" + id, Text=state, FontSize=11, FontWeight=FontWeight.SemiBold,
+                        Foreground=Brush.Parse(componentEnabled == true ? "#B7DAAC" : "#FFE1A0") }
+                } };
+                Avalonia.Automation.AutomationProperties.SetName(button,title + ", " + state);
+            }
+            if(comingSoon) {
                 button.IsEnabled=false;button.Classes.Add("unavailable");
                 button.Background=Brush.Parse("#41494D");button.BorderBrush=Brush.Parse("#899497");
-                button.Content=new StackPanel { Spacing=0, Children={new TextBlock{Text=label??entry.Label,Foreground=Brush.Parse("#FFFFFF")},new TextBlock{Text="Coming soon",FontSize=11,FontWeight=FontWeight.SemiBold,Foreground=Brush.Parse("#FFE1A0")}} };
                 ToolTip.SetTip(button,id=="share_content"?"Content sharing is not available yet.":"The building editor is not available yet.");
             }
             if (audience is { } level) UiAudience.SetMinimumMode(button, level);
@@ -305,9 +316,12 @@ public sealed partial class MainWindow : Window
             foreach (var entry in entries) AddButton(items, entry.Id, entry.Label);
         }
         AddButton(nav, "home", audience: LauncherMode.Player);
-        var components = new List<(string Id, string Label)>(componentConfigRoutes);
-        if (menu.Any(x => x.Id == ThirdPartyDlls.PageId)) components.Add((ThirdPartyDlls.PageId, ThirdPartyDlls.PageLabel));
-        PlayerGroup("Components", components.ToArray());
+        if (componentConfigRoutes.Count != 0) {
+            var group = AddGroup("Components", "components", LauncherMode.Player);
+            foreach (var component in componentConfigRoutes.OrderBy(c => InstalledComponents.Priority(c.Id))
+                .ThenBy(c => c.Label,StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Id,StringComparer.OrdinalIgnoreCase))
+                AddButton(group,component.Route,component.Label,componentEnabled:component.Enabled);
+        }
         var content = AddGroup("Content", "workshop", null);
         AddButton(content, "workshop", "Workshop mods", LauncherMode.Player);
         var creatorLinks = new StackPanel { Spacing = 4 };
@@ -317,11 +331,22 @@ public sealed partial class MainWindow : Window
         UiAudience.SetMinimumMode(creatorGroup, LauncherMode.ContentCreator);
         content.Children.Add(creatorGroup);
         AddButton(content, "building_editor", "Building editor");
-        PlayerGroup("Settings & support", Configuration.SupportPages.Select(entry => (entry.Id, entry.Label)).ToArray());
+        var support = Configuration.SupportPages.Select(entry => (entry.Id, entry.Label)).ToList();
+        if (menu.Any(x => x.Id == ThirdPartyDlls.PageId)) support.Add((ThirdPartyDlls.PageId, ThirdPartyDlls.PageLabel));
+        PlayerGroup("Settings & support", support.ToArray());
         // Keep custom top-level routes reachable without mixing them into the requested groups.
-        var others = menu.Where(x => x.Parent == "root" && x.Id is not ("core" or "infrastructure" or "screenshots" or "diagnostics") && !navButtons.ContainsKey(x.Id)).Select(x => (x.Id, x.Label)).ToArray();
+        var others = menu.Where(x => x.Parent == "root" && x.Id != "screenshots" && !x.Id.StartsWith(ComponentConfigPrefix,StringComparison.Ordinal)
+            && InstalledComponents.KnownKind(x.Id) == null
+            && !navButtons.ContainsKey(x.Id)).Select(x => (x.Id, x.Label)).ToArray();
         PlayerGroup("Other", others);
         MarkSelection(); RefreshInfrastructureCounts();
+        if (previouslySelected != null) {
+            var selected = componentConfigRoutes.FirstOrDefault(c => c.Route == currentPage);
+            if (selected == null) Navigate("home");
+            else if (selected.Registered != previouslySelected.Registered) Navigate(currentPage);
+        } else if (currentPage.StartsWith(ComponentConfigPrefix,StringComparison.Ordinal) && !menu.Any(entry => entry.Id == currentPage)) {
+            Navigate("home");
+        }
     }
 
     private void MarkSelection() { foreach (var pair in navButtons) { pair.Value.Classes.Set("selected", pair.Key == currentPage || (pair.Key == "infrastructure" && currentPage.StartsWith("infra_")) || (pair.Key == "core" && currentPage.StartsWith("core_")) || (currentPage.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal) && menu.Any(x => x.Id == currentPage && x.Parent == pair.Key))); } }
@@ -340,15 +365,17 @@ public sealed partial class MainWindow : Window
         currentPage = id; EditorFooter(false); pageFeedback.IsVisible = false;
         logText = null; MarkSelection(); RefreshInfrastructureCounts(); page.Children.Clear(); DisposeWorkshopPreviews(); DisposeInfrastructureIcons();
         var entry = menu.Single(x => x.Id == id);
+        var missingComponent = componentConfigRoutes.FirstOrDefault(c => c.Route == id && !c.Registered);
         var editorGroup = InfrastructureDefinitions.EditorGroups.FirstOrDefault(group => "infra_edit_"+group.Id==id);
         bool directFamily = InfrastructureDefinitions.Families.Any(family => "infra_"+family.Id==id);
         // These pages provide their own headings and insets.
-        bool fullWidthPage = id is "core" or "infrastructure" or "infra_traffic" or "infra_definitions" || editorGroup!=null || directFamily;
+        bool fullWidthPage = missingComponent == null && (id is "core" or "infrastructure" or "infra_traffic" or "infra_definitions" || editorGroup!=null || directFamily);
         SetPageContentLayout(fullWidthPage);
         if (entry.Parent != "root" && !id.StartsWith("infra_") && !id.StartsWith("core_")) page.Children.Add(Text(menu.First(x => x.Id == entry.Parent).Label, true));
-        if (id != "home" && id != "screenshots" && !fullWidthPage && !id.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal)) page.Children.Add(new TextBlock { Text = entry.Label, Classes = { "heading" } });
+        if (missingComponent == null && id != "home" && id != "screenshots" && !fullWidthPage && !id.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal)) page.Children.Add(new TextBlock { Text = entry.Label, Classes = { "heading" } });
         Guard(() =>
         {
+            if (missingComponent != null) { MissingComponentPage(missingComponent); return; }
             switch (id)
             {
                 case "home": Home(); break;

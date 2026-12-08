@@ -99,12 +99,12 @@ internal static class InstalledComponents
         _ => null
     };
 
-    private static int Priority(string id) => KnownKind(id) switch
+    internal static int Priority(string id) => KnownKind(id) switch
     {
         "core" => 0, "infrastructure" => 1, "dronecam" => 2, "diagnostics" => 3, "easy_start" => 4, _ => 5
     };
 
-    private static string Label(string id) => KnownKind(id) switch
+    internal static string Label(string id) => KnownKind(id) switch
     {
         "core" => "Core",
         "infrastructure" => "Infrastructure",

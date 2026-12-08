@@ -62,6 +62,7 @@ public sealed partial class MainWindow
             {
                 if (busy) throw new IOException("Wait for installation preparation to finish before changing DLL mods.");
                 ThirdPartyDlls.SetEnabled(RuntimeRoot,injectorConfig.Settings,entry.Id,next);
+                BuildNavigation();
                 SetStatus(entry.FileName + (next ? " enabled" : " disabled") + " for the next game launch.");
             }
             catch (Exception ex)
@@ -107,6 +108,7 @@ public sealed partial class MainWindow
                 return;
             }
             var entry = await Task.Run(() => ThirdPartyDlls.Import(root,settings,path));
+            if (DllImportTargetStable(injectorConfig,RuntimeRoot,captured,root)) BuildNavigation();
             SetStatus(entry.FileName + " enabled as component " + entry.Id + " for the next game launch.");
         }
         catch (Exception ex) { log.WriteException("HANDLED DLL import failed",ex); DisplayStatus(ex.Message); }

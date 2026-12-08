@@ -59,9 +59,13 @@ internal static class InfrastructureDefinitionTests
         var settings = Path.Combine(runtime, InjectorConfiguration.SettingsRelativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
         File.WriteAllText(settings, "language=en\nui_mode=content_editor\nsteam_auto_refresh=0\n");
+        ComponentConfigMenuUiTests.SeedCatalogue(runtime, stableExtra: ["test_component"]);
         var binaries = Directory.CreateDirectory(Path.Combine(runtime, "bin-exp"));
-        foreach (string component in new[] { "core", "infrastructure", "test_component" })
+        string[] components = ["core", "infrastructure", "test_component"];
+        foreach (string component in components)
             File.WriteAllText(Path.Combine(binaries.FullName, "wo_" + component + ".dll"), "Inventory fixture");
+        File.WriteAllText(Path.Combine(runtime, ExperimentalPackages.FileName), string.Concat(components.Select(component =>
+            $"[component.{component}]\nbinary=bin-exp/wo_{component}.dll\nenabled=1\n")));
         string WriteLane(string family, string source, string id, string label, string access, int day)
         {
             var directory = Path.Combine(runtime, "config", "infrastructure", family, source, id);

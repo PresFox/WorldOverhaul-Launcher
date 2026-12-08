@@ -187,12 +187,12 @@ workarounds to make injection succeed.
   reported. Core remains enabled inside WorldOverhaul.dll. Validate Core and the
   policy INI before Play; this is not
   proof of live hook readiness.
-  Components navigation scans physical top-level DLLs in bin-exp without loading
-  them. Optional wo_packages.ini mappings supply component IDs and enabled state;
-  missing or invalid registrations do not hide installed DLLs. Order Core,
-  Infrastructure, Dronecam, Diagnostics and Easy Start first, then other components.
-  Existing Core/Infrastructure pages remain; registered <component ID>.menu files
-  provide settings on Experimental with the existing save/conflict guards. Missing
+  Components navigation lists the selected branch's component IDs from version.json.
+  Display Enabled or Disabled below each name using the registered file and flag.
+  When a listed DLL or registration is missing, display Disabled and explain it on
+  the component's page. Use the last validated catalogue for the same installation
+  and feed when offline. Registered <component ID>.menu files provide settings
+  on Stable and Beta with the existing save/conflict guards. Missing
   menus show an informational page, or built-in Diagnostics settings. Discovery
   does not edit registrations. Dronecam without a settings menu has one
   enable/disable switch, writing only its existing wo_packages.ini enabled flag

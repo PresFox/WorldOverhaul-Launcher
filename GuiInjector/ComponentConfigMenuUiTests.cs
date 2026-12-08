@@ -7,11 +7,35 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace WorldOverhaul.Injector;
 
 internal static class ComponentConfigMenuUiTests
 {
+    internal static void SeedCatalogue(string runtime, string[]? stableExtra = null, string[]? betaExtra = null)
+    {
+        var config = InjectorConfiguration.LoadOrCreate(runtime);
+        if (config.Settings.VersionUrl.Length == 0) {
+            File.AppendAllText(config.FilePath, "\nversion_url=https://fixtures.example.test/version.json\n");
+            config = InjectorConfiguration.LoadOrCreate(runtime);
+        }
+        var document = StableBetaFeedTests.Document();
+        foreach (var (branch, extra) in new[] { ("stable", stableExtra), ("beta", betaExtra) }) {
+            var components = document["branches"]![branch]!["components"]!.AsObject();
+            components["diagnostics"]!["dlls"]![0]!["path"] = "bin/wo_diagnostics.dll";
+            foreach (string id in extra ?? []) {
+                components.Add(id, JsonSerializer.SerializeToNode(new {
+                    published = false, workshopId = "", version = "",
+                    dlls = new[] { new { path = $"bin/wo_{id}.dll", version = "", sha256 = "" } },
+                }));
+            }
+        }
+        SidebarCatalogue.FromFeed(InjectorVersionFeed.Parse(JsonSerializer.SerializeToUtf8Bytes(document)))
+            .Save(runtime, config.Settings.VersionUrl);
+    }
+
     internal static int Run(string[] args)
     {
         try {
@@ -23,22 +47,24 @@ internal static class ComponentConfigMenuUiTests
                 string path = Path.Combine(runtime, relative); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, text, encoding ?? new UTF8Encoding(false)); return path;
             }
-            string injector = Write("config/launcher/settings.ini", "release_branch=beta\nis_dev=1\nui_mode=content_editor\nlanguage=en\n");
+            string injector = Write("config/launcher/settings.ini", "release_branch=beta\nis_dev=1\ndll_allowed=1\nui_mode=content_editor\nlanguage=en\n");
             Write("navigation.ini", "$PAGE home|root|Home|\n$PAGE workshop|root|Workshop|\n$PAGE settings|root|Settings|\n" +
                 "$PAGE screenshots|root|Screenshots|\n$PAGE diagnostics|root|Diagnostics|\n$PAGE bugreport|root|Bug report|\n$PAGE extra|root|Extra|\n");
-            string registry = Write("wo_packages.ini", "[component.easy_start]\nbinary=bin-exp/wo_easystart.dll\nenabled=0\n[component.bad]\nbinary=bin-exp/bad.dll\nenabled=1\n[component.diagnostics]\nbinary=bin-exp/wo_diagnostics.dll\nenabled=1\n[component.dronecam]\nbinary=bin-exp/wo_dronecam.dll\nenabled=1\n[component.infrastructure]\nbinary=bin-exp/wo_infrastructure.dll\nenabled=1\n[component.core]\nbinary=bin-exp/wo_core.dll\nenabled=1\n");
-            foreach (string binary in new[]{"wo_easystart", "bad", "wo_diagnostics", "wo_dronecam", "wo_infrastructure", "wo_core", "alpha", "zulu"})
-                Write("bin-exp/" + binary + ".dll", "inert fixture, never executed");
+            string registry = Write("wo_packages.ini", "[component.weather]\nbinary=bin/wo_weather.dll\nenabled=0\n[component.bad]\nbinary=bin/wo_bad.dll\nenabled=1\n[component.diagnostics]\nbinary=bin/wo_diagnostics.dll\nenabled=1\n[component.dronecam]\nbinary=bin/wo_dronecam.dll\nenabled=1\n[component.infrastructure]\nbinary=bin/wo_infrastructure.dll\nenabled=1\n[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n[component.future]\nbinary=bin/wo_future.dll\nenabled=1\n[component.easy_start]\nbinary=bin/wo_easy_start.dll\nenabled=1\n");
+            Directory.CreateDirectory(Path.Combine(runtime, "bin"));
+            foreach (string id in new[]{"weather", "bad", "diagnostics", "dronecam", "infrastructure", "core", "alpha", "zulu", "easy_start"})
+                File.WriteAllBytes(Path.Combine(runtime, "bin", "wo_" + id + ".dll"), DllModsTests.DescriptorImageFixture(id));
             Write("config/diagnostics/settings.ini", "agent=off\nperformance_display=off\nperformance_log=off\n");
-            const string descriptor = "$HEADER \"Different descriptor title\"\n$FILE \"settings.ini\"\n$SECTION \"Starting conditions\"\nYour name\nname=[TEXTBOX]\nStarting year\nyear=[NUMBER:1900:2100]\n";
-            string menu = Write("bin-exp/easy_start.menu", descriptor);
-            Write("bin-exp/core.menu", descriptor);
-            Write("bin-exp/infrastructure.menu", descriptor);
-            Write("bin-exp/bad.menu", "$BROKEN \"no\"\n");
+            const string descriptor = "$HEADER \"Weather\"\n$FILE \"settings.ini\"\n$SECTION \"Starting conditions\"\nYour name\nname=[TEXTBOX]\nStarting year\nyear=[NUMBER:1900:2100]\n";
+            string menu = Write("bin/weather.menu", descriptor);
+            Write("bin/core.menu", descriptor);
+            Write("bin/infrastructure.menu", descriptor);
+            Write("bin/bad.menu", "$BROKEN \"no\"\n");
             const string original = "; preserve me\r\nname=Alice\r\nyear=1930\r\nunrelated=keep\r\n";
-            string settings = Write("config/easy_start/settings.ini", original, new UTF8Encoding(true));
+            string settings = Write("config/weather/settings.ini", original, new UTF8Encoding(true));
             byte[] registryBytes = File.ReadAllBytes(registry), originalBytes = File.ReadAllBytes(settings);
             SelfTests.SuppressRemoteFeeds = true;
+            SeedCatalogue(runtime, ["weather"], ["weather", "alpha", "bad", "future"]);
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
             var window = new MainWindow(game, launcherOnly: true); window.Show(); Dispatcher.UIThread.RunJobs();
             int checks = 0;
@@ -49,19 +75,46 @@ internal static class ComponentConfigMenuUiTests
             void Back() { window.GetVisualDescendants().OfType<Button>().Single(x => x.Content is "Back").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs(); }
             ModConfigPageView View() => window.GetVisualDescendants().OfType<ModConfigPageView>().Single();
             string? Route() => (string?)typeof(MainWindow).GetField("currentPage", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window);
-            void Open(string id = "easy_start") { window.Navigate("mod_config_" + id); Dispatcher.UIThread.RunJobs(); }
+            void Open(string id = "weather") { window.Navigate("mod_config_" + id); Dispatcher.UIThread.RunJobs(); }
             void Confirm(string choice) {
                 var dialog = window.OwnedWindows.Single(x => x.Title == "Unsaved changes");
                 dialog.GetVisualDescendants().OfType<Button>().Single(x => x.Content?.ToString() == choice).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
             }
             void Capture(string name) { using var image = new RenderTargetBitmap(new PixelSize(1200, 900), new Vector(96, 96)); image.Render(window); image.Save(Path.Combine(output, name + ".png")); }
-            string[] ComponentRoutes(Window host) => host.GetVisualDescendants().OfType<Border>().Single(x => x.Name == "NavigationGroup_core")
+            string[] ComponentRoutes(Window host) => host.GetVisualDescendants().OfType<Border>().Single(x => x.Name == "NavigationGroup_components")
                 .GetVisualDescendants().OfType<Button>().Select(button => button.Name ?? "").ToArray();
-            string[] expectedRoutes = ["Navigation_core", "Navigation_infrastructure", "Navigation_mod_config_dronecam", "Navigation_mod_config_diagnostics", "Navigation_mod_config_easy_start", "Navigation_mod_config_alpha", "Navigation_mod_config_bad", "Navigation_mod_config_zulu"];
-            Check(ComponentRoutes(window).SequenceEqual(expectedRoutes), "Physical components are missing, duplicated or in the wrong fixed/alphabetical order.");
-            var support = Find<Border>("NavigationGroup_settings").GetVisualDescendants().OfType<Button>();
-            Check(support.Select(button => button.Content as string).SequenceEqual(["Settings", "Get help", "Report a bug"]), "Wrong Settings & support buttons or order.");
+            string[] standardRoutes = ["Navigation_core", "Navigation_infrastructure", "Navigation_mod_config_dronecam", "Navigation_mod_config_diagnostics"];
+            Check(ComponentRoutes(window).SequenceEqual(standardRoutes.Concat(["Navigation_mod_config_alpha", "Navigation_mod_config_bad", "Navigation_mod_config_future", "Navigation_mod_config_weather"])),
+                "The Beta sidebar must contain only its catalogue components, including missing binaries. Historical Easy Start and local Zulu must be absent.");
+            Check(!window.GetVisualDescendants().OfType<Button>().Any(button => button.Name is "Navigation_mod_config_easy_start" or "Navigation_mod_config_zulu"),
+                "A local component outside the catalogue leaked into another sidebar group.");
+            void CheckRow(string route, string name, string state) {
+                var button = Find<Button>("Navigation_" + route);
+                var labels = (button.Content as StackPanel)?.Children.OfType<TextBlock>().ToArray();
+                Check(labels is { Length: 2 } && labels[0].Text == name && labels[1].Name == "NavigationStatus_" + route
+                    && labels[1].Text == state, $"Expected sidebar row {name} with state {state}.");
+            }
+            CheckRow("mod_config_dronecam", "Dronecam", "Enabled");
+            CheckRow("mod_config_weather", "Weather", "Disabled");
+            CheckRow("mod_config_alpha", "Alpha", "Disabled");
+            CheckRow("mod_config_future", "Future", "Disabled");
+            Click("Navigation_mod_config_dronecam");
+            var dronecamSwitch = Find<ToggleSwitch>("ComponentEnabled_dronecam");
+            dronecamSwitch.IsChecked = false; Dispatcher.UIThread.RunJobs();
+            CheckRow("mod_config_dronecam", "Dronecam", "Disabled");
+            dronecamSwitch.IsChecked = true; Dispatcher.UIThread.RunJobs();
+            CheckRow("mod_config_dronecam", "Dronecam", "Enabled");
+            Click("Navigation_mod_config_future");
+            Check(Find<TextBlock>("ComponentConfigUnavailable") != null && !window.GetVisualDescendants().OfType<ToggleSwitch>().Any(),
+                "A missing DLL should open a read-only component page.");
+            Click("Navigation_workshop"); Check(Route() == "workshop", "Workshop button did not open Workshop.");
+            Click("Navigation_home"); Check(Route() == "home", "Home button did not return to Home.");
+            Capture("catalogue-sidebar");
+            var support = Find<Border>("NavigationGroup_settings").GetVisualDescendants().OfType<Button>().Select(button => button.Name).ToHashSet();
+            Check(support.IsSupersetOf(["Navigation_settings", "Navigation_get_help", "Navigation_bugreport", "Navigation_dll_mods"]),
+                "Settings & support lost an authored utility.");
+            Click("Navigation_dll_mods"); Check(Route() == "dll_mods", "DLL mods utility did not open.");
             Check(!window.GetVisualDescendants().OfType<Button>().Any(button => button.Name is "Navigation_screenshots" or "Navigation_diagnostics") &&
                 Find<Button>("Navigation_extra") != null, "Hidden shortcuts reappeared under Other, or the custom route disappeared.");
             Click("Navigation_get_help");
@@ -71,7 +124,6 @@ internal static class ComponentConfigMenuUiTests
             Check(Route() == "bugreport" && Find<TextBox>("BugDescription") != null &&
                 window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Classes.Contains("heading") && t.Text == "Report a bug"), "Report a bug did not open the existing form.");
             Check(window.GetVisualDescendants().OfType<Button>().Where(x => x.Name?.StartsWith("Navigation_") == true).GroupBy(x => x.Name).All(group => group.Count() == 1), "Sidebar has duplicate routes.");
-            Check(Find<Button>("Navigation_mod_config_easy_start").Content?.ToString() == "Easy Start", "Known component label did not override its descriptor title.");
             Check(Find<Button>("Navigation_core") != null && Find<Button>("Navigation_infrastructure") != null, "Built-in pages lost.");
             Check(!window.GetVisualDescendants().OfType<Button>().Any(x => x.Name is "Navigation_mod_config_core" or "Navigation_mod_config_infrastructure"), "Built-in component routes were duplicated by discovered DLLs.");
             Open("alpha"); Check(Find<TextBlock>("ComponentConfigUnavailable") != null && !window.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Name == "ComponentConfigMenuError"), "Component without a descriptor should show information, not an error.");
@@ -109,7 +161,7 @@ internal static class ComponentConfigMenuUiTests
             Open("bad"); Check(Find<TextBlock>("ComponentConfigMenuError").Text!.Contains("bad.menu:1:"), "Broken menu lacks source diagnostic."); Capture("invalid-menu");
             Open(); Check(Find<TextBox>("ModConfig_name").Text == "Bob", "Broken menu prevented valid page.");
             File.Delete(menu); Open(); Check(Find<TextBlock>("ComponentConfigMenuError") != null, "Deleted menu not rejected on reopen.");
-            Write("bin-exp/easy_start.menu", descriptor);
+            Write("bin/weather.menu", descriptor);
             Click("Navigation_settings");
             Check(!window.GetVisualDescendants().OfType<Button>().Any(b => b.Content is "Component diagnostics" or "Refresh component pages"),
                 "Component controls appeared on launcher Settings.");
@@ -117,20 +169,21 @@ internal static class ComponentConfigMenuUiTests
             Click("Navigation_mod_config_diagnostics");
             Check(Route() == "mod_config_diagnostics" && Find<Button>("SettingsBack") != null, "Diagnostics no longer opens from Components.");
             Back();
-            File.Delete(Path.Combine(runtime,"bin-exp/zulu.dll"));
             Check(File.ReadAllBytes(registry).SequenceEqual(registryBytes), "UI edited component registration.");
             Open(); Find<TextBox>("ModConfig_name").Text = "Carla"; Dispatcher.UIThread.RunJobs(); window.Close(); Dispatcher.UIThread.RunJobs();
             byte[] savedOnClose = [..new UTF8Encoding(true).GetPreamble(), ..Encoding.UTF8.GetBytes(original.Replace("Alice", "Carla"))];
             Check(!window.IsVisible && File.ReadAllBytes(settings).SequenceEqual(savedOnClose), "Close did not flush valid settings.");
             File.WriteAllText(injector, File.ReadAllText(injector).Replace("release_branch=beta", "release_branch=stable").Replace("is_dev=1", "is_dev=0"));
             var stable = new MainWindow(game, launcherOnly: true); stable.Show(); Dispatcher.UIThread.RunJobs();
-            Check(ComponentRoutes(stable).SequenceEqual(expectedRoutes[..^1]), "Stable did not retain the physical DLL inventory and its ordering.");
-            stable.Navigate("mod_config_easy_start"); Dispatcher.UIThread.RunJobs();
+            Check(ComponentRoutes(stable).SequenceEqual(standardRoutes.Append("Navigation_mod_config_weather")),
+                "Switching the selected channel to Stable did not remove the Beta-only sidebar entries.");
+            stable.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "Navigation_mod_config_weather")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
             Check(stable.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "ModConfig_name").Text == "Carla",
                 "Stable did not reopen the saved component settings after switching from Beta.");
             Check(File.ReadAllBytes(settings).SequenceEqual(savedOnClose), "Stable branch navigation changed component settings.");
             stable.Close();
-            string result = $"PASS: {checks} component menu UI assertions, physical inventory/order, launcher Settings, fallback pages, Back/close autosave, discard, conflicts and editing on both branches.";
+            string result = $"PASS: {checks} assertions covering catalogue sidebar rows and states, branch selection, launcher utilities, component settings, autosave and conflicts.";
             File.WriteAllText(Path.Combine(output, "results.txt"), result); Console.WriteLine(result); return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }

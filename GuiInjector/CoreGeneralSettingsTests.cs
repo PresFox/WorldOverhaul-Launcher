@@ -30,6 +30,7 @@ internal static class CoreGeneralSettingsTests
                 File.WriteAllText(path,text,new UTF8Encoding(bom));return path;
             }
             Write(InjectorConfiguration.SettingsRelativePath,"language=en\nui_mode=player\nis_dev=1\nrelease_branch=stable\n");
+            ComponentConfigMenuUiTests.SeedCatalogue(runtime);
             Write("bin/wo_core.dll","inert test fixture, never loaded");
             const string corePackage = "[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n";
             const string infrastructurePackage = "[component.infrastructure]\nbinary=bin/wo_infrastructure.dll\nenabled=";

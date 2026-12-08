@@ -6,7 +6,9 @@ On Stable and Beta, the launcher reads `<component-id>.menu` beside the DLL regi
 
 For an existing `[component.easy_start]` registration with `binary=bin/wo_easystart.dll`, install `bin/easy_start.menu`. A registration pointing to `bin-exp/wo_easystart.dll` uses `bin-exp/easy_start.menu`. The filename uses the **registered component ID**. The host resolves `$FILE "settings.ini"` to `WorldOverhaul/config/easy_start/settings.ini`.
 
-The launcher scans top-level DLLs in `bin` and `bin-exp` for the **Components** buttons, with Core, Infrastructure, Dronecam, Diagnostics and Easy Start first. When a DLL exists in both folders, its registered path determines the active copy. Other components can use their first `$HEADER` as their label. Registered `.menu` pages are editable on Stable and Beta. Disabled components remain configurable. A registration produces a button when its DLL exists at the registered path. Core and Infrastructure have a Component settings action if they supply a menu.
+The **Components** group in the left menu lists the component IDs in the selected branch of `version.json`. The launcher remembers the most recent catalogue for that installation and feed URL. Each button shows **Enabled** when the registered DLL is present and enabled. A disabled registration, missing registration or missing binary shows **Disabled**. The button opens the installed component's settings or explains what is missing. The DLL mods utility appears under Settings & support when the player enables it.
+
+When a DLL exists in both folders, its registered path determines the active copy. Components with custom names can use their first `$HEADER` as their label. Registered `.menu` pages are editable on Stable and Beta, including for disabled components. Core and Infrastructure have a Component settings action if they supply a menu.
 
 The launcher discovers menus when it builds navigation. After adding or removing a `.menu` file, restart the launcher to see the change under **Components**. A broken descriptor reports its error on that component's page. Opening a component page leaves configuration and registrations untouched.
 

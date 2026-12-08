@@ -6,7 +6,12 @@ namespace WorldOverhaul.Injector;
 public sealed partial class MainWindow
 {
     private const string ComponentConfigPrefix = "mod_config_";
-    private readonly List<(string Id, string Label)> componentConfigRoutes = [];
+    private sealed record SidebarComponent(string Id, string Route, string Label, InstalledComponentEntry? Installed)
+    {
+        internal bool Registered => Installed?.Enabled.HasValue == true;
+        internal bool Enabled => Installed?.Enabled == true;
+    }
+    private readonly List<SidebarComponent> componentConfigRoutes = [];
     private readonly Dictionary<string, InstalledComponentEntry> installedComponents = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> componentMenuIds = new(StringComparer.OrdinalIgnoreCase);
 
@@ -16,25 +21,37 @@ public sealed partial class MainWindow
         componentConfigRoutes.Clear();
         installedComponents.Clear();
         componentMenuIds.Clear();
+        var listedIds = SidebarComponentIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var inventory = InstalledComponents.Read(RuntimeRoot);
         var snapshot = ComponentConfigMenus.Read(RuntimeRoot);
         string warning = string.Join(Environment.NewLine, new[] { inventory.Warning, snapshot.Warning }.Where(w => w != null));
         if (warning.Length != 0) log.Write("Components: " + warning);
-        foreach (var entry in inventory.Entries) {
-            installedComponents.Add(entry.Id, entry);
-            var descriptor = snapshot.Entries.FirstOrDefault(x => x.ComponentId.Equals(entry.Id, StringComparison.OrdinalIgnoreCase));
-            if (descriptor != null) componentMenuIds.Add(entry.Id);
-            string? kind = InstalledComponents.KnownKind(entry.Id);
-            string label = kind != null ? entry.Label : descriptor?.Label ?? entry.Label;
-            string route = ComponentConfigPrefix + entry.Id;
-            if (kind is "core" or "infrastructure") {
-                componentConfigRoutes.Add((kind, label));
-                if (descriptor != null) menu.Add(new(route, kind, label));
+        foreach (var component in inventory.Entries) installedComponents.Add(component.Id, component);
+        foreach (string id in listedIds.Union(installedComponents.Keys, StringComparer.OrdinalIgnoreCase)) {
+            installedComponents.TryGetValue(id, out var installed);
+            var descriptor = installed?.Enabled.HasValue == true
+                ? snapshot.Entries.FirstOrDefault(x => x.ComponentId.Equals(id, StringComparison.OrdinalIgnoreCase)) : null;
+            if (descriptor != null) componentMenuIds.Add(id);
+            string label = InstalledComponents.KnownKind(id) != null ? InstalledComponents.Label(id) : descriptor?.Label ?? InstalledComponents.Label(id);
+            string route = ComponentConfigPrefix + id;
+            string key = id.ToLowerInvariant();
+            if (key is "core" or "infrastructure") {
+                if (descriptor != null) menu.Add(new(route, key, label));
+                route = key;
             } else {
                 menu.Add(new(route, "root", label));
-                componentConfigRoutes.Add((route, label));
             }
+            if (listedIds.Contains(id)) componentConfigRoutes.Add(new(id,route,label,installed));
         }
+    }
+
+    private void MissingComponentPage(SidebarComponent component)
+    {
+        page.Children.Add(SettingsBackButton("home"));
+        page.Children.Add(new TextBlock { Text=component.Label, Classes={ "heading" } });
+        page.Children.Add(new TextBlock { Name="ComponentConfigUnavailable", TextWrapping=TextWrapping.Wrap,
+            Text=component.Installed == null ? "The component’s registered DLL is missing or the component is not installed."
+                : "This DLL is present without an active component registration." });
     }
 
     private Button? ComponentSettingsAction(string kind)
@@ -124,6 +141,7 @@ public sealed partial class MainWindow
                         throw new IOException("The selected installation or branch changed. Reopen this page.");
                     using var lease=RequiredPreparation.Acquire(runtime);
                     session.Save(toggle.IsChecked==true);
+                    BuildNavigation();
                     message.Text=label+(session.Enabled?" enabled":" disabled")+" for the next game launch.";
                     message.Foreground=Brushes.DarkGreen;
                 } catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {

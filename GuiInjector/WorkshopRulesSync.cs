@@ -24,9 +24,14 @@ public sealed partial class MainWindow
         {
             SetStatus("Refreshing the release catalogue…");
             try {
-                var version = await log.RunAsync("feed.version",() => InjectorVersionFeed.Download(config.Settings,token));
+                var requestedSettings = config.Settings;
+                var version = await log.RunAsync("feed.version",() => InjectorVersionFeed.Download(requestedSettings,token));
+                token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(config, injectorConfig) || config.Settings.VersionUrl != requestedSettings.VersionUrl)
+                    throw new IOException("The installation or release catalogue changed during refresh.");
                 branchFeed = version;
                 log.Run("configuration.save-version",() => config.SaveVersion(version));
+                UpdateSidebarCatalogue(version);
             }
             catch (Exception ex) when (!token.IsCancellationRequested && ex is System.Net.Http.HttpRequestException or IOException or InvalidDataException or System.Text.Json.JsonException or OperationCanceledException)
             {
@@ -101,6 +106,7 @@ public sealed partial class MainWindow
             });
         }),token);
         installationReady = true;
+        BuildNavigation();
         SetStatus(settings.IsDev ? "Development files preserved · ready to play" : "Installation prepared and verified · ready to play");
         statusbar.Text = "INSTALLATION READY · GAME NOT STARTED";
         if (currentPage is "workshop" or "components") Navigate(currentPage);

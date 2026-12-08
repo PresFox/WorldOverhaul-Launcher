@@ -487,7 +487,9 @@ internal static class DllModsTests
         try
         {
             string Page() => typeof(MainWindow).GetField("currentPage",System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(window) as string ?? "";
-            bool HasPageButton() => window.GetVisualDescendants().OfType<Button>().Any(b => b.Content?.ToString() == ThirdPartyDlls.PageLabel);
+            Button? DllModsButton() => window.GetVisualDescendants().OfType<Border>().Single(x => x.Name == "NavigationGroup_settings")
+                .GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.Name == "Navigation_dll_mods");
+            bool HasPageButton() => DllModsButton() != null;
             void Reload()
             {
                 window.Navigate("diagnostics"); Dispatcher.UIThread.RunJobs();
@@ -513,7 +515,10 @@ internal static class DllModsTests
             File.WriteAllText(navigation,"# Navigation\n$PAGE home|root|Home|\n$PAGE workshop|root|Workshop|\n$PAGE settings|root|Settings|\n$PAGE diagnostics|root|Diagnostics|\n");
             Reload();
             Check(HasPageButton(),"DLL mods entry was not added when navigation.ini omitted it");
-            window.Navigate(ThirdPartyDlls.PageId); Dispatcher.UIThread.RunJobs();
+            Check(!window.GetVisualDescendants().OfType<Border>().Any(x => x.Name == "NavigationGroup_components"),
+                "A fresh installation with no cached catalogue generated component routes from local DLLs.");
+            DllModsButton()!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
+            Check(Page() == ThirdPartyDlls.PageId, "The explicit DLL mods utility was unreachable without a cached catalogue.");
             var toggles = window.GetVisualDescendants().OfType<ToggleSwitch>().ToArray();
             Check(toggles.Length == 6,"Expected six standalone rows, found " + toggles.Length);
             Check(toggles.All(t => t.IsEnabled == (AutomationProperties.GetName(t) is "Enable broken.dll" or "Enable other.dll" or "Enable easy_start.dll")),

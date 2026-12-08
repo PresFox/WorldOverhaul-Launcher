@@ -96,6 +96,7 @@ internal static class OptionalComponentSettingsTests
             Check(File.ReadAllBytes(diagnosticsPath).SequenceEqual(diagnosticsBefore), "Opening Diagnostics wrote settings.");
 
             SelfTests.SuppressRemoteFeeds = true;
+            ComponentConfigMenuUiTests.SeedCatalogue(runtime);
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
             window = new MainWindow(Directory.GetParent(runtime)!.FullName, launcherOnly: true);
             window.Show(); Dispatcher.UIThread.RunJobs();
@@ -104,10 +105,16 @@ internal static class OptionalComponentSettingsTests
             var page = (StackPanel)typeof(MainWindow).GetField("page", privateInstance)!.GetValue(host)!;
             var busy = typeof(MainWindow).GetField("busy", privateInstance)!;
             T Find<T>(string name) where T : Control => page.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
-            void Open(string id) { host.Navigate("mod_config_" + id); Dispatcher.UIThread.RunJobs(); }
+            void Open(string id) {
+                host.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "Navigation_mod_config_" + id)
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
+            }
+            string? DronecamSidebarStatus() => host.GetVisualDescendants().OfType<TextBlock>()
+                .Single(text => text.Name == "NavigationStatus_mod_config_dronecam").Text;
             void Toggle(bool enabled) { Find<ToggleSwitch>("ComponentEnabled_dronecam").IsChecked = enabled; Dispatcher.UIThread.RunJobs(); }
             void Back() { page.GetVisualDescendants().OfType<Button>().Single(x => x.Content is "Back").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs(); }
             Open("dronecam");
+            Check(DronecamSidebarStatus() == "Enabled", "Dronecam's sidebar state did not match its saved registration.");
             Check(Find<ToggleSwitch>("ComponentEnabled_dronecam") is { IsChecked: true, IsEnabled: true }, "Dronecam switch was not enabled independently of third-party DLL support.");
             // ToggleSwitch derives from Button, and its template can introduce
             // more controls. Inspect authored controls and allow the switch and Back.
@@ -121,8 +128,10 @@ internal static class OptionalComponentSettingsTests
                     + string.Join(", ", authoredControls.Select(control => control.GetType().Name + "(" + control.Name + ")")));
             Check(File.ReadAllBytes(registryPath).SequenceEqual(original), "Opening Dronecam UI changed the registry.");
             Toggle(false);
+            Check(DronecamSidebarStatus() == "Disabled", "Disabling Dronecam did not refresh its sidebar state.");
             Check(File.ReadAllBytes(registryPath).SequenceEqual(disabled) && Find<TextBlock>("ComponentSwitchStatus").Text?.Contains("disabled") == true, "UI disable was not saved immediately.");
             Toggle(true);
+            Check(DronecamSidebarStatus() == "Enabled", "Re-enabling Dronecam did not refresh its sidebar state.");
             Check(File.ReadAllBytes(registryPath).SequenceEqual(original), "UI re-enable changed unrelated registry content.");
             busy.SetValue(host, true);
             try { Toggle(false); }
