@@ -50,7 +50,6 @@ internal static class SelfTests
             NativeAssetPreviewTests.Run(root);
             NativeAssetMaterialBindingTests.Run();
             DevelopmentDebuggerTests.Run();
-            DevelopmentArtifactsTests.Run(root);
             AdvancedInfrastructureSettingsTests.Run();
             WorkshopTests.Run(root);
             ComponentSwitchTests.Run(root);

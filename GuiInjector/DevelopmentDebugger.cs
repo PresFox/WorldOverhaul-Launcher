@@ -7,7 +7,7 @@ namespace WorldOverhaul.Injector;
 
 // Mirrors debugMcp/launch_game.py's shared server, without its build/deploy or
 // legacy injector preparation. The launcher retains ownership of game startup.
-internal sealed record DevelopmentDebugger(string GameRoot, string Cdb, string Frontend, int Port, string Symbols, string Sources)
+internal sealed record DevelopmentDebugger(string GameRoot, string Cdb, string Frontend, int Port, string Symbols, string? Sources)
 {
     internal IReadOnlyList<string> StartupCommands { get; init; } = Array.Empty<string>();
     internal static string ParseStartup(string value) {
@@ -47,15 +47,15 @@ internal sealed record DevelopmentDebugger(string GameRoot, string Cdb, string F
     internal string Connection => $"tcp:Port={Port},Server=localhost";
     internal string SessionFile => Path.Combine(GameRoot,"WorldOverhaul/logs/debug_sessions",$"server_{Port}.json");
     internal static int ParsePort(string? value) => int.TryParse(value,out int port) && port is >0 and <=65535 ? port : 5005;
-    internal static string SymbolPath(string root,string branch = "stable") {
-        string build=DevelopmentArtifacts.BuildRoot(root,branch),mod=Path.Combine(root,"WorldOverhaul");
-        return string.Join(';', new[]{ $"srv*{Path.Combine(build,"symbols")}*https://msdl.microsoft.com/download/symbols",
-            mod,Path.Combine(mod,branch.Equals("experimental",StringComparison.OrdinalIgnoreCase)?"bin-exp":"bin"),Path.Combine(mod,branch.Equals("experimental",StringComparison.OrdinalIgnoreCase)?"bin-exp/tools":"bin/tools"),Path.Combine(build,"bin/RelWithDebInfo"),
-            Path.Combine(build,"bin/tools/RelWithDebInfo"),Path.Combine(build,"roadsTrafficRouting/RelWithDebInfo"),
-            Path.Combine(build,"bin/Debug"),Path.Combine(build,"loader/bin/Debug"),Path.Combine(build,"roadsTrafficRouting/Debug") });
+    internal static string SymbolPath(string root) {
+        string runtime = Path.Combine(root, "WorldOverhaul");
+        string cache = Path.Combine(runtime, "state", "gui_injector", "symbols");
+        return string.Join(';', runtime, Path.Combine(runtime, "bin"), Path.Combine(runtime, "bin-exp"),
+            Path.Combine(runtime, "bin", "tools"), Path.Combine(runtime, "bin-exp", "tools"),
+            $"srv*{cache}*https://msdl.microsoft.com/download/symbols");
     }
     private static bool Listening(int port) => IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(p=>p.Port==port);
-    internal static DevelopmentDebugger Prepare(string root,string branch = "stable") {
+    internal static DevelopmentDebugger Prepare(string root) {
         string cdb=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Windows Kits/10/Debuggers/x64/cdb.exe");
         string gui=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Microsoft/WindowsApps/WinDbgX.exe");
         if(!File.Exists(cdb))throw new IOException("Development launch requires the Windows x64 Debugging Tools (cdb.exe).");
@@ -64,14 +64,19 @@ internal sealed record DevelopmentDebugger(string GameRoot, string Cdb, string F
         foreach(var name in new[]{"DebugInjector","debug-injector"})foreach(var process in Process.GetProcessesByName(name))using(process)
             throw new IOException("The legacy DebugInjector is running. Close it before using Play; the launcher now handles development injection.");
         foreach(string directory in new[]{"WorldOverhaul/logs/debug_sessions","WorldOverhaul/dumps"})Directory.CreateDirectory(Path.Combine(root,directory));
-        Directory.CreateDirectory(Path.Combine(DevelopmentArtifacts.BuildRoot(root,branch),"symbols"));
         return new(root,cdb,File.Exists(gui)?gui:cdb,port,
-            Environment.GetEnvironmentVariable("WINDBG_MCP_SYMPATH") is {Length:>0} sym?sym:SymbolPath(root,branch),
-            Environment.GetEnvironmentVariable("WINDBG_MCP_SRCPATH") is {Length:>0} src?src:Path.Combine(root,branch.Equals("experimental",StringComparison.OrdinalIgnoreCase)?"WorldOverhaul/src_experimental/main":"WorldOverhaul/src"));
+            Environment.GetEnvironmentVariable("WINDBG_MCP_SYMPATH") is {Length:>0} sym?sym:SymbolPath(root),
+            Environment.GetEnvironmentVariable("WINDBG_MCP_SRCPATH"));
     }
     internal ProcessStartInfo ServerStart(int pid,bool suspended = false) {
         var start=new ProcessStartInfo(Frontend){WorkingDirectory=GameRoot,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
-        foreach(string arg in new[]{"-server",$"tcp:port={Port}","-G","-y",Symbols,"-srcpath",Sources,"-p",pid.ToString(System.Globalization.CultureInfo.InvariantCulture)})start.ArgumentList.Add(arg);
+        foreach(string arg in new[]{"-server",$"tcp:port={Port}","-G","-y",Symbols})start.ArgumentList.Add(arg);
+        if (!string.IsNullOrWhiteSpace(Sources)) {
+            start.ArgumentList.Add("-srcpath");
+            start.ArgumentList.Add(Sources);
+        }
+        start.ArgumentList.Add("-p");
+        start.ArgumentList.Add(pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if(suspended)start.ArgumentList.Add("-pb"); // Initial loader break already stops a newly suspended process.
         if(Frontend==Cdb){start.ArgumentList.Add("-pd");start.ArgumentList.Add("-lines");}
         return start;

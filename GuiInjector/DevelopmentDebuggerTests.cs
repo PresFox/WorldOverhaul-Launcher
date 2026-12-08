@@ -10,8 +10,11 @@ internal static class DevelopmentDebuggerTests
     internal static void Run() {
         if(DevelopmentDebugger.ParsePort(null)!=5005||DevelopmentDebugger.ParsePort("bad")!=5005||DevelopmentDebugger.ParsePort("6500")!=6500)
             throw new Exception("Debugger port defaults");
-        string experimentalSymbols=DevelopmentDebugger.SymbolPath("C:\\Game root","experimental");
-        if(!experimentalSymbols.Contains("bin-exp") || !experimentalSymbols.Contains("WorldOverhaul_build_experimental") || experimentalSymbols.Contains("WorldOverhaul_build/bin"))throw new Exception("Experimental debugger symbol scope");
+        string gameRoot = Path.Combine(Path.GetTempPath(), "Game root");
+        string runtime = Path.Combine(gameRoot, "WorldOverhaul");
+        string[] symbols = DevelopmentDebugger.SymbolPath(gameRoot).Split(';');
+        if (!new[]{runtime, Path.Combine(runtime, "bin"), Path.Combine(runtime, "bin-exp")}.All(symbols.Contains))
+            throw new Exception("Debugger must resolve symbols from the installed Loader and both component directories.");
         var settings=new DevelopmentDebugger("C:\\Game root","cdb.exe","WinDbgX.exe",5005,"symbols with spaces","source with spaces");
         var parsed=InjectorConfiguration.Parse("debugger_startup=\"sxe -c \\\"kn 20; gn\\\" eh\"\ndebugger_startup=\".echo ready\"\n");
         if(parsed.DebuggerStartup.Length!=2||parsed.DebuggerStartup[0]!="sxe -c \"kn 20; gn\" eh")throw new Exception("Startup quote parsing/order");
@@ -24,6 +27,8 @@ internal static class DevelopmentDebuggerTests
         }
         var start=settings.ServerStart(123);
         if(start.ArgumentList.Contains("-g")||!start.ArgumentList.Contains("123")||!start.ArgumentList.Contains("symbols with spaces")||!start.ArgumentList.Contains("-p"))throw new Exception("Debugger attach command");
+        if(!start.ArgumentList.Contains("source with spaces") || (settings with {Sources=null}).ServerStart(123).ArgumentList.Contains("-srcpath"))
+            throw new Exception("Debugger source path override");
         if(!settings.ServerStart(123,true).ArgumentList.Contains("-pb") || start.ArgumentList.Contains("-pb"))throw new Exception("Suspended attachment must suppress only the extra attach breakpoint.");
         if(settings.Connection!="tcp:Port=5005,Server=localhost"||!settings.SessionFile.EndsWith("server_5005.json"))throw new Exception("Debugger discovery compatibility");
     }

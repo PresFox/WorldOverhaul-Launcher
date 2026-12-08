@@ -8,7 +8,8 @@ namespace WorldOverhaul.Injector;
 
 internal static class GameLaunch
 {
-    public const string SupportedGameHash = "296644A9F207D609031FC2AE73FED2DCB34619A1D55A35D1C7B51965CE6841B8";
+    // SOVIET64.exe from game version 1.2.0.9.
+    public const string SupportedGameHash = "3EB4649C01C6A4E01F86ACE3BD8135D6359EC3774CF93E17AB69C0F1B65E6D28";
     public static void VerifyPe64(string path)
     {
         using var stream = File.OpenRead(path); using var reader = new BinaryReader(stream);
@@ -74,10 +75,6 @@ internal static class GameLaunch
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) throw new PlatformNotSupportedException("Use the Windows x64 build in Windows or the game's Wine/Proton environment.");
         EnsureNotRunning(gameRoot);
         DevelopmentDebugger? debugger = null;
-        if(development) {
-            report("Checking development DLLs and symbols…");
-            await Task.Run(()=>DevelopmentArtifacts.Sync(gameRoot,report,branch));
-        }
         report("Validating game and installed Loader…");
         await Task.Run(() => Validate(gameRoot,branch));
         string game = Configuration.Within(gameRoot, "SOVIET64.exe"), loader = Configuration.Within(gameRoot, "WorldOverhaul/WorldOverhaulLoader.dll");
@@ -115,7 +112,7 @@ internal static class GameLaunch
         report($"Loader mapped in PID {process.Id}. Component readiness is not yet verified.");
         if(development) {
             try {
-                debugger = DevelopmentDebugger.Prepare(gameRoot,branch) with { StartupCommands = debuggerStartup ?? Array.Empty<string>() };
+                debugger = DevelopmentDebugger.Prepare(gameRoot) with { StartupCommands = debuggerStartup ?? Array.Empty<string>() };
                 await debugger.Attach(process,report,monitorCancellation);
             }
             catch(Exception ex) { throw new IOException($"Loader is already mapped in game PID {process.Id}; the game is left running. Debugger setup failed: {ex.Message}",ex); }
