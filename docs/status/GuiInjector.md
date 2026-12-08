@@ -6,6 +6,8 @@ The previous launcher reader expects the earlier split feed. Existing installati
 
 The managed launcher built for Windows x64 with zero warnings and errors. Its settings, branch and in-game report suites passed offline. A separate reader check accepted a Beta-only component with three DLLs alongside four Stable components, seven required items and an empty incompatibility list.
 
+Pages deployed launcher commit `313ce96` after all 21 backend tests passed. Anonymous requests returned the committed `version.json` and `news.json` bytes and HTTP 404 for both retired feeds. The installed `gameDev` launcher read the live catalogue. With isolated settings, its Stable and Beta development modes each saved two required and eight incompatible items. Both player modes reported the four unpublished component packages. Bug-report delivery was exercised with a mock Discord endpoint.
+
 ## Launcher Report a bug form and archive (2026-11-23)
 
 The form uses the same ZIP and Discord post format as the pipe. Its larger primary Submit button sits at the bottom right. With logs enabled, the launcher snapshots the current `logs/world_overhaul_loader.txt` for the severity and last-10,000 JSONL files. It includes available launcher and error logs, the game-root HTML log, and recent `crash_*.txt`, `crash.txt` and `crash.dmp` files inside the ZIP. Crash selection uses the latest game session and a 24-hour recency limit. A standalone recent dump can be included. The form also supports a report without screenshots or logs.
