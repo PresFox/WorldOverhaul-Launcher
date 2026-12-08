@@ -2,22 +2,154 @@
   "schemaVersion": 1,
   "items": [
     {
-      "id": "release-20260911T155257Z-65b2da7e",
-      "title": "Hotfix 1",
-      "publishedAt": "2026-09-11T15:52:57.457586+00:00",
-      "summary": "Yes, that was fast!"
+      "id": "release-20261010T154827Z-78bf2756",
+      "title": "Small road / CO fix",
+      "publishedAt": "2026-10-10T15:48:27.001925+00:00",
+      "summary": "Branches: Stable and Beta\nDate: 2026-10-10 15:48 UTC\nVersions: Infrastructure 0.3.3 \u00b7 WorldOverhaul.dll 0.3.3.0 \u00b7 Injector 0.3.8\n\nThis update should fix some routing issues and add better logging for future fixes."
     },
     {
-      "id": "release-20260911T144939Z-debea9bd",
-      "title": "Small update to the installer",
-      "publishedAt": "2026-09-11T14:49:39.914098+00:00",
-      "summary": "This is the first full official release, build with a tool to make everything work together, let's hope that it works!"
+      "id": "release-20261009T170623Z-aeb988c4",
+      "title": "Infrastructure definition update",
+      "publishedAt": "2026-10-09T17:06:23.727949+00:00",
+      "summary": "Branches: Stable and Beta\nDate: 2026-10-09 17:06 UTC\nVersions: Infrastructure 0.3.2 \u00b7 WorldOverhaul.dll 0.3.2.0\n\nThis will bring all definitions back in line with the updates."
     },
     {
-      "id": "release-20260911T142124Z-2d9e6b5a",
-      "title": "Alpha update via the releaser",
-      "publishedAt": "2026-09-11T14:21:24.069806+00:00",
-      "summary": "This is the first full official release, build with a tool to make everything work together, let's hope that it works!"
+      "id": "release-20261009T162936Z-f11e59f4",
+      "title": "Launcher update",
+      "publishedAt": "2026-10-09T16:29:36.973088+00:00",
+      "summary": "Date: 2026-10-09 16:29 UTC\nVersions: Injector 0.3.7\n\nBringing the launcher to the same level as tthe modules."
+    },
+    {
+      "id": "release-20261009T160440Z-e2c1b1f8",
+      "title": "Core update",
+      "publishedAt": "2026-10-09T16:04:40.200885+00:00",
+      "summary": "Branches: Stable and Beta\nDate: 2026-10-09 16:04 UTC\nVersions: Core 0.2.3 \u00b7 WorldOverhaulLoader.dll 0.2.3.0 \u00b7 workshopManager.dll 0.2.3.0 \u00b7 Content revision release-20261009T160440Z-e2c1b1f8\n\nBringing core and content up to date with infrastructure."
+    },
+    {
+      "id": "release-20261009T105326Z-1c1f5f93",
+      "title": "Large worldOverhaul traffic and construction update.",
+      "publishedAt": "2026-10-09T10:53:26.883490+00:00",
+      "summary": "Branches: Stable and Beta\nDate: 2026-10-09 10:53 UTC\nVersions: Infrastructure 0.3.1 \u00b7 WorldOverhaul.dll 0.3.1.0\n\n# WorldOverhaul patch notes \n\u2022 Fixed crashes during startup and when taking bug-report screenshots, including captures with an empty title or description. HQ60 / ZH01\n  \u2022 Fixed incompatible rail branching and corrected warnings for head-to-head connections between different gauges. KU99 / VK04\n  \u2022 Fixed footpath continuation across roads and managed footpath removal. KE99\n  \u2022 Corrected Maglev bridge support height. RS98\n  \u2022 Fixed building-loading issues involving malformed definitions, geometry generation, and cache validation. FC01\n  \u2022 Fixed loading stalls at \u201cinitializing building types.\u201d WU97\n  \u2022 Fixed excessive memory usage and crashes while loading Workshop buildings. XP17\n  \u2022 Corrected Maglev audio and missing sound-profile lookup. UZ06\n  \u2022 Fixed TR09 orientation and access to train settings. SL25\n  \u2022 Fixed blocked trolleybus routes and slow citizen walking.\n  \u2022 Fixed construction offices failing to reach nearby construction sites.\n  \u2022 Restored the building particle-size multiplier.\n  \u2022 Restored default emergency audio for fire-ladder vehicles.\n  \u2022 Corrected vehicle engine-power normalization.\n  \u2022 Corrected single-horse energy consumption.\n  \u2022 Fixed oversized vehicle $FAMILY strings exceeding the native buffer.\n  \u2022 Fixed missing buttons in the Steam-not-running startup dialog. QK58\n  \u2022 Fixed launcher updates blocking Play and reporting a missing WorldOverhaul DLL. AT72\n## Traffic & vehicle behaviour\n\n### Fixes\n- Traffic queues loaded from a save no longer freeze. Before, 23 of 24 queued trucks stood still for 15 minutes after loading. [verified]\n- Vehicles no longer get stuck for 15 minutes or more inside building yards, entrances and exits. These standoffs now clear after about 10 seconds. [verified]\n- Vehicles no longer dip into the ground on raised building connectors. [verified]\n- A vehicle whose road start was rejected no longer stays stuck in the yard and blocks the vehicle behind it. One case was a route from a building back into itself. [verified]\n- Fixed junction gridlocks caused by vehicles holding a junction slot they could not use. Examples were vehicles waiting behind the junction's own queue and vehicles beside a stuck merging van. [verified]\n- Vehicles re-routed during a drive no longer have the new route rejected at junctions with identical parallel lanes. [verified]\n- Two-slot storages and garages now let two trucks in at once instead of one. [verified]\n- Long trucks no longer stop with their rear end across a junction. They now wait until the whole vehicle fits on the road beyond. [untested]\n- A vehicle that changes its route now gives up its junction booking for the old route. Before, cross traffic could wait forever, which looked like trucks out of fuel. [untested]\n- Long trucks turning left against each other no longer deadlock at T-junctions on wide roads. Saves that are already locked this way are not untangled. [untested]\n- A bus or other vehicle stranded for minutes after nearby road edits now recovers, and the queue behind it moves again. [untested]\n- Cars waiting for a left-turn queue no longer stand in the through lane. Overtaking no longer pulls them out of the turn queue. [untested]\n- Arriving trucks now wait on the road when a multi-bay building such as a customs house or storage is full, instead of blocking the entrance. [untested]\n- Trailers now stay on their truck's hitch on lane changes and pull-outs. Before, they swung wide and drifted off the hitch. [untested]\n- Traffic on the main road no longer brakes at merges and splits as if they were crossroads. [untested]\n- When a lane change is unsafe at that moment, a moving vehicle no longer stops dead. It changes lanes a little further on. [untested]\n- Vehicles on a priority road no longer slow almost to a stop at priority junctions. [untested]\n- A truck merging from a ramp and a truck on the main lane no longer drive through each other. [tonight]\n- A truck that is changing lanes now gives way instead of holding junction slots that another truck needs. A merging truck that has to stop behind main-road traffic now also gives up its slots for the junctions beyond the merge. At one roundabout, two queues had stood still for more than 9 minutes. At a cloverleaf, the truck in front of a stopped merging truck waited 3 minutes. [tonight]\n- Vehicles plan their lane much further ahead. This should mean fewer late lane changes, less diagonal drifting and less hard braking near cloverleaf ramps. [tonight]\n- A truck waiting at the start of a long merge, such as a loop ramp running beside the main road, now asks for its turn to merge. Before, it never asked and stood still until it was sent home after 10 minutes, and the whole loop backed up behind it. A vehicle that has to wait for a junction just after a short lane change no longer stops short of the lane change, where it could never ask for that junction. [tonight]\n- Trucks at a building entrance that can be entered from either lane, such as a customs house, no longer lock each other when each is waiting to change into the other's lane just before the entrance. A truck that cannot make that lane change now drives in from the lane it is in. [tonight]\n- With the new trailer hitch, trailers should also stay on the road at joints where the next road piece starts slightly behind the end of the previous one. Trucks now keep their heading through such joints. [tonight]\n\n### Changes\n- Trucks now accelerate according to their power-to-weight ratio instead of crawling at the game's minimum. Heavier trucks are still slower, horse carts are unchanged, and the values can be tuned in traffic.ini. [verified]\n- Vehicles show brake lights when braking or stopped. [untested]\n- Vehicles use turn indicators at junction turns, on lane changes and when entering or leaving buildings. [untested]\n- Traffic keeps right, and only moves into the right lane when it is clearly free. [untested]\n- Vehicles pick their turn lane closer to the junction, but no closer than their braking distance plus about 40 m. [untested]\n- Vehicles overtake slow or stopped vehicles on multi-lane roads. [untested]\n- Lane changes and pull-outs are longer and smoother: 25 to 100 m depending on speed. [untested]\n- Merging vehicles wait at the start of the merge until there is a gap. Main-road traffic moves over for them when it is safe. [untested]\n- Vehicles are sent home automatically if they have had no route, or have not moved on the road, for 3 minutes. Vehicles queueing at a full building get 6 minutes. The time limit is set with $STUCK_VEHICLE_SECONDS, and 0 turns it off. [tonight]\n- Roads being upgraded stay open as a slow last resort: about 10 km/h for vehicles and half walking speed for pedestrians. Roads under new construction stay closed. [untested]\n- Traffic going straight on picks the less crowded lane, based on live congestion in each lane. [tonight]\n- As a last resort, a vehicle that has waited 30 seconds at a junction with a clear road ahead now takes the junction slots it needs. It takes them only from a stopped vehicle that is stuck behind other traffic, and that vehicle asks again when it gets there. This never happens at a red or amber light. [tonight]\n\n## Junctions, lanes & road markings\n\n### Fixes\n- Two roads joined end to end no longer turn into a paved intersection. This includes bent or offset joins and joins with different lane counts. [verified]\n- Using the one-way tool across a join from 2 lanes to 4 lanes no longer turns it into an intersection. [verified]\n- Fixed missing turns across oncoming lanes, and turn arrows on the wrong lane, where the two directions of a road have different lane counts. This also caused some \"no route\" cases for offices. [untested]\n- A junction with one bad arm, turn or marking keeps working. Only the faulty part is dropped. [untested]\n- Side roads joining a wide road at a shallow angle no longer pave a huge slab. Footpaths continue where the road width changes, and wide-to-narrow joins keep their straight lanes. [untested]\n- Each turn keeps its identity when a lane direction is flipped. Signals and restrictions no longer end up pointing at the wrong turn. [untested]\n- Junctions on bridges no longer let traffic cross the oncoming lanes. Before, trucks crossed the whole bridge to reach an off-ramp. [untested]\n- Merge arrows now sit where the ramp lane clears the main road, and they point the right way. One on-ramp no longer erases the main road's direction arrows. Edge lines stay open along the whole merge. [untested]\n- The outer lane before a split now allows both straight on and the exit. [untested]\n- At a side junction on a multi-lane road (any T-junction, such as a roundabout entry), the outer lane keeps straight on instead of becoming turn-only. Lane arrows follow. [tonight]\n\n### Changes\n- Traffic lights adapt to traffic. Green lasts at least 7 s and is extended while vehicles keep arriving, up to 45 s. It ends early after a gap when another approach is waiting, and empty phases are skipped. Setting SIGNAL_MODE FIXED in traffic.ini restores the old fixed cycle. [untested]\n- A lane that ends gets a merge arrow towards the neighbouring lane, or a lane-end line. A lane that nothing feeds into gets a start arrow. [untested]\n- Repeated direction arrows are left out within 100 m of a turn, merge or start arrow, to reduce arrow clutter. [untested]\n\n## Road & bridge building (ramps, merges, splits, snapping)\n\n### Fixes\n- A second road can now join a bridge end that already has a road. The \"Crossing not allowed\" error no longer appears. [verified]\n- Parallel snapping works again on ground roads, for example beside a roundabout and when splitting a road. [verified]\n- Terrain no longer shows through the deck and approach at mod bridge ends. [verified]\n- A road dragged to a building connector now connects even when parallel snapping is on. The building connector always wins. [untested]\n- Roads joining a road end with a different lane count also curve in when the drag ends at that road end, including at bridge ends. [untested]\n- Starting a new road from the end of a road you just placed no longer fails on the click while the preview shows green. [untested]\n- Bridge pillars no longer land on roads passing below. Pillars already standing in a save stay until that bridge piece is rebuilt. [untested]\n- Ramps no longer split the bridge they merge into, so its pillars, railings and deck stay as built. Ordinary junctions on bridges still split it. [untested]\n- Bridge railings, side walls and edge lines now open only where a ramp merges. The ramp's end piece is trimmed and its outer railing is kept. [untested]\n- At ordinary side joins on bridges, the bare deck wedge is no longer left standing inside the main bridge. [untested]\n- A bridge ramp started beside a ground road no longer shows a red preview. Roads and road bridges can now parallel-snap to each other, and so can rails and rail bridges. The tool keeps its own height. [untested]\n- When one lane of a road already has a ramp, the opposite lane now still shows its attachment dot for a second ramp. [untested]\n- Beside large bridges, attachment dots no longer take over from parallel snapping. [untested]\n- Normal bridge ramps now qualify as merges. The minimum length is now 15 to 20 m instead of 30 m. [untested]\n- The part of a ramp that runs alongside the road or bridge it joins is now built level with it. \"Merge lane not level\" no longer appears when that road or bridge is itself level. For a ramp built as a bridge or tunnel, the level part is shortened when needed, never below the taper length, so the levelling does not make the ramp steeper than the game's normal slope limit. A ramp too short for that is refused like any other bridge or tunnel that is too steep. [tonight]\n- While you drag a bridge beside another bridge, the other bridge now wins over the road underneath it as the parallel-snap target, and the new bridge keeps the deck height instead of dropping to the road. The snap can still drop out during the drag; that is not fixed yet. [tonight]\n- Parallel snapping is no longer blocked near joints, such as where two bridge pieces meet. Only a free road end still blocks it, within about 5 m. [tonight]\n\n### Changes\n- A road joining a road end with a different lane count now curves in like a native join when the drag starts at that road end. [verified]\n- A one-lane one-way road or ramp that joins another road at 45 degrees or less becomes a lane merge or split instead of a full junction. The taper is 15 to 30 m long depending on the main road's speed (15 to 20 m on bridges). Merges get merge arrows and no junction dot, and a ramp that is too short shows \"Merge lane too short\" in red. [untested]\n- Roundabout tools for highways, one-lane roads, ramps and highway bridges now come from config definitions, each with its own icon. [untested]\n\n## Construction offices & worksite logistics\n\n### Fixes\n- Construction offices are now assigned to roads that branch off partway along another road. Before, these showed \"not assigned to a construction office\". [verified]\n- Workers and machines now reach those road sites, become residents there, and construction actually progresses. [verified]\n- Vehicles leaving an unfinished road site no longer get stuck or flood the log with errors. [verified]\n- The construction office yard no longer jams. Departing trucks may pass trucks that are queued to enter the same building. [verified]\n- A delivery wagon whose only stop is the site it is standing in no longer blocks the site's service bays. [verified]\n- Empty trucks with a single-stop schedule, including trucks with a trailer, now go home. Before, they looped in and out of the worksite every few seconds. [verified]\n- Idle machines at a road worksite stay parked until they are needed, instead of being sent home and back again. [verified]\n- Vehicles given a new job while standing at a mid-road worksite can now drive out again. [verified]\n- Vehicles moving between neighbouring worksites no longer pick a start point across the unfinished road and loop forever. [untested]\n- When you select a construction office, the yellow road highlight now continues past mod-built junctions up to the office's radius. [untested]\n- Offices, depots and other services now find targets over roads built by the mod. This should fix the intermittent \"Road connection with construction office doesn't exist\". [untested]\n\n## Fuel & services\n\n### Fixes\n- Trucks leaving a depot or office now find fuel stations instead of running dry. In one run, 13 construction trucks had run out of fuel. [verified]\n- Trucks parked inside a distribution office or depot can now find fuel and repair stations over roads built by the mod. [untested]\n\n### Changes\n- Fuel use now depends on speed. A truck crawling in a queue no longer burns fuel as if it were driving at full speed. [untested]\n\n## Buildings & parsing\n\n### Fixes\n- The stock brick factory, coal and iron processing buildings and the rail construction office load fully again. An incomplete crane row now skips only that crane slot instead of rejecting the whole building. [untested]\n- Recycling buildings, university_medical and the workshop woodhouse load again. [untested]\n- Some vehicles load again, including the DLC3 Russobalt T40, the an2_cargo and the DLC3 horse combine and carriage. [untested]\n- A building or vehicle name, or a country label, with a missing quote no longer hangs or crashes the game. Names that span several lines are no longer supported; no stock file uses them. [untested]\n- Building models are now loaded only when they are needed, instead of all at once at startup. This avoids high memory use and crashes with large workshop packs. [untested]\n\n## UI & GUI\n\n### Fixes\n- Junctions where traffic arrives from only one road no longer show a junction dot. [untested]\n- The lane-direction tool no longer leaves a short two-way stub at the junction mouth. [untested]\n\n### Changes\n- The lane-direction tool can be dragged through junctions, T-junctions and road-type changes. It shows a preview of the new arrows. [untested]\n- While you place a road, the cost tooltip shows whether the join will be \"Splitting road\", \"Merging road\" or \"Building junction\". [untested]\n\n## Stability, crashes & loading\n\n### Fixes\n- Loading a save no longer floods the log with about 60 road errors. [verified]\n- Fixed graphics exceptions at load caused by the mod's flag, flagpole and fence textures. [verified]\n- Built roads are no longer silently left out of the traffic network. Failures are retried, roads with an unknown type fall back to standard asphalt or footpath, and faulty junctions keep working with fewer connections. [untested]\n- Construction phases without crane slots no longer cause an invalid read. [untested]\n- A failed bridge-pillar lookup, which is most likely after a game update, no longer disables all of the mod's utility builders. [untested]\n\n## Performance\n\n### Fixes\n- The loading log no longer drops the game to about 1 fps in long sessions. The game now runs at about 85 fps in the same situation. [verified]\n\n## Other\n\n### Changes\n- An unknown setting in traffic.ini is skipped with a warning instead of rejecting the whole file. [untested]"
+    },
+    {
+      "id": "release-20261005T155317Z-0617f8a8",
+      "title": "Stable launcher release",
+      "publishedAt": "2026-10-05T15:53:17.666045+00:00",
+      "summary": "Date: 2026-10-05 15:53 UTC\nVersions: Injector 0.3.5\n\nThis launcher release opens up the rail class editor, but more important then that, it supports running the experimental version of WO. \n\nDo NOT select this branch, it is only for people who are building their own mods against WO's loader. Other then that, the launcher has some bugfixes, an easier update path, and some more create and or share content possibilities."
+    },
+    {
+      "id": "release-20261005T151910Z-24ed1d96",
+      "title": "Stable launcher release",
+      "publishedAt": "2026-10-05T15:19:10.909147+00:00",
+      "summary": "Date: 2026-10-05 15:19 UTC\nVersions: Injector 0.3.4\n\nThis launcher release opens up the rail class editor, but more important then that, it supports running the experimental version of WO. \n\nDo NOT select this branch, it is only for people who are building their own mods against WO's loader. Other then that, the launcher has some bugfixes, an easier update path, and some more create and or share content possibilities."
+    },
+    {
+      "id": "release-20261003T190258Z-900bb9a4",
+      "title": "Hotfix Launcher",
+      "publishedAt": "2026-10-03T19:02:58.034015+00:00",
+      "summary": "Date: 2026-10-03 19:02 UTC\nVersions: Injector 0.3.3\n\nThis update will prevent further launcher update problems in the future."
+    },
+    {
+      "id": "release-20261003T154110Z-ab54e44b",
+      "title": "Hotfixes + Laauncher update",
+      "publishedAt": "2026-10-03T15:41:10.256466+00:00",
+      "summary": "Date: 2026-10-03 15:41 UTC\nVersions: Core 0.2.2 \u00b7 WorldOverhaulLoader.dll 0.2.2.0 \u00b7 workshopManager.dll 0.2.2.0 \u00b7 Infrastructure 0.2.2 \u00b7 WorldOverhaul.dll 0.2.2.0 \u00b7 Injector 0.3.2 \u00b7 Content revision release-20261003T154110Z-ab54e44b\n\nThis release adds options to report bugs from ingame and adds a ton of features to the launcher\n\nThis update will be downloaded automatically\n\nWARNING: This release willl overwrite surfaces and roads / bridges. Back up first!"
+    },
+    {
+      "id": "release-20260930T092445Z-ac46ad55",
+      "title": "Updated tu2",
+      "publishedAt": "2026-09-30T09:24:45.441331+00:00",
+      "summary": "Date: 2026-09-30 09:24 UTC\nVersions: Content revision release-20260930T092445Z-ac46ad55\n\nThe Tu2 is updated and now available in the game"
+    },
+    {
+      "id": "release-20260929T130702Z-8c9d6744",
+      "title": "Large stable release.",
+      "publishedAt": "2026-09-29T13:07:02.020898+00:00",
+      "summary": "Date: 2026-09-29 13:07 UTC\nVersions: Core 0.2.1 \u00b7 WorldOverhaulLoader.dll 0.2.1.0 \u00b7 workshopManager.dll 0.2.1.0 \u00b7 Infrastructure 0.2.1 \u00b7 WorldOverhaul.dll 0.2.1.0 \u00b7 Injector 0.2.1 \u00b7 Content revision release-20260929T130702Z-8c9d6744\n\nThis is a large update that will hopefully be the last big update before the mod can go public. The idea is to have a week or two of testing now with hotfixes while I change some architectural stuff around to make the mod more open for third party DLL's to run on it. \n\nNew features:\n- The launcher will require one more manual installation, after that it will automatically update\n- Bridges can now be merged and split freely while using the ramps\n- Water and sewage switches are back and functional\n- Added extensive performerance diagnostics to catch slowdowns and being able to fix them later\n- A ton of new models and content, including skins \n\nBug fixes:\nFixed crashes when workshop buildings use unrecognized characters\nFixed save-loading crashes involving Workshop buildings and underground meshes.\nFixed construction offices failing to find reachable construction projects.\nFixed vehicles in offices and parking buildings failing to find reachable fuel stations or horse feeders.\nFixed pedestrian connections and reachability, including residents stuck at building entrances, on tram roads, or while crossing roads.\nFixed progressive slowdowns when building and changing connections.\nRestored parallel rail snapping from track ends and corrected parallel track spacing.\nFixed water failing to reach connected treatment plants.\nFixed unnecessary vehicle parsing errors from empty optional $LIGHT_BLINKER entries.\nReclassified recoverable routing and deferred-refresh messages as warnings.\nFixed unnecessary launcher restart/update prompts for the same version.\n\nPlease playtest, and don't forget to share good looking screenshots in the showoff channel!"
+    },
+    {
+      "id": "release-20260927T115828Z-b7730561",
+      "title": "Content update",
+      "publishedAt": "2026-09-27T11:58:28.006627+00:00",
+      "summary": "Date: 2026-09-27 11:58 UTC\nVersions: Content revision release-20260927T115828Z-b7730561\n\nIncluded:\nTransrapid maglev trainset\nPolish Px48 narrow gauge steam locomotive\nNew passenger wagon and new aggregrate wagon\nLowa n3 diesel locomotive\nBaldwin 262T steam locomotive"
+    },
+    {
+      "id": "release-20260925T150156Z-34534901",
+      "title": "Stable fix",
+      "publishedAt": "2026-09-25T15:01:56.791371+00:00",
+      "summary": "Date: 2026-09-25 15:01 UTC\nVersions: Infrastructure 0.1.4 \u00b7 WorldOverhaul.dll 0.1.4.0\n\nVehicles will enter buildings properly again"
+    },
+    {
+      "id": "release-20260924T184559Z-b8ef44cb",
+      "title": "New stable release",
+      "publishedAt": "2026-09-24T18:45:59.188020+00:00",
+      "summary": "Date: 2026-09-24 18:45 UTC\nVersions: Infrastructure 0.0.10 \u00b7 WorldOverhaul.dll 0.0.10.0 \u00b7 Content revision release-20260924T184559Z-b8ef44cb\n\nFixed small bugs related to parallel snapping and attachment\nAdded new road type\n\nThis version should be stable, so play, build cool things, share screenshots and send bug reports for anything funny!"
+    },
+    {
+      "id": "release-20260920T173228Z-2bf6377e",
+      "title": "Another Small road fix",
+      "publishedAt": "2026-09-20T17:32:28.208563+00:00",
+      "summary": "Added a small road hotfix. This should fix various width lanes connecting."
+    },
+    {
+      "id": "release-20260919T221802Z-c5989fc5",
+      "title": "Small road fix",
+      "publishedAt": "2026-09-19T22:18:02.236890+00:00",
+      "summary": "Added a small road hotfix. This should fix invorrect anchor points"
+    },
+    {
+      "id": "release-20260919T200902Z-808706da",
+      "title": "Small road fix",
+      "publishedAt": "2026-09-19T20:09:02.110340+00:00",
+      "summary": "Added a small road hotfix."
+    },
+    {
+      "id": "release-20260919T141804Z-b3e1726f",
+      "title": "Bug fixes and improvements",
+      "publishedAt": "2026-09-19T14:18:04.483802+00:00",
+      "summary": "The mod is playable again.Large bugs mostly in internal routing of vehicles fixed. Verhicles will now properly yield and respect eachothers position. \n\nPedestrians will now properly use the new road system."
+    },
+    {
+      "id": "release-20260916T140333Z-f01ba9de",
+      "title": "Water fixed",
+      "publishedAt": "2026-09-16T14:03:33.844311+00:00",
+      "summary": "This update fixes water production."
+    },
+    {
+      "id": "release-20260915T201151Z-c88a8e0d",
+      "title": "Building entry fix",
+      "publishedAt": "2026-09-15T20:11:51.000541+00:00",
+      "summary": "Vehicles now enter buildings, but inside building handling is still bugged, causing vehicles to park on top of eachother. This is purely visual."
+    },
+    {
+      "id": "release-20260915T191443Z-61f961da",
+      "title": "Road merging fix and water well fix",
+      "publishedAt": "2026-09-15T19:14:43.653250+00:00",
+      "summary": "Roads now connect succesfully after merging and water wells should show up in the GUI"
+    },
+    {
+      "id": "release-20260915T175436Z-af2a1a26",
+      "title": "Small road / footpath related fix",
+      "publishedAt": "2026-09-15T17:54:36.329820+00:00",
+      "summary": "This is an auto update for road / footpath connections. Press resync or restart the launcher if it did not update yet."
+    },
+    {
+      "id": "release-20260915T171646Z-431ffd59",
+      "title": "New stable release",
+      "publishedAt": "2026-09-15T17:16:46.979326+00:00",
+      "summary": "See the discord server for the release notes.\n\nPlease submit bug reports when you find them, especially after crashes. See the list of things to test on the server and add your feedback!\n\nTest the new launcher options as well."
+    },
+    {
+      "id": "release-20260915T163346Z-e7c33c5b",
+      "title": "New stable release",
+      "publishedAt": "2026-09-15T16:33:46.773256+00:00",
+      "summary": "See the discord server for the release notes.\n\nPlease submit bug reports when you find them, especially after crashes. See the list of things to test on the server and add your feedback!\n\nTest the new launcher options as well."
+    },
+    {
+      "id": "release-20260913T151954Z-21734109",
+      "title": "Beta component release",
+      "publishedAt": "2026-09-13T15:19:54.994393+00:00",
+      "summary": "This is just a component release and is beta only for quick testing, do not use to play."
     },
     {
       "id": "pre-alpha-testing-begins",

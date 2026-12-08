@@ -3,8 +3,10 @@ name: Validate and publish launcher feeds
 on:
   push:
     branches: [main]
+    paths: ['website/site/**', 'website/scripts/**', '.github/workflows/pages.yml']
   pull_request:
     branches: [main]
+    paths: ['website/site/**', 'website/scripts/**', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -22,11 +24,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate JSON feeds
-        run: python3 scripts/validate.py
-      - name: Test Workshop type validation
-        run: python3 scripts/test_validate.py
-      - name: Preserve the earlier feed URL as an alias
-        run: cp site/workshop.json site/compatibility.json
+        run: python3 website/scripts/validate.py
+      - name: Test feed validation
+        run: python3 website/scripts/test_validate.py
+      - name: Stage public launcher feeds
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/launcher-feeds"
+          cd website/site
+          cp index.html version.json workshop.json news.json updates.json "${RUNNER_TEMP}/launcher-feeds/"
       - name: Configure Pages
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
@@ -34,7 +40,7 @@ jobs:
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
-          path: site
+          path: ${{ runner.temp }}/launcher-feeds
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

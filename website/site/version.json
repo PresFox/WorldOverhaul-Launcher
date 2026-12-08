@@ -1,45 +1,69 @@
 {
-  "backupBackendUrl": "https://raw.githubusercontent.com/PresFox/world-overhaul-backend/main/site/",
-  "banner": {
-    "enabled": false,
-    "img": "",
-    "href": "",
-    "height": 0
-  },
-  "Bughook": "https://discord.com/api/webhooks/1547910968732815480/FkkV162QFRUDe7w1C-ohh3ra_i4FhDV8DtesJBLW_WoGEgTT1SKA51yHJ99sp3HVuHv7",
+  "schemaVersion": 5,
   "injector": {
-    "version": "0.1.4",
-    "downloadUrl": "https://github.com/PresFox/world-overhaul-backend/releases/download/launcher-v0.1.4/WorldOverhaul-0.1.4-win-x64.msi"
+    "version": "",
+    "downloadUrl": ""
   },
-  "releaseUrl": "https://github.com/PresFox/world-overhaul-backend/releases/tag/launcher-v0.1.4",
-  "schemaVersion": 3,
+  "launcherPackage": {
+    "workshopId": "",
+    "version": "",
+    "manifestSha256": ""
+  },
+  "releaseUrl": "",
+  "backupBackendUrl": "",
   "branches": {
     "stable": {
       "components": {
         "core": {
-          "workshopId": "3802122646",
+          "published": false,
+          "workshopId": "",
           "version": "",
           "dlls": [
             {
               "path": "WorldOverhaulLoader.dll",
-              "version": "",
-              "sha256": ""
+              "version": "0.1.2.0",
+              "sha256": "671c114490604458ecb57c1f90feca7d1cdb2463f71e848104ab630d120a7941"
             },
             {
-              "path": "bin/workshopManager.dll",
-              "version": "",
-              "sha256": ""
+              "path": "bin/wo_core.dll",
+              "version": "0.1.0.0",
+              "sha256": "783c4a5a80ee35121c18f9854640ad3eeb5672ea0358f49cdfc0f38913439867"
             }
           ]
         },
         "infrastructure": {
-          "workshopId": "3799262663",
+          "published": false,
+          "workshopId": "",
           "version": "",
           "dlls": [
             {
-              "path": "bin/WorldOverhaul.dll",
-              "version": "",
-              "sha256": ""
+              "path": "bin/wo_infrastructure.dll",
+              "version": "0.1.0",
+              "sha256": "574cfe9b534d2e828f8e07c487744ba5793700af7a14bdd43ffd7adfdd9cbbec"
+            }
+          ]
+        },
+        "diagnostics": {
+          "published": false,
+          "workshopId": "",
+          "version": "",
+          "dlls": [
+            {
+              "path": "bin/wo_diagnostics.dll",
+              "version": "0.1.0",
+              "sha256": "6f7a3790c868f7329088871b11ef9ecf4c9981d0d9b015d5be4d9aec854a04f9"
+            }
+          ]
+        },
+        "dronecam": {
+          "published": false,
+          "workshopId": "",
+          "version": "",
+          "dlls": [
+            {
+              "path": "bin/wo_dronecam.dll",
+              "version": "0.1.0",
+              "sha256": "21e6e2a5e12abd8f5d8c8bd0465b98c0afcb9294b7fae6d2be0e6c110c692952"
             }
           ]
         }
@@ -48,33 +72,66 @@
     "beta": {
       "components": {
         "core": {
-          "workshopId": "3802125089",
+          "published": false,
+          "workshopId": "",
           "version": "",
           "dlls": [
             {
               "path": "WorldOverhaulLoader.dll",
-              "version": "",
-              "sha256": ""
+              "version": "0.1.2.0",
+              "sha256": "671c114490604458ecb57c1f90feca7d1cdb2463f71e848104ab630d120a7941"
             },
             {
-              "path": "bin/workshopManager.dll",
-              "version": "",
-              "sha256": ""
+              "path": "bin/wo_core.dll",
+              "version": "0.1.0.0",
+              "sha256": "783c4a5a80ee35121c18f9854640ad3eeb5672ea0358f49cdfc0f38913439867"
             }
           ]
         },
         "infrastructure": {
-          "workshopId": "3802125843",
+          "published": false,
+          "workshopId": "",
           "version": "",
           "dlls": [
             {
-              "path": "bin/WorldOverhaul.dll",
-              "version": "",
-              "sha256": ""
+              "path": "bin/wo_infrastructure.dll",
+              "version": "0.1.0",
+              "sha256": "574cfe9b534d2e828f8e07c487744ba5793700af7a14bdd43ffd7adfdd9cbbec"
+            }
+          ]
+        },
+        "diagnostics": {
+          "published": false,
+          "workshopId": "",
+          "version": "",
+          "dlls": [
+            {
+              "path": "bin/wo_diagnostics.dll",
+              "version": "0.1.0",
+              "sha256": "6f7a3790c868f7329088871b11ef9ecf4c9981d0d9b015d5be4d9aec854a04f9"
+            }
+          ]
+        },
+        "dronecam": {
+          "published": false,
+          "workshopId": "",
+          "version": "",
+          "dlls": [
+            {
+              "path": "bin/wo_dronecam.dll",
+              "version": "0.1.0",
+              "sha256": "21e6e2a5e12abd8f5d8c8bd0465b98c0afcb9294b7fae6d2be0e6c110c692952"
             }
           ]
         }
       }
     }
-  }
+  },
+  "banner": {
+    "enabled": false,
+    "img": "",
+    "href": "",
+    "height": 0
+  },
+  "Bughook": "https://discord.com/api/webhooks/1547910968732815480/FkkV162QFRUDe7w1C-ohh3ra_i4FhDV8DtesJBLW_WoGEgTT1SKA51yHJ99sp3HVuHv7"
 }

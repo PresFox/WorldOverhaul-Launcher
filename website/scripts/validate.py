@@ -1,18 +1,11 @@
 """Validate public feed contracts using only the Python standard library."""
 import json
-import re
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
-from release_catalog import (legacy_projection, validate_branches, validate_catalogue_rules,
-                             validate_v4_branches)
+from release_catalog import component_name, launcher_version, require, validate_runtime_packages, workshop_id
 
 ROOT = Path(__file__).resolve().parents[1] / "site"
-
-
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
 
 
 def unique_keys(pairs):
@@ -25,8 +18,7 @@ def unique_keys(pairs):
 
 def read(name, keys, version=1, root=ROOT):
     path = root / name
-    require(path.stat().st_size <= 1024 * 1024, f"{name} exceeds 1 MiB")
-    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    data = read_feed(path, name)
     require(type(data) is dict and set(data) == {"schemaVersion", *keys}, f"Unexpected fields in {name}")
     require(type(data["schemaVersion"]) is int and data["schemaVersion"] == version, f"Unsupported schema in {name}")
     for key in keys:
@@ -50,22 +42,16 @@ def https(value):
             and not any(c.isspace() for c in value), "Expected a public HTTPS URL without credentials")
 
 
-def validate_workshop(rules):
-    require(type(rules.get('schemaVersion', 3)) is int and rules.get('schemaVersion', 3) in (3, 4), 'Unsupported Workshop schema')
-    def workshop_id(value):
-        require(type(value) is str and re.fullmatch(r"[1-9][0-9]*", value) and int(value) <= 18446744073709551615,
-                "Workshop IDs must be positive uint64 decimal strings")
+def validate_workshop(rules, runtime_ids):
+    require(type(rules) is dict and set(rules) == {'schemaVersion', 'requiredWorkshopIds', 'incompatibleWorkshopIds'}
+            and type(rules['schemaVersion']) is int and rules['schemaVersion'] == 4, 'Expected Workshop schema 4')
+    require(type(rules['requiredWorkshopIds']) is list and type(rules['incompatibleWorkshopIds']) is list,
+            "Workshop requirements and exclusions must be arrays")
     required = set()
     for item in rules["requiredWorkshopIds"]:
-        require(type(item) is dict and "id" in item and "type" in item, "Required mod needs id and type")
+        require(type(item) is dict and set(item) == {'id', 'type'} and item['type'] == 'content',
+                "Workshop requirements must be content items with an ID")
         workshop_id(item["id"])
-        require(item["type"] in ("component", "content"), "Required mod type must be component or content")
-        if rules.get('schemaVersion') == 4:
-            require(item['type'] == 'content', 'Runtime components now belong in version.json')
-        expected = {"id", "type", "version"} if item["type"] == "component" else {"id", "type"}
-        require(set(item) == expected, "Components require version; content has no custom version")
-        if item["type"] == "component":
-            require(type(item["version"]) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,63}", item["version"]), "Invalid component release version")
         require(item["id"] not in required, "Duplicate required Workshop ID")
         required.add(item["id"])
     incompatible = rules["incompatibleWorkshopIds"]
@@ -73,23 +59,17 @@ def validate_workshop(rules):
         workshop_id(value)
     require(len(incompatible) == len(set(incompatible)), "Duplicate incompatible Workshop ID")
     require(not required & set(incompatible), "A Workshop ID cannot be both required and incompatible")
+    require(runtime_ids.isdisjoint(required) and runtime_ids.isdisjoint(incompatible),
+            "Runtime Workshop IDs cannot also be required content or incompatible")
 
 
-def feed_urls(data, schema):
+def feed_urls(data):
     urls = [(key, data.get(key, "")) for key in ("backupBackendUrl", "Bughook")]
-    if schema == 1:
-        require(type(data["version"]) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,63}", data["version"]), "Invalid injector version")
-        urls.append(("downloadUrl", data["downloadUrl"]))
-    else:
-        for name in (('injector',) if schema >= 3 else ("injector", "loader", "workshopManager")):
-            file = data[name]
-            require(type(file) is dict and set(file) == {"version", "downloadUrl"}, "Invalid file release fields")
-            version = file["version"]
-            require(type(version) is str and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?", version)
-                    and all(int(part) <= 2147483647 for part in version.split('.')), "Expected numeric file version")
-            urls.append((name + " downloadUrl", file["downloadUrl"]))
-        text(data["releaseUrl"], "releaseUrl")
-        urls.append(("releaseUrl", data["releaseUrl"]))
+    injector = data['injector']
+    require(type(injector) is dict and set(injector) == {"version", "downloadUrl"}, "Invalid installer release fields")
+    launcher_version(injector["version"], allow_unassigned=injector["downloadUrl"] == "")
+    urls.append(("installer downloadUrl", injector["downloadUrl"]))
+    urls.append(("releaseUrl", data["releaseUrl"]))
     for key, value in urls:
         require(type(value) is str, f"{key} must be a string")
         if not value:
@@ -124,37 +104,18 @@ def feed_banner(data):
         require(not banner["enabled"] or bool(banner["img"]), "Enabled banner requires an image")
 
 
-def validate_version(data, allow_unassigned=False):
-    """Legacy schema 1 to 3 version feed, including the schema 3 branch catalogue."""
-    require(type(data) is dict, "Invalid version feed")
-    schema = data.get("schemaVersion")
-    require(type(schema) is int and schema in (1, 2, 3), "Unsupported version feed schema")
-    expected = ({"schemaVersion", "version", "downloadUrl", "backupBackendUrl"} if schema == 1 else
-                {"schemaVersion", "injector", "loader", "workshopManager", "releaseUrl", "backupBackendUrl"})
-    if schema == 3:
-        expected = {"schemaVersion", "injector", "branches", "releaseUrl", "backupBackendUrl"}
-        validate_branches(data.get('branches'), allow_unassigned)
-    require(set(data) - {"banner", "Bughook"} == expected, "Invalid version feed fields")
-    feed_urls(data, schema)
-    feed_banner(data)
-
-
-def validate_version_v4(data, allow_unassigned=False):
-    """Schema 4 feed: the schema 3 shape plus one injector package per branch.
-
-    version.json remains the schema 3 legacy projection, so this feed is the
-    only place a launcher can learn which injector Workshop item feeds a branch.
-    """
-    require(type(data) is dict, "Invalid version-v4 feed")
-    require(type(data.get("schemaVersion")) is int and data["schemaVersion"] == 4, "Unsupported version-v4 feed schema")
+def validate_version(data):
+    require(type(data) is dict and type(data.get("schemaVersion")) is int and data["schemaVersion"] == 5,
+            "Expected version.json schema 5")
     require(set(data) - {"banner", "Bughook"} ==
-            {"schemaVersion", "injector", "branches", "releaseUrl", "backupBackendUrl"}, "Invalid version-v4 feed fields")
-    validate_v4_branches(data.get('branches'), allow_unassigned)
-    feed_urls(data, 4)
+            {"schemaVersion", "injector", "launcherPackage", "branches", "releaseUrl", "backupBackendUrl"},
+            "Invalid version.json fields")
+    feed_urls(data)
     feed_banner(data)
+    return validate_runtime_packages(data["branches"], data["launcherPackage"])
 
 
-def validate(allow_unassigned=False, root=ROOT):
+def validate(root=ROOT):
     news = read("news.json", ["items"], root=root)
     ids = set()
     for item in news["items"]:
@@ -174,60 +135,24 @@ def validate(allow_unassigned=False, root=ROOT):
     channels = set()
     for item in updates["releases"]:
         require(type(item) is dict and set(item) == {"component", "channel", "version", "releaseUrl"}, "Invalid release fields")
-        require(item["component"] in ["injector", "loader", "world_overhaul"], "Unknown release component")
-        require(item["channel"] in ["stable", "testers"], "Unknown release channel")
+        component_name(item["component"])
+        require(item["channel"] in ("stable", "beta"), "Unknown release channel")
         text(item["version"], "version")
         https(item["releaseUrl"])
         key = (item["component"], item["channel"])
         require(key not in channels, "Only one current release per component/channel")
         channels.add(key)
 
-    rules_schema = json.loads((root / 'workshop.json').read_text(encoding='utf-8'), object_pairs_hook=unique_keys).get('schemaVersion')
-    require(type(rules_schema) is int and rules_schema in (3, 4), 'Unsupported Workshop schema')
-    rules = read("workshop.json", ["requiredWorkshopIds", "incompatibleWorkshopIds"], version=rules_schema, root=root)
-    validate_workshop(rules)
     feed = read_feed(root / "version.json", "Version feed")
-    validate_version(feed, allow_unassigned)
-    v4_path = root / "version-v4.json"
-    published_v4 = read_feed(v4_path, "Version v4 feed") if v4_path.exists() else None
-    if published_v4 is not None:
-        validate_version_v4(published_v4, allow_unassigned)
-        require(legacy_projection(published_v4) == feed,
-                "version.json must equal the schema 3 legacy projection of version-v4.json")
-        validate_catalogue_rules(published_v4, rules)
-    elif feed['schemaVersion'] == 3:
-        validate_catalogue_rules(feed, rules)
-    else:
-        require(rules_schema == 3, 'Legacy version feeds require Workshop schema 3')
+    runtime_ids = validate_version(feed)
+    rules = read_feed(root / 'workshop.json', 'Workshop feed')
+    validate_workshop(rules, runtime_ids)
     print(f"Valid: {len(news['items'])} news items, {len(updates['releases'])} releases, "
-          f"{len(rules['requiredWorkshopIds'])} required and {len(rules['incompatibleWorkshopIds'])} incompatible mods"
-          + ("" if published_v4 is None else "; version-v4.json matches its legacy projection"))
-
-
-def project_legacy(allow_unassigned=False, root=ROOT, destination=None):
-    """Generate the schema 3 legacy projection of site/version-v4.json."""
-    path = root / "version-v4.json"
-    require(path.exists(), "version-v4.json is missing; there is no legacy projection to generate")
-    feed = read_feed(path, "Version v4 feed")
-    validate_version_v4(feed, allow_unassigned)
-    rendered = json.dumps(legacy_projection(feed), indent=2, sort_keys=True) + "\n"
-    if destination is None:
-        print(rendered, end="")
-        return
-    with destination.open("w", encoding="utf-8", newline="\n") as stream:
-        stream.write(rendered)
-    print(f"Wrote the schema 3 legacy projection to {destination}")
+          f"{len(rules['requiredWorkshopIds'])} required and {len(rules['incompatibleWorkshopIds'])} incompatible mods")
 
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--allow-unassigned', action='store_true', help='Validate a LOCAL draft with empty Workshop IDs/versions; never use for Pages publication.')
-    parser.add_argument('--project-legacy', type=Path, nargs='?', const=Path('-'), metavar='PATH',
-                        help='Write the schema 3 legacy projection of site/version-v4.json to PATH, or print it when PATH is omitted.')
-    args = parser.parse_args()
-    if args.project_legacy is None:
-        validate(args.allow_unassigned)
-    else:
-        project_legacy(args.allow_unassigned,
-                       destination=None if str(args.project_legacy) == '-' else args.project_legacy)
+    parser.parse_args()
+    validate()
