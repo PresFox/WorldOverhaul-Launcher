@@ -1,6 +1,8 @@
 ﻿using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Automation;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using System.Text.Json.Nodes;
 using Avalonia.Media.Imaging;
@@ -37,6 +39,7 @@ internal static class RoadContentUiTests
                 Render(editor,output,"light-editor-appearance");
                 var originalMid=draft.ActiveData.DeepClone();
                 Click(Find<Button>(editor,"CatalogueEraOld"));Check(draft.SelectedEra=="old","selected era changes draft view");
+                Check(!editor.GetVisualDescendants().OfType<CheckBox>().Any(c=>c.Name=="CatalogueUseMid"&&c.IsEffectivelyVisible),"existing Old appearance keeps its normal edit controls");
                 string oldModel=Find<TextBox>(editor,"ContentModel").Tag as string??"";
                 Check(oldModel==draft.Eras["old"].ModelPath&&File.Exists(oldModel),"old-era model resolved");
                 Find<NumericUpDown>(editor,"Lamp1Colour0").Value=23;
@@ -77,10 +80,80 @@ internal static class RoadContentUiTests
                 Find<TextBox>(barrierEditor,"ContentName").Text="Unsaved name";Click(Find<Button>(barrierEditor,"CancelRoadContent"));
                 var discard=barrierEditor.OwnedWindows.Single();Click(discard.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()=="Discard changes"));Check(!barrierEditor.IsVisible,"discard closes");
                 Check(library.Load(RoadContentKind.Barriers).Single(e=>e.Id==barrier.Id).Name==barrier.Name,"cancel does not save");
+                CheckNewItemCompletion(owner,library,saved,runtime);
                 Console.WriteLine("PASS current road content UI: numeric identities, nested assets, era selection, RGB/strength/position save and reopen, flat barriers, cancellation. Screenshots: "+output);return 0;
             }finally{owner.Close();Pump();}
         }catch(Exception e){Console.Error.WriteLine(e);return 1;}
     }
+    static void CheckNewItemCompletion(Window owner,RoadContentLibrary library,RoadContentEntry source,string runtime)
+    {
+        RoadContentEditorDialog Open(RoadContentDraft draft)
+        {
+            var window=new RoadContentEditorDialog(library,draft,runtime);
+            _=window.ShowDialog<bool>(owner);Pump();
+            return window;
+        }
+        bool EraMissing(Window window,string era)
+        {
+            var button=Find<Button>(window,"CatalogueEra"+era);
+            bool missing=button.GetVisualDescendants().OfType<Control>().Any(c=>c.Classes.Contains("catalogueIssue")&&c.IsVisible);
+            Check(missing==!string.IsNullOrEmpty(AutomationProperties.GetHelpText(button)),era+" warning and accessible explanation agree");
+            return missing;
+        }
+        void SetUseMid(Window window,bool value)
+        {
+            var choice=Find<CheckBox>(window,"CatalogueUseMid");
+            Check(choice.IsEffectivelyVisible&&choice.IsEffectivelyEnabled,"Use Mid available on the selected era");
+            window.UpdateLayout();
+            var point=choice.TranslatePoint(new Point(choice.Bounds.Width/2,choice.Bounds.Height/2),window)
+                ??throw new IOException("Use Mid is detached");
+            window.MouseMove(point,RawInputModifiers.None);
+            window.MouseDown(point,MouseButton.Left,RawInputModifiers.None);
+            window.MouseUp(point,MouseButton.Left,RawInputModifiers.None);Pump();
+            Check(choice.IsChecked==value,"Use Mid click changed the selected era");
+        }
+        void Next(Window w)=>Click(Find<Button>(w,"CatalogueNext"));
+        void Back(Window w)=>Click(Find<Button>(w,"CatalogueBack"));
+        void Select(Window w,string era)=>Click(Find<Button>(w,"CatalogueEra"+era));
+        bool CanSave(Window w)=>Find<Button>(w,"SaveRoadContent").IsEffectivelyEnabled;
+
+        var empty=Open(library.NewDraft(RoadContentKind.Lights));
+        Check(new[]{"Old","Mid","Late"}.All(e=>EraMissing(empty,e)),"blank light marks every missing era");
+        Check(!empty.GetVisualDescendants().OfType<CheckBox>().Any(c=>c.Name=="CatalogueUseMid"&&c.IsEffectivelyVisible),"Mid itself cannot inherit Mid");
+        var appearance=Find<Grid>(empty,"CatalogueAppearance");
+        Check(appearance.GetVisualDescendants().OfType<Control>().Count(c=>c.Classes.Contains("catalogueIssue")&&c.IsVisible)>=2,"missing model and material have field warnings");
+        Next(empty);
+        Check(!CanSave(empty),"empty draft cannot save");
+        Check(Find<Grid>(empty,"CatalogueDetails").GetVisualDescendants().OfType<Control>().Any(c=>c.Classes.Contains("catalogueIssue")&&c.IsVisible),"missing name is marked on Details");
+        Click(Find<Button>(empty,"CancelRoadContent"));Check(!empty.IsVisible,"reviewing warnings does not dirty the draft");
+
+        var template=library.Edit(source);
+        var draft=library.NewDraft(RoadContentKind.Lights);
+        draft.ModelPath=template.ModelPath;draft.MaterialPath=template.MaterialPath;
+        var editor=Open(draft);
+        Check(!EraMissing(editor,"Mid")&&EraMissing(editor,"Old")&&EraMissing(editor,"Late"),"Mid assets complete only Mid for a new light");
+        Select(editor,"Old");SetUseMid(editor,true);
+        Check(!EraMissing(editor,"Old")&&EraMissing(editor,"Late"),"Old can explicitly inherit Mid independently");
+        Select(editor,"Late");SetUseMid(editor,true);
+        Next(editor);
+        Check(!CanSave(editor),"complete eras still require a name");
+        Find<TextBox>(editor,"ContentName").Text="Explicit era selection";Pump();
+        Check(CanSave(editor),"new named light can save after choosing both inherited appearances");
+        Back(editor);Select(editor,"Old");SetUseMid(editor,false);
+        Check(EraMissing(editor,"Old")&&!EraMissing(editor,"Late"),"clearing Old restores its incomplete draft only");
+        Next(editor);Check(!CanSave(editor),"unresolved Old blocks Save on Details");
+        Back(editor);SetUseMid(editor,true);Next(editor);
+        Click(Find<Button>(editor,"SaveRoadContent"));Wait(()=>!editor.IsVisible||CanSave(editor));
+        Check(!editor.IsVisible&&editor.SavedEntry!=null,"save explicit Mid selections from the editor");
+
+        var copy=Open(library.CopyDraft(source));Next(copy);
+        Check(CanSave(copy),"an intact catalogue copy is immediately ready");
+        Find<TextBox>(copy,"ContentName").Text="  ";Pump();Check(!CanSave(copy),"removing a copy name disables Save");
+        Find<TextBox>(copy,"ContentName").Text="Copy ready";Pump();Check(CanSave(copy),"a replacement name enables Save");
+        Click(Find<Button>(copy,"SaveRoadContent"));Wait(()=>!copy.IsVisible||CanSave(copy));
+        Check(!copy.IsVisible&&copy.SavedEntry is {} copied&&copied.Id!=source.Id,"saving a complete copy creates a separate entry");
+    }
+
     static void Check(bool value,string why){if(!value)throw new IOException("Road content UI: "+why);}
     static void Copy(string from,string to){foreach(string f in Directory.EnumerateFiles(from,"*",SearchOption.AllDirectories)){string p=Path.Combine(to,Path.GetRelativePath(from,f));Directory.CreateDirectory(Path.GetDirectoryName(p)!);File.Copy(f,p);}}
     static T Find<T>(Window w,string name)where T:Control=>w.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);

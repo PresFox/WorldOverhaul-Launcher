@@ -24,6 +24,9 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
     private readonly TextBlock error=new(){Name="ElectricityContentError",TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#9C352A")};
     private readonly TextBlock files=new(){TextWrapping=TextWrapping.Wrap};
     private readonly Button generatePreview;
+    private readonly Button save;
+    private readonly CatalogueCompletion completion=new();
+    private string? modelIssue,materialIssue,wireIssue;
     private readonly ComboBox role=new(){Name="ElectricityModelRole",MinWidth=180};
     private readonly ComboBox variant=new(){Name="ElectricityVariant",MinWidth=180};
     private readonly List<string?> variantIds=[null];
@@ -42,8 +45,10 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         var details=new StackPanel{Spacing=8};
         var settings=new StackPanel{Spacing=6};
         materialControls=new CatalogueModelMaterialControls(CurrentMaterial,RefreshModel);
-        var name=new TextBox{Name="ElectricityContentName",Text=draft.Name};name.TextChanged+=(_,_)=>draft.Name=name.Text??"";
-        details.Children.Add(Label("Name"));details.Children.Add(name);
+        save=Button("Save changes",()=>{},"SaveElectricityContent","saveAction");
+        var name=new TextBox{Name="ElectricityContentName",Text=draft.Name};
+        name.TextChanged+=(_,_)=>{draft.Name=name.Text??"";RefreshCompletion();};
+        details.Children.Add(Label("Name"));details.Children.Add(Required("Name",name,draft.NameIssue));
         details.Children.Add(Label($"Category: {draft.Entry.Category}"));
         if(draft.IsNew)details.Children.Add(Label("Saving creates an independent catalogue entry."));
         foreach(string key in new[]{"description","set"}){
@@ -56,8 +61,8 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
             if(key=="diameter_m"&&draft.Entry.Category!="underground")continue;
             if(key=="model_extent_factor"&&draft.Entry.Category!="overhead"&&!draft.Data.ContainsKey(key))continue;
             var input=new NumericUpDown{Name="Electricity_"+key,Value=draft.Data[key] is JsonValue v?(decimal)v.GetValue<double>():null,Minimum=.000001m,Maximum=10000,Increment=.01m,Width=150};
-            input.ValueChanged+=(_,_)=>{if(input.Value is decimal value)draft.Data[key]=(double)value;else draft.Data.Remove(key);};
-            dimensions.Children.Add(new StackPanel{Spacing=4,Margin=new(0,0,16,0),Children={Label(label),input}});
+            input.ValueChanged+=(_,_)=>{if(input.Value is decimal value)draft.Data[key]=(double)value;else draft.Data.Remove(key);RefreshCompletion();};
+            dimensions.Children.Add(new StackPanel{Spacing=4,Margin=new(0,0,16,0),Children={Label(label),Required(label,input,()=>draft.DimensionIssue(key))}});
         }
         settings.Children.Add(dimensions);
         var assets=new StackPanel{Spacing=8};
@@ -69,9 +74,14 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         variant.ItemsSource=variantNames;variant.SelectedIndex=0;variant.SelectionChanged+=(_,_)=>{RefreshModel();materialControls.RefreshSelection();RefreshRecipe();};
         if(variantIds.Count>1){assets.Children.Add(Label("Appearance"));assets.Children.Add(variant);}
         assets.Children.Add(files);
-        assets.Children.Add(Button("Change model",()=>_ = Import(false),"ChangeElectricityModel"));
-        var changeMaterial=Button("Change material",()=>_ = Import(true),"ChangeElectricityMaterial");assets.Children.Add(changeMaterial);
-        if(draft.Data["materials"]?["wires"]!=null)assets.Children.Add(Button("Change wire material",()=>_ = Import(true,"wires"),"ChangeWireMaterial"));
+        var modelButton=Button("Change model",()=>_ = Import(false),"ChangeElectricityModel");
+        assets.Children.Add(Required("Model",modelButton,()=>modelIssue));
+        var changeMaterial=Button("Change material",()=>_ = Import(true),"ChangeElectricityMaterial");
+        assets.Children.Add(Required("Material",changeMaterial,()=>materialIssue));
+        if(draft.Data["materials"]?["wires"]!=null){
+            var wireButton=Button("Change wire material",()=>_ = Import(true,"wires"),"ChangeWireMaterial");
+            assets.Children.Add(Required("Wire material",wireButton,()=>wireIssue));
+        }
         if(File.Exists(draft.Entry.PreviewPath)){try{previewBitmap=new Avalonia.Media.Imaging.Bitmap(draft.Entry.PreviewPath);preview.Source=previewBitmap;}catch(IOException){}}
         generatePreview=Button("Generate preview",Capture,"GenerateElectricityPreview","secondaryAction");
         assets.Children.Add(generatePreview);assets.Children.Add(preview);
@@ -98,10 +108,11 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         }
         details.Children.Add(Label("Viewing era for construction prices"));details.Children.Add(costEra);
         costEra.SelectionChanged+=(_,_)=>{foreach(var editor in recipeEditors.Values)editor.RefreshTotals();};
-        details.Children.Add(recipe);
-        var save=Button("Save changes",()=>{},"SaveElectricityContent","saveAction");
+        details.Children.Add(Required("Construction",recipe,()=>Issue(draft.ValidateRecipes)));
         save.Click+=async(_,_)=>{
             if(busy||disposed)return;
+            RefreshCompletion();
+            if(!save.IsEnabled)return;
             busy=true;IsEnabled=false;
             try{
                 if((draft.RequiresSharedSaveConfirmation&&!await confirm())||disposed)return;
@@ -111,7 +122,31 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         var cancel=Button("Cancel",cancelled,"CancelElectricityContent","secondaryAction");
         string title=(draft.IsNew?"Create ":"Edit ")+(overhead?"overhead pylon":"underground cable");
         Content=new CatalogueEditorLayout(title,save,cancel,assets,Viewer,details,materialControls,settings,status:error);
-        RefreshModel();materialControls.RefreshSelection();RefreshPoints();RefreshRecipe();baseline=Signature();
+        RefreshAssets();RefreshPoints();RefreshRecipe();baseline=Signature();
+    }
+    private Control Required(string label,Control content,Func<string?> issue) =>
+        draft.IsNew ? completion.Field(label,content,issue) : content;
+    private static string? Issue(Action validate)
+    {
+        try { validate(); return null; }
+        catch(Exception ex) when(ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException or FormatException or UnauthorizedAccessException) { return ex.Message; }
+    }
+    private void RefreshCompletion()
+    {
+        if(!draft.IsNew||disposed)return;
+        completion.Refresh();
+        save.IsEnabled=!completion.HasIssues;
+        ToolTip.SetTip(save,save.IsEnabled?null:"Complete the marked fields on Appearance and Details.");
+    }
+    // Validate imported files once per asset change, never on a name or recipe keystroke.
+    internal void RefreshAssets()
+    {
+        if(draft.IsNew){
+            modelIssue=Issue(draft.ValidateModels);
+            materialIssue=Issue(()=>draft.ValidateMaterials(false));
+            wireIssue=Issue(()=>draft.ValidateMaterials(true));
+        }
+        RefreshModel();materialControls.RefreshSelection();RefreshCompletion();
     }
     private CatalogueMaterialSelection? CurrentMaterial()
     {
@@ -127,6 +162,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         var appearance=draft.Owner(variantIds.ElementAtOrDefault(variant.SelectedIndex));
         if(!recipeEditors.TryGetValue(appearance,out var editor)){
             editor=new CatalogueRecipeEditor(appearance,"Construction · selected appearance",Directory.GetParent(runtime)!.FullName,()=>costEra.SelectedItem as string??"default");
+            if(draft.IsNew)editor.Changed+=RefreshCompletion;
             recipeEditors.Add(appearance,editor);
         }
         editor.RefreshTotals();recipe.Children.Add(editor);
@@ -181,7 +217,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
                 var imported=await ModelImportDialog.PickAsync(owner,allowAnimations:false);if(imported==null)return;
                 if(disposed){imported.Dispose();return;}modelImports.Add(imported);
                 if(imported.MaterialPath is string generatedMaterial)library.ImportMaterial(draft,part,generatedMaterial,appearance);
-                library.ImportModel(draft,part,imported.ModelPath);RefreshModel();materialControls.RefreshSelection();return;
+                library.ImportModel(draft,part,imported.ModelPath);RefreshAssets();return;
             }
             var picked=await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{
                 Title="Choose material",AllowMultiple=false,
@@ -190,7 +226,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
             if(disposed||picked.Count==0)return;
             string path=picked[0].TryGetLocalPath()??throw new IOException("Choose a local file.");
             library.ImportMaterial(draft,part,path,appearance);
-            RefreshModel();materialControls.RefreshSelection();
+            RefreshAssets();
         }catch(Exception e){error.Text=e.Message;}
     }
     private void Capture()

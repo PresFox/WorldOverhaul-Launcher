@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Media.Imaging;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -72,7 +73,80 @@ internal static class ElectricityContentUiTests
   }
   var copy=library.CopyDraft(entries.First(e=>e.IsNative));
   if(copy.RequiresSharedSaveConfirmation)throw new Exception("New copy would show shared confirmation");
+  CheckBlankDrafts(library,captures);
   Console.WriteLine("Headless captures: "+captures);
-  Console.WriteLine("Electricity editor headless checks passed (both steps, save confirmation, model materials, attachments, XYZ mapping, cable diameter, portal and variant selection).");return 0;
+  Console.WriteLine("Electricity editor headless checks passed (both steps, save confirmation, model materials, attachments, cable diameter, portal and variant selection, required fields and blank creation).");return 0;
+ }
+
+ static void CheckBlankDrafts(ElectricityContentLibrary installed,string testRoot)
+ {
+  string runtime=Path.Combine(testRoot,"blank","WorldOverhaul");
+  string folder=Path.Combine(runtime,"vfx/infrastructure/content/electricity");
+  Directory.CreateDirectory(folder);
+  string catalog=Path.Combine(folder,"electricity.json");
+  File.WriteAllText(catalog,"{\"eraSupported\":0,\"electricity\":[]}");
+  var library=new ElectricityContentLibrary(runtime);
+  foreach(string category in new[]{"overhead","underground"}){
+   var source=installed.Edit(installed.Load().First(entry=>entry.Category==category));
+   var draft=library.NewDraft(category);
+   if(category=="overhead")draft.Data["construction_phases"]=System.Text.Json.Nodes.JsonNode.Parse("""[{"phase":"SOVIET_CONSTRUCTION_WIRE_LAYING","cost":{"workers":1.0}}]""");
+   byte[] original=File.ReadAllBytes(catalog);
+   string[] directories=Directory.GetDirectories(folder);
+   int saved=0;
+   using var editor=new ElectricityContentEditor(library,draft,runtime,()=>saved++,()=>{},()=>throw new Exception("New assets do not overwrite a shared model"));
+   var window=new Window{Content=editor,Width=1100,Height=760};window.Show();Dispatcher.UIThread.RunJobs();
+   T Find<T>(string name) where T:Control=>editor.GetVisualDescendants().OfType<T>().Single(x=>x.Name==name);
+   bool Marked(string field)=>editor.GetVisualDescendants().OfType<CatalogueIssueIcon>().Any(icon=>AutomationProperties.GetName(icon)==field&&icon.IsVisible);
+   var save=Find<Button>("SaveElectricityContent");
+   if(!Marked("Details")||ToolTip.GetTip(Find<Button>("CatalogueNext"))?.ToString()?.Contains("name",StringComparison.OrdinalIgnoreCase)!=true)
+    throw new Exception("Next should point to the missing name before opening Details for the first time");
+   Find<Button>("CatalogueNext").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+   if(save.IsEnabled||!Marked("Name")||!Marked("Model")||!Marked("Material")||Marked("Construction")||Marked("Wire material")!=(category=="overhead"))
+    throw new Exception("Blank "+category+" completion (Save enabled="+save.IsEnabled+"): "+
+      string.Join(", ",editor.GetVisualDescendants().OfType<CatalogueIssueIcon>().Select(icon=>AutomationProperties.GetName(icon)+"="+(icon.Issue??"complete"))));
+   if(editor.GetVisualDescendants().OfType<Control>().Any(c=>c.Name=="CatalogueEraSelector"))
+    throw new Exception("Electricity models do not have appearance eras");
+   save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+   if(saved!=0||!File.ReadAllBytes(catalog).AsSpan().SequenceEqual(original)||!Directory.GetDirectories(folder).SequenceEqual(directories))
+    throw new Exception("Submitting an incomplete electricity item changed the catalogue or allocated a folder");
+   try { library.Save(draft);throw new Exception("Backend accepted a blank electricity draft"); }catch(IOException){}
+   if(!File.ReadAllBytes(catalog).AsSpan().SequenceEqual(original)||!Directory.GetDirectories(folder).SequenceEqual(directories))
+    throw new Exception("Rejected backend save wrote a catalogue row or folder");
+   Find<TextBox>("ElectricityContentName").Text="Test "+category;Dispatcher.UIThread.RunJobs();
+   Find<Button>("CatalogueBack").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+   if(Marked("Name")||save.IsEnabled)throw new Exception("Fixing the name should clear only its own requirement");
+   foreach(string role in draft.Roles){
+    library.ImportModel(draft,role,source.Asset(role));
+    library.ImportMaterial(draft,role,source.MaterialPath(role));
+    editor.RefreshAssets();
+    if(role=="cable" && (!Marked("Model")||save.IsEnabled))throw new Exception("Cable still needs its separate portal");
+   }
+   if(category=="overhead"){
+    if(!Marked("Wire material")||save.IsEnabled)throw new Exception("Overhead wires need their own material");
+    library.ImportMaterial(draft,"wires",source.MaterialPath("wires"));editor.RefreshAssets();
+   }
+   if(!save.IsEnabled||Marked("Material")||Marked("Model")||Marked("Wire material")||!Find<Button>("GenerateElectricityPreview").IsEnabled)
+    throw new Exception("A complete electricity item with an optional, uncaptured thumbnail should be ready");
+   Find<Button>("CatalogueNext").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+   if(category=="overhead"){
+    var workdays=Find<NumericUpDown>("ContentCost_workers");
+    workdays.Value=0;Dispatcher.UIThread.RunJobs();
+    if(!Marked("Construction")||save.IsEnabled)throw new Exception("A nonempty recipe without workdays should block Save");
+    workdays.Value=1;Dispatcher.UIThread.RunJobs();
+    if(Marked("Construction")||!save.IsEnabled)throw new Exception("Repairing workdays should clear the recipe warning");
+   }
+   Find<TextBox>("ElectricityContentName").Text=" ";Dispatcher.UIThread.RunJobs();
+   if(!Marked("Name")||save.IsEnabled)throw new Exception("Clearing a required field must disable Save again");
+   Find<TextBox>("ElectricityContentName").Text="Test "+category;Dispatcher.UIThread.RunJobs();
+   // The native renderer is unavailable on the headless platform. Supply its PNG output
+   // to verify publication for one item; the other deliberately has no generated image.
+   if(category=="overhead")draft.PendingPreview=SurfaceLibraryTests.FramePng;
+   save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+   var written=library.Load().Single(entry=>entry.Category==category);
+   if(saved!=1||!Directory.Exists(written.Folder)||Path.Exists(draft.Entry.Folder))throw new Exception("Completed item saved to an unexpected folder");
+   if(category=="overhead"? !File.ReadAllBytes(written.PreviewPath).AsSpan().SequenceEqual(draft.PendingPreview):written.PreviewPath!="")
+    throw new Exception("Optional generated thumbnail did not round-trip");
+   window.Close();
+  }
  }
 }

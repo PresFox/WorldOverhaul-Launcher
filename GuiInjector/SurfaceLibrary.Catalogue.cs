@@ -105,13 +105,20 @@ internal sealed partial class SurfaceLibrary
         string temp=CentralPath+"."+Guid.NewGuid().ToString("N")+".tmp";
         try{File.WriteAllBytes(temp,bytes);File.Move(temp,CentralPath,true);}finally{if(File.Exists(temp))File.Delete(temp);}
     }
-    private SurfaceEntry SaveCentral(SurfaceDraft d,bool updateRoads,byte[] nativePreviewPng)
+    // Opening the same shelf through multiple launchers or path aliases still
+    // targets one lock file. The draft stays editable if another writer is active.
+    private FileStream OpenCatalogueWriter() => new(Configuration.Within(catalogueRoot,".catalogue-save.lock"),
+        FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
+
+    private SurfaceEntry SaveCentral(SurfaceDraft draft,bool updateRoads,byte[] nativePreviewPng)
     {
+        var d=draft;
         string? problem=Validate(d);if(problem!=null)throw new InvalidDataException(problem);
+        using var writer=OpenCatalogueWriter();
         byte[] before=d.OriginalCatalogue??throw new IOException("Reopen this surface before saving.");CheckCatalogue(before);
         var root=CentralDocument(before);bool editing=d.Existing!=null;
         JsonObject node=JsonNode.Parse(BuildSurfaceJson(d,d.OriginalEntry))!.AsObject();
-        if(!editing)d.Id=CatalogueIdentity.AssignNew(node,(JsonArray)root["surfaces"]!,CatalogueIdentity.NameSegment(d.Name),(string?)node["category"]);
+        if(!editing)d=draft.WithId(CatalogueIdentity.AssignNew(node,(JsonArray)root["surfaces"]!,CatalogueIdentity.NameSegment(d.Name),(string?)node["category"]));
         string folder=editing?ResolveFolder(d.Existing!.Folder):Configuration.Within(catalogueRoot,d.Id);
         node["asset_directory"]=Path.GetRelativePath(catalogueRoot,folder).Replace('\\','/');
         node["material"]=MaterialName(d);node["diffuse"]=DiffuseName(d);node["spec"]=SpecName(d);node["bump"]=BumpName(d);node["preview"]=AssetName(d.PreviewName);
@@ -137,17 +144,19 @@ internal sealed partial class SurfaceLibrary
             if(d.BlueprintPath.Length>0){string target=Configuration.Within(publication,d.BlueprintName);File.Copy(d.BlueprintPath,target,true);RequireStaged(target,d.BlueprintPath,true,"blueprint",true);}
             CatalogueNormalMap.WriteSurface(d,node,publication,BumpName(d));
             File.WriteAllBytes(Configuration.Within(publication,d.PreviewName),nativePreviewPng);
-            var changes=updateRoads?PrepareRoadUpdates(d,publication,staging):new List<SurfaceFolderUpdate>();
+            var changes=editing&&updateRoads?PrepareRoadUpdates(d,publication,staging):new List<SurfaceFolderUpdate>();
             changes.Add(new(folder,publication,editing?d.OriginalFiles:null));
             byte[] after=System.Text.Encoding.UTF8.GetBytes(root.ToJsonString(Indented)+"\n");
             if(after.Length>MaxJsonBytes)throw new InvalidDataException("The edited surface catalogue exceeds 2 MiB.");
             string backup=Path.Combine(runtimeRoot,"backups/surfaces",operation);Directory.CreateDirectory(backup);File.WriteAllBytes(Path.Combine(backup,"surfaces.json"),before);
             CommitFolders(changes,backup,()=>{CheckCatalogue(before);if(!editing&&d.CopyFolder!=null)RequireUnchanged(d,d.CopyFolder);ReplaceCatalogue(after);published=true;},()=>{if(published)ReplaceCatalogue(before);});
+            draft.Id=entry.Id;
             return entry;
         }finally{Cleanup(stagingRoot,operation);}
     }
     private void RemoveCentral(SurfaceEntry entry)
     {
+        using var writer=OpenCatalogueWriter();
         byte[] before=ReadCentralBytes();var root=CentralDocument(before);var node=FindCentral(root,entry.Id);var current=CentralEntry(node);
         if(!entry.IsCustom||!current.IsCustom)throw new InvalidDataException("Native surfaces cannot be removed.");
         if(!current.Folder.Equals(entry.Folder,StringComparison.OrdinalIgnoreCase))throw new IOException("Surface changed. Reload it.");

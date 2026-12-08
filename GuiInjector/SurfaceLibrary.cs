@@ -173,45 +173,59 @@ internal sealed partial class SurfaceLibrary
         return EditCentral(entry);
     }
 
-    internal string? Validate(SurfaceDraft draft)
+    internal enum Field { General, Name, Diffuse, Specular, Bump, Blueprint, Construction }
+    internal sealed record Issue(Field Field, string Message);
+
+    internal string? Validate(SurfaceDraft draft) => Issues(draft).FirstOrDefault()?.Message;
+
+    internal IEnumerable<Issue> Issues(SurfaceDraft draft)
     {
-        if(draft==null)return "No surface was provided.";
+        if(draft==null){yield return new(Field.General,"No surface was provided.");yield break;}
         string id=(draft.Id??"").Trim();
-        if(!IsValidId(id))return "The identifier must use lowercase letters, digits, hyphens or underscores (at most 128 characters).";
-
-
-        if(string.IsNullOrWhiteSpace(draft.Source)||draft.Source.Length>120||draft.Source.Any(char.IsControl))return "Enter a source of at most 120 characters.";
+        // A new draft gets its numeric identity from the catalogue at publication.
+        if((draft.Existing!=null||id.Length>0)&&!IsValidId(id))yield return new(Field.General,"The identifier must use lowercase letters, digits, hyphens or underscores (at most 128 characters).");
+        if(string.IsNullOrWhiteSpace(draft.Source)||draft.Source.Length>120||draft.Source.Any(char.IsControl))yield return new(Field.General,"Enter a source of at most 120 characters.");
         string? materialProblem=ValidateMaterial(draft);
-        if(materialProblem!=null)return materialProblem;
-        if(!double.IsFinite(draft.BumpStrength)||draft.BumpStrength<0||draft.BumpStrength>2)return "Bump strength must be between 0 and 2.";
-        string name=(draft.Name??"").Trim();
-        if(name.Length==0)return "Enter a name.";
-        if(name.Length>MaxNameLength)return "The name must be at most 120 characters.";
-        if(name.Any(char.IsControl))return "The name cannot contain line breaks or control characters.";
-        if(draft.RenderChannel<0||draft.RenderChannel>255)return "The render channel must be between 0 and 255.";
+        if(materialProblem!=null)yield return new(Field.General,materialProblem);
+        if(!double.IsFinite(draft.BumpStrength)||draft.BumpStrength<0||draft.BumpStrength>2)yield return new(Field.Bump,"Bump strength must be between 0 and 2.");
+        if(NameIssue(draft.Name) is {} nameIssue)yield return new(Field.Name,nameIssue);
+        if(draft.RenderChannel<0||draft.RenderChannel>255)yield return new(Field.General,"The render channel must be between 0 and 255.");
 
-        if(ValidateBlueprint(draft.BlueprintPath) is {} blueprintProblem)return "Blueprint: "+blueprintProblem;
-        string? diffuse=ValidateDraftTexture(draft,draft.DiffusePath,false);
-        if(diffuse!=null)return "Diffuse map: "+diffuse;
+        if(ValidateBlueprint(draft.BlueprintPath) is {} blueprintProblem)yield return new(Field.Blueprint,"Blueprint: "+blueprintProblem);
+        string? diffuse=string.IsNullOrWhiteSpace(draft.DiffusePath)?"Choose a diffuse texture.":ValidateDraftTexture(draft,draft.DiffusePath,false);
+        if(diffuse!=null)yield return new(Field.Diffuse,diffuse);
         string? specular=ValidateDraftTexture(draft,draft.SpecularPath,true);
-        if(specular!=null)return "Specular map: "+specular;
+        if(specular!=null)yield return new(Field.Specular,"Specular map: "+specular);
         string? bump=ValidateDraftTexture(draft,draft.BumpPath,true);
-        if(bump!=null)return "Bump map: "+bump;
+        if(bump!=null)yield return new(Field.Bump,"Bump map: "+bump);
 
-        if(ReadTextureFile(draft.DiffusePath,out byte[] diffuseBytes,out _)==null&&TryTextureWidth(diffuseBytes,out uint diffuseWidth))
+        if(diffuse==null&&ReadTextureFile(draft.DiffusePath,out byte[] diffuseBytes,out _)==null&&TryTextureWidth(diffuseBytes,out uint diffuseWidth))
         {
-            if(ReadTextureFile(draft.SpecularPath,out byte[] specularBytes,out _)==null&&!IsBlank(specularBytes)
+            if(specular==null&&ReadTextureFile(draft.SpecularPath,out byte[] specularBytes,out _)==null&&!IsBlank(specularBytes)
                 &&!RetainedTexturePair(draft,draft.SpecularPath,draft.OriginalAppearance?.SpecularPath)
                 &&(!TryTextureWidth(specularBytes,out uint specularWidth)||specularWidth!=diffuseWidth))
-                return "The custom specular map must have the same width as the diffuse map.";
-            if(ReadTextureFile(draft.BumpPath,out byte[] bumpBytes,out _)==null&&!IsBlank(bumpBytes)
+                yield return new(Field.Specular,"The custom specular map must have the same width as the diffuse map.");
+            if(bump==null&&ReadTextureFile(draft.BumpPath,out byte[] bumpBytes,out _)==null&&!IsBlank(bumpBytes)
                 &&!RetainedTexturePair(draft,draft.BumpPath,draft.OriginalAppearance?.BumpPath)
                 &&(!TryTextureWidth(bumpBytes,out uint bumpWidth)||bumpWidth!=diffuseWidth))
-                return "The custom bump map must have the same width as the diffuse map.";
+                yield return new(Field.Bump,"The custom bump map must have the same width as the diffuse map.");
         }
 
+        if(RecipeIssue(draft) is {} recipeIssue)yield return new(Field.Construction,recipeIssue);
+    }
+
+    private static string? NameIssue(string? displayName)
+    {
+        string name=(displayName??"").Trim();
+        if(name.Length==0)return "Enter a name.";
+        if(name.Length>MaxNameLength)return "The name must be at most 120 characters.";
+        return name.Any(char.IsControl)?"The name cannot contain line breaks or control characters.":null;
+    }
+
+    private string? RecipeIssue(SurfaceDraft draft)
+    {
         if(draft.Phases==null)return "The construction recipe is missing.";
-        if(draft.Phases.Count>0&&!draft.Phases.Any(phase=>phase!=null&&phase.Cost!=null&&phase.Cost.Any(cost=>cost.Key.Equals("workers",StringComparison.OrdinalIgnoreCase)&&double.IsFinite(cost.Value)&&cost.Value>0)))return "Add a positive workers amount before saving.";
+        if(draft.Phases.Count==0)return null;
         var knownPhases=new HashSet<string>(PhaseOptions.Select(option=>option.Token),StringComparer.OrdinalIgnoreCase);
         var knownResources=new HashSet<string>(Resources.Select(resource=>resource.Id),StringComparer.OrdinalIgnoreCase);
         for(int index=0;index<draft.Phases.Count;index++)
@@ -233,7 +247,7 @@ internal sealed partial class SurfaceLibrary
                 if(!double.IsFinite(cost.Value)||cost.Value<=0)return "The amount for "+resource+" in "+label+" must be a positive number.";
             }
         }
-        return null;
+        return draft.Phases.Any(phase=>phase.Cost.Keys.Contains("workers",StringComparer.OrdinalIgnoreCase))?null:"Add a positive workers amount before saving.";
     }
     private bool RetainedTexturePair(SurfaceDraft draft,string optionalPath,string? originalOptionalPath)
         =>draft.OriginalAppearance is {} original

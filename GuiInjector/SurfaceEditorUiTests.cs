@@ -52,20 +52,13 @@ internal static class SurfaceEditorUiTests
             var native = entries.First(entry => !entry.IsCustom && library.Edit(entry).Phases.Count > 0 && library.Validate(library.Edit(entry)) == null);
             SelfTests.SuppressSteamRefresh = SelfTests.SuppressRemoteFeeds = true;
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+            VerifyEmptyShelf(output, sourceGame, sourceRuntime, FindDiffuse(library));
             var window = new MainWindow(game);
             try
             {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
-                void OpenOverview()
-                {
-                    window.Navigate("create_content");
-                    Dispatcher.UIThread.RunJobs();
-                    Click(Named<Button>(window, "CreateContent_Surfaces"));
-                    Check(Error(window).Length == 0, "could not open the surface overview: " + Error(window));
-                }
-
-                OpenOverview();
+                OpenOverview(window);
                 Check(window.GetVisualDescendants().OfType<Button>().Count(b => b.Name?.StartsWith("EditSurface_") == true) == entries.Count,
                     "an installed surface was missing an edit action");
                 Check(!window.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "RemoveSurface_" + native.Id),
@@ -97,7 +90,7 @@ internal static class SurfaceEditorUiTests
                 VerifySharedSave(window, library, native, surfacesRoot, output);
                 VerifyEmptyRecipes(window, library);
                 VerifyNewSave(window, library, output);
-                OpenOverview();
+                OpenOverview(window);
                 var created = library.Load().Single(entry => entry.Name == FixtureName);
                 Check(created.IsCustom && created.Source == "Custom", "new surface lost its source or ownership");
                 Named<Button>(window, "EditSurface_" + created.Id);
@@ -128,6 +121,140 @@ internal static class SurfaceEditorUiTests
     {
         WaitFor(() => owner.OwnedWindows.Any(w => w.Name == name), name + " did not open");
         return owner.OwnedWindows.Single(w => w.Name == name);
+    }
+
+    private static void OpenOverview(MainWindow window)
+    {
+        window.Navigate("create_content");
+        Dispatcher.UIThread.RunJobs();
+        Click(Named<Button>(window, "CreateContent_Surfaces"));
+        Check(Error(window).Length == 0, "could not open the surface overview: " + Error(window));
+    }
+
+    private static void CheckBadges(Window editor, params (string Name, string Reason)[] expected)
+    {
+        Dispatcher.UIThread.RunJobs();
+        var actual = editor.GetVisualDescendants().OfType<CatalogueIssueIcon>().Where(icon => icon.IsEffectivelyVisible)
+            .ToDictionary(icon => AutomationProperties.GetName(icon)!, icon => AutomationProperties.GetHelpText(icon));
+        Check(actual.Count == expected.Length && expected.All(item => actual.GetValueOrDefault(item.Name) == item.Reason),
+            "expected visible badges [" + string.Join(", ", expected.Select(item => item.Name + "=" + item.Reason)) +
+            "], found [" + string.Join(", ", actual.Select(item => item.Key + "=" + item.Value)) + "]");
+    }
+
+    private static void VerifyEmptyShelf(string output, string sourceGame, string sourceRuntime, string validDiffuse)
+    {
+        string game = Path.Combine(output, "empty-fixture");
+        string runtime = Path.Combine(game, "WorldOverhaul");
+        PrepareFixture(sourceGame, sourceRuntime, game, runtime, emptySurfaceCatalogue: true);
+        string shelf = Path.Combine(runtime, "vfx/infrastructure/content/surfaces");
+        string catalogue = Path.Combine(shelf, "surfaces.json");
+        var originalFiles = Hashes(shelf);
+        var library = new SurfaceLibrary(runtime);
+        var window = new MainWindow(game);
+        try
+        {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            OpenOverview(window);
+            Check(!window.GetVisualDescendants().OfType<Button>().Any(b => b.Name?.StartsWith("EditSurface_") == true),
+                "the empty catalogue displayed an existing surface");
+            Click(Named<Button>(window, "AddSurface"));
+            var chooser = Child(window, "NewContentDialog");
+            Check(!Named<Button>(chooser, "NewContentContinue").IsEnabled && Named<Button>(chooser, "NewContentBlank").IsEnabled,
+                "an empty catalogue must offer Start blank and disable Copy definition");
+            Click(Named<Button>(chooser, "NewContentBlank"));
+            var editor = Child(window, "SurfaceEditorDialog");
+            var save = Named<Button>(editor, "SaveSurface");
+            var diffuse = Named<TextBox>(editor, "SurfaceDiffusePath");
+            var name = Named<TextBox>(editor, "SurfaceName");
+            var defaults = library.NewDraft();
+            Check(string.IsNullOrEmpty(name.Text) && string.IsNullOrEmpty(Named<TextBox>(editor, "SurfaceIdentifier").Text) &&
+                string.IsNullOrEmpty(diffuse.Text) && !save.IsEnabled, "Start blank prefilled a required field or allowed Save");
+            Check(Named<TextBox>(editor, "SurfaceSpecularPath").Text == defaults.SpecularPath &&
+                Named<TextBox>(editor, "SurfaceBumpPath").Text == defaults.BumpPath &&
+                Named<StackPanel>(editor, "SurfacePhaseList").Children.Count == 0, "Start blank lost its default maps or added construction phases");
+            Check(!editor.GetVisualDescendants().OfType<Control>().Any(c => c.Name == "CatalogueEraSelector"),
+                "the surface editor offered an era selector for a flat catalogue");
+            const string missingName = "Enter a name.", missingDiffuse = "Choose a diffuse texture.";
+            CheckBadges(editor, ("Diffuse", missingDiffuse), ("Details", "Details · " + missingName));
+            Render(editor, Path.Combine(output, "surface-blank-appearance.png"), (int)editor.Width, (int)editor.Height);
+            Click(Named<Button>(editor, "CatalogueNext"));
+            CheckBadges(editor, ("Name", missingName), ("Appearance", "Appearance · " + missingDiffuse));
+            Render(editor, Path.Combine(output, "surface-blank-details.png"), (int)editor.Width, (int)editor.Height);
+            name.Text = "Unsaved surface";
+            CheckBadges(editor, ("Appearance", "Appearance · " + missingDiffuse));
+            Click(Named<Button>(editor, "CatalogueBack"));
+            string invalid = Path.Combine(game, "invalid.dds");
+            File.WriteAllText(invalid, "broken texture");
+            diffuse.Text = invalid;
+            string invalidReason = library.ValidateTexture(invalid) ?? throw new IOException("Malformed fixture texture passed validation");
+            CheckBadges(editor, ("Diffuse", invalidReason));
+            Check(!save.IsEnabled, "a name and an invalid texture enabled Save");
+            diffuse.Text = validDiffuse;
+            CheckBadges(editor);
+            Check(save.IsEnabled && Equal(originalFiles, Hashes(shelf)), "a completed unsaved draft changed the empty catalogue or remained invalid");
+            Click(Named<Button>(editor, "CancelSurface"));
+            Click(Named<Button>(Child(editor, "SurfaceDiscardConfirm"), "DiscardChanges"));
+            WaitFor(() => !editor.IsVisible, "discarding the first surface kept its editor open");
+            Check(Equal(originalFiles, Hashes(shelf)) && !Directory.EnumerateDirectories(shelf).Any() &&
+                Named<Button>(window, "AddSurface").IsEffectivelyEnabled, "cancelling the first draft changed the shelf or lost its overview");
+
+            VerifyFirstCapture(window, library, validDiffuse, shelf, catalogue);
+            Console.WriteLine("PASS empty surface shelf: blank creation through the overview, both pages and navigation badges, discard and first successful capture.");
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    private static void VerifyFirstCapture(Window owner, SurfaceLibrary library, string validDiffuse, string shelf, string catalogue)
+    {
+        var originalFiles = Hashes(shelf);
+        var blank = library.NewDraft();
+        int captures = 0;
+        var editor = new SurfaceEditorDialog(library, blank, headless: true, capturePreview: () =>
+            Task.FromResult(++captures == 1 ? Array.Empty<byte>() : SurfaceLibraryTests.FramePng));
+        _ = editor.ShowDialog<bool>(owner);
+        Dispatcher.UIThread.RunJobs();
+        Named<TextBox>(editor, "SurfaceDiffusePath").Text = validDiffuse;
+        CheckBadges(editor, ("Details", "Details · Enter a name."));
+        var scene = library.NativePreview(blank);
+        Check(Named<NativeAssetPreview>(editor, "SurfaceNativePreview").IsEffectivelyVisible &&
+            string.IsNullOrEmpty(Named<TextBlock>(editor, "SurfacePreviewError").Text) && blank.Id.Length == 0 &&
+            scene.RoadSurface?.MaterialText.Contains(Path.GetFullPath(validDiffuse).Replace('\\', '/'), StringComparison.OrdinalIgnoreCase) == true,
+            "choosing a diffuse before entering a name could not prepare a native road material");
+        Click(Named<Button>(editor, "CatalogueNext"));
+        var save = Named<Button>(editor, "SaveSurface");
+        CheckBadges(editor, ("Name", "Enter a name."));
+        Check(!save.IsEnabled, "an unnamed first surface can be saved");
+        Click(save); // Force the event to verify the command independently rechecks validity.
+        Check(captures == 0 && Equal(originalFiles, Hashes(shelf)), "saving incomplete input captured or published a frame");
+        Named<TextBox>(editor, "SurfaceName").Text = "First surface";
+        CheckBadges(editor);
+        Check(save.IsEnabled && blank.Id.Length == 0 && Equal(originalFiles, Hashes(shelf)), "the identity or catalogue changed before a capture");
+        Click(save);
+        WaitFor(() => Named<TextBlock>(editor, "SurfaceEditorError").Text?.Contains("PNG") == true, "missing PNG did not reach the editor");
+        Check(blank.Id.Length == 0 && !Directory.EnumerateDirectories(shelf).Any() && Equal(originalFiles, Hashes(shelf)) &&
+            save.IsEffectivelyEnabled, "failed first capture published files, consumed an identity, or blocked retry");
+        Click(save);
+        WaitFor(() => !editor.IsVisible, "retrying the first surface capture failed");
+
+        var reloaded = new SurfaceLibrary(Path.Combine(library.GameRoot, "WorldOverhaul"));
+        var entry = reloaded.Load().Single();
+        var saved = reloaded.Edit(entry);
+        var root = JsonNode.Parse(File.ReadAllBytes(catalogue))!.AsObject();
+        var row = root["surfaces"]!.AsArray().Single()!;
+        Check(captures == 2 && blank.Id == "first_surface_1" && entry.Id == blank.Id && entry.Name == "First surface" &&
+            (int?)row["id"] == 1 && (string?)row["internal_name"] == "first_surface" && (string?)row["asset_directory"] == entry.Id &&
+            (int?)root["eraSupported"] == 0 && (string?)root["owner_note"] == "preserve" && saved.Phases.Count == 0,
+            "reopening the first surface lost its numeric identity, flat catalogue metadata, or empty recipe");
+        string material = File.ReadAllText(Path.Combine(entry.Folder, saved.MaterialName));
+        foreach (var (asset, input) in new[] { (saved.DiffusePath, validDiffuse), (saved.SpecularPath, blank.SpecularPath), (saved.BumpPath, blank.BumpPath) })
+            Check(IsAtOrUnder(asset, entry.Folder) && File.ReadAllBytes(asset).SequenceEqual(File.ReadAllBytes(input)) &&
+                material.Contains(Path.GetFileName(asset), StringComparison.OrdinalIgnoreCase), "material omits its owned texture or the copy differs: " + asset);
+        Check(File.ReadAllBytes(entry.PreviewPath).SequenceEqual(SurfaceLibraryTests.FramePng), "first save did not publish the captured PNG");
     }
 
     private static void VerifySharedSave(Window owner, SurfaceLibrary library, SurfaceEntry entry, string surfacesRoot, string output)
@@ -313,7 +440,7 @@ internal static class SurfaceEditorUiTests
         return full;
     }
 
-    private static void PrepareFixture(string sourceGame, string sourceRuntime, string game, string runtime)
+    private static void PrepareFixture(string sourceGame, string sourceRuntime, string game, string runtime, bool emptySurfaceCatalogue = false)
     {
         CopyTree(Path.Combine(sourceRuntime, "config/core"), Path.Combine(runtime, "config/core"));
         string registry = Path.Combine(sourceRuntime, ExperimentalPackages.FileName);
@@ -337,6 +464,12 @@ internal static class SurfaceEditorUiTests
             File.Copy(blank, target, true);
         }
         CopyTree(Path.Combine(sourceGame, "media_soviet/resources"), Path.Combine(game, "media_soviet/resources"));
+        string targetRoot=Path.Combine(runtime,"vfx/infrastructure/content/surfaces");Directory.CreateDirectory(targetRoot);
+        if (emptySurfaceCatalogue)
+        {
+            File.WriteAllText(Path.Combine(targetRoot, "surfaces.json"), """{"eraSupported":0,"owner_note":"preserve","surfaces":[]}""");
+            return;
+        }
         string source = Path.Combine(sourceRuntime, "vfx/infrastructure/content/surfaces");
         if (!Directory.Exists(source)) throw new IOException("The source installation has no surface catalogue: " + source);
         string central=Path.Combine(source,"surfaces.json");
@@ -345,7 +478,6 @@ internal static class SurfaceEditorUiTests
             .Where((n, i) => i < CopiedSurfaces || n["construction_phases"] is JsonArray { Count: 0 })
             .Select(n=>(JsonObject)n.DeepClone()).ToArray();
         Check(entries.Length>0,"the central catalogue has no surfaces");
-        string targetRoot=Path.Combine(runtime,"vfx/infrastructure/content/surfaces");Directory.CreateDirectory(targetRoot);
         foreach(var entry in entries) {
             string relative=(string?)entry["asset_directory"]??throw new IOException("Missing asset_directory");
             CopyTree(Configuration.Within(source,relative),Configuration.Within(targetRoot,relative));

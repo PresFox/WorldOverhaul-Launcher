@@ -78,9 +78,11 @@ internal static class TreeHoleContentTests
         foreach (var entry in entries)
         {
             var saved = library.Save(library.Edit(entry), updateDefinitions: true);
-            Check(JsonNode.DeepEquals(saved.Data, originals[entry.Id]), "unchanged native metadata: " + entry.Id);
+            var expected = originals[entry.Id].DeepClone();
+            expected["era"]!["default"] = expected["era"]!["mid"]!.DeepClone();
+            Check(JsonNode.DeepEquals(saved.Data, expected), "authored metadata preserved with Mid as default: " + entry.Id);
             Check(Same(assetBaselines[entry.Id], Snapshot(saved.Folder)), "unchanged native assets: " + entry.Id);
-            CheckNoBarrierData(saved);
+            CheckNoBarrierData(saved, assetBaselines[entry.Id]);
         }
 
         var soil = library.Load(RoadContentKind.TreeHoles).Single(e => e.Id == "tree_hole_default_8");
@@ -112,7 +114,7 @@ internal static class TreeHoleContentTests
             foreach (var texture in copiedEra["textures"]!.AsArray())
                 Check(File.Exists(Path.Combine(copied.Folder, texture!.GetValue<string>())), "copied era texture");
         }
-        CheckNoBarrierData(copied);
+        CheckNoBarrierData(copied, soilAssets);
         Check(JsonNode.DeepEquals(library.Load(RoadContentKind.TreeHoles).Single(e => e.Id == soil.Id).Data, soilOriginal)
             && Same(soilAssets, Snapshot(soil.Folder)), "copy preserves source entry and files");
 
@@ -154,15 +156,17 @@ internal static class TreeHoleContentTests
         blank.MaterialPath = template.MaterialPath;
         blank.PreviewPath = template.PreviewPath;
         blank.ActiveData["verticalOffset"] = -.02;
+        blank.Eras["old"].UseMid=true;
+        blank.Eras["late"].UseMid=true;
         var created = library.Save(blank);
         Check(created.IsCustom && created.Id == "tree_hole_new_soil_hole_10", "new hole numeric identity");
         foreach (string era in RoadContentDraft.EraNames)
         {
             var eraData = created.Data["era"]![era]!;
-            Check(eraData["verticalOffset"]!.GetValue<double>() == -.02, "new hole replicates initial era settings");
+            Check(JsonNode.DeepEquals(eraData,created.Data["era"]!["mid"])&&eraData["verticalOffset"]!.GetValue<double>()==-.02,
+                "selected Mid appearance supplies the hole model and offset for "+era);
             foreach (string role in new[] { "model", "material", "preview" })
-                Check(eraData[role]!.GetValue<string>().StartsWith(era + "/", StringComparison.Ordinal)
-                    && File.Exists(Path.Combine(created.Folder, eraData[role]!.GetValue<string>())), "new hole owns separate era " + role);
+                Check(File.Exists(Path.Combine(created.Folder,eraData[role]!.GetValue<string>())), "new hole owns "+role+" for "+era);
         }
         CheckNoBarrierData(created);
         Check(library.Validate(library.Edit(created)) == null, "new hole reopens with all era dependencies");
@@ -209,7 +213,7 @@ internal static class TreeHoleContentTests
         Console.WriteLine("PASS tree-hole content: three shipped groups/four eras, cancel without writes, independent complete copies, unknown metadata/assets, era import/new/save, protected sources, conflict rejection and no legacy definition propagation.");
     }
 
-    private static void CheckNoBarrierData(RoadContentEntry entry)
+    private static void CheckNoBarrierData(RoadContentEntry entry, IReadOnlyDictionary<string, string>? originalAssets = null)
     {
         Check(entry.Data["model"] == null && entry.Data["material"] == null && entry.Data["preview_top"] == null && entry.Data["lamps"] == null, "no flat/barrier/lamp data on tree hole");
         var authoredTop = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -224,7 +228,15 @@ internal static class TreeHoleContentTests
                 authoredTop.Add(path);
             }
         }
-        Check(Directory.EnumerateFiles(entry.Folder, "*top*.png", SearchOption.AllDirectories).All(authoredTop.Contains), "no unreferenced generated barrier top preview");
+        foreach (string file in Directory.EnumerateFiles(entry.Folder, "*top*.png", SearchOption.AllDirectories))
+        {
+            if (authoredTop.Contains(file)) continue;
+            // A historical Default preview remains in the folder after Default adopts Mid's path.
+            string relative = Path.GetRelativePath(entry.Folder, file).Replace('\\', '/');
+            Check(originalAssets != null && originalAssets.TryGetValue(relative, out string? hash)
+                && hash == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))),
+                "unexpected unreferenced top preview: " + relative);
+        }
     }
 
     private static void CopyFolder(string source, string destination)

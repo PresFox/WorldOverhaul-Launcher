@@ -14,6 +14,11 @@ namespace WorldOverhaul.Injector;
 /// the catalogue's controls attached to the same window for the whole editing session.</summary>
 internal sealed class CatalogueEditorLayout : Grid
 {
+    readonly Grid appearance, detailsPage;
+    readonly Button back, next;
+    readonly CatalogueIssueIcon appearanceIssue = new("Appearance"), detailsIssue = new("Details");
+    bool navigationUpdateQueued;
+
     internal CatalogueEditorLayout(string title, Button save, Button cancel,
         Control assets, Control viewer, Control details, Control? adjustments = null,
         Control? objectSettings = null, Control? eraSelector = null, Control? status = null)
@@ -40,8 +45,12 @@ internal sealed class CatalogueEditorLayout : Grid
             header.Children.Add(eraSelector);
         }
 
-        var back = NavigationButton("CatalogueBack", "Back", "secondaryAction");
-        var next = NavigationButton("CatalogueNext", "Next", "saveAction");
+        back = NavigationButton("CatalogueBack", "Back", "secondaryAction");
+        next = NavigationButton("CatalogueNext", "Next", "saveAction");
+        back.Content = CatalogueIssueIcon.Caption("Back", appearanceIssue);
+        next.Content = CatalogueIssueIcon.Caption("Next", detailsIssue);
+        AutomationProperties.SetName(back, "Back");
+        AutomationProperties.SetName(next, "Next");
         var actions = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -53,7 +62,7 @@ internal sealed class CatalogueEditorLayout : Grid
         header.Children.Add(actions);
         Children.Add(header);
 
-        var appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,1.2*"), ColumnSpacing = 12 };
+        appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,1.2*"), ColumnSpacing = 12 };
         var materials = new StackPanel { Spacing = 10, Children = { assets } };
         if (adjustments != null) materials.Children.Add(adjustments);
         appearance.Children.Add(Scroll(materials));
@@ -73,7 +82,7 @@ internal sealed class CatalogueEditorLayout : Grid
         SetRow(appearance, 1);
         Children.Add(appearance);
 
-        var detailsPage = new Grid { Name = "CatalogueDetails" };
+        detailsPage = new Grid { Name = "CatalogueDetails" };
         var detailsScroll = Scroll(details);
         detailsScroll.Name = "ContentBodyScroll";
         detailsPage.Children.Add(detailsScroll);
@@ -92,6 +101,7 @@ internal sealed class CatalogueEditorLayout : Grid
             detailsPage.IsVisible = back.IsVisible = save.IsVisible = selected;
             next.IsDefault = !selected;
             save.IsDefault = selected;
+            QueueNavigationUpdate();
         }
         next.Click += (_, _) =>
         {
@@ -111,6 +121,50 @@ internal sealed class CatalogueEditorLayout : Grid
             next.Focus(NavigationMethod.Tab);
         };
         ShowDetails(false);
+        AttachedToVisualTree += (_, _) => QueueNavigationUpdate();
+    }
+
+    // Both pages stay attached. Indicate the first incomplete setting on the
+    // other page so a disabled Save also has a visible route to its cause.
+    internal void QueueNavigationUpdate()
+    {
+        if (navigationUpdateQueued) return;
+        navigationUpdateQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            SetPageIssue(appearance, back, appearanceIssue, "Appearance");
+            SetPageIssue(detailsPage, next, detailsIssue, "Details");
+            navigationUpdateQueued = false;
+        }, DispatcherPriority.Loaded);
+    }
+
+    static void SetPageIssue(Grid page, Button navigation, CatalogueIssueIcon badge, string title)
+    {
+        // A ScrollViewer on the unopened step has content before its presenter
+        // exists. Follow the controls the editor supplied, including that content.
+        CatalogueIssueIcon? FindIssue(Control control)
+        {
+            if (!control.IsVisible) return null;
+            if (control is CatalogueIssueIcon icon) return icon;
+            if (control is ContentControl { Content: Control content }) return FindIssue(content);
+            if (control is Decorator { Child: {} child }) return FindIssue(child);
+            if (control is Panel panel)
+                foreach (var item in panel.Children)
+                    if (FindIssue(item) is {} issue) return issue;
+            return null;
+        }
+        var first = page.Children.Select(FindIssue).FirstOrDefault(icon => icon != null);
+        string? message = first == null ? null : title + " · " + first.Issue;
+        badge.ShowIssue(message);
+        ToolTip.SetTip(navigation, message);
+        AutomationProperties.SetHelpText(navigation, message ?? "");
+    }
+
+    internal static CheckBox UseMid(Action<bool> changed)
+    {
+        var choice = new CheckBox { Name = "CatalogueUseMid", Content = "Use Mid appearance" };
+        choice.Click += (_, _) => changed(choice.IsChecked == true);
+        return choice;
     }
 
     internal static Control EraSelector(string selectedEra, Action<string> select) =>
@@ -135,7 +189,8 @@ internal sealed class CatalogueEditorLayout : Grid
         {
             var button = new ToggleButton
             {
-                Name = "Catalogue" + kind + label, Content = label, MinWidth = 56,
+                Name = "Catalogue" + kind + label, Tag = key, MinWidth = 56,
+                Content = CatalogueIssueIcon.Caption(label, new CatalogueIssueIcon(label + " " + kind.ToLowerInvariant())),
                 Padding = new Thickness(10, 5), HorizontalContentAlignment = HorizontalAlignment.Center
             };
             AutomationProperties.SetName(button, label + " " + kind.ToLowerInvariant());
@@ -151,6 +206,18 @@ internal sealed class CatalogueEditorLayout : Grid
         }
         Refresh();
         return group;
+    }
+
+    internal static void SetAppearanceIssue(Control? selector, string key, string? message)
+    {
+        if (selector is ContentControl host) selector = host.Content as Control;
+        if (selector is not StackPanel choices) return;
+        var button = choices.Children.OfType<ToggleButton>().FirstOrDefault(b => Equals(b.Tag, key));
+        if (button?.Content is not StackPanel caption) return;
+        var badge = caption.Children.OfType<CatalogueIssueIcon>().Single();
+        badge.ShowIssue(message);
+        ToolTip.SetTip(button, badge.Issue);
+        AutomationProperties.SetHelpText(button, badge.Issue ?? "");
     }
 
     // The launcher page is a vertically unbounded StackPanel inside PageScroll. Give

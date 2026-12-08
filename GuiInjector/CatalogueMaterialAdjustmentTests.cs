@@ -35,6 +35,7 @@ internal static class CatalogueMaterialAdjustmentTests
         var library=new RoadContentLibrary(runtime);
         var blank=library.NewDraft(RoadContentKind.Lights);
         blank.Data["name"]="Material fixture";blank.ModelPath=model;blank.MaterialPath=material;
+        blank.Eras["old"].UseMid=true;blank.Eras["late"].UseMid=true;
         var original=library.Save(blank);
         var draft=library.Edit(original);draft.SelectedEra="old";
         string raw=library.OriginalMaterialText(draft);

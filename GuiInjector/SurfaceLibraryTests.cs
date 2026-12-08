@@ -74,6 +74,8 @@ internal static partial class SurfaceLibraryTests
         Section("draft defaults and width coupling",()=>DraftDefaults(library,diffuse512,spec128,spec512));
         Section("native protection",()=>NativeProtection(library,surfaces));
         Section("create, discover and remove",()=>CreateDiscoverRemove(library,game,runtime,surfaces,diffuse512));
+        Section("concurrent blank surface creation",()=>ConcurrentBlankCreates(game,diffuse128));
+        Section("unregistered asset folder collision",()=>BlankFolderCollision(game,diffuse128));
         Section("edit preservation and external change",()=>EditPreservation(library,surfaces,diffuse512));
         Section("validation rejections",()=>ValidationRejections(library,diffuse512));
         Section("malformed selections",()=>Malformed(library,game,surfaces));
@@ -337,6 +339,78 @@ internal static partial class SurfaceLibraryTests
         Check(File.Exists(Path.Combine(roadDir,id+".mtl")),"removing the catalogue surface deleted the road definition's material copy");
         string archive=Path.Combine(runtime,"backups/surfaces");
         Check(Directory.Exists(archive)&&Directory.EnumerateDirectories(archive,"*",SearchOption.AllDirectories).Any(dir=>Path.GetFileName(dir)==id),"the removed surface was not archived outside the catalogue");
+    }
+
+    // Each shelf is private. Its runtime shares only the fixture game's blank DDS inputs.
+    private static (string Runtime,string Shelf,string Catalogue) EmptySurfaceShelf(string game,string name)
+    {
+        string runtime=Path.Combine(game,name);
+        string shelf=Path.GetFullPath(Path.Combine(runtime,"vfx/infrastructure/content/surfaces"));
+        Directory.CreateDirectory(shelf);
+        string catalogue=Path.Combine(shelf,"surfaces.json");
+        File.WriteAllText(catalogue,"""{"eraSupported":0,"owner_note":"keep","surfaces":[]}""");
+        return (runtime,shelf,catalogue);
+    }
+
+    private static void ConcurrentBlankCreates(string game,string diffuse)
+    {
+        var (runtime,shelf,catalogue)=EmptySurfaceShelf(game,"concurrent-creates");
+        var firstLibrary=new SurfaceLibrary(runtime);
+        var secondLibrary=new SurfaceLibrary(runtime);
+        var first=firstLibrary.NewDraft();
+        var second=secondLibrary.NewDraft();
+        first.Name="First contender";
+        second.Name="Second contender";
+        first.DiffusePath=second.DiffusePath=diffuse;
+        var inputs=new[]{diffuse,first.SpecularPath,first.BumpPath}.ToDictionary(path=>path,File.ReadAllBytes);
+
+        using var start=new Barrier(2);
+        SurfaceEntry? TrySave(SurfaceLibrary library,SurfaceDraft draft)
+        {
+            if(!start.SignalAndWait(TimeSpan.FromSeconds(15)))throw new TimeoutException("The other surface writer did not start.");
+            try { return library.Save(draft,true,FramePng); }
+            catch(IOException) { return null; }
+        }
+        var results=Task.WhenAll(Task.Run(()=>TrySave(firstLibrary,first)),Task.Run(()=>TrySave(secondLibrary,second))).GetAwaiter().GetResult();
+        Check(results.Count(result=>result!=null)==1,"competing surface saves did not publish exactly one entry");
+        var winner=results.OfType<SurfaceEntry>().Single();
+        var winnerDraft=results[0]!=null?first:second;
+        var loserDraft=results[0]==null?first:second;
+        var loserLibrary=results[0]==null?firstLibrary:secondLibrary;
+        Check(winnerDraft.Id==winner.Id&&loserDraft.Id.Length==0,"a refused create received an identity, or the successful draft did not");
+        Check(winner.Id==CatalogueIdentity.NameSegment(winnerDraft.Name)+"_1","the first publication did not receive numeric identity 1");
+        var reopened=new SurfaceLibrary(runtime).Load().Single();
+        Check(reopened==winner&&File.ReadAllBytes(reopened.PreviewPath).SequenceEqual(FramePng),"the committed entry or captured preview does not match the winning save");
+        byte[] published=File.ReadAllBytes(catalogue);
+        var root=JsonNode.Parse(published)!.AsObject();
+        Check((int?)root["eraSupported"]==0&&(string?)root["owner_note"]=="keep","blank publication changed existing catalogue metadata");
+
+        Throws<IOException>(()=>loserLibrary.Save(loserDraft,true,FramePng),"retrying a stale losing draft");
+        Check(loserDraft.Id.Length==0&&published.SequenceEqual(File.ReadAllBytes(catalogue)),"retrying a stale draft altered its identity or the published catalogue");
+        Check(Directory.EnumerateDirectories(shelf).Single()==winner.Folder&&Directory.EnumerateFiles(shelf).Single()==catalogue,"a failed save left a folder or file in the catalogue");
+        Check(inputs.All(pair=>File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)),"creating surfaces altered a source texture");
+    }
+
+    private static void BlankFolderCollision(string game,string diffuse)
+    {
+        var (runtime,shelf,catalogue)=EmptySurfaceShelf(game,"colliding-create");
+        var library=new SurfaceLibrary(runtime);
+        var draft=library.NewDraft();
+        draft.Name="Occupied";
+        draft.DiffusePath=diffuse;
+        string occupied=Path.Combine(shelf,"occupied_1");
+        Directory.CreateDirectory(occupied);
+        string sentinel=Path.Combine(occupied,"artist-notes.txt");
+        File.WriteAllText(sentinel,"Existing work");
+        byte[] original=File.ReadAllBytes(catalogue);
+        Throws<IOException>(()=>library.Save(draft,true,FramePng),"creating in an occupied unregistered asset folder");
+        Check(draft.Id.Length==0&&File.ReadAllBytes(catalogue).SequenceEqual(original),"a folder collision claimed an identity or rewrote the catalogue");
+        Check(Directory.EnumerateFileSystemEntries(occupied).Single()==sentinel&&File.ReadAllText(sentinel)=="Existing work","a folder collision touched an existing asset");
+        Check(Directory.EnumerateDirectories(shelf).Single()==occupied&&Directory.EnumerateFiles(shelf).Single()==catalogue,"a folder collision left a new catalogue file or directory");
+
+        draft.Name="Available";
+        var saved=library.Save(draft,true,FramePng);
+        Check(saved.Id=="available_1"&&draft.Id==saved.Id,"the occupied folder consumed an identity or prevented retry with another name");
     }
 
     private static void EditPreservation(SurfaceLibrary library,string surfaces,string diffuse512)

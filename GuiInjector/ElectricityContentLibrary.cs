@@ -75,46 +75,61 @@ internal sealed class ElectricityContentDraft
                 throw new IOException("Electricity asset changed outside the editor. Reopen before saving: " + asset.Key);
         }
     }
-    internal void ValidateAssets()
+    IEnumerable<JsonObject> Appearances()
     {
-        void Require(string relative) {
-            string path = Local(relative);
-            if (!PendingAssets.ContainsKey(relative) && !File.Exists(path)) throw new IOException("Missing electricity asset: " + relative);
-        }
-        byte[] Bytes(string relative) => PendingAssets.TryGetValue(relative, out var pending) ? pending : File.ReadAllBytes(Local(relative));
-        void CheckOwner(JsonObject owner) {
-            if (owner["models"] is JsonObject models) foreach (var model in models) {
-                if (string.IsNullOrWhiteSpace(model.Value?.GetValue<string>())) throw new IOException("Choose a model for " + model.Key + ".");
-                Require(model.Value!.GetValue<string>());
-                if (owner["materials"]?[model.Key] is not JsonObject) throw new IOException("Missing material for electricity model role: " + model.Key);
-            }
-            if (owner["materials"] is JsonObject materials) foreach (var pair in materials) {
-                var material = pair.Value!.AsObject();
-                string relative = material["material"]?.GetValue<string>() ?? "";
-                if (string.IsNullOrWhiteSpace(relative)) throw new IOException("Choose a material for " + pair.Key + ".");
+        yield return Data;
+        if (Data["variants"] is JsonArray variants)
+            foreach (var owner in variants.OfType<JsonObject>()) yield return owner;
+    }
+    void Require(string relative)
+    {
+        string path = Local(relative);
+        if (!PendingAssets.ContainsKey(relative) && !File.Exists(path)) throw new IOException("Missing electricity asset: " + relative);
+    }
+    byte[] Bytes(string relative) => PendingAssets.TryGetValue(relative, out var pending) ? pending : File.ReadAllBytes(Local(relative));
+
+    internal void ValidateModels()
+    {
+        foreach (var owner in Appearances()) {
+            if (owner["models"] is not JsonObject models) continue;
+            foreach (var (role, model) in models) {
+                string? relative = model?.GetValue<string>();
+                if (string.IsNullOrWhiteSpace(relative)) throw new IOException("Choose a model for " + role + ".");
                 Require(relative);
-                string text = PendingAssets.TryGetValue(relative, out var bytes) ? Encoding.UTF8.GetString(bytes) : CatalogueMaterial.Read(material, Entry.Folder);
+                _ = WorldOverhaul.BuildingEditor.Formats.NmfReader.Read(Bytes(relative), relative);
+            }
+        }
+    }
+
+    internal void ValidateMaterials(bool wires)
+    {
+        foreach (var owner in Appearances()) {
+            if (owner["models"] is JsonObject models && !wires)
+                foreach (var (role, _) in models)
+                    if (owner["materials"]?[role] is not JsonObject) throw new IOException("Choose a material for " + role + ".");
+            if (owner["materials"] is not JsonObject materials) continue;
+            foreach (var (role, binding) in materials) {
+                if ((role == "wires") != wires) continue;
+                string? relative = binding?["material"]?.GetValue<string>();
+                if (string.IsNullOrWhiteSpace(relative)) throw new IOException("Choose a material for " + role + ".");
+                Require(relative);
+                string text = PendingAssets.TryGetValue(relative, out var bytes) ? Encoding.UTF8.GetString(bytes) : CatalogueMaterial.Read(binding!.AsObject(), Entry.Folder);
                 ElectricityContentLibrary.ValidateMaterialText(text);
-                if (Data["models"]?[pair.Key] is JsonValue modelRef) {
-                    string modelPath = modelRef.GetValue<string>(); Require(modelPath);
-                    _ = WorldOverhaul.BuildingEditor.Formats.NmfReader.Read(Bytes(modelPath), modelPath);
-                    // Native materials resolve by name with first-record fallback,
-                    // not by MTL ordinal count. Shipped models can omit the NMF
-                    // name table as well; do not invent stricter table requirements.
-                }
-                foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(text,
-                    @"(?im)^\s*\$(?:TEXTURE_MTL|TEXTURE_NOMIP_MTL|TEXTURE_MTL_NOMIP|TEXTURE|TEXTURE_NOMIP)\s+\d+\s+([^\r\n]+)")) {
-                    string texture = match.Groups[1].Value.Trim().Trim('"');
+                foreach (System.Text.RegularExpressions.Match line in CatalogueMaterialTuning.TextureLine.Matches(text)) {
+                    string texture = line.Groups["file"].Value.Trim().Trim('"');
                     string resolved = Configuration.Within(Path.GetDirectoryName(Local(relative))!, texture);
-                    string textureRelative = Path.GetRelativePath(Entry.Folder, resolved).Replace('\\', '/');
+                    string textureRelative = Path.GetRelativePath(Entry.Folder, resolved).Replace(Path.DirectorySeparatorChar, '/');
                     Require(textureRelative);
                     ElectricityContentLibrary.ValidateTexture(Bytes(textureRelative), textureRelative);
                 }
             }
-            if (owner["textures"] is JsonArray textures) foreach (var texture in textures) Require(texture!.GetValue<string>());
         }
-        CheckOwner(Data);
-        if (Data["variants"] is JsonArray variants) foreach (var variant in variants.OfType<JsonObject>()) CheckOwner(variant);
+        if (!wires) foreach (var owner in Appearances())
+            if (owner["textures"] is JsonArray textures) foreach (var texture in textures) Require(texture!.GetValue<string>());
+    }
+    internal void ValidateAssets()
+    {
+        ValidateModels(); ValidateMaterials(false); ValidateMaterials(true);
     }
     internal string Local(string relative) => Configuration.Within(Entry.Folder, relative);
     internal void AddPoint(Vector3 point)
@@ -138,13 +153,21 @@ internal sealed class ElectricityContentDraft
         if (Data["wire_endpoint_order"] is JsonArray order)
             Data["wire_endpoint_order"] = new JsonArray(order.Select(n => (JsonNode?)JsonValue.Create(identities.IndexOf(n!.GetValue<int>()))).ToArray());
     }
+    internal string? NameIssue() => string.IsNullOrWhiteSpace(Name) || Name.Length > 120 || Name.Any(char.IsControl)
+        ? "Enter a name of up to 120 characters." : null;
+    internal string? DimensionIssue(string property) => Data[property] != null &&
+        (Data[property] is not JsonValue v || !v.TryGetValue<double>(out var value) || !double.IsFinite(value) || value <= 0)
+        ? "Enter a positive number or leave the field empty." : null;
+    internal void ValidateRecipes()
+    {
+        foreach (var owner in Appearances()) CatalogueRecipeEditor.Validate(owner);
+    }
     internal JsonObject Prepared()
     {
-        if (string.IsNullOrWhiteSpace(Name) || Name.Length > 120 || Name.Any(char.IsControl)) throw new IOException("Enter a name (maximum 120 characters).");
+        if (NameIssue() is {} issue) throw new IOException(issue);
         foreach (string property in new[] { "diameter_m", "model_extent_factor" })
-            if (Data[property] != null && (!Data[property]!.AsValue().TryGetValue<double>(out var value) || !double.IsFinite(value) || value <= 0)) throw new IOException(property + " must be a positive finite number.");
-        ValidateRecipe(Data);
-        if (Data["variants"] is JsonArray variants) foreach (var appearance in variants.OfType<JsonObject>()) ValidateRecipe(appearance);
+            if (DimensionIssue(property) is {} problem) throw new IOException(property + ": " + problem);
+        ValidateRecipes();
         foreach (var p in Attachments) Validate(p);
         if (WireReference is Vector3 reference) Validate(reference);
         var result = (JsonObject)Data.DeepClone();
@@ -156,7 +179,6 @@ internal sealed class ElectricityContentDraft
         }
         return result;
     }
-    static void ValidateRecipe(JsonObject owner) => CatalogueRecipeEditor.Validate(owner);
     static void Validate(Vector3 point) { if (!float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z)) throw new IOException("Attachment coordinates must be finite numbers."); }
     static Vector3 Point(JsonNode p) => new(p["x"]!.GetValue<float>(), p["y"]!.GetValue<float>(), p["z"]!.GetValue<float>());
     static JsonObject JsonPoint(Vector3 p) => new() { ["x"] = p.X, ["y"] = p.Y, ["z"] = p.Z };
@@ -220,7 +242,7 @@ internal sealed class ElectricityContentLibrary
         };
         if (category == "overhead") {
             materials["wires"] = new JsonObject { ["material"] = "" };
-            data["wire_attachments"] = new JsonArray(); data["model_extent_factor"] = 1;
+            data["wire_attachments"] = new JsonArray(); data["model_extent_factor"] = 1.0;
         }
         // This virtual source folder is never created. Imported bytes remain in
         // the draft until Save allocates the real catalogue identity and folder.

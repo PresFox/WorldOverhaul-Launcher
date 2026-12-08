@@ -132,6 +132,18 @@ internal static class JunctionSignalsEditorTests
                 lamp["emissive"] = draft.ImportTexture(Path.Combine(source, (string)matching["emissive"]!));
             }
         }
+        Check(appearance["preview"] == null && appearance["construction_phases"] is JsonArray { Count: 0 } &&
+            draft.EraIssue("mid") == null, "Mid must be complete without an optional preview or construction recipe");
+        Check(draft.EraIssue("old") != null && draft.EraIssue("late") != null &&
+            !draft.UsesMid("old") && !draft.UsesMid("late"), "blank Old and Late must require an explicit choice");
+        var oldCatalogue = File.ReadAllBytes(Path.Combine(catalogueFolder, "junctions.json"));
+        draft.SetUseMid("old", true);
+        bool missingLateRefused = false;
+        try { draft.Save(); }
+        catch (Exception ex) when (ex is IOException or InvalidDataException) { missingLateRefused = true; }
+        Check(missingLateRefused && oldCatalogue.SequenceEqual(File.ReadAllBytes(Path.Combine(catalogueFolder, "junctions.json"))),
+            "a blank Late without Use Mid was published");
+        draft.SetUseMid("late", true);
         draft.Save();
         var reloaded = new AssemblyCatalogue(runtime, "junctions");
         var saved = reloaded.Entries.Single(entry => (string?)entry["name"] == "Signal test junction");
@@ -144,7 +156,7 @@ internal static class JunctionSignalsEditorTests
             var parts = AssemblySpecialParts.Read("junctions", view).ToArray();
             Check(parts.Length == 8 && parts.All(p => File.Exists(Configuration.Within(folder, p.Model!)) && File.Exists(Configuration.Within(folder, p.Material))),
                 "reopened blank junction did not own all eight signal, pole, and sign assets");
-            Check(JsonNode.DeepEquals(view, saved["era"]!["mid"]), "untouched blank eras did not inherit the populated mid era");
+            Check(JsonNode.DeepEquals(view, saved["era"]!["mid"]), "an explicitly inherited era did not receive the populated Mid appearance");
         }
     }
 

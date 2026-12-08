@@ -138,11 +138,9 @@ public sealed partial class MainWindow
         SurfaceDraft draft;
         try {
             library = new SurfaceLibrary(RuntimeRoot);
-            var entries=library.Load();
-            var choice=await new NewContentDialog("surface",entries.Select(e=>new ContentTemplate(e.Id,e.Name,e.PreviewPath,
-                DefinitionDirectory:e.Folder)).ToArray()){Icon=Icon,ShowInTaskbar=false}.ShowDialog<NewContentChoice?>(this);
-            if(choice==null)return;
-            draft=choice.TemplateId==null?library.NewDraft():library.CopyDraft(entries.Single(e=>e.Id==choice.TemplateId));
+            var chosen=await SurfaceEditChoiceDialog.NewDraftAsync(this,library);
+            if(chosen==null)return;
+            draft=chosen;
         }
         catch (Exception ex) { ShowSurfaceError("A new surface could not be started: " + ex.Message); return; }
         await OpenSurfaceEditor(library, draft);

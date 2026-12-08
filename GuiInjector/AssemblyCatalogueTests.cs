@@ -32,6 +32,18 @@ internal static class AssemblyCatalogueTests
             var raw = Read(file)[stem]!.AsArray();
             Check(rows.Length > 0 && rows.Length == raw.Count, family + " lost installed rows");
             Check(rows.Select(catalogue.Id).Distinct().Count() == rows.Length, family + " has duplicate editor identities");
+            if (family == "heating")
+            {
+                var underground = rows.First(row => (string?)row["category"] == "underground").DeepClone().AsObject();
+                underground["author_notes"] = "Source-specific placement notes";
+                underground["tags"] = new JsonArray("authored tag");
+                using var fresh = catalogue.Blank(underground);
+                Check((string?)fresh.Data["category"] == "underground"
+                    && fresh.Parts("mid").Select(part => part.ModelKey).ToHashSet().SetEquals(["primary", "portal"])
+                    && fresh.Parts("mid").All(part => part.Model == "" && part.Material == "")
+                    && !fresh.Data.ContainsKey("author_notes") && fresh.Data["tags"]!.AsArray().Count == 0,
+                    "A blank underground pipe must retain its part roles without inheriting the example's assets or metadata.");
+            }
             if (family == "road_bridges")
             {
                 Reject(() => catalogue.Copy(rows[0]).Dispose(), "Copied a bridge type without a definition template");
@@ -61,11 +73,13 @@ internal static class AssemblyCatalogueTests
         }
         CheckEmptyCatalogues(runtimeRoot, fixture);
         CheckRoundTrip(runtimeRoot, fixture);
+        CheckLegacyEraDrafts(runtimeRoot, fixture);
         Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
+        AssemblyRequiredFieldsTests.Run(runtimeRoot);
         CheckMaterialSliders(runtimeRoot, fixture);
         JunctionSignalsEditorTests.Run(runtimeRoot, fixture);
         if (validator != null) CheckNative(runtimeRoot, fixture, validator);
-        Console.WriteLine($"PASS: {Families.Length} assembly catalogues, {entries} installed entries, {appearances} appearances, draft save, stale writer and material slider checks.");
+        Console.WriteLine($"PASS: {Families.Length} assembly catalogues, {entries} installed entries, {appearances} appearances, explicit Use Mid, part completeness, draft saves, stale writers and material sliders.");
     }
 
     private static void CheckEmptyCatalogues(string runtimeRoot, string fixture)
@@ -162,14 +176,104 @@ internal static class AssemblyCatalogueTests
 
         using var copy = reopened.Copy(reopened.Entries.First());
         copy.Data["name"] = "Copied conveyor";
+        Check(!copy.UsesMid("old") && !copy.UsesMid("late"), "Copy silently replaced an authored appearance with Mid");
+        var latePart = copy.Parts("late").Single(p => p.ModelKey == "pillar");
+        latePart.MaterialOwner[latePart.MaterialKey] = "";
+        Check(copy.PartIssue("late", latePart) != null && copy.EraIssue("late") != null && copy.EraIssue("mid") == null,
+            "One missing material must flag its own part and era");
+        copy.SetUseMid("late", true);
+        copy.SetUseMid("late", false);
+        Check(!copy.UsesMid("late") && copy.EraIssue("late") != null, "Turning Use Mid off discarded the incomplete custom appearance");
+        Reject(copy.Save, "A partially configured Late appearance was published");
+        Check(File.ReadAllBytes(file).SequenceEqual(good), "An incomplete copy changed the catalogue");
+        copy.SetUseMid("late", true);
+        var midPart = copy.Parts("mid").Single(p => p.ModelKey == "primary");
+        string midModel = midPart.Model!;
+        midPart.ModelOwner![midPart.ModelKey!] = "";
+        Check(copy.EraIssue("late") != null && copy.EraIssue("mid") != null, "Inherited Late reported ready with an incomplete Mid");
+        Reject(copy.Save, "A new item inherited an incomplete Mid");
+        midPart.ModelOwner[midPart.ModelKey!] = midModel;
+        Check(copy.UsesMid("late") && copy.EraIssue("late") == null, "Inherited Late did not become ready when Mid was complete");
+        var midAppearance = copy.Appearance("mid");
+        var name = CatalogueMaterialBlocks.Read(File.ReadAllText(copy.Resolve(midPart.Material))).First().Key;
+        CatalogueMaterialTuning.Edit(midAppearance, midPart.Role(midAppearance), name)["specular"] =
+            new JsonObject { ["strength"] = 1.15, ["tint"] = new JsonArray(1.0, 1.0, 1.0, 1.0) };
         copy.Save();
         var copied = new AssemblyCatalogue(fixture, family);
         var newRow = copied.Entries.Single(item => (string?)item["name"] == "Copied conveyor");
         Check(copied.Id(newRow) != id && Directory.Exists(copied.Folder(newRow)) &&
             JsonNode.DeepEquals(copied.Entries.Single(item => copied.Id(item) == id), edited), "Copy did not preserve the source identity and fields");
+        using (var read = copied.Edit(newRow))
+        {
+            Check(JsonNode.DeepEquals(read.Data["era"]!["late"], read.Data["era"]!["mid"]) &&
+                JsonNode.DeepEquals(read.Data["era"]!["default"], read.Data["era"]!["mid"]) &&
+                JsonNode.DeepEquals(read.Data["era"]!["old"], edited["era"]!["old"]) && !read.UsesMid("late"),
+                "Use Mid must publish complete independent appearance data and preserve the authored Old era");
+            var baked = read.Parts("late").Single(p => p.ModelKey == "primary");
+            Check(baked.Material != midPart.Material && File.Exists(read.Resolve(baked.Material)),
+                "The inherited Late appearance refers to the source material instead of packaged Mid");
+        }
         using var blank = copied.Blank(newRow);
         Check(blank.IsNew && blank.IsBlank && blank.Parts("mid").All(part => part.Model == "" && part.Material == "") &&
             (string?)blank.Data["name"] == "", "Blank template retained the copied name or model assets");
+    }
+
+    private static void CheckLegacyEraDrafts(string runtimeRoot, string fixture)
+    {
+        const string family = "conveyors";
+        var source = new AssemblyCatalogue(runtimeRoot, family);
+        var row = source.Entries.First().DeepClone().AsObject();
+        var authoredLate = row["era"]!["late"]!.DeepClone();
+        var fallback = row["era"]!["default"]!.DeepClone();
+        row["era"] = new JsonObject { ["default"] = fallback.DeepClone() };
+        string runtime = Path.Combine(Directory.GetParent(fixture)!.FullName, "legacy-eras", "WorldOverhaul");
+        string folder = Path.Combine(runtime, "vfx", "infrastructure", "content", family);
+        CopyAssets(source.Folder(row), Path.Combine(folder, (string)row["asset_directory"]!));
+        string file = Path.Combine(folder, family + ".json");
+        var manifest = new JsonObject { ["eraSupported"] = 1, [family] = new JsonArray(row) };
+        File.WriteAllText(file, manifest.ToJsonString());
+
+        var catalogue = new AssemblyCatalogue(runtime, family);
+        using (var copy = catalogue.Copy(catalogue.Entries.First()))
+        {
+            Check(JsonNode.DeepEquals(copy.Appearance("mid"), fallback) && copy.EraIssue("mid") == null,
+                "A legacy Default appearance must supply the copy's Mid assets and recipe");
+            Check(copy.EraIssue("old") != null && copy.EraIssue("late") != null,
+                "A copy must require an explicit choice for each missing era");
+            Reject(copy.Save, "A default-only copy was published with undecided Old and Late appearances");
+            copy.SetUseMid("old", true); copy.SetUseMid("late", true); copy.Save();
+            var saved = new AssemblyCatalogue(runtime, family).Entries.Last()["era"]!;
+            foreach (string key in new[] { "old", "mid", "late", "default" })
+                Check(JsonNode.DeepEquals(saved[key], fallback), "Explicit legacy copy lost the original " + key + " appearance");
+        }
+
+        catalogue = new AssemblyCatalogue(runtime, family);
+        using (var edit = catalogue.Edit(catalogue.Entries.First()))
+        {
+            Check(JsonNode.DeepEquals(edit.Appearance("old"), fallback) && JsonNode.DeepEquals(edit.Appearance("late"), fallback),
+                "Existing default-only item must display its fallback in Old and Late");
+            edit.Appearance("old")["author_note"] = "Independent Old";
+            Check(edit.Appearance("mid")["author_note"] == null, "Editing a missing era modified Mid");
+            edit.Save();
+            var saved = new AssemblyCatalogue(runtime, family).Entries.First()["era"]!;
+            Check((string?)saved["old"]?["author_note"] == "Independent Old" && saved["late"] == null &&
+                JsonNode.DeepEquals(saved["mid"], fallback) && JsonNode.DeepEquals(saved["default"], fallback),
+                "Saving an existing legacy item lost its authored edit or materialized an untouched Late row");
+        }
+
+        row["era"] = new JsonObject { ["mid"] = fallback.DeepClone(), ["late"] = authoredLate.DeepClone() };
+        File.WriteAllText(file, manifest.ToJsonString());
+        catalogue = new AssemblyCatalogue(runtime, family);
+        using var partial = catalogue.Copy(catalogue.Entries.First());
+        Check(partial.EraIssue("old") != null && partial.EraIssue("mid") == null && partial.EraIssue("late") == null &&
+            JsonNode.DeepEquals(partial.Appearance("late"), authoredLate), "Copying a partial catalogue lost an independent authored era");
+        partial.SetUseMid("old", true);
+        // The earlier legacy copy already took this name; prove that a new writer uses its own identity.
+        partial.Data["name"] = "Missing only Old";
+        partial.Save();
+        var result = new AssemblyCatalogue(runtime, family).Entries.Last()["era"]!;
+        Check(JsonNode.DeepEquals(result["late"], authoredLate) && JsonNode.DeepEquals(result["old"], fallback),
+            "Saving a partial copy overwrote Late or discarded the explicit Old fallback");
     }
 
     private static void CopyAssets(string assets, string folder)
@@ -233,7 +337,21 @@ internal static class AssemblyCatalogueTests
             var settings = CatalogueMaterialTuning.Records(after.Appearance(era), chosen.Role(after.Appearance(era)));
             Check((double?)settings?[submaterial]?["specular"]?["strength"] == strength, family + " lost the slider value on reload");
             if (shared)
+            {
                 Check(after.Parts(era).All(p => p.Material == chosen.Material), "Heating roles did not share the adjusted MTL");
+                var roles = after.Parts(era);
+                var before = File.ReadAllBytes(Path.Combine(target, "heating.json"));
+                string mtl = chosen.Material;
+                chosen.MaterialOwner[chosen.MaterialKey] = "absent-heating-material.mtl";
+                Check(roles.All(p => after.PartIssue(era, p) != null) && after.EraIssue(era) != null, "Missing shared heating material did not flag every role");
+                Reject(after.Save, "Heating with a missing shared material was saved");
+                chosen.MaterialOwner[chosen.MaterialKey] = mtl;
+                chosen.ModelOwner![chosen.ModelKey!] = "";
+                Check(roles.All(p => (after.PartIssue(era, p) != null) == (p.ModelKey == chosen.ModelKey)) && after.EraIssue(era) != null,
+                    "One missing heating mesh should flag just that part");
+                Reject(after.Save, "A valid shared MTL concealed a missing heating mesh");
+                Check(before.SequenceEqual(File.ReadAllBytes(Path.Combine(target, "heating.json"))), "Incomplete heating changed the saved catalogue");
+            }
             else
             {
                 Check(after.Parts(era).Single(p => p.ModelKey == "primary").Material == draft.Parts(era).Single(p => p.ModelKey == "primary").Material, "Secondary conveyor edit changed the primary role");
@@ -246,7 +364,7 @@ internal static class AssemblyCatalogueTests
     private static void Reject(Action action, string message)
     {
         try { action(); }
-        catch (IOException) { return; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException) { return; }
         throw new InvalidDataException(message);
     }
 

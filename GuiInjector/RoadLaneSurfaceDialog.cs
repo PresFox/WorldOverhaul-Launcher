@@ -189,18 +189,9 @@ internal sealed class RoadLaneSurfaceDialog : Window
         editing=true;cards.IsEnabled=false;cancel.IsEnabled=false;RefreshSelection();
         string? savedId=null;
         try {
-            SurfaceDraft draft;
-            if(entry==null) {
-                var entries=library.Load();
-                var choice=await new NewContentDialog("surface",entries.Select(item=>new ContentTemplate(item.Id,item.Name,item.PreviewPath,
-                    DefinitionDirectory:item.Folder)).ToArray()){Icon=Icon}.ShowDialog<NewContentChoice?>(this);
-                if(choice==null||closed)return;
-                draft=choice.TemplateId==null?library.NewDraft():library.CopyDraft(entries.Single(item=>item.Id==choice.TemplateId));
-            }else {
-                var chosen=await SurfaceEditChoiceDialog.CreateDraftAsync(this,library,entry);
-                if(chosen==null||closed)return;
-                draft=chosen;
-            }
+            var draft=entry==null?await SurfaceEditChoiceDialog.NewDraftAsync(this,library)
+                :await SurfaceEditChoiceDialog.CreateDraftAsync(this,library,entry);
+            if(draft==null||closed)return;
             if(!await new SurfaceEditorDialog(library,draft){Icon=Icon}.ShowDialog<bool>(this)||closed)return;
             // Use the catalogue's existing reader; refreshing a surface must not
             // overwrite the lane draft or its other asset selections.

@@ -14,7 +14,7 @@ internal sealed class AssemblyDraft : IDisposable
     internal readonly string OriginalId, Folder;
     internal readonly Dictionary<string,byte[]> OriginalFiles;
     readonly JsonObject original;
-    readonly JsonObject? blankTemplate;
+    readonly HashSet<string> useMid = new(StringComparer.Ordinal);
     readonly string scratch=Path.Combine(Path.GetTempPath(),"wo-catalogue",Guid.NewGuid().ToString("N"));
     readonly Dictionary<string,byte[]> pending=new(StringComparer.OrdinalIgnoreCase);
     string Media => Path.Combine(Catalogue.GameRoot,"media_soviet");
@@ -25,35 +25,28 @@ internal sealed class AssemblyDraft : IDisposable
         if (IsNew && catalogue.Family=="road_bridges") throw new IOException("Bridge type creation requires a definition template.");
         OriginalId=blank?"":catalogue.Id(entry); Folder=blank?scratch:catalogue.Folder(entry);
         OriginalFiles=blank?new():SurfaceLibrary.Snapshot(Folder);
-        original=entry.DeepClone().AsObject(); Data=entry.DeepClone().AsObject();
-        if (!IsNew) return;
+        original=entry.DeepClone().AsObject();
+        Data=blank?catalogue.EmptyTemplate(entry):entry.DeepClone().AsObject();
+        if (!blank && Data["era"] is JsonObject eras)
+        {
+            // Legacy catalogues can supply only Default. Give each visible era its
+            // own draft so changing one never edits another through the fallback.
+            if (eras["mid"] == null)
+                eras["mid"] = (eras["default"] as JsonObject)?.DeepClone()
+                    ?? throw new IOException("This catalogue item needs either a Mid or a Default appearance.");
+            JsonObject? scaffold = null;
+            foreach (string key in new[] { "old", "late" })
+            {
+                if (eras[key] != null) continue;
+                var fallback = copy ? (scaffold ??= catalogue.EmptyTemplate(entry))["era"]?[key]
+                    : eras["default"] ?? eras["mid"];
+                eras[key] = fallback?.DeepClone() ?? throw new IOException("Cannot initialize the " + key + " appearance.");
+            }
+        }
+        if (!copy) return;
         Data.Remove("id"); Data.Remove("asset_directory"); Data.Remove("internal_name");
         Data["source"]="Custom";
-        Data["name"]=copy?entry["name"]!.GetValue<string>()+" - Copy":"";
-        if (!blank) return;
-        Data["description"]=""; Data["set"]="";
-        if(catalogue.Family=="junctions")
-        {
-            Data["era"]=new JsonObject { ["old"]=JunctionSignalsEditor.Blank(),["mid"]=JunctionSignalsEditor.Blank(),["late"]=JunctionSignalsEditor.Blank() };
-            blankTemplate=Data.DeepClone().AsObject();
-            return;
-        }
-        foreach (var (_,view) in Appearances(Data))
-        {
-            foreach (var part in catalogue.Parts(view))
-            {
-                if (part.ModelKey!=null) part.ModelOwner![part.ModelKey]="";
-                part.MaterialOwner[part.MaterialKey]="";
-                part.MaterialOwner.Remove("material_definition");
-                if (part.MaterialOwner.ContainsKey("textures")) part.MaterialOwner["textures"]=new JsonArray();
-            }
-            foreach(string field in new[]{"dimensions","model_dimensions","preview","preview_top",CatalogueMaterialTuning.Key})
-                view.Remove(field);
-            if(view.ContainsKey("textures")) view["textures"]=new JsonArray();
-            if(view.ContainsKey("construction_phases")) view["construction_phases"]=new JsonArray();
-        }
-        if(Data["era"] is JsonObject eras) eras.Remove("default");
-        blankTemplate=Data.DeepClone().AsObject();
+        Data["name"]=entry["name"]!.GetValue<string>()+" - Copy";
     }
 
     static IEnumerable<(string Era,JsonObject View)> Appearances(JsonObject data)
@@ -66,9 +59,68 @@ internal sealed class AssemblyDraft : IDisposable
         else yield return ("mid",data);
     }
     static JsonObject Appearance(JsonObject data,string era) =>
-        data["era"] is JsonObject eras ? (eras[era=="default"?"mid":era] ?? eras["default"])!.AsObject() : data;
+        data["era"] is JsonObject eras ? (eras[era=="default"?"mid":era] ?? eras["default"] ?? eras["mid"])!.AsObject() : data;
     internal JsonObject Appearance(string era)=>Appearance(Data,era);
     internal IReadOnlyList<AssemblyPart> Parts(string era)=>Catalogue.Parts(Appearance(era));
+    internal bool UsesMid(string era) => useMid.Contains(era);
+    internal bool HasMidChoice => useMid.Count > 0;
+    internal bool UneditedLegacyFallback(string era) =>
+        !IsNew && era is ("old" or "late") && original["era"] is JsonObject source && source[era] == null &&
+        JsonNode.DeepEquals(Appearance(era), Appearance(original, era));
+    internal string EffectiveEra(string era) => UsesMid(era) ? "mid" : era;
+
+    internal void SetUseMid(string era, bool enabled)
+    {
+        if (!IsNew || Data["era"] is not JsonObject || era is not ("old" or "late"))
+            throw new InvalidOperationException("Mid can be used for Old or Late when creating a catalogue item.");
+        if (enabled) useMid.Add(era);
+        else useMid.Remove(era);
+    }
+
+    internal bool Exists(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        // Both stores were populated from checked paths. The actual files are checked
+        // again during Save; the UI can inspect every part without rescanning the disk.
+        return pending.ContainsKey(path) || OriginalFiles.ContainsKey(path.Replace('/', Path.DirectorySeparatorChar));
+    }
+
+    internal string? NameIssue()
+    {
+        string name = Data["name"]?.GetValue<string>()?.Trim() ?? "";
+        return name.Length == 0 ? "Enter the item name." : name.Length > 120 || name.Any(char.IsControl)
+            ? "Use up to 120 characters without control characters." : null;
+    }
+
+    internal string? PartIssue(string era, AssemblyPart part)
+    {
+        bool model = part.ModelKey != null && !Exists(part.Model);
+        bool material = !Exists(part.Material);
+        if (model || material) return model && material ? "Choose a model and material."
+            : model ? "Choose the model." : "Choose the material.";
+        return Catalogue.Family == "junctions"
+            ? JunctionSignalsEditor.PartIssue(Appearance(EffectiveEra(era)), part, Exists) : null;
+    }
+
+    internal string? RecipeIssue(string era)
+    {
+        try { CatalogueRecipeEditor.Validate(Appearance(EffectiveEra(era))); return null; }
+        catch (IOException e) { return e.Message; }
+    }
+
+    internal string? EraIssue(string era)
+    {
+        if (UsesMid(era))
+            return EraIssue("mid") == null ? null : "Complete Mid to use its appearance here.";
+        return PartsIssue(era) ?? RecipeIssue(era);
+    }
+
+    internal string? PartsIssue(string era)
+    {
+        foreach (var part in Parts(era))
+            if (PartIssue(era, part) is {} problem) return part.Label + " · " + problem;
+        return null;
+    }
     internal string NewPhaseBasis(string era,string phase)
     {
         var authored=Appearance(original,era)["construction_phases"] as JsonArray;
@@ -198,21 +250,24 @@ internal sealed class AssemblyDraft : IDisposable
     {
         var data=Data.DeepClone().AsObject();
         string name=data["name"]?.GetValue<string>()?.Trim()??"";
-        if(name.Length is 0 or >120 || name.Any(char.IsControl)) throw new IOException("Enter a name of up to 120 characters.");
+        if(NameIssue() is {} nameIssue) throw new IOException(nameIssue);
         data["name"]=name;
         var assets=new Dictionary<string,byte[]>(OriginalFiles,StringComparer.OrdinalIgnoreCase);
         foreach(var pair in pending) assets[pair.Key.Replace('/',Path.DirectorySeparatorChar)]=pair.Value;
         void Keep(string path,byte[] bytes)=>assets[path.Replace('/',Path.DirectorySeparatorChar)]=bytes;
-        var inherited=new List<string>();
         foreach(var (era,view) in Appearances(data).ToArray())
         {
-            var before=Appearance(original,era);
-            var parts=Catalogue.Parts(view);
-            if(blankTemplate!=null && era!="mid" && JsonNode.DeepEquals(view,Appearance(blankTemplate,era)))
+            if (UsesMid(era)) continue;
+            if (UneditedLegacyFallback(era))
             {
-                inherited.Add(era);
+                var savedEras = data["era"]!.AsObject();
+                if (original["era"]!.AsObject().ContainsKey(era)) savedEras[era] = null;
+                else savedEras.Remove(era);
                 continue;
             }
+            if (IsNew && EraIssue(era) is {} issue) throw new IOException(DefinitionDraft.Label(era) + " · " + issue);
+            var before=Appearance(original,era);
+            var parts=Catalogue.Parts(view);
             if(Catalogue.Family=="junctions")
                 JunctionSignalsEditor.Validate(view,relative=>File.Exists(Resolve(relative)));
             if(IsNew || !JsonNode.DeepEquals(before["construction_phases"],view["construction_phases"])) CatalogueRecipeEditor.Validate(view);
@@ -235,7 +290,7 @@ internal sealed class AssemblyDraft : IDisposable
         }
         if(data["era"] is JsonObject eras)
         {
-            foreach(string era in inherited) eras[era]=eras["mid"]!.DeepClone();
+            foreach(string era in useMid) eras[era]=eras["mid"]!.DeepClone();
             eras["default"]=eras["mid"]!.DeepClone();
         }
         if(Catalogue.Family=="road_bridges") AssemblySpecialParts.ValidateBridge(data,Folder,assets);

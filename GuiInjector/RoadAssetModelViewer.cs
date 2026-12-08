@@ -67,7 +67,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     internal event Action<int,Vector3>? LampPositionChanged;
     internal event Action<Vector3,float>? LampAdded;
     internal event Action<int>? LampRemoved;
-    internal bool AllowLampEditing {set=>addLamp.IsVisible=value;}
+    internal bool AllowLampEditing {set=>radiusControls.IsEnabled=addLamp.IsVisible=value;}
     static NumericUpDown PositionControl(string name)=>new(){Name=name,Minimum=-1000,Maximum=1000,Increment=.1m,FormatString="0.##",MinWidth=75,HorizontalAlignment=HorizontalAlignment.Stretch};
     readonly TextBlock radiusLabel=new(){VerticalAlignment=VerticalAlignment.Center};
     readonly NumericUpDown radiusControl=new(){Name="SelectedLampRadius",Minimum=.01m,Maximum=1000m,Increment=.1m,FormatString="0.##",MinWidth=75,HorizontalAlignment=HorizontalAlignment.Stretch};

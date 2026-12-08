@@ -40,13 +40,21 @@ internal static class RoadContentEraTests
                 if(copiedEras[era]![role] is {} file)Check(File.Exists(Path.Combine(copied.Folder,file.GetValue<string>())),"copied physical "+role);
         var blank=library.NewDraft(RoadContentKind.Lights);blank.Data["name"]="Blank era group";var template=library.Edit(saved);
         blank.ModelPath=template.ModelPath;blank.MaterialPath=template.MaterialPath;blank.PreviewPath=template.PreviewPath;
-        blank.Eras["old"].ActiveData["future_era_metadata"]="custom old";
-        Check(library.Validate(blank)?.Contains("edited old appearance")==true,"customized Old requires its own model");
-        blank.Eras["old"].ActiveData.Remove("future_era_metadata");
+        var old=blank.Eras["old"];var late=blank.Eras["late"];
+        Check(!old.UseMid&&!late.UseMid,"a blank draft must not assume either optional era uses Mid");
+        var cataloguePath=Path.Combine(destination,"lights.json");
+        var beforeFailedSave=File.ReadAllBytes(cataloguePath);
+        bool refused=false;
+        try{library.Save(blank);}catch(IOException){refused=true;}
+        Check(refused&&File.ReadAllBytes(cataloguePath).SequenceEqual(beforeFailedSave),"incomplete eras cannot publish a new item");
+        old.UseMid=true;
+        Check(library.Validate(blank)!=null,"choosing Mid for Old still leaves Late unresolved");
+        late.UseMid=true;
+        Check(library.Validate(blank)==null,"both explicit Mid selections complete the appearances");
         var added=library.Save(blank);
         Check(added.Data["era"]!.AsObject().Count==4&&added.Data["model"]==null,"new group schema");
         foreach(string era in RoadContentDraft.EraNames)
-            Check(JsonNode.DeepEquals(added.Data["era"]![era],added.Data["era"]!["mid"]),"new group's untouched "+era+" inherits Mid");
+            Check(JsonNode.DeepEquals(added.Data["era"]![era],added.Data["era"]!["mid"]),"explicitly matching "+era+" must be saved with Mid's assets");
         var reopened=library.Edit(added);Check(reopened.SelectedEra=="mid"&&File.Exists(reopened.ModelPath)&&File.Exists(reopened.MaterialPath),"reopen a Mid-only new group");
         var stale=library.Edit(saved);File.AppendAllText(Path.Combine(destination,"lights.json")," ");bool rejected=false;try{library.Save(stale);}catch(IOException){rejected=true;}Check(rejected,"external conflict");
         foreach(string type in new[]{"tram","trolley"}){rejected=false;try{library.NewDraft(RoadContentKind.Barriers,type);}catch(ArgumentException){rejected=true;}Check(rejected,"relocated prop type "+type);}

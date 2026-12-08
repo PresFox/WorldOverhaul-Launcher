@@ -18,14 +18,19 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
     readonly Window owner;
     readonly Func<string, string> importTexture;
     readonly Action changed;
+    readonly Func<string,bool>? assetExists;
+    readonly CatalogueCompletion? headChecks;
+    CatalogueCompletion? lampChecks;
     readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#9C352A") };
 
     internal JunctionSignalsEditor(Window owner, JsonObject appearance, AssemblyPart? part, Func<string, string> importTexture,
-        Action structureChanged, Action changed)
+        Action structureChanged, Action changed, Func<string,bool>? assetExists = null)
     {
         this.owner = owner;
         this.importTexture = importTexture;
-        this.changed = changed;
+        this.assetExists = assetExists;
+        if (assetExists != null) headChecks = new();
+        this.changed = () => { headChecks?.Refresh(); lampChecks?.Refresh(); changed(); };
         Spacing = 6;
         var include = new CheckBox { Name = "IncludeJunctionCrossing", Content = "Include pedestrian crossing signals", IsChecked = appearance["pedestrian_crossing"] != null };
         include.Click += (_, _) =>
@@ -52,6 +57,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
             Children.Add(Coordinates(part.MaterialOwner, "rotation", "Sign rotation (degrees)"));
         }
         Children.Add(error);
+        headChecks?.Refresh();
     }
 
     void EditHead(JsonObject head, bool crossing)
@@ -65,8 +71,10 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
         actions.Children.Add(picker);
         Grid.SetColumn(add, 1); actions.Children.Add(add);
         Grid.SetColumn(remove, 2); actions.Children.Add(remove);
-        Children.Add(Field("Signal glow", Scalar(head, "glow", "Signal glow")));
-        Children.Add(Field("Lamp", actions));
+        Children.Add(Scalar(head, "glow", "Signal glow", headChecks));
+        var lampField = Field("Lamp", actions);
+        Children.Add(headChecks?.Field("Lamp", lampField,
+            () => Issue(() => ValidateHead(head, assetExists!, crossing))) ?? (Control)lampField);
         Children.Add(fields);
 
         (string Group, string Phase)? NextCrossingLamp()
@@ -82,6 +90,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
         {
             if (updating) return;
             fields.Children.Clear();
+            if (assetExists != null) lampChecks = new();
             int i = picker.SelectedIndex;
             remove.IsEnabled = i >= 0;
             add.IsEnabled = !crossing || NextCrossingLamp() != null;
@@ -99,14 +108,18 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
             {
                 var groupPicker = Choice("JunctionGroup", group, Groups, DefinitionDraft.Label,
                     value => { lamp["group"] = value; SelectLamp(); changed(); });
-                fields.Children.Add(Pair(Field("Lamp ID", id), Field("Group", groupPicker)));
+                var idField = Field("Lamp ID", id);
+                var requiredId = lampChecks?.Field("Lamp ID", idField, () =>
+                    string.IsNullOrEmpty(Text(lamp["id"])) || lights.OfType<JsonObject>().Count(l => Text(l["id"]) == Text(lamp["id"])) != 1
+                        ? "Enter a unique ID for this crossing lamp." : null) ?? (Control)idField;
+                fields.Children.Add(Pair(requiredId, Field("Group", groupPicker)));
                 if (head["lamp_groups"]?[group] is JsonObject groupSettings)
-                    fields.Children.Add(Pair(Field("Group glow", Scalar(groupSettings, "glow", "Group glow", "Use signal glow")),
-                        Field("Group lens size (m)", Scalar(groupSettings, "lens_size", "Group lens size", "Game default"))));
+                    fields.Children.Add(Pair(Scalar(groupSettings, "glow", "Group glow", lampChecks, "Use signal glow"),
+                        Scalar(groupSettings, "lens_size", "Group lens size (m)", lampChecks, "Game default")));
             }
             else fields.Children.Add(Field("Lamp ID", id));
-            fields.Children.Add(Coordinates(lamp, "offset", "Lamp offset (m)"));
-            fields.Children.Add(Coordinates(lamp, "rotation", "Lamp rotation (degrees)"));
+            fields.Children.Add(Coordinates(lamp, "offset", "Lamp offset (m)", lampChecks));
+            fields.Children.Add(Coordinates(lamp, "rotation", "Lamp rotation (degrees)", lampChecks, optional: true));
             var filename = new TextBlock { Text = FileLabel(lamp), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
             var choose = Button("Choose DDS", "ChooseJunctionEmissive", "secondaryAction");
             choose.Click += async (_, _) =>
@@ -124,7 +137,10 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
             };
             var asset = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6 };
             asset.Children.Add(filename); Grid.SetColumn(choose, 1); asset.Children.Add(choose);
-            fields.Children.Add(Field("Emissive texture", asset));
+            var textureField = Field("Emissive texture", asset);
+            fields.Children.Add(lampChecks?.Field("Emissive texture", textureField,
+                () => HasEmissive(lamp, assetExists!) ? null : "Choose the DDS that glows when this lamp is lit.") ?? (Control)textureField);
+            lampChecks?.Refresh();
         }
         void Refresh(int index)
         {
@@ -190,7 +206,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
         value?.GetValueKind() == System.Text.Json.JsonValueKind.Number
             ? double.Parse(value.ToJsonString(), CultureInfo.InvariantCulture).ToString("G", CultureInfo.CurrentCulture) : Text(value);
 
-    TextBox Scalar(JsonObject row, string key, string label, string? optional = null)
+    Control Scalar(JsonObject row, string key, string label, CatalogueCompletion? checks, string? optional = null)
     {
         var input = Input((optional == null ? "Junction_" : "JunctionGroup_") + key, NumericDisplay(row[key]), value =>
         {
@@ -198,9 +214,12 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
             else row[key] = NumericText(value);
             changed();
         });
-        input.Watermark = optional; AutomationProperties.SetName(input, label); return input;
+        input.Watermark = optional; AutomationProperties.SetName(input, label);
+        var field = Field(label, input);
+        return checks?.Field(label, field, () => optional != null && !row.ContainsKey(key) ? null
+            : Issue(() => CheckMagnitude(row[key], label, positive: key == "lens_size"))) ?? (Control)field;
     }
-    Control Coordinates(JsonObject row, string key, string label)
+    Control Coordinates(JsonObject row, string key, string label, CatalogueCompletion? checks = null, bool optional = false)
     {
         var grid = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 6 };
         for (int i = 0; i < 3; i++)
@@ -217,6 +236,8 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
             AutomationProperties.SetName(input, label + " " + axis);
             var field = Field(axis, input); Grid.SetColumn(field, i); grid.Children.Add(field);
         }
-        return Field(label, grid);
+        var group = Field(label, grid);
+        return (checks ?? headChecks)?.Field(label, group, () => optional && !row.ContainsKey(key) ? null
+            : Issue(() => CheckVector(row[key], label))) ?? (Control)group;
     }
 }

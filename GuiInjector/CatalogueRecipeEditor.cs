@@ -19,6 +19,7 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
     readonly StackPanel totals = new();
     readonly TextBlock error = new(){TextWrapping=TextWrapping.Wrap};
     readonly List<Bitmap> images = new();
+    internal event Action? Changed;
     internal CatalogueRecipeEditor(JsonObject appearance,string title="Construction",string gameRoot="",Func<string>? era=null,
         Func<string,string>? newPhaseBasis=null)
     {
@@ -73,7 +74,7 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
                 var item=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,Margin=new(0,0,14,6)};
                 item.Children.Add(new TextBlock{Text=resource.Key.Equals("workers",StringComparison.OrdinalIgnoreCase)?"Workdays":DefinitionDraft.Label(resource.Key),MinWidth=70,VerticalAlignment=VerticalAlignment.Center});
                 var amount=new NumericUpDown{Name="ContentCost_"+resource.Key,Value=(decimal)(resource.Value?.Deserialize<double>()??0),Minimum=0,Maximum=1000000,Increment=.001m,FormatString="0.###",Width=110};
-                amount.ValueChanged+=(_,_)=>{if(amount.Value is decimal value){costs[resource.Key]=(double)value;RefreshTotals();}};item.Children.Add(amount);
+                amount.ValueChanged+=(_,_)=>{if(amount.Value is decimal value){costs[resource.Key]=(double)value;RefreshTotals();Changed?.Invoke();}};item.Children.Add(amount);
                 var remove=Action("Delete "+resource.Key,"DeleteCatalogueResource","resource",()=>{costs.Remove(resource.Key);Refresh();});item.Children.Add(remove);resources.Children.Add(item);
             }
             resources.Children.Add(AsyncAction("Add resource","AddCatalogueResource","addResource",async()=>{
@@ -84,7 +85,7 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
             }));
             section.Children.Add(resources);Children.Add(section);
         }
-        Children.Add(totals);Children.Add(error);RefreshTotals();
+        Children.Add(totals);Children.Add(error);RefreshTotals();Changed?.Invoke();
     }
     static string Basis(JsonObject phase)=>(phase["amount_basis"]??phase["basis"])?.GetValue<string>()??"SEGMENT_LENGTH";
     internal void RefreshTotals()

@@ -63,8 +63,7 @@ internal sealed partial class JunctionSignalsEditor
         foreach (string name in new[] { "priority_main", "priority_giveway" })
         {
             if (view[name] is not JsonObject sign) throw new InvalidDataException("A junction needs both priority sign assemblies.");
-            CheckVector(sign["offset"], name + " sign offset");
-            CheckVector(sign["rotation"], name + " sign rotation");
+            ValidateSign(sign, name);
         }
         if (view.ContainsKey("pedestrian_crossing"))
         {
@@ -74,10 +73,46 @@ internal sealed partial class JunctionSignalsEditor
         }
     }
 
+    static void ValidateSign(JsonObject sign, string label)
+    {
+        CheckVector(sign["offset"], label + " sign offset");
+        CheckVector(sign["rotation"], label + " sign rotation");
+    }
+
+    internal static string? PartIssue(JsonObject appearance, AssemblyPart part, Func<string,bool> assetExists)
+    {
+        return Issue(() => {
+            if (part.ModelKey == "light_model")
+                ValidateHead(part.MaterialOwner, assetExists, !ReferenceEquals(appearance, part.MaterialOwner));
+            else if (part.ModelKey == "model")
+                ValidateSign(part.MaterialOwner, part.Label);
+        });
+    }
+
+    static string? Issue(Action validate)
+    {
+        try { validate(); return null; }
+        catch (InvalidDataException e) { return e.Message; }
+    }
+
+    static void CheckMagnitude(JsonNode? node, string label, bool positive)
+    {
+        double value = Number(node, label);
+        if (value < 0 || (positive && value == 0))
+            throw new InvalidDataException(label + (positive ? " must be greater than zero." : " must be zero or greater."));
+    }
+
+    static bool HasEmissive(JsonObject lamp, Func<string,bool> assetExists)
+    {
+        string file = Text(lamp["emissive"]);
+        return Path.GetExtension(file).Equals(".dds", StringComparison.OrdinalIgnoreCase) && !Path.IsPathRooted(file) &&
+            !file.Replace('\\', '/').Split('/').Any(s => s is "" or "." or "..") && assetExists(file);
+    }
+
     static void ValidateHead(JsonObject head, Func<string, bool> assetExists, bool crossing)
     {
         string title = crossing ? "Pedestrian crossing" : "Traffic light";
-        if (Number(head["glow"], title + " glow") < 0) throw new InvalidDataException(title + " glow must be zero or greater.");
+        CheckMagnitude(head["glow"], title + " glow", positive: false);
         if (head.ContainsKey("light_model_center")) CheckVector(head["light_model_center"], title + " model centre");
         if (head["lights"] is not JsonArray lights || lights.Count == 0) throw new InvalidDataException("Add at least one lamp to the " + title.ToLowerInvariant() + ".");
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -90,9 +125,7 @@ internal sealed partial class JunctionSignalsEditor
             if (phase.Length == 0) throw new InvalidDataException(label + " requires a phase.");
             CheckVector(lamp["offset"], label + " offset");
             if (lamp.ContainsKey("rotation")) CheckVector(lamp["rotation"], label + " rotation");
-            string file = Text(lamp["emissive"]);
-            if (!Path.GetExtension(file).Equals(".dds", StringComparison.OrdinalIgnoreCase) || Path.IsPathRooted(file)
-                || file.Replace('\\', '/').Split('/').Any(s => s is "" or "." or "..") || !assetExists(file))
+            if (!HasEmissive(lamp, assetExists))
                 throw new InvalidDataException(label + " needs a local emissive DDS texture.");
             if (!crossing) continue;
             string id = Text(lamp["id"]), group = Text(lamp["group"]);
@@ -110,10 +143,8 @@ internal sealed partial class JunctionSignalsEditor
             if (groups[name] is not JsonObject group) throw new InvalidDataException("Missing crossing signal group " + name + ".");
             if (!groupPhases.Contains((name, "wait")) || !groupPhases.Contains((name, "go")))
                 throw new InvalidDataException(name + " needs both a red and a green lamp.");
-            if (group.ContainsKey("glow") && Number(group["glow"], name + " glow") < 0)
-                throw new InvalidDataException(name + " glow must be zero or greater.");
-            if (group.ContainsKey("lens_size") && Number(group["lens_size"], name + " lens size") <= 0)
-                throw new InvalidDataException(name + " lens size must be greater than zero.");
+            if (group.ContainsKey("glow")) CheckMagnitude(group["glow"], name + " glow", positive: false);
+            if (group.ContainsKey("lens_size")) CheckMagnitude(group["lens_size"], name + " lens size", positive: true);
         }
     }
 

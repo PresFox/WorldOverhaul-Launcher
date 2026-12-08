@@ -25,12 +25,17 @@ internal sealed class AssemblyEditorDialog : Window
     readonly TextBlock modelName = Label(""), materialName = Label(""), status = Label("");
     readonly Image thumbnail = new() { Height = 88, MaxWidth = 144, Stretch = Stretch.Uniform };
     readonly Button save, generate;
-    readonly Control modelField, partField;
+    readonly Control modelField, materialField, partField;
+    readonly CatalogueCompletion completion = new();
+    CatalogueCompletion partChecks = new();
+    readonly Control? eraSelector;
+    readonly CheckBox? useMid;
     readonly Dictionary<JsonObject, CatalogueRecipeEditor> recipes = new();
     readonly List<ModelImportFiles> imports = new();
     readonly HashSet<string> invalidLimits = new();
     readonly JsonNode original;
     string era;
+    string EffectiveEra => draft.EffectiveEra(era);
     bool busy, approved, prompting, closed, populatingParts;
     AssemblyPart? selected;
     Bitmap? image;
@@ -55,18 +60,23 @@ internal sealed class AssemblyEditorDialog : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Brush.Parse("#F0E9D8"); Foreground = Brush.Parse("#252B26"); FontSize = 15;
         viewer = new(draft.Catalogue.GameRoot) { Name = "AssemblyViewer" };
-        tuning = new(() => selected == null ? null : draft.Selection(era, selected), () => RefreshScene(true));
+        tuning = new(() => selected == null ? null : draft.Selection(EffectiveEra, selected), () => RefreshScene(true));
         var assets = new StackPanel { Spacing = 10 };
-        partField = Field("Part", parts);
+        partField = Required("Part", Field("Part", parts), () => draft.PartsIssue(EffectiveEra));
         assets.Children.Add(partField);
+        parts.DropDownOpened += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(
+            () => partChecks.Refresh(), Avalonia.Threading.DispatcherPriority.Loaded);
         parts.SelectionChanged += (_, _) =>
         {
             if (!populatingParts && parts.SelectedIndex >= 0 && parts.SelectedIndex < available.Count)
                 Select(available[parts.SelectedIndex]);
         };
         modelField = AssetField("Model", modelName, "Change model", "ChooseAssemblyModel", () => Run(PickModel));
+        modelField = Required("Model", modelField, () => selected?.ModelKey != null && !draft.Exists(selected.Model) ? "Choose the model for this part." : null);
         assets.Children.Add(modelField);
-        assets.Children.Add(AssetField("Material", materialName, "Change material", "ChooseAssemblyMaterial", () => Run(PickMaterial)));
+        materialField = Required("Material", AssetField("Material", materialName, "Change material", "ChooseAssemblyMaterial", () => Run(PickMaterial)),
+            () => selected != null && !draft.Exists(selected.Material) ? "Choose the material for this part." : null);
+        assets.Children.Add(materialField);
         generate = ActionButton("Use viewer image", "GenerateAssemblyPreview", "secondaryAction", () => _ = Run(Capture));
         ToolTip.SetTip(generate, "Use the displayed part for this appearance’s catalogue thumbnail.");
         var previewRow = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 10 };
@@ -106,11 +116,18 @@ internal sealed class AssemblyEditorDialog : Window
             AddLimit(limits, "usableDeck", "Usable deck width (%)", optional: false, percent: true);
             details.Children.Add(MainWindow.ComponentSettingsRow(limits));
         }
-        details.Children.Add(MainWindow.ComponentSettingsRow(construction));
+        details.Children.Add(Required("Construction", MainWindow.ComponentSettingsRow(construction), () => draft.RecipeIssue(era)));
         status.Name = "AssemblyStatus";
+        eraSelector = eras ? CatalogueEditorLayout.EraSelector(era, SelectEra) : null;
+        Control? appearanceChoices = eraSelector;
+        if (eraSelector != null && draft.IsNew)
+        {
+            useMid = CatalogueEditorLayout.UseMid(enabled => { draft.SetUseMid(era, enabled); RefreshAppearance(); });
+            appearanceChoices = new StackPanel { Children = { eraSelector, useMid } };
+        }
         layout = new(Title, save, cancel, assets, viewer, details, adjustments: tuning,
             objectSettings: draft.Catalogue.Family == "junctions" ? junctionSettings : null,
-            eraSelector: eras ? CatalogueEditorLayout.EraSelector(era, SelectEra) : null, status: status);
+            eraSelector: appearanceChoices, status: status);
         Content = layout;
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this, () =>
         {
@@ -123,7 +140,7 @@ internal sealed class AssemblyEditorDialog : Window
         {
             if (approved) return;
             if (busy) { e.Cancel = true; return; }
-            if (invalidLimits.Count > 0 || !JsonNode.DeepEquals(draft.Data, original))
+            if (draft.HasMidChoice || invalidLimits.Count > 0 || !JsonNode.DeepEquals(draft.Data, original))
             {
                 e.Cancel = true;
                 if (!prompting) _ = ConfirmDiscard();
@@ -150,9 +167,20 @@ internal sealed class AssemblyEditorDialog : Window
     void RefreshAppearance()
     {
         string? part = selected?.Label;
-        available = draft.Parts(era);
+        string effective = EffectiveEra;
+        bool inherits = draft.UsesMid(era);
+        if (useMid != null)
+        {
+            useMid.IsVisible = era is "old" or "late";
+            useMid.IsChecked = inherits;
+        }
+        modelField.IsEnabled = materialField.IsEnabled = tuning.IsEnabled = junctionSettings.IsEnabled = construction.IsEnabled = !inherits;
+        available = draft.Parts(effective);
         populatingParts = true;
-        parts.ItemsSource = available.Select(item => item.Label).ToArray();
+        partChecks = new();
+        parts.ItemsSource = draft.IsNew ? available.Select(item => new ComboBoxItem {
+            Content = partChecks.Field(item.Label, Label(item.Label), () => draft.PartIssue(effective, item))
+        }).ToArray() : available.Select(item => (object)item.Label).ToArray();
         partField.IsVisible = available.Count > 1;
         int index = available.ToList().FindIndex(item => item.Label == part);
         if (index < 0 && draft.Catalogue.Family == "factory_connections")
@@ -161,12 +189,13 @@ internal sealed class AssemblyEditorDialog : Window
         populatingParts = false;
         Select(parts.SelectedIndex < 0 ? null : available[parts.SelectedIndex]);
         RefreshThumbnail();
-        var appearance = draft.Appearance(era);
+        var appearance = draft.Appearance(effective);
         construction.Children.Clear();
         if (!recipes.TryGetValue(appearance, out var recipe))
         {
-            recipe = new(appearance, era == "default" ? "Construction" : "Construction · " + DefinitionDraft.Label(era),
-                draft.Catalogue.GameRoot, () => era, phase=>draft.NewPhaseBasis(era,phase));
+            recipe = new(appearance, effective == "default" ? "Construction" : "Construction · " + DefinitionDraft.Label(effective),
+                draft.Catalogue.GameRoot, () => effective, phase=>draft.NewPhaseBasis(effective,phase));
+            recipe.Changed += UpdateSave;
             recipes.Add(appearance, recipe);
         }
         recipe.RefreshTotals();
@@ -182,8 +211,8 @@ internal sealed class AssemblyEditorDialog : Window
         materialName.Text = FileLabel(item?.Material);
         tuning.RefreshSelection();
         if (draft.Catalogue.Family == "junctions")
-            junctionSettings.Content = new JunctionSignalsEditor(this, draft.Appearance(era), selected,
-                draft.ImportTexture, RefreshAppearance, () => RefreshScene(true));
+            junctionSettings.Content = new JunctionSignalsEditor(this, draft.Appearance(EffectiveEra), selected,
+                draft.ImportTexture, RefreshAppearance, () => RefreshScene(true), draft.IsNew ? draft.Exists : null);
         RefreshScene(false);
     }
 
@@ -193,12 +222,14 @@ internal sealed class AssemblyEditorDialog : Window
         scene = null;
         try
         {
-            if (selected != null) scene = draft.Scene(era, selected);
+            if (selected != null) scene = draft.Scene(EffectiveEra, selected);
             status.Text = scene == null ? "Choose the files for this part to see it in the viewer." : "";
             if (scene != null) viewer.ShowScene(scene, preserveView);
         }
         catch (Exception e) { status.Text = "Preview unavailable. " + e.Message; }
-        viewer.IsVisible = generate.IsEnabled = scene != null;
+        viewer.IsVisible = scene != null;
+        generate.IsEnabled = scene != null && !draft.UsesMid(era);
+        UpdateSave();
     }
 
     string? PreviewPath(string key)
@@ -213,7 +244,7 @@ internal sealed class AssemblyEditorDialog : Window
         image?.Dispose(); image = null;
         try
         {
-            if (PreviewPath(era) is {} path && File.Exists(path))
+            if (PreviewPath(EffectiveEra) is {} path && File.Exists(path))
             {
                 using var input = File.OpenRead(path);
                 thumbnail.Source = image = Bitmap.DecodeToWidth(input, 144);
@@ -271,13 +302,12 @@ internal sealed class AssemblyEditorDialog : Window
         {
             foreach (string key in appearances)
             {
-                if (File.Exists(PreviewPath(key))) continue;
+                if (draft.UsesMid(key) || draft.UneditedLegacyFallback(key) || File.Exists(PreviewPath(key))) continue;
                 var roles = draft.Parts(key);
                 var part = roles.OrderByDescending(item => item.Label == selected?.Label)
                     .FirstOrDefault(item => item.Material.Length > 0 && (item.ModelKey == null || !string.IsNullOrEmpty(item.Model)));
                 if (part == null)
                 {
-                    if (draft.IsBlank && key is ("old" or "late")) continue;
                     throw new IOException("Choose the assets before generating the catalogue preview.");
                 }
                 bool current = key == era && part.Label == selected?.Label && !switched;
@@ -335,7 +365,8 @@ internal sealed class AssemblyEditorDialog : Window
             if (draft.Data.ContainsKey(key) || !string.IsNullOrEmpty(input.Text)) draft.Data[key] = input.Text ?? "";
             UpdateSave();
         };
-        parent.Children.Add(Field(caption, input));
+        var field = Field(caption, input);
+        parent.Children.Add(key == "name" ? Required(caption, field, draft.NameIssue) : field);
     }
 
     void AddLimit(StackPanel parent, string key, string caption, bool optional, bool percent = false)
@@ -367,7 +398,25 @@ internal sealed class AssemblyEditorDialog : Window
         parent.Children.Add(Field(caption, input));
     }
 
-    void UpdateSave() => save.IsEnabled = invalidLimits.Count == 0 && !string.IsNullOrWhiteSpace(draft.Data["name"]?.GetValue<string>());
+    Control Required(string label, Control field, Func<string?> issue) =>
+        draft.IsNew ? completion.Field(label, field, issue) : field;
+
+    void UpdateSave()
+    {
+        bool ready = invalidLimits.Count == 0 && draft.NameIssue() == null;
+        if (draft.IsNew)
+        {
+            completion.Refresh();
+            partChecks.Refresh();
+            foreach (string key in draft.Data.ContainsKey("era") ? new[] { "old", "mid", "late" } : new[] { "default" })
+            {
+                string? issue = draft.EraIssue(key);
+                CatalogueEditorLayout.SetAppearanceIssue(eraSelector, key, issue);
+                if (issue != null) ready = false;
+            }
+        }
+        save.IsEnabled = ready;
+    }
     static string FileLabel(string? file) => string.IsNullOrWhiteSpace(file) ? "Choose a file" : Path.GetFileName(file);
     static TextBlock Label(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
     static Control Field(string title, Control control)

@@ -30,6 +30,17 @@ internal static class RoadContentRefreshTests
             foreach(Match match in Regex.Matches(File.ReadAllText(mtl),@"(?im)^\s*\$TEXTURE(?:_NOMIP)?\s+\d+\s+([^\r\n]+)"))dependencies.Add(match.Groups[1].Value.Trim().Trim('"'));
         foreach(string dependency in dependencies){string target=Configuration.Within(Path.Combine(output,"media_soviet"),dependency);Directory.CreateDirectory(Path.GetDirectoryName(target)!);File.Copy(Configuration.Within(media,dependency),target);}
         var library=new RoadContentLibrary(fixture);
+        var samplePole=library.Edit(library.Load(RoadContentKind.TramPoles).First());
+        samplePole.ActiveData["wire_height"]=17.25;
+        var sampleRecipe=new JsonArray(new JsonObject{["phase"]="TEST_PHASE",["cost"]=new JsonObject{["workers"]=1}});
+        samplePole.ActiveData["construction_phases"]=sampleRecipe;
+        var copiedPole=library.CopyDraft(library.Save(samplePole));
+        Check(copiedPole.ActiveData["wire_height"]!.GetValue<double>()==17.25&&JsonNode.DeepEquals(copiedPole.ActiveData["construction_phases"],sampleRecipe),
+            "copy keeps its own pole height and recipe");
+        var blankPole=library.NewDraft(RoadContentKind.TramPoles);
+        foreach(var era in blankPole.Eras.Values)
+            Check(era.Data["wire_height"]!.GetValue<double>()==RoadContentLibrary.DefaultWireHeight&&era.Data["construction_phases"]!.AsArray().Count==0,
+                "blank pole uses its own defaults in every era");
         foreach(var kind in Enum.GetValues<RoadContentKind>())foreach(var entry in library.Load(kind)){
             Check(entry.IsCustom==!RoadContentLibrary.IsNative(entry.Data),"source classification");
             Check(library.Validate(library.Edit(entry))==null,"current entry validates: "+entry.Id+": "+library.Validate(library.Edit(entry)));
@@ -101,6 +112,15 @@ internal static class RoadContentRefreshTests
                 Check(!view.IsVisible&&uiDraft.Data.ToJsonString()==baseline,"open/cancel unchanged: "+kind);
             }finally{view.Close();Pump();}
         }
+        var poleDraft=library.CopyDraft(library.Load(RoadContentKind.TramPoles).First());
+        var poleEditor=new RoadContentEditorDialog(library,poleDraft,fixture);poleEditor.Show();Pump();
+        try{
+            var height=poleEditor.GetVisualDescendants().OfType<NumericUpDown>().Single(c=>c.Name=="PoleWireHeight");
+            var save=poleEditor.GetVisualDescendants().OfType<Button>().Single(c=>c.Name=="SaveRoadContent");
+            var initial=height.Value;Check(save.IsEnabled&&initial>0,"complete pole template is ready");
+            height.Value=null;Pump();Check(!save.IsEnabled&&poleDraft.ActiveData["wire_height"]==null,"missing wire height blocks a pole copy");
+            height.Value=initial;Pump();Check(save.IsEnabled,"restoring wire height clears the warning");
+        }finally{poleEditor.Close();Pump();}
         var recipeData=new JsonObject{["construction_phases"]=new JsonArray(new JsonObject{
             ["phase"]="TEST_PHASE",["future_metadata"]=23,["cost"]=new JsonObject{["workers"]=1,["steel"]=.25}})};
         using var recipe=new CatalogueRecipeEditor(recipeData);

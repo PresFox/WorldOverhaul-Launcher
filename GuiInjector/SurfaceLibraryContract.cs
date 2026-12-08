@@ -12,6 +12,14 @@ internal sealed class SurfacePhaseDraft
 }
 internal sealed class SurfaceDraft
 {
+    // Saving and previewing may need a filename before a new identity is
+    // published. Textures, colours and recipe collections are only read here.
+    internal SurfaceDraft WithId(string id)
+    {
+        var copy=(SurfaceDraft)MemberwiseClone();
+        copy.Id=id;
+        return copy;
+    }
     internal string Id="",Name="",Source="Custom",DiffusePath="",SpecularPath="",BumpPath="";
     internal string Description="",Set="";
     internal string[] Tags=[];

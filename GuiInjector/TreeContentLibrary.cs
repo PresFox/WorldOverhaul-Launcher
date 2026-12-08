@@ -326,42 +326,65 @@ internal sealed class TreeContentLibrary
     void Validate(TreeContentDraft draft)
     {
         if(string.IsNullOrWhiteSpace(draft.Name))throw new IOException("Enter a tree name.");
-        foreach(string key in new[]{"model","material"})if(!draft.Assets.ContainsKey(key))throw new IOException("Choose a tree "+key+".");
-        if(draft.Seasonal)foreach(string key in new[]{"material_fall","material_winter"})if(!draft.Assets.ContainsKey(key))throw new IOException("Choose both seasonal materials.");
-        string modelPath=draft.Assets["model"];
-        var model=NmfReader.Read(draft.OriginalAssets[modelPath],modelPath);var extent=model.Bounds.Extent;
-        if(model.Bounds.IsEmpty||!float.IsFinite(extent.X)||!float.IsFinite(extent.Y)||!float.IsFinite(extent.Z)||extent.Y<=0||(extent.X<=0&&extent.Z<=0)||!model.Meshes.Any(m=>m.Indices.Length>=3))throw new IOException("The tree model must contain triangles with finite, nonzero dimensions.");
-        int requiredSlots=model.Meshes.SelectMany(m=>m.Ranges).Select(r=>r.MaterialIndex+1).DefaultIfEmpty(0).Max();
-        if(requiredSlots>model.MaterialNames.Count)throw new IOException("The tree model references a material outside its NMF material table.");
-        foreach(string role in draft.Seasonal?new[]{"material","material_fall","material_winter"}:new[]{"material"}){
-            string path=draft.Assets[role],body=MaterialBody(Utf8.GetString(draft.OriginalAssets[path]),path);
-            var materials=MtlMaterials.Parse(body.TrimStart('\uFEFF').Replace("$TEXTURE_MTL_NOMIP","$TEXTURE_NOMIP_MTL",StringComparison.OrdinalIgnoreCase));
-            if(materials.Count==0||materials.Count<requiredSlots||materials.Any(m=>string.IsNullOrWhiteSpace(m.DiffuseTexture))||materials.Select(m=>m.Name.Trim('"')).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=materials.Count)throw new IOException("The "+role+" must provide a unique submaterial with diffuse texture for every model material slot.");
-        }
-        // Validate every captured texture dependency, including retained disabled
-        // seasonal materials that will be copied into a new local asset folder.
-        foreach(string path in draft.Assets.Where(p=>p.Key.StartsWith("material",StringComparison.Ordinal)).Select(p=>p.Value).Distinct(StringComparer.OrdinalIgnoreCase)){
-            string body=MaterialBody(Utf8.GetString(draft.OriginalAssets[path]),path);
-            foreach(Match match in Texture.Matches(body)){
-                string texture=TexturePath(path,match);
-                ValidateTexture(draft.OriginalAssets[texture],texture);
-            }
-        }
+        var issues=RequiredAssetIssues(draft);
+        if(issues.Count>0)throw new IOException(issues.Values.First());
+        // Dormant authored materials may also be copied into a new local folder.
+        if(!draft.Seasonal)foreach(string key in new[]{"material_fall","material_winter"})
+            if(draft.Assets.TryGetValue(key,out var path))
+                ValidateTreeTextures(draft,path,MaterialBody(Utf8.GetString(draft.OriginalAssets[path]),path));
         ValidateRenderingValues(draft.Data);
+    }
+    internal Dictionary<string,string> RequiredAssetIssues(TreeContentDraft draft)
+    {
+        var issues=new Dictionary<string,string>();
+        int requiredSlots=0;
+        if(!draft.Assets.TryGetValue("model",out string? modelPath))issues["model"]="Choose a tree model.";
+        else try{
+            var model=NmfReader.Read(draft.OriginalAssets[modelPath],modelPath);var extent=model.Bounds.Extent;
+            if(model.Bounds.IsEmpty||!float.IsFinite(extent.X)||!float.IsFinite(extent.Y)||!float.IsFinite(extent.Z)||extent.Y<=0||(extent.X<=0&&extent.Z<=0)||!model.Meshes.Any(m=>m.Indices.Length>=3))
+                throw new IOException("The tree model must contain triangles with finite, nonzero dimensions.");
+            requiredSlots=model.Meshes.SelectMany(m=>m.Ranges).Select(r=>r.MaterialIndex+1).DefaultIfEmpty(0).Max();
+            if(requiredSlots>model.MaterialNames.Count)throw new IOException("The tree model references a material outside its NMF material table.");
+        }catch(Exception e)when(e is IOException or InvalidDataException or ArgumentException){issues["model"]=e.Message;}
+        foreach(var (role,season) in new[]{("material","Grow"),("material_fall","Fall"),("material_winter","Winter")}){
+            if(!draft.Seasonal&&role!="material")continue;
+            if(!draft.Assets.TryGetValue(role,out string? path)){issues[role]="Choose the "+season+" material.";continue;}
+            try{
+                string body=MaterialBody(Utf8.GetString(draft.OriginalAssets[path]),path);
+                var materials=MtlMaterials.Parse(body.TrimStart('\uFEFF').Replace("$TEXTURE_MTL_NOMIP","$TEXTURE_NOMIP_MTL",StringComparison.OrdinalIgnoreCase));
+                if(materials.Count==0||materials.Count<requiredSlots||materials.Any(m=>string.IsNullOrWhiteSpace(m.DiffuseTexture))||materials.Select(m=>m.Name.Trim('"')).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=materials.Count)
+                    throw new IOException("The "+season+" material needs a named submaterial and diffuse texture for each model slot.");
+                ValidateTreeTextures(draft,path,body);
+            }catch(Exception e)when(e is IOException or InvalidDataException or ArgumentException){issues[role]=e.Message;}
+        }
+        return issues;
+    }
+    void ValidateTreeTextures(TreeContentDraft draft,string path,string body)
+    {
+        foreach(Match match in Texture.Matches(body)){
+            string texture=TexturePath(path,match);
+            ValidateTexture(draft.OriginalAssets[texture],texture);
+        }
     }
     internal static void ValidateRenderingValues(JsonObject data)
     {
-        foreach(string key in new[]{"mature_height_m","billboard_distance","wind_factor"}){double value=Number(data[key],key);if(value<0)throw new IOException(key+" must not be negative.");}
-        // These are signed native clip parameters, not dimensions. The owned
-        // tree-types composer requires finite numbers without a nonnegative bound.
-        foreach(string key in new[]{"clip_offset_high","clip_offset_billboard","clip_offset_shot_diff","clip_offset_shot_bump","optimization_clip_x","optimization_clip_y"})_=Number(data[key],key);
-        foreach(var (key,count) in new[]{("scale",2),("color",2),("color_variation",3)}){
+        foreach(string key in new[]{"mature_height_m","billboard_distance","wind_factor","clip_offset_high","clip_offset_billboard",
+            "clip_offset_shot_diff","clip_offset_shot_bump","optimization_clip_x","optimization_clip_y","scale","color","color_variation","billboard_variations"})
+            ValidateRenderingValue(data,key);
+    }
+    internal static void ValidateRenderingValue(JsonObject data,string key)
+    {
+        if(key is "scale" or "color" or "color_variation"){
+            int count=key=="color_variation"?3:2;
             var a=data[key] as JsonArray??throw new IOException("Missing or invalid "+key);if(a.Count!=count)throw new IOException("Invalid "+key);
             foreach(var n in a)if(Number(n,key)<0)throw new IOException(key+" must not be negative.");
             if(count==2&&Number(a[0],key)>Number(a[1],key))throw new IOException(key+" minimum must not exceed maximum.");
+            return;
         }
-        double variations=Number(data["billboard_variations"],"billboard_variations");
-        if(variations<1||variations>5||variations!=Math.Truncate(variations))throw new IOException("Billboard variations must be an integer from 1 to 5.");
+        // Signed native clip and optimization parameters only require a finite number.
+        double value=Number(data[key],key);
+        if(key is "mature_height_m" or "billboard_distance" or "wind_factor" && value<0)throw new IOException(key+" must not be negative.");
+        if(key=="billboard_variations"&&(value<1||value>5||value!=Math.Truncate(value)))throw new IOException("Billboard variations must be an integer from 1 to 5.");
     }
     static void ValidateTexture(byte[] bytes,string path)
     {

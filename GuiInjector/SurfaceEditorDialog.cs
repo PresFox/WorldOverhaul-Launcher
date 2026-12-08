@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using System.Globalization;
+using SurfaceField = WorldOverhaul.Injector.SurfaceLibrary.Field;
 
 namespace WorldOverhaul.Injector;
 
@@ -145,10 +146,14 @@ internal sealed class SurfaceEditorDialog : Window
     private readonly string originalTagText;
     private readonly NumericUpDown renderChannel;
     private readonly TextBlock error,saveReason,diffuseHint,specularHint,bumpHint;
+    private readonly CatalogueCompletion completion=new();
+    private SurfaceLibrary.Issue[] issues=[];
     private readonly Image diffusePreview;
     private readonly CatalogueMaterialSliders materialSliders;
     private readonly Slider ambientStrength,shininess;
-    private readonly TextBlock materialError=new(){Name="SurfacePreviewError",FontSize=14,TextWrapping=TextWrapping.Wrap};
+    private readonly TextBlock materialError=new(){Name="SurfacePreviewError",FontSize=15,TextWrapping=TextWrapping.Wrap,
+        Foreground=Brushes.White,Margin=new(20),TextAlignment=TextAlignment.Center,
+        HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
     private readonly CatalogueEditorLayout editContent;
     private readonly Button save,cancel,blankSpecular,blankBump,addPhase;
     private readonly StackPanel phaseList;
@@ -159,7 +164,6 @@ internal sealed class SurfaceEditorDialog : Window
     private readonly string openSignature;
     private Bitmap? previewBitmap;
     private string previewSource="";
-    private readonly string newSuffix=Random.Shared.Next(100,1000).ToString(CultureInfo.InvariantCulture);
     private bool ready,working,closeAllowed,renumbering;
 
     internal SurfaceEditorDialog(SurfaceLibrary library,SurfaceDraft draft,bool headless=false,Func<Task<byte[]>>? capturePreview=null)
@@ -202,15 +206,15 @@ internal sealed class SurfaceEditorDialog : Window
         blankSpecular=ResetButton("BlankSurfaceSpecular","Use standard blank",()=>specular.Text=blankSpecularPath);
         blankBump=ResetButton("BlankSurfaceBump","Use standard blank",()=>bump.Text=blankBumpPath);
 
-        var textures=new StackPanel{Spacing=10};
+        var textures=new StackPanel{Spacing=10,Margin=new(0,0,14,0)};
         textures.Children.Add(new TextBlock{Text="Textures",FontSize=18,FontWeight=FontWeight.SemiBold});
-        textures.Children.Add(TextureBlock("Diffuse · required",diffuse,"BrowseSurfaceDiffuse",()=>Browse(diffuse),null,diffuseHint,diffusePreview));
-        textures.Children.Add(TextureBlock("Specular · optional",specular,"BrowseSurfaceSpecular",()=>Browse(specular),blankSpecular,specularHint,null));
-        textures.Children.Add(TextureBlock("Bump · optional",bump,"BrowseSurfaceBump",()=>Browse(bump),blankBump,bumpHint,null));
-        textures.Children.Add(TextureBlock("Blueprint · optional",blueprint,"BrowseSurfaceBlueprint",()=>Browse(blueprint),ResetButton("ClearSurfaceBlueprint","None",()=>blueprint.Text=""),Hint("SurfaceBlueprintHint"),null));
+        textures.Children.Add(Field(SurfaceField.Diffuse,TextureBlock("Diffuse · required",diffuse,"BrowseSurfaceDiffuse",()=>Browse(diffuse),null,diffuseHint,diffusePreview)));
+        textures.Children.Add(Field(SurfaceField.Specular,TextureBlock("Specular · optional",specular,"BrowseSurfaceSpecular",()=>Browse(specular),blankSpecular,specularHint,null)));
+        textures.Children.Add(Field(SurfaceField.Bump,TextureBlock("Bump · optional",bump,"BrowseSurfaceBump",()=>Browse(bump),blankBump,bumpHint,null)));
+        textures.Children.Add(Field(SurfaceField.Blueprint,TextureBlock("Blueprint · optional",blueprint,"BrowseSurfaceBlueprint",()=>Browse(blueprint),ResetButton("ClearSurfaceBlueprint","None",()=>blueprint.Text=""),Hint("SurfaceBlueprintHint"),null)));
         var requirements=new TextBlock{Name="SurfaceTextureRequirements",Text=library.TextureRequirementsFor(draft),FontSize=13,TextWrapping=TextWrapping.Wrap};
         ToolTip.SetTip(requirements,Requirements(library));textures.Children.Add(requirements);
-        var adjustments=new StackPanel{Spacing=4};
+        var adjustments=new StackPanel{Spacing=4,Margin=new(0,0,14,0)};
         materialSliders=new CatalogueMaterialSliders("Surface",draft.DiffuseStrength,draft.SpecularStrength,draft.BumpStrength,()=>{
             if(ready){RefreshValidation();RefreshMaterialPreview();}
         });
@@ -219,7 +223,7 @@ internal sealed class SurfaceEditorDialog : Window
         shininess=MaterialSlider(adjustments,"SurfaceShininess","Reflection sharpness",draft.SpecularPower,1,128,1,false);
         ToolTip.SetTip(shininess,"Higher values make sunlight reflections smaller and sharper. Lower values spread reflections over a wider area.");
         materialError.PropertyChanged+=(_,e)=>{if(e.Property==TextBlock.TextProperty)materialError.IsVisible=!string.IsNullOrEmpty(materialError.Text);};materialError.IsVisible=false;
-        var viewer=new Grid{RowDefinitions=new("*,Auto")};viewer.Children.Add(nativePreview);Grid.SetRow(materialError,1);viewer.Children.Add(materialError);
+        var viewer=new Grid{Background=nativePreview.Background,Children={nativePreview,materialError}};
         var construction=new StackPanel{Spacing=6};
         addPhase=ConstructionCostPresentation.Button("+ Add new phase","AddSurfacePhase","create");
         addPhase.Click+=async(_,_)=>{
@@ -230,7 +234,7 @@ internal sealed class SurfaceEditorDialog : Window
         };
         var constructionHead=new Grid{ColumnDefinitions=new("*,Auto")};
         constructionHead.Children.Add(new TextBlock{Text="Construction Phases",FontSize=18,FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center});
-        Grid.SetColumn(addPhase,1);constructionHead.Children.Add(addPhase);construction.Children.Add(constructionHead);
+        Grid.SetColumn(addPhase,1);constructionHead.Children.Add(addPhase);construction.Children.Add(Field(SurfaceField.Construction,constructionHead));
         construction.Children.Add(ConstructionCostPresentation.Info("SurfaceCostHelp","Leave the recipe empty if this surface has no construction cost of its own. Surface costs use road length × lane width unless a phase specifies a different quantity basis. A recipe with phases needs workers in at least one phase."));
         var resetRecipe=ConstructionCostPresentation.Button("Reset changes","ResetSurfaceConstruction","danger");
         resetRecipe.Click+=(_,_)=>{
@@ -244,7 +248,7 @@ internal sealed class SurfaceEditorDialog : Window
         construction.Children.Add(phaseList);
         construction.Children.Add(constructionTotals);
         var details=new StackPanel{Spacing=10};
-        details.Children.Add(Labeled("Name",name));
+        details.Children.Add(Field(SurfaceField.Name,Labeled("Name",name)));
         details.Children.Add(Labeled("Description",description));
         details.Children.Add(Labeled("Set",set));
         details.Children.Add(Labeled("Tags",tags));
@@ -355,11 +359,6 @@ internal sealed class SurfaceEditorDialog : Window
 
     private void Sync()
     {
-        if(!existing){
-            string stem=System.Text.RegularExpressions.Regex.Replace((name.Text??"").ToLowerInvariant(),"[^a-z0-9]+","_").Trim('_');
-            identifier.Text=stem.Length==0?"":stem[..Math.Min(stem.Length,48)]+"_"+newSuffix;
-        }
-        draft.Id=(identifier.Text??"").Trim();
         draft.Name=(name.Text??"").Trim();draft.Source=(source.Text??"").Trim();
         draft.Description=description.Text??"";draft.Set=set.Text??"";
         string tagText=tags.Text??"";
@@ -378,49 +377,25 @@ internal sealed class SurfaceEditorDialog : Window
     {
         if(!ready||working||renumbering)return;
         Sync();
+        try {issues=library.Issues(draft).ToArray();}
+        catch(Exception ex){issues=[new(SurfaceField.General,"Validation failed: "+ex.Message)];}
+        completion.Refresh();
         RefreshHints();
         RefreshConstructionTotals();
-        string? problem=Problem();
+        string? problem=issues.FirstOrDefault()?.Message;
         saveReason.Text=problem??"Ready to save.";
         saveReason.Foreground=Brush.Parse(problem==null?"#2F6B45":"#9C352A");
         save.IsEnabled=problem==null;
     }
 
-    private string? Problem()
-    {
-        if(draft.Id.Length==0)return "Enter a name using at least one letter or number.";
-        if(draft.Name.Length==0)return "Enter a name.";
-        if(string.IsNullOrWhiteSpace(draft.Source)||draft.Source.Length>120||draft.Source.Any(char.IsControl))return "Enter a source of up to 120 characters.";
-        if(draft.DiffusePath.Length==0)return "Choose a diffuse texture.";
-        for(int i=0;i<phases.Count;i++)
-        {
-            var row=phases[i];
-            if(row.SelectedToken.Length==0)return "Choose a construction phase for phase "+(i+1)+".";
-            if(row.Rows.Count==0)return "Add at least one material to phase "+(i+1)+".";
-            foreach(var cost in row.Rows)
-                if(cost.Amount.Value is not decimal amount||amount<=0)return "Enter a positive amount for "+cost.Label+" in phase "+(i+1)+".";
-        }
-        try{return library.Validate(draft);}
-        catch(Exception ex){return "Validation failed: "+ex.Message;}
-    }
+    private Control Field(SurfaceField field,Control content)=>completion.Field(field.ToString(),content,()=>IssueFor(field));
+    private string? IssueFor(SurfaceField field)=>issues.FirstOrDefault(issue=>issue.Field==field)?.Message;
 
     private void RefreshHints()
     {
-        SetHint(diffuseHint,TextureProblem(draft.DiffusePath,false),"Required. Power-of-two DDS; see the requirements above.");
-        SetHint(specularHint,TextureProblem(draft.SpecularPath,true),"Optional. The installed blank map keeps the native specular response.");
-        SetHint(bumpHint,TextureProblem(draft.BumpPath,true),"Optional. The installed blank map keeps the surface flat.");
-    }
-
-    private string? TextureProblem(string path,bool blankAllowed)
-    {
-        if(path.Length==0)return null;
-        try
-        {
-            string? problem=library.ValidateDraftTexture(draft,path,blankAllowed);
-            if(problem==null)return null;
-            return problem+" If you have a PNG or JPG, ask the AI chat to convert it to a DDS with the requirements above.";
-        }
-        catch(Exception ex){return ex.Message;}
+        SetHint(diffuseHint,draft.DiffusePath.Length==0?null:IssueFor(SurfaceField.Diffuse),"Required. Power-of-two DDS; see the requirements above.");
+        SetHint(specularHint,IssueFor(SurfaceField.Specular),"Optional. The installed blank map keeps the native specular response.");
+        SetHint(bumpHint,IssueFor(SurfaceField.Bump),"Optional. The installed blank map keeps the surface flat.");
     }
 
     private static void SetHint(TextBlock hint,string? problem,string description)
@@ -520,8 +495,8 @@ internal sealed class SurfaceEditorDialog : Window
     private async Task SaveAsync()
     {
         if(working)return;
-        Sync();string? problem=Problem();
-        if(problem!=null){error.Text="The surface was not saved: "+problem;RefreshValidation();return;}
+        RefreshValidation();
+        if(issues.FirstOrDefault() is {} issue){error.Text="The surface was not saved: "+issue.Message;return;}
         working=true;editContent.IsEnabled=false;save.IsEnabled=false;cancel.IsEnabled=false;
         try {
             if(existing&&!await ConfirmSurfaceUpdate())return;

@@ -16,6 +16,14 @@ Infrastructure discovers its catalogues under `WorldOverhaul/vfx/infrastructure/
 | `junctions/junctions.json` | Signal poles and heads, priority signs and optional pedestrian signals. The signal controls edit lamps, emissives, phases and authored transforms. |
 | Core `trees.json` | Tree model, seasonal materials and forestry settings. Seasonal species offer Grow, Fall and Winter in the preview. |
 
+## Start a new item
+
+Choose **Create new**, then **Start blank** to open an unnamed draft. **Copy definition** starts the same editor with the selected item’s assets. An amber exclamation mark identifies a required setting or appearance that needs attention. Hover over the mark for the reason. The marker on Next or Back points to a missing setting on the other page.
+
+For a new era-enabled item, complete Mid and then select Old and Late. Each can have its own assets or use **Use Mid appearance**. Switching that choice off before saving restores that era’s draft. A tree with seasonal materials uses Grow, Fall and Winter instead.
+
+A new surface needs a name and a valid diffuse DDS. The standard specular and normal maps are valid defaults. The appearance can be previewed before naming it. When you select **Save**, the launcher captures the native preview, publishes the new asset folder under `surfaces/` and adds its entry to `surfaces.json`. Cancelling discards the draft.
+
 ## Materials, eras and costs
 
 An entry’s asset directory is relative to the catalogue folder. Its model and material references are relative to that asset directory. Within an MTL, native-media texture directives resolve under the selected installation’s `media_soviet`. MTL-relative directives resolve beside the material. Some older catalogues also carry a `material_definition` array of MTL lines. The editor uses the entry’s referenced MTL and preserves the format expected by that catalogue when it saves.

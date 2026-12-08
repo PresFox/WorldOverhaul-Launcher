@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
@@ -22,6 +23,7 @@ internal static class TreeContentEditorTests
         SelfTests.SuppressSteamRefresh=true;SelfTests.SuppressRemoteFeeds=true;
         var launcher=new MainWindow(fixture,launcherOnly:true);
         var library=new TreeContentLibrary(Path.Combine(fixture,"WorldOverhaul"));
+        CheckNewTreeCompletion(library);
         var original=library.Load().First(e=>!e.IsNative);
         var draft=library.Edit(original);string before=draft.Data.ToJsonString();
         int confirms=0;TreeContentEntry? saved=null;
@@ -114,6 +116,67 @@ internal static class TreeContentEditorTests
                 "front capture preserves all authored fields, the previous image, top image path and billboard cache");
         }finally{sharedWindow.Close();launcher.Close();Pump();}
         File.WriteAllText(Path.Combine(output,"passed.txt"),"Tree rendering validation, UI fields, draft preview binding, shared save and reopen passed.");
+    }
+    static void CheckNewTreeCompletion(TreeContentLibrary library)
+    {
+        static CatalogueIssueIcon Badge(Control editor,string label)=>editor.GetVisualDescendants().OfType<CatalogueIssueIcon>()
+            .Single(icon=>AutomationProperties.GetName(icon)==label);
+        string trees=Path.Combine(library.RuntimeRoot,"vfx/core/trees");
+        string registry=Path.Combine(trees,"trees.json");
+        var files=Directory.GetFiles(trees,"*",SearchOption.AllDirectories);
+        byte[] catalogue=File.ReadAllBytes(registry);
+        var blank=library.NewDraft();
+        bool saved=false,cancelled=false;
+        using(var editor=new TreeContentEditor(library,blank,_=>saved=true,()=>cancelled=true,()=>Task.FromResult(true),headless:true)){
+            var window=new Window{Width=850,Height=760,Content=editor};window.Show();Pump();
+            try{
+                var save=Find<Button>(editor,"SaveTreeContent");
+                Check(!save.IsEnabled&&Find<Button>(editor,"ChooseTree_model").IsEnabled,"blank tree keeps its shared model chooser and disables save");
+                Check(Badge(editor,"Model").IsEffectivelyVisible&&Badge(editor,"Grow material").IsEffectivelyVisible&&
+                    Badge(editor,"Grow season").IsEffectivelyVisible,"required file fields and the Grow selector are marked");
+                Click(Find<Button>(editor,"CatalogueNext"));
+                Check(Find<TextBox>(editor,"TreeContentName").IsEffectivelyVisible,"incomplete new tree can navigate to Details");
+                Find<TextBox>(editor,"TreeContentName").Text="Only a name";Pump();
+                Check(!Badge(editor,"Name").IsVisible,"typing a valid name clears its badge");
+                Click(save);Click(Find<Button>(editor,"CancelTreeContent"));
+                Check(!saved&&cancelled&&!save.IsEnabled,"invalid programmatic save is refused and Cancel is available");
+            }finally{window.Close();Pump();}
+        }
+        var grow=library.NewDraft();
+        var template=library.Load().First(t=>t.IsNative&&t.Data["seasons"]?["seasons"]?.GetValue<bool>()==true);
+        library.ImportAsset(grow,"model",template.ModelPath);
+        library.ImportAsset(grow,"material",template.MaterialPath);
+        using(var editor=new TreeContentEditor(library,grow,_=>saved=true,()=>{},()=>Task.FromResult(true),headless:true)){
+            var window=new Window{Width=850,Height=760,Content=editor};window.Show();Pump();
+            try{
+                var save=Find<Button>(editor,"SaveTreeContent");Click(Find<Button>(editor,"CatalogueNext"));
+                Check(!save.IsEnabled,"nameless Grow-only tree cannot save");
+                Find<TextBox>(editor,"TreeContentName").Text="Evergreen";Pump();
+                Check(save.IsEnabled,"a named tree with only a Grow material needs no seasonal or preview files");
+                Click(Find<Button>(editor,"CatalogueBack"));
+                var seasonal=Find<CheckBox>(editor,"TreeSeasonal");seasonal.IsChecked=true;Pump();
+                Check(!save.IsEnabled,"missing Fall and Winter prevent seasonal tree save");
+                Check(Badge(editor,"Fall season").IsEffectivelyVisible&&Badge(editor,"Winter season").IsEffectivelyVisible&&
+                    !Badge(editor,"Grow season").IsVisible,"missing enabled seasons are marked independently");
+                Click(Find<ToggleButton>(editor,"CatalogueSeasonFall"));
+                Check(Badge(editor,"Fall material").IsEffectivelyVisible,"selecting a marked season exposes its missing material");
+                library.ImportAsset(grow,"material_fall",template.MaterialPath);
+                seasonal.IsChecked=false;seasonal.IsChecked=true;Pump();
+                Check(library.RequiredAssetIssues(grow).Keys.SequenceEqual(["material_winter"])&&!save.IsEnabled,
+                    "filling Fall leaves only Winter required");
+                seasonal.IsChecked=false;Pump();
+                Check(save.IsEnabled,"disabling seasonal materials removes their requirements");
+                library.ImportAsset(grow,"material_winter",template.MaterialPath);seasonal.IsChecked=true;Pump();
+                Check(save.IsEnabled,"all three valid seasons enable save");
+                var variations=Find<NumericUpDown>(editor,"TreeValue_billboard_variations");variations.Value=1.5m;Pump();
+                Check(!save.IsEnabled&&Badge(editor,"Billboard variations").IsEffectivelyVisible,"invalid billboard count marks its own field and blocks save");
+                variations.Value=1m;Pump();Check(save.IsEnabled,"repairing the count clears the last issue");
+                Click(Find<Button>(editor,"CancelTreeContent"));
+            }finally{window.Close();Pump();}
+        }
+        Check(!saved&&File.ReadAllBytes(registry).SequenceEqual(catalogue)&&
+            Directory.GetFiles(trees,"*",SearchOption.AllDirectories).Order().SequenceEqual(files.Order()),
+            "incomplete saves, cancellation and season toggling publish no catalogue or asset files");
     }
     static void Pump()=>Dispatcher.UIThread.RunJobs();
     static T Find<T>(Control parent,string name) where T:Control =>

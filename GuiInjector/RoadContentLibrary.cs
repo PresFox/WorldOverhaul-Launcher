@@ -27,9 +27,9 @@ internal sealed class RoadContentDraft
         set=>selectedEra=value=="default"&&Eras.ContainsKey("mid")?"mid":value;
     }
     internal string AssetSuffix="";
-    internal bool EraSupported;
-    internal string? OriginalEraJson;
-    internal RoadContentDraft Active=>Eras.GetValueOrDefault(SelectedEra)??this;
+    internal bool EraSupported,UseMid;
+    internal bool UsingMid=>Existing==null&&(SelectedEra is "old" or "late")&&Eras.GetValueOrDefault(SelectedEra)?.UseMid==true;
+    internal RoadContentDraft Active=>Eras.GetValueOrDefault(UsingMid?"mid":SelectedEra)??this;
     internal JsonObject ActiveData=>Active.Data;
     private string modelPath="",materialPath="",previewPath="",previewTopPath="";
     internal string ModelPath {get=>Active==this?modelPath:Active.ModelPath;set{if(Active==this)modelPath=value;else Active.ModelPath=value;}}
@@ -66,6 +66,7 @@ internal sealed partial class RoadContentLibrary
         _=>throw new ArgumentOutOfRangeException(nameof(kind))
     };
     internal static bool IsPole(RoadContentKind kind)=>kind is RoadContentKind.TramPoles or RoadContentKind.TrolleyPoles;
+    internal const double DefaultWireHeight=5.0;
     static string ContentFolder(RoadContentKind kind)=>IsPole(kind)?"poles":Category(kind);
     string Catalogue(RoadContentKind kind)=>Configuration.Within(root,ContentFolder(kind)+"/"+Category(kind)+".json");
     static readonly JsonSerializerOptions JsonOptions=new(JsonSerializerOptions.Default){WriteIndented=true};
@@ -125,11 +126,13 @@ internal sealed partial class RoadContentLibrary
         if(kind is RoadContentKind.Barriers or RoadContentKind.Props)draft.Data["type"]=propType;
         if(IsPole(kind)){
             draft.Data["category"]=kind==RoadContentKind.TramPoles?"tram":"trolley";
-            var defaults=TypeDefaults(kind,propType);
-            draft.Data["wire_height"]=(defaults?["era"]?["mid"]?["wire_height"]??defaults?["wire_height"])?.DeepClone()??JsonValue.Create(5.0);
+            draft.Data["wire_height"]=DefaultWireHeight;
         }
-        if(kind==RoadContentKind.Lights){draft.Data["lamps"]=new JsonArray(new JsonObject{["offset_x"]=0,["offset_y"]=5,["offset_z"]=0,["radius"]=5});draft.Data["construction_phases"]=DefaultPhases(kind,propType);draft.Data["render_channel"]=4;}
-        else {draft.Data["construction_phases"]=DefaultPhases(kind,propType);if(kind==RoadContentKind.TreeHoles){draft.Data["category"]="tree_hole";draft.Data["verticalOffset"]=0;}else draft.Data["render_channel"]=4;}
+        var template=TypeTemplate(kind,propType);
+        draft.Data["construction_phases"]=(template?["era"]?["mid"]?["construction_phases"]??template?["construction_phases"])?.DeepClone()??new JsonArray();
+        if(kind==RoadContentKind.Lights)draft.Data["lamps"]=new JsonArray(new JsonObject{["offset_x"]=0,["offset_y"]=5,["offset_z"]=0,["radius"]=5});
+        if(kind==RoadContentKind.TreeHoles){draft.Data["category"]="tree_hole";draft.Data["verticalOffset"]=0;}
+        else draft.Data["render_channel"]=4;
         if(File.Exists(Catalogue(kind)))draft.OriginalCatalogue=ReadBytes(Catalogue(kind),2*1024*1024);
         if(draft.EraSupported)InitializeEras(draft);
         return draft;
@@ -158,7 +161,7 @@ internal sealed partial class RoadContentLibrary
             .GroupBy(path=>path,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()>1).Select(g=>g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach(string era in RoadContentDraft.EraNames){
             var values=eras[era]?.AsObject()??throw new IOException("Missing content era: "+era);
-            var child=new RoadContentDraft{Kind=draft.Kind,Data=values,AssetSuffix=era+"/",OriginalFiles=draft.OriginalFiles,OriginalEraJson=values.ToJsonString()};
+            var child=new RoadContentDraft{Kind=draft.Kind,Data=values,AssetSuffix=era+"/",OriginalFiles=draft.OriginalFiles};
             child.SharedSeasonalPaths=sharedSeasonalPaths;
             if(draft.Existing is {} entry){
                 child.ModelPath=Configuration.Within(entry.Folder,Text(values,"model"));child.MaterialPath=Configuration.Within(entry.Folder,AppearanceMaterial(values));child.PreviewPath=PreviewPath(entry.Folder,values);child.PreviewTopPath=values["preview_top"] is JsonValue top?Configuration.Within(entry.Folder,top.GetValue<string>()):"";child.CatalogueMaterialPath=child.MaterialPath;InitializeSeasons(child,entry.Folder);
@@ -189,22 +192,19 @@ internal sealed partial class RoadContentLibrary
     {
         try{Prepare(draft);return null;}catch(Exception e)when(e is IOException or ArgumentException or InvalidOperationException or JsonException or OverflowException){return e.Message;}
     }
-    JsonObject? TypeDefaults(RoadContentKind kind,string type)
+    JsonObject? TypeTemplate(RoadContentKind kind,string type)
     {
-        var match=Load(kind).FirstOrDefault(e=>kind==RoadContentKind.Lights||e.Data["type"]==null||e.Data["type"]?.GetValue<string>()==type);
-        if(match!=null)return match.Data;
         string file=Catalogue(kind);
         return (kind is RoadContentKind.Barriers or RoadContentKind.Props)&&File.Exists(file)
             ?ReadJson(file)["lane_types"]?.AsArray().OfType<JsonObject>().FirstOrDefault(e=>e["id"]?.GetValue<string>()==type):null;
     }
-    JsonArray DefaultPhases(RoadContentKind kind,string type){var defaults=TypeDefaults(kind,type);return (defaults?["era"]?["mid"]?["construction_phases"]??defaults?["construction_phases"])?.DeepClone() as JsonArray??new JsonArray();}
     internal void SetPropType(RoadContentDraft draft,string type)
     {
         if(type is not ("barrier" or "other"))throw new ArgumentException("Invalid prop type.",nameof(type));
         if(draft.Kind!=(type=="barrier"?RoadContentKind.Barriers:RoadContentKind.Props))throw new ArgumentException("An item's catalogue kind cannot change.",nameof(type));
         if(draft.Data["type"]?.GetValue<string>()==type)return;
         draft.Data["type"]=type;
-        var defaults=TypeDefaults(draft.Kind,type);
+        var defaults=TypeTemplate(draft.Kind,type);
         foreach(string key in new[]{"lane_token","render_channel","construction_phases"}){
             if(defaults?[key]!=null)draft.Data[key]=defaults[key]!.DeepClone();else draft.Data.Remove(key);
         }
@@ -288,14 +288,13 @@ internal sealed partial class RoadContentLibrary
         var data=(JsonObject)draft.Data.DeepClone();var assets=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach(string era in new[]{"mid","old","late"}){
             var child=draft.Eras[era];
-            // A new group needs only a Mid design. Leave optional eras detached until publication.
-            if(era!="mid"&&child.AssetSource==null&&child.ModelPath.Length==0){
-                if(child.MaterialPath.Length>0||child.PreviewPath.Length>0||child.PreviewTopPath.Length>0||
-                    child.Data.ToJsonString()!=child.OriginalEraJson)
-                    throw new IOException($"Choose a model for the edited {era} appearance to keep its changes.");
+            // Only a deliberate choice on a new item or copy aliases this era.
+            if(era!="mid"&&draft.Existing==null&&child.UseMid){
                 data["era"]![era]=data["era"]!["mid"]!.DeepClone();
                 continue;
             }
+            if(draft.Existing==null&&RoadContentRequirements.Era(draft,era) is {} issue)
+                throw new IOException($"{DefinitionDraft.Label(era)}: {issue}");
             foreach(string key in new[]{"id","internal_name","category","name","source","native"}){if(draft.Data[key]!=null)child.Data[key]=draft.Data[key]!.DeepClone();else child.Data.Remove(key);}
             Prepared prepared;
             try{prepared=PrepareFlat(child);}
@@ -328,7 +327,7 @@ internal sealed partial class RoadContentLibrary
             foreach(var lamp in lamps){var l=lamp?.AsObject()??throw new IOException("Invalid lamp point.");foreach(string key in new[]{"offset_x","offset_y","offset_z"})Number(l,key,-1000,1000);Number(l,"radius",0.01,1000);if(l["strength"]!=null)Number(l,"strength",1,5);if(l["color"] is JsonArray color){if(color.Count!=3||color.Any(c=>c==null||!c.AsValue().TryGetValue<int>(out var v)||v<0||v>255))throw new IOException("Lamp color needs three integers from 0 to 255.");}}
 
         }
-        RequireExtension(draft.ModelPath,".nmf");RequireExtension(draft.MaterialPath,".mtl");if(draft.PreviewPath.Length>0||IsPole(draft.Kind)||draft.Kind is RoadContentKind.Barriers or RoadContentKind.Props)RequireExtension(draft.PreviewPath,".png");
+        RequireExtension(draft.ModelPath,".nmf");RequireExtension(draft.MaterialPath,".mtl");if(draft.PreviewPath.Length>0||RoadContentRequirements.RequiresImages(draft.Kind))RequireExtension(draft.PreviewPath,".png");
         byte[] modelBytes=ReadBytes(draft.ModelPath,64*1024*1024);var model=NmfReader.Read(modelBytes,draft.ModelPath);var extent=model.Bounds.Extent;
         if(model.Bounds.IsEmpty||!float.IsFinite(extent.X)||!float.IsFinite(extent.Y)||!float.IsFinite(extent.Z)||extent.X<=0||extent.Z<=0||extent.Y<0||(extent.Y==0&&draft.Kind!=RoadContentKind.TreeHoles))throw new IOException("The model must have nonzero finite dimensions (tree holes may be flat).");
         if(draft.Kind==RoadContentKind.TreeHoles&&data["verticalOffset"]!=null)Number(data,"verticalOffset",-1000,1000);
@@ -366,7 +365,7 @@ internal sealed partial class RoadContentLibrary
         if(seasonal){data.Remove("material");data["material_variants"]![draft.SelectedSeason]=materialName;}else data["material"]=materialName;
         var assets=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase){[modelName]=modelBytes};
         if(png!=null){data["preview"]=previewName;assets[previewName]=png;}else data.Remove("preview");
-        if(!string.IsNullOrWhiteSpace(draft.PreviewTopPath)||IsPole(draft.Kind)||draft.Kind is RoadContentKind.Barriers or RoadContentKind.Props){
+        if(!string.IsNullOrWhiteSpace(draft.PreviewTopPath)||RoadContentRequirements.RequiresImages(draft.Kind)){
             string top=draft.PreviewTopPath;
             if(string.IsNullOrWhiteSpace(top)&&data["preview_top"]!=null)top=Configuration.Within(Path.GetDirectoryName(draft.ModelPath)!,Text(data,"preview_top"));
             RequireExtension(top,".png");byte[] topBytes=ReadBytes(top,8*1024*1024);
