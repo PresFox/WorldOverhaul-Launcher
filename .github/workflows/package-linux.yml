@@ -53,7 +53,7 @@ jobs:
           path: .makeself
           persist-credentials: false
       - name: Test packaging contract
-        run: python3 -m unittest discover -s scripts -p test_package_linux.py -v
+        run: python3 -m unittest discover -s website/scripts -p test_package_linux.py -v
       - name: Build, extract and verify Linux bundle
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,4 +63,4 @@ jobs:
           PACKAGE_HELPER_SHA256: ${{ inputs.helper_sha256 }}
           PACKAGE_REQUEST_ID: ${{ inputs.request_id }}
           PACKAGE_RELEASE_MARKER: ${{ inputs.release_marker }}
-        run: python3 scripts/package_linux.py --makeself .makeself/makeself.sh
+        run: python3 website/scripts/package_linux.py --makeself .makeself/makeself.sh
