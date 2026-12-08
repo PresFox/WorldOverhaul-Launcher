@@ -6,9 +6,7 @@ namespace WorldOverhaul.Injector;
 internal sealed record ElectricityContentEntry(string Id, string Name, string Category, string Source,
     string Folder, string PreviewPath, JsonObject Data)
 {
-    internal bool IsNative => Data["source"] is JsonValue source
-        ? string.Equals(source.GetValue<string>(), "Native", StringComparison.OrdinalIgnoreCase)
-        : Data["native"]?.GetValue<bool>() != false;
+    internal bool IsNative => Source.Equals("Native", StringComparison.OrdinalIgnoreCase);
 }
 internal sealed class ElectricityContentDraft
 {
@@ -208,7 +206,7 @@ internal sealed class ElectricityContentLibrary
         string preview = data["preview"] is JsonValue p && !string.IsNullOrWhiteSpace(p.GetValue<string>()) ? Configuration.Within(folder, p.GetValue<string>()) : "";
         string identity = CatalogueIdentity.Reference(data);
         if (Text(data, "asset_directory") != identity) throw new IOException("Electricity asset directory must match its identifier: " + identity);
-        return new(identity, Text(data, "name"), Text(data, "category"), data["source"]?.GetValue<string>() ?? (data["native"]?.GetValue<bool>() == false ? "Custom" : "Native"), folder, preview, (JsonObject)data.DeepClone());
+        return new(identity, Text(data, "name"), Text(data, "category"), CatalogueIdentity.Source(data), folder, preview, (JsonObject)data.DeepClone());
     }
     internal ElectricityContentDraft Edit(ElectricityContentEntry entry)
     {
@@ -221,7 +219,7 @@ internal sealed class ElectricityContentLibrary
     {
         var draft = Edit(entry); draft.IsNew = true;
         draft.Name += " - Copy";
-        draft.Data["source"] = "Custom";
+        CatalogueIdentity.ApplyAssetMetadata(draft.Data,null);
         draft.Data.Remove("native");
         foreach (string key in new[] { "id", "internal_name", "asset_directory" }) draft.Data.Remove(key);
         return draft;
@@ -423,6 +421,7 @@ internal sealed class ElectricityContentLibrary
         Check(draft.OriginalCatalogue); draft.CheckAssets(); draft.ValidateAssets();
         var document = Parse(draft.OriginalCatalogue); var entries = Items(document);
         var data = draft.Prepared();
+        CatalogueIdentity.ApplyAssetMetadata(data,draft.IsNew?null:draft.Entry.Data);
         int index = -1;
         string targetFolder = draft.Entry.Folder;
         if (draft.IsNew) {
@@ -430,7 +429,7 @@ internal sealed class ElectricityContentLibrary
             string identity = CatalogueIdentity.AssignNew(data, entries, draft.Name, draft.Entry.Category);
             targetFolder = Configuration.Within(root, identity);
             if (Directory.Exists(targetFolder) || File.Exists(targetFolder)) throw new IOException("The new electricity asset folder already exists.");
-            data["source"] = "Custom"; data.Remove("native");
+            data.Remove("native");
         } else {
             index = Enumerable.Range(0, entries.Count).Single(i => entries[i] is JsonObject item && CatalogueIdentity.Reference(item) == draft.Entry.Id);
             foreach (string key in new[] { "id", "internal_name", "category", "asset_directory" }) {

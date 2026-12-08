@@ -6275,4 +6275,10 @@ The left column contains the three surface texture files and all five material s
 
 A Brick editor capture with its native road preview verified the layout at 1200 × 900. The installed gameDev launcher passed the surface editor UI suite, including texture button alignment and slider placement. Isolated suites also exercised surface save and copy, electricity controls and the nine assembly catalogues.
 
-The three surface texture pickers use the same blue button control as the road viewport’s First person editor. Native Brick and road editor captures verified the face, emblem and label colours. The road button interior matched the previous reference pixel for pixel. The gameDev surface UI suite passed with the two updated managed assemblies.
+The surface texture pickers and construction phase edit buttons use the road viewport's blue palette with plain white captions at the catalogue's original button sizes.
+
+## Catalogue details and construction prices (8 December 2026)
+
+Source is a read-only label in model and surface editors. New and copied assets receive Custom. The editor preserves the original supplier and any historical set value when an existing asset is saved. Surface descriptions remain editable. Surfaces and assemblies with string-array tags show individual tags with remove buttons and accept new tags on Enter.
+
+The surface phase cards and price table fill the same width. Price era sits immediately above the totals, and Reset changes sits beside Add phase. A native Brick editor capture verified the two table edges and the text-only blue controls. Ten focused suites passed on the candidate build, including surface and model catalogue creation, copying, reopening, road construction and the shared editors. The old road-content suite expects a retired light identifier, and the lane-tree dialog suite still requires its private test road.

@@ -42,8 +42,9 @@ internal sealed partial class SurfaceLibrary
         string id=CatalogueIdentity.Reference(node);
         if(!IsValidId(id))throw new InvalidDataException("Invalid surface identifier: "+id);
         string folder=CentralFolder(node);
-        return new(folder,id,(string?)node["name"]??id,Configuration.Within(folder,AssetName((string?)node["preview"]??"preview.png")),node["source"] is JsonValue source?!string.Equals(source.GetValue<string>(),"Native",StringComparison.OrdinalIgnoreCase):node["native"] is JsonValue n&&n.TryGetValue<bool>(out bool native)&&!native)
-            {Source=(string?)node["source"]??"Native"};
+        string source=CatalogueIdentity.Source(node);
+        return new(folder,id,(string?)node["name"]??id,Configuration.Within(folder,AssetName((string?)node["preview"]??"preview.png")),!source.Equals("Native",StringComparison.OrdinalIgnoreCase))
+            {Source=source};
     }
     private IReadOnlyList<SurfaceEntry> LoadCentral()
     {
@@ -73,8 +74,8 @@ internal sealed partial class SurfaceLibrary
         if(!current.Folder.Equals(entry.Folder,StringComparison.OrdinalIgnoreCase))throw new IOException("Surface changed outside the editor. Reload it.");
         ExclusiveFolder(root,current);
         using var doc=JsonDocument.Parse(node.ToJsonString());
-        var d=new SurfaceDraft{Id=current.Id,Name=current.Name,Source=current.Source,Existing=current,OriginalCatalogue=bytes,OriginalEntry=System.Text.Encoding.UTF8.GetBytes(node.ToJsonString()),
-            Description=(string?)node["description"]??"",Set=(string?)node["set"]??"",Tags=node["tags"]?.Deserialize<string[]>()??[],
+        var d=new SurfaceDraft{Id=current.Id,Name=current.Name,Existing=current,OriginalCatalogue=bytes,OriginalEntry=System.Text.Encoding.UTF8.GetBytes(node.ToJsonString()),
+            Description=(string?)node["description"]??"",Tags=node["tags"]?.Deserialize<string[]>()??[],
             RenderChannel=Int(doc.RootElement,"render_channel",2),Phases=ReadPhases(doc.RootElement),OriginalFiles=Snapshot(current.Folder),
             MaterialName=AssetName((string?)node["material"]??current.Id+".mtl"),DiffuseName=AssetName((string?)node["diffuse"]??current.Id+".dds"),SpecularName=AssetName((string?)node["spec"]??current.Id+"_spec.dds"),BumpName=AssetName((string?)node["bump"]??current.Id+"_bump.dds"),PreviewName=AssetName((string?)node["preview"]??"preview.png")};
         d.MaterialTemplate=Utf8NoBom.GetBytes(CatalogueMaterial.Read(node,current.Folder));

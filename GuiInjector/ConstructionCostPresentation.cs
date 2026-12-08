@@ -16,6 +16,7 @@ internal static class ConstructionCostPresentation
     internal static Button Button(string caption,string name,string kind="primary")
     {
         var button=new Button {Content=caption,Name=name,Classes={"editorAction","constructionAction"}};
+        if(kind=="primary")button.Classes.Add("catalogueEditAction");
         if(kind is "danger" or "resource")button.Classes.Add("dangerAction");
         if(kind=="neutral")button.Classes.Add("secondaryAction");
         if(kind is "create" or "addResource")button.Classes.Add("saveAction");
@@ -92,7 +93,7 @@ internal static class ConstructionCostPresentation
                 .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(r=>r.Equals("workers",StringComparison.OrdinalIgnoreCase)?0:1)
                 .ThenBy(ResourceName,StringComparer.CurrentCultureIgnoreCase).ToArray();
             result.Children.Add(new TextBlock {Text=BasisName(string.IsNullOrWhiteSpace(basis.Key)?"SEGMENT_LENGTH":basis.Key),FontSize=compact?11:14,FontWeight=FontWeight.SemiBold});
-            var table=new Grid {Name="ComponentConstructionCosts",ColumnDefinitions=new("Auto,"+string.Join(",",Enumerable.Repeat(compact?"*":"Auto",resources.Length+2))),
+            var table=new Grid {Name="ComponentConstructionCosts",ColumnDefinitions=CostColumns(resources.Length),
                 RowDefinitions=new(string.Join(",",Enumerable.Repeat("Auto",groups.Count+1)))};
             void Cell(Control content,int row,int column)=>TableCell(table,content,row,column,compact);
             Cell(new TextBlock {Text="Component",FontWeight=FontWeight.SemiBold},0,0);
@@ -122,7 +123,7 @@ internal static class ConstructionCostPresentation
                     ToolTip.SetTip(value,error??estimate);Cell(value,row,column);
                 }
             }
-            result.Children.Add(TableScroll(table,compact));
+            result.Children.Add(TableScroll(table));
         }
         return result;
     }
@@ -149,8 +150,9 @@ internal static class ConstructionCostPresentation
             BorderThickness=new(column==0?1:0,row==0?1:0,1,1)};
         Grid.SetRow(cell,row);Grid.SetColumn(cell,column);table.Children.Add(cell);
     }
-    private static Control TableScroll(Grid table,bool compact)=>new ScrollViewer {Content=table,
-        HorizontalAlignment=compact?HorizontalAlignment.Stretch:HorizontalAlignment.Left,HorizontalContentAlignment=HorizontalAlignment.Stretch,
+    private static ColumnDefinitions CostColumns(int resourceCount)=>new("Auto,"+string.Join(",",Enumerable.Repeat("*",resourceCount+2)));
+    private static Control TableScroll(Grid table)=>new ScrollViewer {Content=table,
+        HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,
         HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
         VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
     internal static Control Totals(IEnumerable<ConstructionCostPhase> source,string gameRoot,string era,ICollection<Bitmap> images,decimal modifier=1,string defaultBasis="SEGMENT_LENGTH",bool compact=false)
@@ -183,7 +185,7 @@ internal static class ConstructionCostPresentation
             bool length=basis=="SEGMENT_LENGTH",area=basis=="SURFACE_AREA";
             decimal[] quantities=length||area?[1,100,1000]:[1];
             if(groups.Length>1||(!length&&!area))result.Children.Add(new TextBlock {Text=BasisName(basis),FontWeight=FontWeight.SemiBold});
-            var table=new Grid {Name="ConstructionTotals",ColumnDefinitions=new(compact?"Auto,"+string.Join(",",Enumerable.Repeat("*",resources.Length+2)):"150,"+string.Join(",",resources.Select(_=>"Auto"))+",Auto,Auto"),RowDefinitions=new(string.Join(",",Enumerable.Repeat("Auto",quantities.Length+1)))};
+            var table=new Grid {Name="ConstructionTotals",ColumnDefinitions=CostColumns(resources.Length),RowDefinitions=new(string.Join(",",Enumerable.Repeat("Auto",quantities.Length+1)))};
             void Cell(Control child,int row,int column)=>TableCell(table,child,row,column,compact);
             Cell(new TextBlock {Text=length?"Distance":area?"Area":"Quantity",FontWeight=FontWeight.SemiBold},0,0);
             var rates=new Dictionary<string,ConstructionStartPrices.Price>(StringComparer.OrdinalIgnoreCase);string? error=catalogueError;
@@ -211,7 +213,7 @@ internal static class ConstructionCostPresentation
                     var value=new TextBlock {Text=error==null?Number(amount):"Unavailable",HorizontalAlignment=HorizontalAlignment.Right,FontWeight=FontWeight.SemiBold};if(error!=null)ToolTip.SetTip(value,error);Cell(value,row+1,column);
                 }
             }
-            result.Children.Add(TableScroll(table,compact));
+            result.Children.Add(TableScroll(table));
         }
         return result;
     }

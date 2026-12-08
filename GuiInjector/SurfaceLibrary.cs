@@ -153,7 +153,7 @@ internal sealed partial class SurfaceLibrary
         string stem=entry.Id[..Math.Min(entry.Id.Length,48)]+"_copy",id=stem;
         for(int suffix=2;ids.Contains(id)||Path.Exists(Configuration.Within(catalogueRoot,id));suffix++)id=stem+"_"+suffix;
         draft.Id=id;draft.Name=entry.Name[..Math.Min(entry.Name.Length,113)]+" - Copy";
-        draft.Source="Custom";draft.CopyFolder=entry.Folder;draft.Existing=null;
+        draft.CopyFolder=entry.Folder;draft.Existing=null;
         // Distinct asset names prevent road-update matching from confusing a copy with its template.
         draft.MaterialName="";draft.DiffuseName="";draft.SpecularName="";draft.BumpName="";draft.PreviewName="preview.png";
         if(draft.OriginalEntry!=null){var metadata=ParseObject(draft.OriginalEntry);metadata["native"]=false;draft.OriginalEntry=Utf8NoBom.GetBytes(metadata.ToJsonString());}
@@ -184,7 +184,6 @@ internal sealed partial class SurfaceLibrary
         string id=(draft.Id??"").Trim();
         // A new draft gets its numeric identity from the catalogue at publication.
         if((draft.Existing!=null||id.Length>0)&&!IsValidId(id))yield return new(Field.General,"The identifier must use lowercase letters, digits, hyphens or underscores (at most 128 characters).");
-        if(string.IsNullOrWhiteSpace(draft.Source)||draft.Source.Length>120||draft.Source.Any(char.IsControl))yield return new(Field.General,"Enter a source of at most 120 characters.");
         string? materialProblem=ValidateMaterial(draft);
         if(materialProblem!=null)yield return new(Field.General,materialProblem);
         if(!double.IsFinite(draft.BumpStrength)||draft.BumpStrength<0||draft.BumpStrength>2)yield return new(Field.Bump,"Bump strength must be between 0 and 2.");
@@ -431,10 +430,9 @@ internal sealed partial class SurfaceLibrary
         var totals=new JsonObject();
         foreach(var pair in aggregate.OrderBy(pair=>pair.Key,StringComparer.OrdinalIgnoreCase))
             totals[pair.Key]=JsonValue.Create(pair.Value);
-        root["source"]=JsonValue.Create(draft.Source.Trim());
+        if(draft.Existing==null)CatalogueIdentity.ApplyAssetMetadata(root,null);
         root["name"]=JsonValue.Create(draft.Name.Trim());
         if(draft.Description.Length>0||root["description"]!=null)root["description"]=draft.Description;
-        if(draft.Set.Length>0||root["set"]!=null)root["set"]=draft.Set;
         if(draft.Tags.Length>0||root["tags"]!=null)root["tags"]=JsonSerializer.SerializeToNode(draft.Tags);
         if(original==null)root["internal_name"]=CatalogueIdentity.NameSegment(draft.Name);
         root["render_channel"]=JsonValue.Create(draft.RenderChannel);

@@ -45,7 +45,7 @@ internal sealed class AssemblyDraft : IDisposable
         }
         if (!copy) return;
         Data.Remove("id"); Data.Remove("asset_directory"); Data.Remove("internal_name");
-        Data["source"]="Custom";
+        CatalogueIdentity.ApplyAssetMetadata(Data,null);
         Data["name"]=entry["name"]!.GetValue<string>()+" - Copy";
     }
 
@@ -249,6 +249,7 @@ internal sealed class AssemblyDraft : IDisposable
     internal void Save()
     {
         var data=Data.DeepClone().AsObject();
+        CatalogueIdentity.ApplyAssetMetadata(data,IsNew?null:original);
         string name=data["name"]?.GetValue<string>()?.Trim()??"";
         if(NameIssue() is {} nameIssue) throw new IOException(nameIssue);
         data["name"]=name;

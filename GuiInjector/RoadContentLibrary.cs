@@ -100,14 +100,12 @@ internal sealed partial class RoadContentLibrary
     {
         string id=CatalogueIdentity.Reference(data);
         var normalized=(JsonObject)data.DeepClone();
-        if(!normalized.ContainsKey("source"))normalized["source"]=data["native"]?.GetValue<bool>()==false?"Custom":"Native";
+        if(!normalized.ContainsKey("source"))normalized["source"]=CatalogueIdentity.Source(data);
         
         var appearance=data["era"] is JsonObject eras?eras["default"]!.AsObject():data;
         return new(kind,id,Text(data,"name"),folder,PreviewPath(folder,appearance),!IsNative(data),normalized);
     }
-    internal static bool IsNative(JsonObject data)=>data["source"] is JsonValue source
-        ?string.Equals(source.GetValue<string>(),"Native",StringComparison.OrdinalIgnoreCase)
-        :data["native"]?.GetValue<bool>()!=false;
+    internal static bool IsNative(JsonObject data)=>CatalogueIdentity.Source(data).Equals("Native",StringComparison.OrdinalIgnoreCase);
     static void InitializeSeasons(RoadContentDraft draft,string folder)
     {
         if(draft.Data["material_variants"] is not JsonObject variants)return;
@@ -179,7 +177,7 @@ internal sealed partial class RoadContentLibrary
     {
         var draft=Edit(entry);
         draft.Data.Remove("id");draft.Data.Remove("internal_name");draft.Data["name"]=entry.Name[..Math.Min(entry.Name.Length,113)]+" - Copy";
-        draft.Data["native"]=false;draft.Data["source"]="Custom";draft.Data.Remove("asset_directory");
+        draft.Data["native"]=false;CatalogueIdentity.ApplyAssetMetadata(draft.Data,null);draft.Data.Remove("asset_directory");
         draft.CopySource=draft.Existing;draft.CopiedFiles=draft.OriginalFiles;
         draft.Existing=null;draft.OriginalFiles=new(StringComparer.OrdinalIgnoreCase);
         foreach(var era in draft.Eras.Values){
@@ -284,7 +282,6 @@ internal sealed partial class RoadContentLibrary
         if(string.IsNullOrWhiteSpace(name)||name.Length>120||name.Any(char.IsControl))throw new IOException("Enter a name (maximum 120 characters).");
         if(draft.Existing!=null&&id!=draft.Existing.Id)throw new IOException("An existing content identifier cannot change.");
         
-        string sourceName=Text(draft.Data,"source");if(string.IsNullOrWhiteSpace(sourceName)||sourceName.Length>120||sourceName.Any(char.IsControl))throw new IOException("Enter a valid source.");
         var data=(JsonObject)draft.Data.DeepClone();var assets=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach(string era in new[]{"mid","old","late"}){
             var child=draft.Eras[era];
@@ -319,7 +316,6 @@ internal sealed partial class RoadContentLibrary
         var data=(JsonObject)draft.Data.DeepClone();
         CatalogueRecipeEditor.Validate(data);
         if(IsPole(draft.Kind))Number(data,"wire_height",0.01,1000);
-        string source=Text(data,"source");if(string.IsNullOrWhiteSpace(source)||source.Length>120||source.Any(char.IsControl))throw new IOException("Enter a source (maximum 120 characters).");
         
         if(draft.Existing==null)data.Remove("native");else if(draft.Existing.Data.ContainsKey("native"))data["native"]=draft.Existing.Data["native"]?.DeepClone();else data.Remove("native");
         if(draft.Kind==RoadContentKind.Lights) {
@@ -456,6 +452,7 @@ internal sealed partial class RoadContentLibrary
         prepared.Data["asset_directory"]=Path.GetRelativePath(Configuration.Within(root,ContentFolder(draft.Kind)),folder).Replace('\\','/');
         var document=draft.OriginalCatalogue==null?new JsonObject{["eraSupported"]=draft.EraSupported?1:0,[category]=new JsonArray()}:JsonNode.Parse(draft.OriginalCatalogue)!.AsObject();
         var list=document[category]!.AsArray();int index=FindIndex(list,id);
+        CatalogueIdentity.ApplyAssetMetadata(prepared.Data,draft.Existing==null?null:list[index]!.AsObject());
         if(index<0)list.Add(prepared.Data.DeepClone());else list[index]=prepared.Data.DeepClone();
         byte[] json=JsonBytes(document);
         // Tree holes and seasonal props consume their complete catalogue rows;

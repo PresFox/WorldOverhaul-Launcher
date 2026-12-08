@@ -196,7 +196,12 @@ internal static class TreeHoleContentTests
         // author-labelled shipped content remains editable in place.
         var nativeLabel = library.Edit(library.Load(RoadContentKind.TreeHoles).Single(e => e.Id == soil.Id));
         nativeLabel.Data["source"] = "Native";
-        var native = library.Save(nativeLabel);
+        var savedLabel = library.Save(nativeLabel);
+        Check(JsonNode.DeepEquals(savedLabel.Data["source"], soil.Data["source"]), "editing cannot change the supplier of a shipped tree hole");
+        var nativeFixture = Parse(catalogue);
+        nativeFixture["tree_holes"]!.AsArray().OfType<JsonObject>().Single(row => CatalogueIdentity.Reference(row) == soil.Id)["source"] = "Native";
+        File.WriteAllText(catalogue, nativeFixture.ToJsonString());
+        var native = library.Load(RoadContentKind.TreeHoles).Single(e => e.Id == soil.Id);
         Check(LaneLightDialog.IsNative(native), "explicit Native source requests a copy");
         var nativeBefore = native.Data.DeepClone();
         var nativeCopy = library.CopyDraft(native);

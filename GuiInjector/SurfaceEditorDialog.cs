@@ -7,7 +7,6 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using System.Globalization;
-using WorldOverhaul.BuildingEditor.Ui;
 using SurfaceField = WorldOverhaul.Injector.SurfaceLibrary.Field;
 
 namespace WorldOverhaul.Injector;
@@ -142,9 +141,8 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
     private readonly string blankSpecularPath,blankBumpPath;
     private readonly List<Bitmap> previews=[];
     private readonly List<PhaseRow> phases=[];
-    private readonly TextBox name,description,set,tags,identifier,diffuse,specular,bump,source;
-    private readonly string[] originalTags;
-    private readonly string originalTagText;
+    private readonly TextBox name,description,identifier,diffuse,specular,bump;
+    private readonly CatalogueTagEditor tags;
     private readonly NumericUpDown renderChannel;
     private readonly TextBlock error,saveReason,diffuseHint,specularHint,bumpHint;
     private readonly CatalogueCompletion completion=new();
@@ -159,7 +157,7 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
     private readonly StackPanel phaseList;
     private readonly List<SurfacePhaseDraft> originalRecipe;
     private readonly ComboBox priceEra=new(){Name="SurfaceCostEra",ItemsSource=new[]{"old","mid","late"},SelectedIndex=1,MinWidth=100};
-    private readonly ContentControl constructionTotals=new(){Name="SurfaceConstructionTotals"};
+    private readonly ContentControl constructionTotals=new(){Name="SurfaceConstructionTotals",HorizontalContentAlignment=HorizontalAlignment.Stretch};
     private readonly List<Bitmap> totalImages=[];
     private readonly string openSignature;
     private bool ready,working,closeAllowed,renumbering;
@@ -178,14 +176,9 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
 
         name=Box("SurfaceName",draft.Name,"e.g. Asphalt - worn lane");
         description=Box("SurfaceDescription",draft.Description,"");
-        set=Box("SurfaceSet",draft.Set,"");
-        originalTags=draft.Tags.ToArray();
-        originalTagText=string.Join(", ",originalTags);
-        tags=Box("SurfaceTags",originalTagText,"Separate tags with commas");
-        source=Box("SurfaceSource",draft.Source,"e.g. Native or creator name");
+        tags=new CatalogueTagEditor("SurfaceTags",draft.Tags,RefreshValidation){Name="SurfaceTagEditor"};
         identifier=Box("SurfaceIdentifier",draft.Id,"lowercase_identifier");
         identifier.IsReadOnly=true;
-        source.IsReadOnly=true;
         diffuse=Box("SurfaceDiffusePath",draft.DiffusePath,"Path to the diffuse .dds texture");
         specular=Box("SurfaceSpecularPath",draft.SpecularPath,"Path to the specular .dds texture");
         bump=Box("SurfaceBumpPath",draft.BumpPath,"Path to the bump .dds texture");
@@ -223,12 +216,12 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
                 if(token!=null)AddPhase(new SurfacePhaseDraft{Token=token,ShowChannel=phaseChoices.FirstOrDefault(choice=>choice.Token.Equals(token,StringComparison.OrdinalIgnoreCase))?.ShowChannel??2});
             }catch(Exception ex){error.Text="The construction phase could not be added: "+ex.Message;}
         };
-        var constructionHead=new Grid{ColumnDefinitions=new("*,Auto")};
+        var constructionHead=new Grid{ColumnDefinitions=new("*,Auto,Auto"),ColumnSpacing=8};
         var constructionHeading=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,VerticalAlignment=VerticalAlignment.Center};
         constructionHeading.Children.Add(new TextBlock{Text="Construction phases",FontSize=16,FontWeight=FontWeight.SemiBold});
         constructionHeading.Children.Add(ConstructionCostPresentation.Info("SurfaceCostHelp","Leave the recipe empty if this surface has no construction cost of its own. Surface costs use road length × lane width unless a phase specifies a different quantity basis. A recipe with phases needs workers in at least one phase."));
         constructionHead.Children.Add(constructionHeading);
-        Grid.SetColumn(addPhase,1);constructionHead.Children.Add(addPhase);construction.Children.Add(Field(SurfaceField.Construction,constructionHead));
+        Grid.SetColumn(addPhase,1);constructionHead.Children.Add(addPhase);
         var resetRecipe=ConstructionCostPresentation.Button("Reset changes","ResetSurfaceConstruction","neutral");
         resetRecipe.Click+=(_,_)=>{
             renumbering=true;
@@ -236,18 +229,23 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
             finally{renumbering=false;}
             RefreshValidation();
         };
-        construction.Children.Add(new StackPanel{Orientation=Orientation.Horizontal,Spacing=10,Children={new TextBlock{Text="Price era",VerticalAlignment=VerticalAlignment.Center},priceEra,resetRecipe}});
-        priceEra.SelectionChanged+=(_,_)=>RefreshValidation();
+        Grid.SetColumn(resetRecipe,2);constructionHead.Children.Add(resetRecipe);
+        construction.Children.Add(Field(SurfaceField.Construction,constructionHead));
         construction.Children.Add(phaseList);
+        var totalsHeader=new Grid{Name="SurfaceConstructionTotalsHeader",ColumnDefinitions=new("*,Auto,Auto"),ColumnSpacing=8};
+        totalsHeader.Children.Add(new TextBlock{Text="Total",FontWeight=FontWeight.Bold,VerticalAlignment=VerticalAlignment.Center});
+        var priceEraLabel=new TextBlock{Text="Price era",VerticalAlignment=VerticalAlignment.Center};
+        Grid.SetColumn(priceEraLabel,1);totalsHeader.Children.Add(priceEraLabel);
+        Grid.SetColumn(priceEra,2);totalsHeader.Children.Add(priceEra);
+        priceEra.SelectionChanged+=(_,_)=>RefreshValidation();
+        construction.Children.Add(totalsHeader);
         construction.Children.Add(constructionTotals);
         var details=new StackPanel{Spacing=8};
         details.Children.Add(CatalogueEditorFields.Pair(
             Field(SurfaceField.Name,CatalogueEditorFields.Field("Name",name)),
-            CatalogueEditorFields.Field("Source",source)));
+            CatalogueEditorFields.SourceField("SurfaceSource",draft.Source)));
         details.Children.Add(CatalogueEditorFields.Field("Description",description));
-        details.Children.Add(CatalogueEditorFields.Pair(
-            CatalogueEditorFields.Field("Set",set),
-            CatalogueEditorFields.Field("Tags",tags)));
+        details.Children.Add(CatalogueEditorFields.Field("Tags",tags));
         details.Children.Add(construction);
         details.Children.Add(saveReason);
         // The catalogue assigns a new ID at save time. Keep that working value and
@@ -260,9 +258,8 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         diffuse.TextChanged+=(_,_)=>{RefreshValidation();RefreshMaterialPreview();};
         specular.TextChanged+=(_,_)=>{RefreshValidation();RefreshMaterialPreview();};
         bump.TextChanged+=(_,_)=>{RefreshValidation();RefreshMaterialPreview();};
-        name.TextChanged+=(_,_)=>RefreshValidation();source.TextChanged+=(_,_)=>RefreshValidation();
-        description.TextChanged+=(_,_)=>RefreshValidation();set.TextChanged+=(_,_)=>RefreshValidation();
-        tags.TextChanged+=(_,_)=>RefreshValidation();
+        name.TextChanged+=(_,_)=>RefreshValidation();
+        description.TextChanged+=(_,_)=>RefreshValidation();
 
         blankSpecular.IsEnabled=blankSpecularPath.Length>0;
         if(!blankSpecular.IsEnabled)ToolTip.SetTip(blankSpecular,"The standard blank specular map is not installed.");
@@ -297,9 +294,9 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         constructionTotals.Content=null;
         foreach(var image in totalImages)image.Dispose();
         totalImages.Clear();
-        constructionTotals.Content=new StackPanel {Spacing=8,Children={new TextBlock {Text="Total",FontWeight=FontWeight.Bold},ConstructionCostPresentation.Totals(draft.Phases.Select(phase=>new ConstructionCostPhase(
+        constructionTotals.Content=ConstructionCostPresentation.Totals(draft.Phases.Select(phase=>new ConstructionCostPhase(
             phase.Token,phase.OriginalMetadata?["amount_basis"]?.ToString()??phase.OriginalMetadata?["basis"]?.ToString()??"SURFACE_AREA",
-            phase.Cost.ToDictionary(cost=>cost.Key,cost=>(decimal)cost.Value,StringComparer.OrdinalIgnoreCase))),library.GameRoot,priceEra.SelectedItem?.ToString()??"mid",totalImages,defaultBasis:"SURFACE_AREA")}};
+            phase.Cost.ToDictionary(cost=>cost.Key,cost=>(decimal)cost.Value,StringComparer.OrdinalIgnoreCase))),library.GameRoot,priceEra.SelectedItem?.ToString()??"mid",totalImages,defaultBasis:"SURFACE_AREA");
     }
 
     private void AddPhase(SurfacePhaseDraft? seed)
@@ -351,10 +348,9 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
 
     private void Sync()
     {
-        draft.Name=(name.Text??"").Trim();draft.Source=(source.Text??"").Trim();
-        draft.Description=description.Text??"";draft.Set=set.Text??"";
-        string tagText=tags.Text??"";
-        draft.Tags=tagText==originalTagText?originalTags:tagText.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+        draft.Name=(name.Text??"").Trim();
+        draft.Description=description.Text??"";
+        draft.Tags=tags.Tags.ToArray();
         draft.DiffusePath=(diffuse.Text??"").Trim();
         draft.SpecularPath=(specular.Text??"").Trim();
         draft.BumpPath=(bump.Text??"").Trim();
@@ -400,7 +396,7 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
     {
         Sync();
         string phases=string.Join(";",draft.Phases.Select(phase=>phase.Token+"|"+phase.ShowChannel.ToString(CultureInfo.InvariantCulture)+"|"+string.Join(",",phase.Cost.OrderBy(cost=>cost.Key,StringComparer.OrdinalIgnoreCase).Select(cost=>cost.Key+"="+cost.Value.ToString("R",CultureInfo.InvariantCulture)))));
-        return System.Text.Json.JsonSerializer.Serialize(new{draft.Id,draft.Name,draft.Description,draft.Set,draft.Tags,draft.Source,draft.DiffusePath,draft.SpecularPath,draft.BumpPath,draft.RenderChannel,phases,draft.DiffuseStrength,draft.SpecularStrength,draft.BumpStrength,draft.AmbientStrength,draft.SpecularPower});
+        return System.Text.Json.JsonSerializer.Serialize(new{draft.Id,draft.Name,draft.Description,draft.Tags,tags.PendingText,draft.DiffusePath,draft.SpecularPath,draft.BumpPath,draft.RenderChannel,phases,draft.DiffuseStrength,draft.SpecularStrength,draft.BumpStrength,draft.AmbientStrength,draft.SpecularPower});
     }
 
     private bool IsDirty(){try{return !Signature().Equals(openSignature,StringComparison.Ordinal);}catch(Exception){return true;}}
@@ -455,6 +451,7 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
     private async Task SaveAsync()
     {
         if(working)return;
+        tags.CommitPending();
         RefreshValidation();
         if(issues.FirstOrDefault() is {} issue){error.Text="The surface was not saved: "+issue.Message;return;}
         working=true;editContent.IsEnabled=false;save.IsEnabled=false;cancel.IsEnabled=false;
@@ -557,7 +554,9 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
             FontSize = 12, Foreground = Brush.Parse("#615D50") });
         var filename = new TextBlock { Name = "Surface" + map + "Filename", VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis };
-        var choose = new EditorPrimaryButton("Change texture") { Name = "BrowseSurface" + map };
+        var choose = new Button { Name = "BrowseSurface" + map, Classes = { "editorAction", "catalogueEditAction" },
+            FontSize = 14, MinHeight = 38, MinWidth = 124, Padding = new(10,6),
+            HorizontalContentAlignment = HorizontalAlignment.Center };
         choose.Click += async (_, _) => await Browse(path);
         void Update()
         {
@@ -565,7 +564,7 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
             filename.Text = empty ? "No texture selected" : Path.GetFileName(path.Text);
             ToolTip.SetTip(filename, empty ? null : path.Text);
             string action = empty ? "Choose texture" : "Change texture";
-            choose.Caption = action;
+            choose.Content = action;
             AutomationProperties.SetName(choose, action + " for " + map.ToString().ToLowerInvariant());
         }
         Update();

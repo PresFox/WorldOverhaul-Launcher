@@ -5,6 +5,30 @@ namespace WorldOverhaul.Injector;
 
 internal static class CatalogueIdentity
 {
+    internal static string Source(JsonObject entry, bool nativeFallback = true)
+    {
+        if (entry["source"] is JsonValue source && source.TryGetValue<string>(out var name) && !string.IsNullOrWhiteSpace(name))
+            return name;
+        bool isNative = entry["native"] is JsonValue flag && flag.TryGetValue<bool>(out var native) ? native : nativeFallback;
+        return isNative ? "Native" : "Custom";
+    }
+
+    // Provenance and the legacy set belong to the catalogue, not the editor form.
+    internal static void ApplyAssetMetadata(JsonObject entry, JsonObject? existing)
+    {
+        if (existing == null)
+        {
+            entry["source"] = "Custom";
+            entry.Remove("set");
+            return;
+        }
+        foreach (string key in new[] { "source", "set" })
+        {
+            if (existing.TryGetPropertyValue(key, out var value)) entry[key] = value?.DeepClone();
+            else entry.Remove(key);
+        }
+    }
+
     // Early footpath catalogues use the definition reference itself as their id.
     // Current catalogues use the same numeric identity policy as every road.
     internal static string FootpathReference(JsonElement entry)

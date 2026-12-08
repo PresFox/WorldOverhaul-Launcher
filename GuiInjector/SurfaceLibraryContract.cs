@@ -20,8 +20,9 @@ internal sealed class SurfaceDraft
         copy.Id=id;
         return copy;
     }
-    internal string Id="",Name="",Source="Custom",DiffusePath="",SpecularPath="",BumpPath="";
-    internal string Description="",Set="";
+    internal string Id="",Name="",DiffusePath="",SpecularPath="",BumpPath="";
+    internal string Source=>Existing?.Source??"Custom";
+    internal string Description="";
     internal string[] Tags=[];
     internal double BumpStrength=1;
     internal string OriginalNormalSource="";

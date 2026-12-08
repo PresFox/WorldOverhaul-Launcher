@@ -28,6 +28,8 @@ internal static class ElectricityContentUiTests
    var previewSize=viewer.Bounds.Size;
    CatalogueTabTests.Details(editor);
    CatalogueTabTests.CheckHeader(editor,1,"SaveElectricityContent","CancelElectricityContent");
+   if(Find<TextBlock>("ElectricityContentSource").Text!=draft.Entry.Source || editor.GetVisualDescendants().OfType<Control>().Any(c=>c.Name=="ElectricityContentset"))
+    throw new Exception("Electricity metadata must show the recorded source and omit the Set field");
    if(!Find<TextBox>("ElectricityContentName").IsEffectivelyVisible || Find<ComboBox>("ElectricityModelRole").IsEffectivelyVisible)
     throw new Exception("Details should expose metadata, while model part belongs to Appearance");
    CatalogueTabTests.Appearance(editor);

@@ -71,6 +71,9 @@ internal static class TreeContentEditorTests
             Check(nativeEditor.GetVisualDescendants().OfType<Expander>().Single(c=>c.Name=="TreeRenderingAdvanced").IsExpanded,
                 "reopening the tree editor must remember its rendering options in the same session");
             Check(nativeDraft.IsNew&&!nativeEditor.IsDirty&&sourceCatalogue.SequenceEqual(File.ReadAllBytes(catalogue)),"opening native edit creates only an in-memory copy");
+            CatalogueTabTests.Details(nativeEditor);
+            Check(Find<TextBlock>(nativeEditor,"TreeContentSource").Text=="Custom","a copied native tree should display Custom as its source");
+            CatalogueTabTests.Appearance(nativeEditor);
             var seasonal=Find<CheckBox>(nativeEditor,"TreeSeasonal");
             Check(seasonal.IsChecked==true,"native test tree has authored seasonal materials");
             Click(Find<ToggleButton>(nativeEditor,"CatalogueSeasonFall"));

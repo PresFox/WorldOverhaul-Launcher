@@ -39,8 +39,9 @@ internal static class TreeContentLibraryTests
         var draft=library.Edit(library.Resolve("pine1")!);Check(draft.IsNew,"native edit copies");
         Check(File.ReadAllBytes(catalogue).SequenceEqual(original),"open/cancel no write");draft.Name="My pine";
         var saved=library.Save(draft);Check(saved.Id==5&&saved.Location=="local"&&saved.InternalName=="my_pine","fresh numeric and internal identity");
-        Check(library.Resolve("pine1")!.Location=="native","source entry retained");
-        Check(saved.Data["unknown"]!["keep"]!.GetValue<string>()=="unchanged"&&!saved.Data.ContainsKey("source"),"unknown metadata and no source field");
+        var originalTree=library.Resolve("pine1")!;
+        Check(originalTree.Location=="native"&&!originalTree.Data.ContainsKey("source"),"copy preserves the source tree's legacy metadata");
+        Check(saved.Data["unknown"]!["keep"]!.GetValue<string>()=="unchanged"&&(string?)saved.Data["source"]=="Custom","copy preserves unknown metadata and records Custom as its source");
         Check(File.Exists(saved.ModelPath)&&File.Exists(saved.PreviewPath)&&File.Exists(saved.TopPreviewPath),"copied model/previews");
         string material=File.ReadAllText(saved.MaterialPath);Check(material.Contains("$TEXTURE_MTL 0 leaves.dds")&&material.Contains("$CUSTOM_TOKEN keep")&&material.Contains("; preserve comment"),"native texture localization retains directives/comments");
         Check(File.Exists(Path.Combine(saved.Folder,"pine_fall.mtl"))&&File.Exists(Path.Combine(saved.Folder,"leaves_winter.dds")),"seasonal material and texture copy");
@@ -66,7 +67,11 @@ internal static class TreeContentLibraryTests
         var changedAsset=library.Edit(library.Resolve(renamed.InternalName)!);byte[] modelBefore=File.ReadAllBytes(renamed.ModelPath);File.AppendAllText(renamed.ModelPath,"changed");Reject(()=>library.Save(changedAsset),"external asset edit");File.WriteAllBytes(renamed.ModelPath,modelBefore);
 
         var fresh=library.NewDraft();fresh.Name="Imported tree";library.ImportAsset(fresh,"model",Path.Combine(native,"pine2.nmf"));library.ImportAsset(fresh,"material",Path.Combine(native,"pine.mtl"));
-        var imported=library.Save(fresh);Check(imported.Id==6&&File.Exists(imported.ModelPath),"create from valid chosen assets");
+        var imported=library.Save(fresh);Check(imported.Id==6&&File.Exists(imported.ModelPath)&&(string?)imported.Data["source"]=="Custom","create from valid chosen assets with Custom source");
+        var legacy=library.EditShared(library.Resolve("pine99")!);
+        legacy.Name="Renamed legacy pine";legacy.Data["source"]="Custom";
+        var savedLegacy=library.Save(legacy);
+        Check(savedLegacy.Name==legacy.Name&&!library.Resolve(savedLegacy.Reference)!.Data.ContainsKey("source"),"editing a legacy tree must leave its missing source untouched");
         var invalid=library.Edit(imported);invalid.Data["scale"]=new JsonArray(2,1);Reject(()=>library.Save(invalid),"invalid scale range");
         foreach(var (key,value) in new (string,JsonNode)[]{("billboard_variations",JsonValue.Create(2.5)!), ("billboard_variations",JsonValue.Create(6)!), ("color",new JsonArray(2,1)), ("color_variation",new JsonArray(1,1)), ("clip_offset_high",JsonValue.Create("NaN")!)}){
             var badRendering=library.Edit(imported);badRendering.Data[key]=value;var before=Snapshot(root,cache);

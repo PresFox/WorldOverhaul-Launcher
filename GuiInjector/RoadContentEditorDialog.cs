@@ -24,7 +24,7 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
     private readonly Image previewImage=new(){Name="SelectedContentPreview",Height=110,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left};
     private Avalonia.Media.Imaging.Bitmap? previewBitmap,topBitmap;
     private readonly Image topImage=new(){Name="ContentTopPreview",Height=110,Stretch=Stretch.Uniform};
-    private readonly TextBox name,description,set,category,model,material,preview,previewTop;
+    private readonly TextBox name,description,category,model,material,preview,previewTop;
     readonly ComboBox season=new(){Name="ContentSeason",ItemsSource=new[]{"grow","harvest","winter"},SelectedIndex=0};
     bool changingAppearance;
     private readonly TextBlock error=new(){Name="RoadContentError",Foreground=Brush.Parse("#9C352A"),TextWrapping=TextWrapping.Wrap};
@@ -54,18 +54,18 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         bool lights=draft.Kind==RoadContentKind.Lights;
         Name="RoadContentEditorDialog";Title=(draft.Existing==null?"Add ":"Edit ")+ContentNoun;
         Background=Brush.Parse("#F0E9D8");Foreground=Brush.Parse("#302D26");FontSize=14;
-        name=Box("ContentName",S("name"));description=Box("ContentDescription",S("description"));set=Box("ContentSet",S("set"));category=Box("ContentCategory",S("category"));category.IsReadOnly=draft.Existing!=null||RoadContentLibrary.IsPole(draft.Kind);previewTop=Box("ContentPreviewTop",draft.PreviewTopPath);
+        name=Box("ContentName",S("name"));description=Box("ContentDescription",S("description"));category=Box("ContentCategory",S("category"));category.IsReadOnly=draft.Existing!=null||RoadContentLibrary.IsPole(draft.Kind);previewTop=Box("ContentPreviewTop",draft.PreviewTopPath);
         model=Box("ContentModel",draft.ModelPath);material=Box("ContentMaterial",draft.MaterialPath);preview=Box("ContentPreview",draft.PreviewPath);
         var cancel=Button("Cancel",()=>Close(false),"secondaryAction");cancel.Name="CancelRoadContent";
         if(draft.Existing==null)completion=new CatalogueCompletion();
         save=Button("Save changes",()=>_=Save(),"saveAction");save.Name="SaveRoadContent";
         var identity=new StackPanel{Spacing=8};
         var nameField=Mark("Name",Field("Name",name),()=>RoadContentRequirements.Name(name.Text));
-        var setField=Field("Set",set);
+        var sourceField=SourceField("ContentSource",CatalogueIdentity.Source(draft.Data));
         if(draft.Existing==null||draft.Data.ContainsKey("category")){
             identity.Children.Add(nameField);
-            identity.Children.Add(Pair(setField,Field("Category",category)));
-        }else identity.Children.Add(Pair(nameField,setField));
+            identity.Children.Add(Pair(sourceField,Field("Category",category)));
+        }else identity.Children.Add(Pair(nameField,sourceField));
         identity.Children.Add(Field("Description",description));
         var details=new StackPanel{Spacing=10};
         details.Children.Add(Panel(identity));details.Children.Add(Panel(Mark("Construction",construction,()=>RoadContentRequirements.Recipe(draft.Active))));
@@ -301,7 +301,6 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
     {
         draft.Data["name"]=name.Text?.Trim()??"";
         if(draft.Data.ContainsKey("description")||!string.IsNullOrEmpty(description.Text))draft.Data["description"]=description.Text??"";
-        if(draft.Data.ContainsKey("set")||!string.IsNullOrEmpty(set.Text))draft.Data["set"]=set.Text??"";
         if(draft.Existing==null){if(!string.IsNullOrWhiteSpace(category.Text))draft.Data["category"]=category.Text.Trim();else draft.Data.Remove("category");}
         
         draft.ModelPath=AssetPath(model);draft.MaterialPath=AssetPath(material);draft.PreviewPath=AssetPath(preview);draft.PreviewTopPath=AssetPath(previewTop);if(draft.ActiveData["material_variants"] is JsonObject)draft.Active.SelectSeason(draft.Active.SelectedSeason);

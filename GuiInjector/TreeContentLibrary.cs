@@ -94,7 +94,7 @@ internal sealed class TreeContentLibrary
     {
         if(template!=null){var copy=Draft(template,false);copy.Name=template.Name+" copy";return copy;}
         return new(){OriginalCatalogue=Read(),Data=new JsonObject{
-            ["name"]="",["type"]="tree",["location"]="local",["model"]="",["material"]="",
+            ["name"]="",["source"]="Custom",["type"]="tree",["location"]="local",["model"]="",["material"]="",
             ["seasons"]=new JsonObject{["seasons"]=false},["scale"]=new JsonArray(.85,1.2),["mature_height_m"]=10,
             ["color"]=new JsonArray(.95,1.15),["billboard_distance"]=200,["clip_offset_high"]=.25,["clip_offset_billboard"]=.7,
             ["clip_offset_shot_diff"]=.42,["clip_offset_shot_bump"]=.42,["optimization_clip_x"]=1,["optimization_clip_y"]=1,
@@ -106,6 +106,7 @@ internal sealed class TreeContentLibrary
         var current=entries.OfType<JsonObject>().SingleOrDefault(n=>n["id"]!.GetValue<long>()==entry.Id);
         if(current==null||!JsonNode.DeepEquals(current,entry.Data))throw new IOException("Tree catalogue changed. Refresh before editing.");
         var draft=new TreeContentDraft{Existing=edit?entry:null,Template=entry,OriginalCatalogue=snapshot,Data=(JsonObject)entry.Data.DeepClone()};
+        if(!edit)CatalogueIdentity.ApplyAssetMetadata(draft.Data,null);
         draft.Assets["model"]=entry.ModelPath;draft.Assets["material"]=entry.MaterialPath;
         if(entry.PreviewPath.Length>0)draft.Assets["preview"]=entry.PreviewPath;
         if(entry.TopPreviewPath.Length>0)draft.Assets["preview_top"]=entry.TopPreviewPath;
@@ -188,6 +189,7 @@ internal sealed class TreeContentLibrary
         Check(draft);CheckAssets(draft);Validate(draft);
         var document=Parse(draft.OriginalCatalogue);var items=Items(document);ValidateIdentities(items);
         var data=(JsonObject)draft.Data.DeepClone();string? createdFolder=null,stageFolder=null;var createdFiles=new List<string>();
+        CatalogueIdentity.ApplyAssetMetadata(data,draft.Existing?.Data);
         var retiredBillboards=new List<(string Path,string Backup)>();bool committed=false;
         bool appearanceChanged=AppearanceChanged(draft);
         string folder;

@@ -37,6 +37,7 @@ internal static class AssemblyRequiredFieldsTests
                 !Find<Button>(editor, "ChooseAssemblyMaterial").IsEffectivelyEnabled,
                 "An explicit Mid choice must display its completed read-only appearance");
             CatalogueTabTests.Details(editor);
+            Check(Find<TextBlock>(editor, "AssemblySource").Text == "Custom", "A conveyor copy shows its source as Custom");
             var name = Find<TextBox>(editor, "AssemblyName");
             string originalName = name.Text!;
             name.Text = " "; Pump();

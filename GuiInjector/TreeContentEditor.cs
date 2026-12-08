@@ -61,7 +61,8 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         name.TextChanged+=(_,_)=>{draft.Name=name.Text??"";RefreshCompletion();};
         var nameField=Field("Name",name);
         var identity=completion?.Field("Name",nameField,()=>string.IsNullOrWhiteSpace(draft.Name)?"Enter a tree name.":null)??nameField;
-        details.Children.Add(Pair(identity,AssetRow("preview_top","Top preview")));
+        details.Children.Add(Pair(identity,SourceField("TreeContentSource",CatalogueIdentity.Source(draft.Data, nativeFallback:draft.Existing?.IsNative==true))));
+        details.Children.Add(AssetRow("preview_top","Top preview"));
         var assets=new StackPanel{Spacing=8};
         assets.Children.Add(AssetRow("model","Model"));
         var seasonRows = TreeSeasons.ToDictionary(item => item.Key, item => AssetRow(item.Key, "Material"));

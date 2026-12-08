@@ -3,12 +3,22 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using Avalonia.Media;
 
 namespace WorldOverhaul.Injector;
 
 internal static class CatalogueEditorFields
 {
     internal static StackPanel Field(string label, Control input) => Field(new TextBlock { Text = label }, input);
+
+    internal static StackPanel SourceField(string valueName, string value)
+    {
+        var source = new TextBlock { Name = valueName, Text = value, MinHeight = 32, Padding = new(0, 6),
+            FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
+        var caption = new TextBlock { Text = "Source" };
+        AutomationProperties.SetLabeledBy(source, caption);
+        return Field(caption, source);
+    }
 
     internal static StackPanel Field(TextBlock caption, Control input)
     {

@@ -25,6 +25,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     readonly TextBlock modelName = Label(""), materialName = Label(""), status = Label("");
     readonly Image thumbnail = new() { Height = 88, MaxWidth = 144, Stretch = Stretch.Uniform };
     readonly Button save, generate;
+    readonly CatalogueTagEditor? tagEditor;
     readonly Control modelField, materialField, partField;
     readonly CatalogueCompletion completion = new();
     CatalogueCompletion partChecks = new();
@@ -84,22 +85,16 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         save = ActionButton("Save changes", "SaveAssembly", "saveAction", () => _ = Run(Save));
         var cancel = ActionButton("Cancel", "CancelAssembly", "secondaryAction", () => Close(false));
         var details = new StackPanel { Spacing = 12 };
-        details.Children.Add(Pair(TextField("name", "Name"), TextField("set", "Set")));
+        details.Children.Add(Pair(TextField("name", "Name"), SourceField("AssemblySource", CatalogueIdentity.Source(draft.Data))));
         details.Children.Add(TextField("description", "Description"));
         var classification = new List<Control>();
         if (draft.Data["tags"] is JsonArray tags && tags.All(tag => tag is JsonValue value && value.TryGetValue<string>(out _)))
         {
-            string previous = string.Join(", ", tags.Select(t => t!.GetValue<string>()));
-            var input = new TextBox { Name = "AssemblyTags", Text = previous };
-            input.TextChanged += (_, _) =>
+            tagEditor = new CatalogueTagEditor("AssemblyTags", tags.Select(t => t!.GetValue<string>()), () =>
             {
-                if (previous == input.Text) return;
-                previous = input.Text ?? "";
-                draft.Data["tags"] = new JsonArray(previous
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(s => (JsonNode?)JsonValue.Create(s)).ToArray());
-            };
-            classification.Add(Field("Tags (comma-separated)", input));
+                draft.Data["tags"] = new JsonArray(tagEditor!.Tags.Select(tag => (JsonNode?)JsonValue.Create(tag)).ToArray());
+            }) { Name = "AssemblyTagEditor" };
+            classification.Add(Field("Tags", tagEditor));
         }
         foreach (var key in new[] { "category", "type", "bridge_type", "medium" })
             if (draft.Data[key] is JsonValue value && value.TryGetValue<string>(out var text))
@@ -144,7 +139,8 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         {
             if (approved) return;
             if (busy) { e.Cancel = true; return; }
-            if (draft.HasMidChoice || invalidLimits.Count > 0 || !JsonNode.DeepEquals(draft.Data, original))
+            if (draft.HasMidChoice || invalidLimits.Count > 0 || !string.IsNullOrEmpty(tagEditor?.PendingText) ||
+                !JsonNode.DeepEquals(draft.Data, original))
             {
                 e.Cancel = true;
                 if (!prompting) _ = ConfirmDiscard();
@@ -329,6 +325,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
 
     async Task Save()
     {
+        tagEditor?.CommitPending();
         if (!draft.IsNew && !await MainWindow.ConfirmCoreAction(this, Title ?? "Save catalogue item",
             "Save this catalogue item for every definition that uses it?", "Save changes", "saveAction")) return;
         await CompletePreviews();

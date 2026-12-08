@@ -1,4 +1,6 @@
-<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="WorldOverhaul.Injector.InjectorApp">
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:editor="clr-namespace:WorldOverhaul.BuildingEditor.Ui;assembly=WorldOverhaul.BuildingEditor"
+             x:Class="WorldOverhaul.Injector.InjectorApp">
   <Application.Resources>
     <ControlTheme x:Key="LauncherButtonTheme" TargetType="Button">
       <Setter Property="HorizontalAlignment" Value="Left"/>
@@ -121,6 +123,13 @@
     </Style>
     <Style Selector="Button.editorAction.configurationAction:pointerover"><Setter Property="Background" Value="#C9DEED"/></Style>
     <Style Selector="Button.editorAction.configurationAction:pressed"><Setter Property="Background" Value="#B8D1E3"/></Style>
+    <Style Selector="Button.editorAction.catalogueEditAction">
+      <Setter Property="Background" Value="{x:Static editor:EditorPrimaryButton.ActionBackground}"/>
+      <Setter Property="BorderBrush" Value="{x:Static editor:EditorPrimaryButton.ActionBorder}"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="Button.editorAction.catalogueEditAction:pointerover"><Setter Property="Background" Value="{x:Static editor:EditorPrimaryButton.ActionHover}"/></Style>
+    <Style Selector="Button.editorAction.catalogueEditAction:pressed"><Setter Property="Background" Value="{x:Static editor:EditorPrimaryButton.ActionPressed}"/></Style>
     <Style Selector="Button.launcherAction.launcherSave, Button.editorAction.saveAction, Button.editorAction.roadSaveAction">
       <Setter Property="Background" Value="#2F6846"/><Setter Property="Foreground" Value="#FFF0D6"/><Setter Property="BorderBrush" Value="#234C34"/>
     </Style>

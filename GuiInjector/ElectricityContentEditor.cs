@@ -48,10 +48,8 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         save=Button("Save changes",()=>{},"SaveElectricityContent","saveAction");
         var name=new TextBox{Name="ElectricityContentName",Text=draft.Name};
         name.TextChanged+=(_,_)=>{draft.Name=name.Text??"";RefreshCompletion();};
-        var set=new TextBox{Name="ElectricityContentset",Text=draft.Data["set"]?.GetValue<string>()??""};
-        set.TextChanged+=(_,_)=>draft.Data["set"]=set.Text??"";
         details.Children.Add(CatalogueEditorFields.Pair(CatalogueEditorFields.Field("Name",Required("Name",name,draft.NameIssue)),
-            CatalogueEditorFields.Field("Set",set)));
+            CatalogueEditorFields.SourceField("ElectricityContentSource",CatalogueIdentity.Source(draft.Data))));
         var description=new TextBox{Name="ElectricityContentdescription",Text=draft.Data["description"]?.GetValue<string>()??""};
         description.TextChanged+=(_,_)=>draft.Data["description"]=description.Text??"";
         details.Children.Add(CatalogueEditorFields.Field("Description",description));

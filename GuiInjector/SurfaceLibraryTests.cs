@@ -114,11 +114,11 @@ internal static partial class SurfaceLibraryTests
         library.Save(draft,false,FramePng);
         Check(FramePng.SequenceEqual(File.ReadAllBytes(draft.Existing.PreviewPath)),"confirmed rename did not save the supplied native frame");
         draft=library.Edit(library.Load().Single());draft.AmbientStrength=Math.Min(2,draft.AmbientStrength+.1);
-        draft.Description="Updated description";draft.Set="Fixture set";draft.Tags=["brick","historic","road"];
+        draft.Description="Updated description";draft.Tags=["brick","historic","road"];
         library.Save(draft,false,before);
         Check(before.SequenceEqual(File.ReadAllBytes(draft.Existing!.PreviewPath)),"appearance edit did not save the new frame verbatim");
         var reopened=library.Edit(library.Load().Single());
-        Check(reopened.Description==draft.Description&&reopened.Set==draft.Set&&reopened.Tags.SequenceEqual(draft.Tags),"general settings changed after reopening");
+        Check(reopened.Description==draft.Description&&reopened.Tags.SequenceEqual(draft.Tags),"general settings changed after reopening");
     }
 
     private static bool IsAtOrUnder(string path,string parent)=>

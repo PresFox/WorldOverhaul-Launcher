@@ -28,7 +28,11 @@ internal static partial class RoadContentLibraryTests
             Check(library.MaterialText(draft).Contains("$SUBMATERIAL"),"JSON material authority");
             Check(library.Validate(draft)==null,"native validation: "+library.Validate(draft));
             draft.Data["name"]=native.Name+" test";draft.Data["source"]="Test source";draft.Data["unknown_test_metadata"]=42;
-            var saved=library.Save(draft);Check(CatalogueMaterial.Read(saved.Data)==File.ReadAllText(Path.Combine(saved.Folder,saved.Data["material"]!.GetValue<string>())),"generated material equals authoritative JSON");if(kind==RoadContentKind.Lights)Check(File.ReadAllText(Path.Combine(saved.Folder,saved.Data["material"]!.GetValue<string>())).Contains("$TEXTURE_NOMIP_MTL 0"),"NOMIP semantics preserved");Check(!saved.IsCustom,"native flag preserved");Check(saved.Data["source"]!.GetValue<string>()=="Test source","source roundtrip");Check(saved.Data["unknown_test_metadata"]!.GetValue<int>()==42,"metadata preservation");
+            var saved=library.Save(draft);
+            Check(CatalogueMaterial.Read(saved.Data)==File.ReadAllText(Path.Combine(saved.Folder,saved.Data["material"]!.GetValue<string>())),"generated material equals authoritative JSON");
+            if(kind==RoadContentKind.Lights)Check(File.ReadAllText(Path.Combine(saved.Folder,saved.Data["material"]!.GetValue<string>())).Contains("$TEXTURE_NOMIP_MTL 0"),"NOMIP semantics preserved");
+            Check(!saved.IsCustom&&JsonNode.DeepEquals(saved.Data["source"],native.Data["source"]),"a draft cannot change a native item's provenance");
+            Check(saved.Data["unknown_test_metadata"]!.GetValue<int>()==42,"metadata preservation");
             bool rejected=false;try{library.Remove(saved);}catch(IOException){rejected=true;}Check(rejected,"native removal protected");
             var copy=library.NewDraft(kind);copy.Data=(JsonObject)saved.Data.DeepClone();copy.Data["id"]="test_custom_"+kind.ToString().ToLowerInvariant();copy.Data["name"]="Test custom";
             copy.ModelPath=Path.Combine(saved.Folder,saved.Data["model"]!.GetValue<string>());copy.MaterialPath=Path.Combine(saved.Folder,saved.Data["material"]!.GetValue<string>());copy.PreviewPath=saved.PreviewPath;
@@ -67,7 +71,8 @@ internal static partial class RoadContentLibraryTests
             Check(saved.Data["type"]!.GetValue<string>()==type&&saved.Data["dimensions"] is JsonObject,"pole type and dimensions roundtrip");
             Check(saved.Data["era"]?.GetValue<string>()==entry.Data["era"]?.GetValue<string>(),"pole metadata preservation");
             draft=library.Edit(saved);draft.Data["type"]="unsupported";Check(library.Validate(draft)!=null,"unsupported prop type rejected");
-            draft=library.Edit(saved);draft.Data["source"]="";Check(library.Validate(draft)!=null,"empty source rejected");
+            draft=library.Edit(saved);draft.Data["source"]="";
+            Check(library.Validate(draft)==null&&JsonNode.DeepEquals(library.Save(draft).Data["source"],entry.Data["source"]),"an empty draft source cannot erase the original supplier");
         }
         var other=library.CopyDraft(library.Load(RoadContentKind.Barriers).First());
         other.Data["type"]="other";other.Data["name"]="Other prop fixture";

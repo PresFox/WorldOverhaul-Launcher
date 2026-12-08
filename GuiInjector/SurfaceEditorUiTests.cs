@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Media.Imaging;
@@ -76,6 +77,8 @@ internal static class SurfaceEditorUiTests
                     var newDialog = Child(window, "SurfaceEditorDialog");
                     Check(Named<TextBox>(newDialog, "SurfaceDiffusePath").Text == (copyExisting ? library.Edit(native).DiffusePath : ""),
                         "new surface did not reflect the selected template");
+                    CatalogueTabTests.Details(newDialog);
+                    Check(Named<TextBlock>(newDialog, "SurfaceSource").Text == "Custom", "blank or copied surface shows the template's source");
                     Click(Named<Button>(newDialog, "CancelSurface"));
                     WaitFor(() => !newDialog.IsVisible, "closing an untouched new draft prompted to discard");
                 }
@@ -236,9 +239,9 @@ internal static class SurfaceEditorUiTests
         double Left(Control control) => control.TranslatePoint(default, editor)!.Value.X;
         var settings = Named<Slider>(editor, "SurfaceDiffuseStrength").GetVisualAncestors().OfType<CatalogueMaterialSliders>().Single();
         Check(choose.All(button => Math.Abs(Left(button) - Left(choose[0])) < 1 &&
-            button.Bounds.Height >= 44 && button is WorldOverhaul.BuildingEditor.Ui.EditorPrimaryButton &&
+            button.MinHeight == 38 && button.MinWidth == 124 && button.Content is string && button.Classes.Contains("catalogueEditAction") &&
             button.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == Avalonia.Media.Color.Parse("#0078D4")),
-            "texture actions should align in one column and use the road viewer's blue editor button");
+            "text-only texture actions should retain their size and alignment and use the road viewer's blue palette");
         var sliders = settings.GetVisualDescendants().OfType<Slider>().ToArray();
         Check(sliders.Length == 5 && sliders.All(slider => slider.IsEffectivelyVisible &&
             Left(slider) + slider.Bounds.Width <= Left(viewport) && Math.Abs(Left(slider) - Left(sliders[0])) < 1),
@@ -303,9 +306,10 @@ internal static class SurfaceEditorUiTests
         Render(editor, Path.Combine(output, "surface-material-sliders.png"), (int)editor.Width, (int)editor.Height);
         CatalogueTabTests.Details(editor);
         Check(!viewer.IsEffectivelyVisible && name.IsEffectivelyVisible && save.IsEffectivelyVisible, "incorrect second page");
-        Check(Named<TextBox>(editor, "SurfaceIdentifier").IsReadOnly && Named<TextBox>(editor, "SurfaceSource").IsReadOnly, "catalogue identity or source is editable");
+        Check(Named<TextBox>(editor, "SurfaceIdentifier").IsReadOnly && Named<TextBlock>(editor, "SurfaceSource").Text == entry.Source,
+            "the editor must display the original source as a label and keep the catalogue identifier read-only");
+        Check(!editor.GetVisualDescendants().OfType<Control>().Any(c => c.Name == "SurfaceSet"), "obsolete Set field is present");
         Named<TextBox>(editor, "SurfaceDescription").Text = "Fixture metadata";
-        Named<TextBox>(editor, "SurfaceSet").Text = "Fixture set";
         CatalogueTabTests.Appearance(editor);
         Check(ReferenceEquals(viewer, Named<NativeAssetPreview>(editor, "SurfaceNativePreview")) && diffuse.Value != originalStrength,
             "returning to appearance lost the viewer or the material draft");
@@ -330,14 +334,14 @@ internal static class SurfaceEditorUiTests
         WaitFor(() => !editor.IsVisible, "metadata save did not close the editor: " + Named<TextBlock>(editor, "SurfaceEditorError").Text);
         var updated = library.Edit(library.Load().Single(e => e.Id == entry.Id));
         Check(captures == 2 && File.ReadAllBytes(entry.PreviewPath).SequenceEqual(SurfaceLibraryTests.FramePng), "a metadata-only save omitted the freshly captured frame");
-        Check(updated.Description == "Fixture metadata" && updated.Set == "Fixture set" && updated.Tags.SequenceEqual(originalTags), "metadata or tag order changed during save");
+        Check(updated.Description == "Fixture metadata" && updated.Tags.SequenceEqual(originalTags), "metadata or tag order changed during save");
         Check(materialBefore.SequenceEqual(File.ReadAllBytes(material)), "metadata-only save changed the material");
 
         var discard = new SurfaceEditorDialog(library, updated, headless: true);
         _ = discard.ShowDialog<bool>(owner);
         Dispatcher.UIThread.RunJobs();
         CatalogueTabTests.Details(discard);
-        Named<TextBox>(discard, "SurfaceTags").Text = "unsaved, tags";
+        Named<TextBox>(discard, "SurfaceTags").Text = "pending unsaved tag";
         Dispatcher.UIThread.RunJobs();
         discard.Close();
         Click(Named<Button>(Child(discard, "SurfaceDiscardConfirm"), "KeepEditing"));
@@ -406,8 +410,25 @@ internal static class SurfaceEditorUiTests
             Named<NativeAssetPreview>(editor, "SurfaceNativePreview").IsEffectivelyVisible, "selected diffuse did not update the row and live preview");
         CatalogueTabTests.Details(editor);
         Named<TextBox>(editor, "SurfaceName").Text = FixtureName;
-        Named<TextBox>(editor, "SurfaceTags").Text = "fixture, paths";
-        Dispatcher.UIThread.RunJobs();
+        var tagInput = Named<TextBox>(editor, "SurfaceTags");
+        void EnterTag(string label)
+        {
+            tagInput.Text = label;
+            tagInput.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+            Dispatcher.UIThread.RunJobs();
+            Check(string.IsNullOrEmpty(tagInput.Text), "Enter did not consume the tag input");
+        }
+        var tagEditor = Named<Control>(editor, "SurfaceTagEditor");
+        Button[] RemoveButtons() => tagEditor.GetVisualDescendants().OfType<Button>()
+            .Where(b => AutomationProperties.GetName(b)?.StartsWith("Remove tag ", StringComparison.Ordinal) == true).ToArray();
+        EnterTag("  fixture  ");
+        EnterTag("FiXtUrE");
+        EnterTag("remove me");
+        var remove = RemoveButtons().Single(b => AutomationProperties.GetName(b) == "Remove tag remove me");
+        Check(RemoveButtons().Length == 2 && Equals(remove.Content, "×"), "tag chips lost trimming, duplicate detection or removal affordance");
+        Click(remove);
+        Check(AutomationProperties.GetName(RemoveButtons().Single()) == "Remove tag fixture",
+            "removing a tag must preserve the other chips");
         Check(save.IsEnabled, "an empty construction recipe disabled Save on a valid new surface");
         void AddPhase()
         {
@@ -427,6 +448,21 @@ internal static class SurfaceEditorUiTests
         var amount = Named<NumericUpDown>(editor, "SurfaceAmount_0_workers");
         Check(amount.Value == .25m, "worker amount lost after selection");
         Check(Named<Border>(editor, "SurfaceCostRow_0_workers").GetVisualDescendants().OfType<Image>().Any(image => image.Source != null), "worker resource icon missing");
+        var phase = Named<Border>(editor, "SurfacePhase_0");
+        var price = Named<ComboBox>(editor, "SurfaceCostEra");
+        var totals = Named<Grid>(editor, "ConstructionTotals");
+        var header = Named<Grid>(editor, "SurfaceConstructionTotalsHeader");
+        var phaseOrigin = phase.TranslatePoint(default, editor)!.Value;
+        var headerOrigin = header.TranslatePoint(default, editor)!.Value;
+        var totalsOrigin = totals.TranslatePoint(default, editor)!.Value;
+        Check(price.GetVisualAncestors().Contains(header) && headerOrigin.Y >= phaseOrigin.Y + phase.Bounds.Height - 1 &&
+            totalsOrigin.Y >= headerOrigin.Y + header.Bounds.Height - 1, "price era belongs between the phase cards and the totals table");
+        Check(Math.Abs(totalsOrigin.X - phaseOrigin.X) <= 1 && Math.Abs(totals.Bounds.Width - phase.Bounds.Width) <= 1,
+            "price table must align with both edges of the phase cards");
+        var changePhase = Named<Button>(editor, "ChangeSurfacePhase_0");
+        Check(Equals(changePhase.Content, "Change phase") && changePhase.MinWidth == 140 && changePhase.Height == 36 &&
+            changePhase.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == Avalonia.Media.Color.Parse("#0078D4"),
+            "changing a phase must retain its text and button size with the blue edit colour");
         Check(save.IsEnabled, "valid new surface cannot save: " + Named<TextBlock>(editor, "SurfaceSaveReason").Text);
         AddPhase();
         Check(!save.IsEnabled, "incomplete second phase allowed Save");
@@ -437,6 +473,7 @@ internal static class SurfaceEditorUiTests
         Click(Named<Button>(picker, "CancelConstructionResource"));
         Check(save.IsEnabled, "cancelling the resource picker or removing the incomplete phase invalidated the draft");
         Render(editor, Path.Combine(output, "surface-construction.png"), (int)editor.Width, (int)editor.Height);
+        tagInput.Text = "paths"; // Saving also consumes a final tag typed without Enter.
         Click(save);
         WaitFor(() => !editor.IsVisible, "new surface did not save: " + Named<TextBlock>(editor, "SurfaceEditorError").Text);
         var entry = library.Load().Single(e => e.Name == FixtureName);

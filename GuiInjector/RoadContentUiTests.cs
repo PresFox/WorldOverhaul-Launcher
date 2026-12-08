@@ -52,6 +52,7 @@ internal static class RoadContentUiTests
                 Find<NumericUpDown>(editor,"SelectedLampHeight").Value=8m;
                 Check(JsonNode.DeepEquals(originalMid,draft.Eras["mid"].Data),"old-era controls do not alter Mid");
                 CatalogueTabTests.Details(editor);
+                Check(Find<TextBlock>(editor,"ContentSource").Text==CatalogueIdentity.Source(entry.Data),"shared light should show the catalogue's source");
                 Check(Find<TextBox>(editor,"ContentName").IsEffectivelyVisible&&Find<Button>(editor,"SaveRoadContent").IsEffectivelyVisible,"Details tab shows the name field and Save");
                 var oldRecipe=editor.GetVisualDescendants().OfType<CatalogueRecipeEditor>().Single();
                 Click(Find<Button>(editor,"CatalogueEraMid"));
@@ -145,6 +146,7 @@ internal static class RoadContentUiTests
         var appearance=Find<Grid>(empty,"CatalogueAppearance");
         Check(appearance.GetVisualDescendants().OfType<Control>().Count(c=>c.Classes.Contains("catalogueIssue")&&c.IsVisible)>=2,"missing model and material have field warnings");
         CatalogueTabTests.Details(empty);
+        Check(Find<TextBlock>(empty,"ContentSource").Text=="Custom","blank light should show Custom as its source");
         Check(!CanSave(empty),"empty draft cannot save");
         Check(Find<Grid>(empty,"CatalogueDetails").GetVisualDescendants().OfType<Control>().Any(c=>c.Classes.Contains("catalogueIssue")&&c.IsVisible),"missing name is marked on Details");
         Click(Find<Button>(empty,"CancelRoadContent"));Check(!empty.IsVisible,"reviewing warnings does not dirty the draft");
@@ -169,6 +171,7 @@ internal static class RoadContentUiTests
         Check(!editor.IsVisible&&editor.SavedEntry!=null,"save explicit Mid selections from the editor");
 
         var copy=Open(library.CopyDraft(source));CatalogueTabTests.Details(copy);
+        Check(Find<TextBlock>(copy,"ContentSource").Text=="Custom","copied light should show Custom as its source");
         Check(CanSave(copy),"an intact catalogue copy is immediately ready");
         Find<TextBox>(copy,"ContentName").Text="  ";Pump();Check(!CanSave(copy),"removing a copy name disables Save");
         Find<TextBox>(copy,"ContentName").Text="Copy ready";Pump();Check(CanSave(copy),"a replacement name enables Save");

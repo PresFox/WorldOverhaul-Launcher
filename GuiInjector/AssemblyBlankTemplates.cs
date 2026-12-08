@@ -8,7 +8,7 @@ internal sealed partial class AssemblyCatalogue
     // can be authored with the same editor even before a catalogue has examples.
     internal JsonObject EmptyTemplate(JsonObject? subtype = null)
     {
-        var entry=new JsonObject { ["name"]="",["source"]="Custom",["set"]="",["description"]="" };
+        var entry=new JsonObject { ["name"]="",["source"]="Custom",["description"]="" };
         var view=new JsonObject { ["construction_phases"]=new JsonArray() };
         var schema=(subtype?["era"]?["mid"] ?? subtype?["era"]?["default"] ?? subtype) as JsonObject;
         string Subtype(string field,string fallback) => (string?)subtype?[field] ?? fallback;

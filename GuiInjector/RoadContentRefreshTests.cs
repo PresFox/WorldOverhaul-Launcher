@@ -67,8 +67,10 @@ internal static class RoadContentRefreshTests
         draft.MaterialPath=imported;draft.Active.MaterialImported=true;
         draft.SelectSeason("grow");draft.SelectSeason("winter");Check(draft.MaterialPath==imported,"season selection retains import");
         draft.ActiveData["construction_phases"]=new JsonArray(new JsonObject{["phase"]="TEST_PHASE",["future_phase"]=17,["cost"]=new JsonObject{["steel"] = .25,["workers"]=1}});
-        draft.Data["description"]="Description edit";draft.Data["set"]="Test set";
+        draft.Data["description"]="Description edit";draft.Data["set"]="Test set";draft.Data["source"]="Replacement supplier";
         var saved=library.Save(draft);var reopen=library.Edit(saved);reopen.SelectedEra="old";reopen.SelectSeason("winter");
+        Check(saved.Data.ContainsKey("set")==prop.Data.ContainsKey("set")&&JsonNode.DeepEquals(saved.Data["set"],prop.Data["set"]),"editing preserved the original set");
+        Check(JsonNode.DeepEquals(reopen.Data["source"],prop.Data["source"]),"a shared prop keeps its original source on reopen");
         Check(File.ReadAllText(reopen.MaterialPath).Contains("# independent winter edit"),"season MTL saved");
         Check(JsonNode.DeepEquals(saved.Data["era"]!["default"],saved.Data["era"]!["mid"]),"default mirrors Mid");
         foreach(string era in new[]{"mid","late"})Check(JsonNode.DeepEquals(saved.Data["era"]![era],prop.Data["era"]![era]),"other era preserved: "+era);
@@ -83,6 +85,7 @@ internal static class RoadContentRefreshTests
             Check(result.Data["era"]!["mid"]!["construction_phases"]!.AsArray().Count==0,"empty recipe retained");
             var copy=library.CopyDraft(result);Check(!copy.Data.ContainsKey("id"),"copy remains unsaved");
             var copied=library.Save(copy);Check(copied.Id!=result.Id&&copied.Folder!=result.Folder,"fresh identity and folder");
+            Check((string?)copied.Data["source"]=="Custom"&&!copied.Data.ContainsKey("set"),"a new catalogue copy must have Custom provenance: "+kind);
             var copyEdit=library.Edit(copied);File.AppendAllText(copyEdit.MaterialPath,"\n# external change\n");bool rejected=false;
             try{library.Save(copyEdit);}catch(IOException){rejected=true;}Check(rejected,"external change rejected");
         }

@@ -9,9 +9,14 @@ using Avalonia.Styling;
 
 namespace WorldOverhaul.BuildingEditor.Ui;
 
-/// <summary>The blue editor action shared by the road viewport and catalogue texture pickers.</summary>
+/// <summary>The road viewport's editor action. Catalogue edit buttons reuse its blue palette.</summary>
 public sealed class EditorPrimaryButton : Button
 {
+    public static IBrush ActionBackground { get; } = Brush.Parse("#0078D4");
+    public static IBrush ActionBorder { get; } = Brush.Parse("#66B9F6");
+    public static IBrush ActionHover { get; } = Brush.Parse("#168DE8");
+    public static IBrush ActionPressed { get; } = Brush.Parse("#005A9E");
+
     protected override Type StyleKeyOverride => typeof(Button);
     readonly TextBlock caption = new() {
         Foreground = Brushes.White, FontSize = 14, FontWeight = FontWeight.SemiBold,
@@ -42,23 +47,23 @@ public sealed class EditorPrimaryButton : Button
 
         foreach (bool editing in new[] { false, true })
         {
-            var border = Brush.Parse(editing ? "#F07B7B" : "#66B9F6");
+            var border = editing ? Brush.Parse("#F07B7B") : ActionBorder;
             Selector Action(Selector? s)
             {
                 var button = s.OfType<Button>().Class("editorPrimary");
                 return editing ? button.Class("editing") : button;
             }
             Styles.Add(new Style(Action) { Setters = {
-                new Setter(BackgroundProperty, Brush.Parse(editing ? "#B83232" : "#0078D4")),
+                new Setter(BackgroundProperty, editing ? Brush.Parse("#B83232") : ActionBackground),
                 new Setter(BorderBrushProperty, border),
                 new Setter(ForegroundProperty, Brushes.White)
             } });
             foreach (var (state, color) in new[] {
-                (":pointerover", editing ? "#D84040" : "#168DE8"),
-                (":pressed", editing ? "#912626" : "#005A9E") })
+                (":pointerover", editing ? Brush.Parse("#D84040") : ActionHover),
+                (":pressed", editing ? Brush.Parse("#912626") : ActionPressed) })
                 Styles.Add(new Style(s => Action(s).Class(state).Template()
                     .OfType<ContentPresenter>().Name("PART_ContentPresenter")) { Setters = {
-                    new Setter(ContentPresenter.BackgroundProperty, Brush.Parse(color)),
+                    new Setter(ContentPresenter.BackgroundProperty, color),
                     new Setter(ContentPresenter.BorderBrushProperty, border)
                 } });
         }
