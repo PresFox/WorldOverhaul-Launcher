@@ -60,6 +60,11 @@ def verify_frame_metadata(frame, phase):
         assert isinstance(post[key], bool), (key, post[key])
     for key in ("measuredLuminance", "adaptedLuminance"):
         assert post[key] is not None and math.isfinite(post[key]) and post[key] > 0, (key, post[key])
+    graphics = frame["graphics"]
+    for key in ("multiRenderTarget", "fxaa", "ssao", "ssaoHighQuality", "vsync"):
+        assert isinstance(graphics[key], bool), (key, graphics[key])
+    assert type(graphics["dofQuality"]) is int and math.isfinite(graphics["dofRange"]), graphics
+    assert graphics["sceneColorSampleCount"] >= 1, graphics
 
 
 def verify_material(material, source):

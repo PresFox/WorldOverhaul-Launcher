@@ -81,8 +81,8 @@ Json capture_graphics(const EngineHost& host, void* post, void* terrain, const J
     const auto depth_desc = texture_description(depth ? get_resource(depth) : nullptr);
     graphics.set("depthTextureDxgiFormat", depth_desc ? Json::Integer(depth_desc->Format) : Json::Null());
 
-    // These switches have setters but no exported getters. The two verified
-    // x64 DLLs use identical stores; other releases keep unsupported fields null.
+    // These switches have setters but no exported getters. Read them only
+    // for x64 builds whose stores have been verified.
     const bool known = capture_post_detail::known_post_effect_layout(host.module());
     const auto flag = [&](size_t offset) {
         return known ? Json::Bool(native_field<uint8_t>(post, offset) != 0) : Json::Null();

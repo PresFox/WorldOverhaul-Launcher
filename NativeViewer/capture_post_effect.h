@@ -20,9 +20,11 @@ inline bool known_post_effect_layout(HMODULE module) {
     const auto* base = reinterpret_cast<const std::byte*>(module);
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
-    return nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
-           nt->OptionalHeader.SizeOfImage == 0x1f2000 &&
-           (nt->FileHeader.TimeDateStamp == 0x6a8b496d || nt->FileHeader.TimeDateStamp == 0x6a3e75bc);
+    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64) return false;
+    const auto size = nt->OptionalHeader.SizeOfImage;
+    const auto timestamp = nt->FileHeader.TimeDateStamp;
+    return (size == 0x1f2000 && (timestamp == 0x6a8b496d || timestamp == 0x6a3e75bc)) ||
+           (size == 0x1f3000 && timestamp == 0x6b05a4a4); // 1.2.0.9
 }
 
 using LuminanceTexture = Microsoft::WRL::ComPtr<ID3D11Texture2D>;

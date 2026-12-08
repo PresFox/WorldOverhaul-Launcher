@@ -90,7 +90,9 @@ struct TerrainScene::Impl {
     WaterState water_state;
     std::map<TerrainPreset,BuildingTerrainEdits> terrain_edits;
     TerrainPreset preset{TerrainPreset::Flat};
-    Storage<0x908> terrain;
+    // C3D_TERRAIN grew from 0x908 to 0x918 bytes in 1.2.0.9 (GPS).
+    // Each supported constructor initializes its own fields in this buffer.
+    Storage<0x918> terrain;
     Storage<0x28> sky, underground_sky;
     Storage<0x270> lighting, day_lighting, sunset_lighting, night_lighting, underground_lighting;
     Storage<0x268> post;
