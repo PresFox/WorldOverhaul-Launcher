@@ -6,7 +6,9 @@ On Stable and Beta, the launcher reads `<component-id>.menu` beside the DLL regi
 
 For an existing `[component.easy_start]` registration with `binary=bin/wo_easystart.dll`, install `bin/easy_start.menu`. A registration pointing to `bin-exp/wo_easystart.dll` uses `bin-exp/easy_start.menu`. The filename uses the **registered component ID**. The host resolves `$FILE "settings.ini"` to `WorldOverhaul/config/easy_start/settings.ini`.
 
-The **Components** group in the left menu lists the component IDs in the selected branch of `version.json`. The launcher remembers the most recent catalogue for that installation and feed URL. Each button shows **Enabled** when the registered DLL is present and enabled. A disabled registration, missing registration or missing binary shows **Disabled**. The button opens the installed component's settings or explains what is missing. The DLL mods utility appears under Settings & support when the player enables it.
+The **Components** group in the left menu lists the component IDs in the selected branch of `version.json`. The launcher remembers the most recent catalogue for that installation and feed URL. Each component button shows **Enabled** when its registered DLL is present and enabled. A disabled registration, missing registration or missing binary shows **Disabled**. The button opens the installed component's settings or explains what is missing.
+
+The last button in the group, **Third-party DLLs**, lists the components registered in `wo_packages.ini` whose IDs are absent from the selected branch. Its subtitle counts registrations with `enabled=1`, including a registered DLL that has gone missing. Browsing is available to everyone. Importing or switching a DLL requires third-party DLL support in Settings.
 
 When a DLL exists in both folders, its registered path determines the active copy. Components with custom names can use their first `$HEADER` as their label. Registered `.menu` pages are editable on Stable and Beta, including for disabled components. Core and Infrastructure have a Component settings action if they supply a menu.
 

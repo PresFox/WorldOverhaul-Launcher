@@ -20,7 +20,7 @@ public sealed partial class MainWindow
             await RunOperation(async ()=> {
                 GameLaunch.EnsureNotRunning(gameRoot);
                 injectorConfig.SelectBranch(branch);InvalidatePreparation();
-                ApplyDllModsGate();BuildNavigation();
+                BuildNavigation();
                 await PrepareInstallation();
             });
             choice.SelectedIndex=Array.IndexOf(branches,injectorConfig.Settings.ReleaseBranch);

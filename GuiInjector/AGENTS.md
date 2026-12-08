@@ -673,9 +673,10 @@ workarounds to make injection succeed.
 
 - `dll_allowed=1` is an opt-in boolean in config/launcher/settings.ini.
   Settings exposes an enable-third-party-DLL-support checkbox that persists this
-  flag and refreshes the gated navigation immediately, with normal write-conflict
-  and busy-operation guards. It does not enable individual DLL registrations.
-  It gates the DLL mods page and import/toggle actions. Import standalone native
+  flag with normal write-conflict and busy-operation guards. Everyone can browse
+  Third-party DLLs under Components. List registrations whose IDs are absent from
+  the selected release catalogue and count their enabled flags. The opt-in allows
+  imports and enable/disable changes. Import standalone native
   x64 Loader components into bin without overwriting existing files; register
   enabled with a loadOrder after existing components. Protect packaged and
   launcher-managed registrations. Inspect candidate PE files and exports only;

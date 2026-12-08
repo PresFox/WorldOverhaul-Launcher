@@ -203,7 +203,17 @@ public sealed partial class MainWindow : Window
             await ShowSteamConnectionError();
         }
         catch (Exception ex) { InvalidatePreparation(); log.WriteException($"ERROR Operation failed: action={action}; page={currentPage}; Play disabled; retry available", ex); DisplayStatus(ex.Message); statusbar.Text = "OPERATION FAILED · SEE DIAGNOSTICS · RETRY PREPARATION"; }
-        finally { operationCancellation = null; cancelPreparation.IsVisible = false; busy = false; UpdatePlay(); if (pendingUpdateRestart) { pendingUpdateRestart = false; Dispatcher.UIThread.Post(Close); } }
+        finally
+        {
+            operationCancellation = null; cancelPreparation.IsVisible = false; busy = false; UpdatePlay();
+            if (currentPage == ThirdPartyDlls.PageId && !closeAfterError && !pendingUpdateRestart)
+            {
+                string? feedback = pageFeedback.IsVisible ? pageFeedback.Text : null;
+                BuildNavigation();
+                if (feedback != null) DisplayStatus(feedback);
+            }
+            if (pendingUpdateRestart) { pendingUpdateRestart = false; Dispatcher.UIThread.Post(Close); }
+        }
         if (closeAfterError) Close();
     }
     private Task ShowSteamConnectionError()
@@ -237,29 +247,10 @@ public sealed partial class MainWindow : Window
             if (index < 0) menu.Add(support);
             else if (support.Id is "get_help" or "bugreport") menu[index] = menu[index] with { Label = support.Label };
         }
-        ApplyDllModsGate();
-    }
-    // dll_allowed gates the third-party DLL page. An authored navigation entry
-    // is dropped while the flag is absent, and the page is added when the flag is
-    // present but navigation.ini has no entry for it.
-    private void ApplyDllModsGate()
-    {
-        if (injectorConfig.Settings.DllAllowed)
-        {
-            if (menu.Any(x => x.Id == ThirdPartyDlls.PageId)) return;
-            int index = menu.FindIndex(x => x.Id == "settings");
-            menu.Insert(index < 0 ? menu.Count : index,new(ThirdPartyDlls.PageId,"root",ThirdPartyDlls.PageLabel));
-            return;
-        }
-        var blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ThirdPartyDlls.PageId };
-        while (true)
-        {
-            bool added = false;
-            foreach (var entry in menu)
-                if (entry.Id != ThirdPartyDlls.PageId && blocked.Contains(entry.Parent) && blocked.Add(entry.Id)) added = true;
-            if (!added) break;
-        }
-        menu.RemoveAll(x => blocked.Contains(x.Id));
+        var dllPage = new MenuEntry(ThirdPartyDlls.PageId, "root", ThirdPartyDlls.PageLabel);
+        int dllIndex = menu.FindIndex(x => x.Id == dllPage.Id);
+        if (dllIndex < 0) menu.Add(dllPage);
+        else menu[dllIndex] = dllPage;
     }
     private void BuildNavigation()
     {
@@ -273,22 +264,14 @@ public sealed partial class MainWindow : Window
         nav.Children.Clear(); navButtons.Clear();
         foreach (var item in new[] { new MenuEntry("screenshots", "root", "Screenshots"), new MenuEntry("create_content", "root", "Create content"), new MenuEntry("share_content", "root", "Share content"), new MenuEntry("building_editor", "root", "Building editor") })
             if (!menu.Any(x => x.Id == item.Id)) menu.Add(item);
-        void AddButton(StackPanel target, string id, string? label = null, LauncherMode? audience = null, bool? componentEnabled = null)
+        void AddButton(StackPanel target, string id, string? label = null, LauncherMode? audience = null, string? subtitle = null, bool active = false)
         {
             var entry = menu.FirstOrDefault(x => x.Id == id);
             if (entry == null) return;
             var button = new Button { Name = "Navigation_" + id, Content = label ?? entry.Label, Classes = { "nav" }, Padding = new(9,4), MinHeight = 32, FontSize = 14 };
             bool comingSoon = id is "building_editor" or "share_content";
-            if (comingSoon || componentEnabled.HasValue) {
-                string title = label ?? entry.Label;
-                string state = comingSoon ? "Coming soon" : componentEnabled == true ? "Enabled" : "Disabled";
-                button.Content = new StackPanel { Spacing = 0, Children = {
-                    new TextBlock { Text=title, Foreground=Brushes.White },
-                    new TextBlock { Name="NavigationStatus_" + id, Text=state, FontSize=11, FontWeight=FontWeight.SemiBold,
-                        Foreground=Brush.Parse(componentEnabled == true ? "#B7DAAC" : "#FFE1A0") }
-                } };
-                Avalonia.Automation.AutomationProperties.SetName(button,title + ", " + state);
-            }
+            if (comingSoon) subtitle = "Coming soon";
+            if (subtitle != null) SetNavigationSubtitle(button, id, label ?? entry.Label, subtitle, active);
             if(comingSoon) {
                 button.IsEnabled=false;button.Classes.Add("unavailable");
                 button.Background=Brush.Parse("#41494D");button.BorderBrush=Brush.Parse("#899497");
@@ -316,12 +299,14 @@ public sealed partial class MainWindow : Window
             foreach (var entry in entries) AddButton(items, entry.Id, entry.Label);
         }
         AddButton(nav, "home", audience: LauncherMode.Player);
-        if (componentConfigRoutes.Count != 0) {
-            var group = AddGroup("Components", "components", LauncherMode.Player);
-            foreach (var component in componentConfigRoutes.OrderBy(c => InstalledComponents.Priority(c.Id))
-                .ThenBy(c => c.Label,StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Id,StringComparer.OrdinalIgnoreCase))
-                AddButton(group,component.Route,component.Label,componentEnabled:component.Enabled);
-        }
+        var group = AddGroup("Components", "components", LauncherMode.Player);
+        foreach (var component in componentConfigRoutes.OrderBy(c => InstalledComponents.Priority(c.Id))
+            .ThenBy(c => c.Label,StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Id,StringComparer.OrdinalIgnoreCase))
+            AddButton(group,component.Route,component.Label,subtitle:component.Enabled ? "Enabled" : "Disabled",active:component.Enabled);
+        var catalogueIds = SidebarComponentIds;
+        int? enabled = catalogueIds.Count > 0 ? ThirdPartyDlls.CountEnabled(RuntimeRoot, catalogueIds) : null;
+        AddButton(group, ThirdPartyDlls.PageId);
+        SetDllNavigationCount(catalogueIds.Count > 0, enabled);
         var content = AddGroup("Content", "workshop", null);
         AddButton(content, "workshop", "Workshop mods", LauncherMode.Player);
         var creatorLinks = new StackPanel { Spacing = 4 };
@@ -331,22 +316,38 @@ public sealed partial class MainWindow : Window
         UiAudience.SetMinimumMode(creatorGroup, LauncherMode.ContentCreator);
         content.Children.Add(creatorGroup);
         AddButton(content, "building_editor", "Building editor");
-        var support = Configuration.SupportPages.Select(entry => (entry.Id, entry.Label)).ToList();
-        if (menu.Any(x => x.Id == ThirdPartyDlls.PageId)) support.Add((ThirdPartyDlls.PageId, ThirdPartyDlls.PageLabel));
-        PlayerGroup("Settings & support", support.ToArray());
+        PlayerGroup("Settings & support", Configuration.SupportPages.Select(entry => (entry.Id, entry.Label)).ToArray());
         // Keep custom top-level routes reachable without mixing them into the requested groups.
         var others = menu.Where(x => x.Parent == "root" && x.Id != "screenshots" && !x.Id.StartsWith(ComponentConfigPrefix,StringComparison.Ordinal)
             && InstalledComponents.KnownKind(x.Id) == null
             && !navButtons.ContainsKey(x.Id)).Select(x => (x.Id, x.Label)).ToArray();
         PlayerGroup("Other", others);
         MarkSelection(); RefreshInfrastructureCounts();
-        if (previouslySelected != null) {
+        if (currentPage == ThirdPartyDlls.PageId && !busy) Navigate(ThirdPartyDlls.PageId);
+        else if (previouslySelected != null) {
             var selected = componentConfigRoutes.FirstOrDefault(c => c.Route == currentPage);
             if (selected == null) Navigate("home");
             else if (selected.Registered != previouslySelected.Registered) Navigate(currentPage);
         } else if (currentPage.StartsWith(ComponentConfigPrefix,StringComparison.Ordinal) && !menu.Any(entry => entry.Id == currentPage)) {
             Navigate("home");
         }
+    }
+
+    private static void SetNavigationSubtitle(Button button, string id, string title, string subtitle, bool active)
+    {
+        button.Content = new StackPanel { Spacing = 0, Children = {
+            new TextBlock { Text=title, Foreground=Brushes.White },
+            new TextBlock { Name="NavigationStatus_" + id, Text=subtitle, FontSize=11, FontWeight=FontWeight.SemiBold,
+                Foreground=Brush.Parse(active ? "#B7DAAC" : "#FFE1A0") }
+        } };
+        Avalonia.Automation.AutomationProperties.SetName(button,title + ", " + subtitle);
+    }
+
+    private void SetDllNavigationCount(bool catalogueAvailable, int? enabled)
+    {
+        string subtitle = enabled.HasValue ? $"{enabled.Value} enabled" :
+            catalogueAvailable ? "Registry unavailable" : "Catalogue unavailable";
+        SetNavigationSubtitle(navButtons[ThirdPartyDlls.PageId], ThirdPartyDlls.PageId, ThirdPartyDlls.PageLabel, subtitle, enabled > 0);
     }
 
     private void MarkSelection() { foreach (var pair in navButtons) { pair.Value.Classes.Set("selected", pair.Key == currentPage || (pair.Key == "infrastructure" && currentPage.StartsWith("infra_")) || (pair.Key == "core" && currentPage.StartsWith("core_")) || (currentPage.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal) && menu.Any(x => x.Id == currentPage && x.Parent == pair.Key))); } }

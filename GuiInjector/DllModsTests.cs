@@ -130,8 +130,8 @@ internal static class DllModsTests
         Reject(() => ThirdPartyDlls.ComponentId("core.dll"),"protected component ID");
         Reject(() => ThirdPartyDlls.ComponentId(".dll"),"empty component name");
 
-        // 4. Listing excludes mandatory, packaged, feed-managed and package-owned
-        // mappings, and reports invalid registrations.
+        // 4. The selected catalogue determines which registered IDs appear.
+        // Ownership still protects writes to unlisted, managed registrations.
         string runtime = Path.Combine(work,"runtime"); Directory.CreateDirectory(runtime);
         string configuration = Path.Combine(runtime,"wo_packages.ini");
         File.WriteAllText(configuration,Fixture(),new UTF8Encoding(true));
@@ -139,21 +139,40 @@ internal static class DllModsTests
         valid = Write(fixtures,"component.dll",ComponentImageFixture());
         Check(DllInspector.InspectComponent(valid).Valid,"Component descriptor export rejected");
         var beta = settings with { ReleaseBranch = "beta" };
-        var listed = ThirdPartyDlls.Read(runtime,settings);
-        Check(ThirdPartyDlls.Read(runtime,beta).Entries.SequenceEqual(listed.Entries),"Beta listed different DLL registrations from Stable");
+        string[] stableIds = ["core","infrastructure","diagnostics","dronecam"];
+        string[] betaIds = [..stableIds,"third_party_a"];
+        Write(Path.Combine(runtime,"bin"),"unregistered.dll",ComponentImageFixture());
+        var listed = ThirdPartyDlls.Read(runtime,settings,stableIds);
         Check(listed.Warning == null,"Unexpected listing warning: " + listed.Warning);
-        Check(listed.Entries.Select(e => e.Id).SequenceEqual(new[]{"easy_start","external","third_party_a","high_disabled"}),
+        string[] expected = ["shared","workshopmanager","easy_start","external","third_party_a","high_disabled"];
+        Check(listed.Entries.Count == expected.Length && listed.Entries.Select(e => e.Id).ToHashSet().SetEquals(expected),
             "Third-party list was " + string.Join(",",listed.Entries.Select(e => e.Id)));
+        Check(listed.Entries.Single(e => e.Id == "workshopmanager").ManagementOwner != null,
+            "The retired Workshop Manager registration was editable");
+        var betaList = ThirdPartyDlls.Read(runtime,beta,betaIds);
+        Check(betaList.Entries.Count == expected.Length - 1 && betaList.Entries.All(e => e.Id != "third_party_a"),
+            "A Beta catalogue ID was still listed as third-party");
+        Check(ThirdPartyDlls.CountEnabled(runtime,stableIds) == 3 && ThirdPartyDlls.CountEnabled(runtime,betaIds) == 2,
+            "Branch counts did not follow enabled registry flags for missing DLLs");
+        Check(ThirdPartyDlls.CountEnabled(runtime,[..stableIds,"workshopmanager","easy_start","third_party_a"]) == 0,
+            "A valid registry with only disabled third-party entries did not have a zero count");
+        Check(ThirdPartyDlls.CountEnabled(Path.Combine(work,"absent-registry"),stableIds) == 0,
+            "An installation without registrations did not have a zero count");
+        Reject(() => ThirdPartyDlls.SetEnabled(runtime,beta,"third_party_a",false,betaIds),"switching a selected-catalogue component by its local binary alias");
         var externalFeed = settings with { BranchDlls = settings.BranchDlls.Add(BranchReleases.Dll(1,"bin/external.dll","0.1.0",new string('a',64))) };
-        var feedManaged = ThirdPartyDlls.Read(runtime,externalFeed);
-        Check(feedManaged.Entries.Count == 3 && !feedManaged.Entries.Any(e => e.Id == "external"),"Feed-managed component was listed as third-party");
-        Check(listed.Entries.All(e => !e.Usable && e.Detail.Contains("Missing")),"Missing standalone DLLs were not reported as missing");
+        var feedManaged = ThirdPartyDlls.Read(runtime,externalFeed,stableIds);
+        Check(feedManaged.Entries.Single(e => e.Id == "external").ManagementOwner != null,
+            "A stale managed binary mapping did not remain visible and protected");
+        Check(listed.Entries.All(e => !e.Usable) && listed.Entries.Single(e => e.Id == "third_party_a").Detail.Contains("Missing"),
+            "Missing registered DLLs were not reported as missing");
         string malformedRoot = Path.Combine(work,"malformed"); Directory.CreateDirectory(malformedRoot);
         File.WriteAllText(Path.Combine(malformedRoot,"wo_packages.ini"),Fixture(
             "[component.bad_flag]\r\nbinary=bin/bad.dll\r\nenabled=yes\r\n"));
-        var malformed = ThirdPartyDlls.Read(malformedRoot,settings);
+        var malformed = ThirdPartyDlls.Read(malformedRoot,settings,stableIds);
         Check(malformed.Warning != null && !malformed.Entries.Any(e => e.Id == "bad_flag"),
             "Malformed component sections were listed or not reported: " + malformed.Warning);
+        Check(ThirdPartyDlls.CountEnabled(malformedRoot,stableIds) == null,
+            "An invalid registry produced a partial enabled count");
 
         string windowsPaths = Path.Combine(work,"windows-paths"); Directory.CreateDirectory(windowsPaths);
         string windowsIni = Path.Combine(windowsPaths,"wo_packages.ini");
@@ -161,22 +180,22 @@ internal static class DllModsTests
         File.WriteAllText(windowsIni,windowsText);
         Directory.CreateDirectory(Path.Combine(windowsPaths,"bin-exp"));
         File.Copy(valid,Path.Combine(windowsPaths,"bin-exp","easy_start.dll"),true);
-        Check(ThirdPartyDlls.Read(windowsPaths,settings).Warning == null,"Windows separators rejected");
-        Check(!ThirdPartyDlls.SetEnabled(windowsPaths,settings,"easy_start",false).Enabled,"Windows-path mod could not be disabled");
-        var enabledInBin = ThirdPartyDlls.SetEnabled(windowsPaths,settings,"easy_start",true);
+        Check(ThirdPartyDlls.Read(windowsPaths,settings,stableIds).Warning == null,"Windows separators rejected");
+        Check(!ThirdPartyDlls.SetEnabled(windowsPaths,settings,"easy_start",false,stableIds).Enabled,"Windows-path mod could not be disabled");
+        var enabledInBin = ThirdPartyDlls.SetEnabled(windowsPaths,settings,"easy_start",true,stableIds);
         Check(enabledInBin.Usable && enabledInBin.Enabled && enabledInBin.Binary == "bin-exp/easy_start.dll","Toggle did not use the installed DLL in bin-exp");
         Check(File.ReadAllText(windowsIni) == windowsText,"Toggle rewrote the mixed-folder registrations");
         var windowsFeed = settings with { BranchDlls = ImmutableArray.Create(BranchReleases.Dll(1,"bin-exp/easy_start.dll","0.1.0",new string('a',64))) };
-        Reject(() => ThirdPartyDlls.SetEnabled(windowsPaths,windowsFeed,"easy_start",false),"Windows-path managed mapping switched");
+        Reject(() => ThirdPartyDlls.SetEnabled(windowsPaths,windowsFeed,"easy_start",false,stableIds),"Windows-path managed mapping switched");
 
         // 5. Gated actions, then import: stage, inspect, register enabled at
         // max+1 and preserve every existing byte.
         string spaced = Write(sources,"Fixture Mod v2.dll",ComponentImageFixture());
         string original = File.ReadAllText(configuration);
-        Reject(() => ThirdPartyDlls.Import(runtime,new InjectorSettings(),spaced),"import without DLL support");
-        Reject(() => ThirdPartyDlls.SetEnabled(runtime,new InjectorSettings(),"external",true),"toggle without DLL support");
+        Reject(() => ThirdPartyDlls.Import(runtime,new InjectorSettings(),spaced,stableIds),"import without DLL support");
+        Reject(() => ThirdPartyDlls.SetEnabled(runtime,new InjectorSettings(),"external",true,stableIds),"toggle without DLL support");
         Check(File.ReadAllText(configuration) == original,"A gated operation changed the configuration");
-        var imported = ThirdPartyDlls.Import(runtime,settings,spaced);
+        var imported = ThirdPartyDlls.Import(runtime,settings,spaced,stableIds);
         Check(imported.Id == "fixture_mod_v2","Derived component ID: " + imported.Id);
         Check(imported.Enabled,"Imported component was not enabled for the next launch");
         Check(imported.LoadOrder == 901,"Imported loadOrder was " + imported.LoadOrder + " instead of max+1");
@@ -187,33 +206,36 @@ internal static class DllModsTests
         Check(registered.Contains("[component.fixture_mod_v2]\r\nbinary=bin/Fixture Mod v2.dll\r\ndelay=0\r\nloadOrder=901\r\nenabled=1"),
             "Imported section text: " + registered[original.Length..]);
         Check(File.ReadAllBytes(configuration).Take(3).SequenceEqual(new byte[]{0xEF,0xBB,0xBF}),"Import dropped the UTF-8 BOM");
-        var second = ThirdPartyDlls.Import(runtime,beta,Write(sources,"second_mod.dll",ComponentImageFixture()));
+        var second = ThirdPartyDlls.Import(runtime,beta,Write(sources,"second_mod.dll",ComponentImageFixture()),betaIds);
         string development = Variant("development",Fixture().Replace("bin/core.dll",@"bin-exp\core.dll"));
-        var devImport = ThirdPartyDlls.Import(development,beta with { IsDev = true },spaced);
+        var devImport = ThirdPartyDlls.Import(development,beta with { IsDev = true },spaced,betaIds);
         Check(devImport.Binary == "bin/Fixture Mod v2.dll" && devImport.Usable,"Developer import did not use bin");
         string migrated = Variant("migrated",Fixture().Replace("bin/core.dll","bin-exp/core.dll"));
-        var migratedImport = ThirdPartyDlls.Import(migrated,beta,spaced);
+        var migratedImport = ThirdPartyDlls.Import(migrated,beta,spaced,betaIds);
         Check(migratedImport.Binary == "bin/Fixture Mod v2.dll" && migratedImport.Usable,"Production import used a legacy binary directory");
-        Check(ThirdPartyDlls.SetEnabled(runtime,beta,second.Id,true).Enabled,"Beta could not enable an imported mod");
+        Check(ThirdPartyDlls.SetEnabled(runtime,beta,second.Id,true,betaIds).Enabled,"Beta could not enable an imported mod");
         Check(second.LoadOrder == 902,"Second import loadOrder was " + second.LoadOrder);
         Check(!Directory.EnumerateFiles(runtime,"*.tmp",SearchOption.AllDirectories).Any(),"Import left a staging file");
         string descriptorSource = Write(sources,"renamed-file.dll",DescriptorImageFixture("survey_mod"));
-        var renamed = ThirdPartyDlls.Import(runtime,settings,descriptorSource);
+        var renamed = ThirdPartyDlls.Import(runtime,settings,descriptorSource,stableIds);
         Check(renamed.Id == "survey_mod" && renamed.Enabled && renamed.Binary == "bin/renamed-file.dll"
             && File.ReadAllText(configuration).Contains("[component.survey_mod]\r\nbinary=bin/renamed-file.dll"),
             "A renamed DLL did not register under its authored component ID");
-        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"second-name.dll",DescriptorImageFixture("survey_mod"))),
+        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"second-name.dll",DescriptorImageFixture("survey_mod")),stableIds),
             "duplicate descriptor ID under a different filename");
+        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"new-name.dll",DescriptorImageFixture("survey_catalogue")),[..stableIds,"survey_catalogue"]),
+            "a renamed DLL with an ID reserved by the selected catalogue");
         foreach (string official in new[] { "loader", "core", "workshopmanager", "infrastructure", "dronecam", "diagnostics", "easy_start" })
-            Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"renamed-official.dll",DescriptorImageFixture(official))),
+            Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"renamed-official.dll",DescriptorImageFixture(official)),stableIds),
                 "renamed DLL using the official ID " + official);
-        Check(!File.Exists(Path.Combine(runtime,"bin","second-name.dll")) && !File.Exists(Path.Combine(runtime,"bin","renamed-official.dll")),
+        Check(!File.Exists(Path.Combine(runtime,"bin","second-name.dll")) && !File.Exists(Path.Combine(runtime,"bin","new-name.dll"))
+            && !File.Exists(Path.Combine(runtime,"bin","renamed-official.dll")),
             "A rejected descriptor was copied");
         string beforeLock = File.ReadAllText(configuration);
         using (RequiredPreparation.Acquire(runtime))
         {
-            RejectFile(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"locked.dll",ComponentImageFixture())), "concurrent preparation and import");
-            RejectFile(() => ThirdPartyDlls.SetEnabled(runtime,settings,renamed.Id,false), "concurrent preparation and toggle");
+            RejectFile(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"locked.dll",ComponentImageFixture()),stableIds), "concurrent preparation and import");
+            RejectFile(() => ThirdPartyDlls.SetEnabled(runtime,settings,renamed.Id,false,stableIds), "concurrent preparation and toggle");
         }
         Check(File.ReadAllText(configuration) == beforeLock && !File.Exists(Path.Combine(runtime,"bin","locked.dll")),
             "An import or toggle changed the installation while another preparation held the lock");
@@ -221,19 +243,19 @@ internal static class DllModsTests
         // 6. Duplicate, protected, colliding and unrunnable imports are refused
         // without changing the configuration or copying a file.
         string stable = File.ReadAllText(configuration);
-        Reject(() => ThirdPartyDlls.Import(runtime,settings,spaced),"duplicate component ID");
-        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"WorldOverhaul.dll",ComponentImageFixture())),"protected official binary");
-        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"other.dll",ComponentImageFixture())),"colliding registered binary path");
-        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"shared.dll",ComponentImageFixture())),"package-owned binary destination");
-        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"not_a_pe.dll",[0x4D,0x5A,0x00])),"DLL that fails static inspection");
-        RejectFile(() => ThirdPartyDlls.Import(runtime,settings,Path.Combine(sources,"absent.dll")),"missing source file");
+        Reject(() => ThirdPartyDlls.Import(runtime,settings,spaced,stableIds),"duplicate component ID");
+        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"WorldOverhaul.dll",ComponentImageFixture()),stableIds),"protected official binary");
+        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"other.dll",ComponentImageFixture()),stableIds),"colliding registered binary path");
+        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"shared.dll",ComponentImageFixture()),stableIds),"package-owned binary destination");
+        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"not_a_pe.dll",[0x4D,0x5A,0x00]),stableIds),"DLL that fails static inspection");
+        RejectFile(() => ThirdPartyDlls.Import(runtime,settings,Path.Combine(sources,"absent.dll"),stableIds),"missing source file");
         Check(File.ReadAllText(configuration) == stable,"A rejected import changed the configuration");
         Check(!File.Exists(Path.Combine(runtime,"bin","other.dll")) && !File.Exists(Path.Combine(runtime,"bin","not_a_pe.dll")),"A rejected import copied a DLL");
         // The source may live anywhere; only its file name is used, and a
         // duplicate name is still refused.
-        Reject(() => ThirdPartyDlls.Import(runtime,settings,Path.Combine(sources,"..","sources","second_mod.dll")),"duplicate from a relative source path");
+        Reject(() => ThirdPartyDlls.Import(runtime,settings,Path.Combine(sources,"..","sources","second_mod.dll"),stableIds),"duplicate from a relative source path");
         var feedSettings = settings with { BranchDlls = ImmutableArray.Create(BranchReleases.Dll(1,"bin/future_branch.dll","0.1.0",new string('b',64))) };
-        Reject(() => ThirdPartyDlls.Import(runtime,feedSettings,Write(sources,"future_branch.dll",ComponentImageFixture())),"feed-managed reserved destination");
+        Reject(() => ThirdPartyDlls.Import(runtime,feedSettings,Write(sources,"future_branch.dll",ComponentImageFixture()),stableIds),"feed-managed reserved destination");
 
         // 7. Import fails closed and rolls back its own file without touching
         // pre-existing files. A redirected bin directory is refused outright.
@@ -246,7 +268,7 @@ internal static class DllModsTests
         File.SetAttributes(rollbackConfiguration,FileAttributes.ReadOnly);
         try
         {
-            RejectAccess(() => ThirdPartyDlls.Import(rollback,settings,Write(sources,"rollback_mod.dll",ComponentImageFixture())),"configuration save failure");
+            RejectAccess(() => ThirdPartyDlls.Import(rollback,settings,Write(sources,"rollback_mod.dll",ComponentImageFixture()),stableIds),"configuration save failure");
         }
         finally { File.SetAttributes(rollbackConfiguration,FileAttributes.Normal); }
         Check(!File.Exists(Path.Combine(rollback,"bin","rollback_mod.dll")),"Failed import left its copied DLL behind");
@@ -256,7 +278,7 @@ internal static class DllModsTests
         string outside = Path.Combine(work,"outside-root"); Directory.CreateDirectory(outside);
         if (TryJunction(Path.Combine(linkedRoot,"bin"),outside))
         {
-            RejectFile(() => ThirdPartyDlls.Import(linkedRoot,settings,Write(sources,"linked_mod.dll",ComponentImageFixture())),"link escape through a redirected bin directory");
+            RejectFile(() => ThirdPartyDlls.Import(linkedRoot,settings,Write(sources,"linked_mod.dll",ComponentImageFixture()),stableIds),"link escape through a redirected bin directory");
             Check(!File.Exists(Path.Combine(outside,"linked_mod.dll")),"A linked bin directory received a copied DLL");
         }
         else Console.WriteLine("NOTE: junction creation unavailable; redirected-bin check skipped.");
@@ -264,33 +286,33 @@ internal static class DllModsTests
         // 8. Load order is max(existing, including disabled) + 1 with a checked
         // signed 64-bit limit; malformed existing orders block importing.
         string overflow = Variant("overflow",Fixture("[component.max_order]\r\nbinary=bin/max.dll\r\nloadOrder=9223372036854775807\r\nenabled=0\r\n"));
-        Reject(() => ThirdPartyDlls.Import(overflow,settings,Write(sources,"overflow_mod.dll",ComponentImageFixture())),"loadOrder overflow");
+        Reject(() => ThirdPartyDlls.Import(overflow,settings,Write(sources,"overflow_mod.dll",ComponentImageFixture()),stableIds),"loadOrder overflow");
         Check(!File.Exists(Path.Combine(overflow,"bin","overflow_mod.dll")) && !File.ReadAllText(Path.Combine(overflow,"wo_packages.ini")).Contains("overflow_mod"),"Overflowing import changed the installation");
         string malformedOrder = Variant("malformed-order",Fixture("[component.bad_order]\r\nbinary=bin/bad.dll\r\nloadOrder=lots\r\nenabled=0\r\n"));
-        Reject(() => ThirdPartyDlls.Import(malformedOrder,settings,Write(sources,"ordered_mod.dll",ComponentImageFixture())),"malformed existing loadOrder");
+        Reject(() => ThirdPartyDlls.Import(malformedOrder,settings,Write(sources,"ordered_mod.dll",ComponentImageFixture()),stableIds),"malformed existing loadOrder");
 
         // 9. Enabling revalidates the installed file; disabling never requires it.
         string validation = Variant("validation",Fixture("[component.fresh]\r\nbinary=bin/fresh.dll\r\nloadOrder=5\r\nenabled=0\r\n"));
         string validationConfiguration = Path.Combine(validation,"wo_packages.ini");
         Directory.CreateDirectory(Path.Combine(validation,"bin"));
         string fresh = Path.Combine(validation,"bin","fresh.dll"); File.Copy(valid,fresh,true);
-        Check(ThirdPartyDlls.SetEnabled(validation,settings,"fresh",true).Enabled,"Valid installed DLL was not enabled");
+        Check(ThirdPartyDlls.SetEnabled(validation,settings,"fresh",true,stableIds).Enabled,"Valid installed DLL was not enabled");
         string enabledText = File.ReadAllText(validationConfiguration);
-        Check(!ThirdPartyDlls.SetEnabled(validation,settings,"fresh",false).Enabled,"Disable did not persist");
-        Check(ThirdPartyDlls.SetEnabled(validation,settings,"fresh",true).Enabled,"Re-enabling a valid DLL failed");
+        Check(!ThirdPartyDlls.SetEnabled(validation,settings,"fresh",false,stableIds).Enabled,"Disable did not persist");
+        Check(ThirdPartyDlls.SetEnabled(validation,settings,"fresh",true,stableIds).Enabled,"Re-enabling a valid DLL failed");
         Check(File.ReadAllText(validationConfiguration) == enabledText,"Re-enable changed unrelated bytes");
         File.WriteAllBytes(fresh,[0x4D,0x5A,0x01]);
-        Reject(() => ThirdPartyDlls.SetEnabled(validation,settings,"fresh",true),"enabling a corrupt DLL");
+        Reject(() => ThirdPartyDlls.SetEnabled(validation,settings,"fresh",true,stableIds),"enabling a corrupt DLL");
         Check(File.ReadAllText(validationConfiguration) == enabledText,"Failed enable changed the configuration");
         File.Delete(fresh);
-        Reject(() => ThirdPartyDlls.SetEnabled(validation,settings,"fresh",true),"enabling a missing DLL");
+        Reject(() => ThirdPartyDlls.SetEnabled(validation,settings,"fresh",true,stableIds),"enabling a missing DLL");
         string manual = ThirdPartyDlls.RewriteEnabled(File.ReadAllText(validationConfiguration),"fresh",true);
         File.WriteAllText(validationConfiguration,manual);
-        var missing = ThirdPartyDlls.Read(validation,settings).Entries.Single(e => e.Id == "fresh");
+        var missing = ThirdPartyDlls.Read(validation,settings,stableIds).Entries.Single(e => e.Id == "fresh");
         Check(missing.Enabled && !missing.Usable && missing.Detail.Contains("Missing"),"Enabled missing DLL was not listed as missing");
-        Check(!ThirdPartyDlls.SetEnabled(validation,settings,"fresh",false).Enabled,"Missing DLL could not be disabled");
-        Reject(() => ThirdPartyDlls.SetEnabled(validation,settings,"core",false),"toggling a packaged component");
-        Reject(() => ThirdPartyDlls.SetEnabled(validation,settings,"absent",false),"toggling an unregistered component");
+        Check(!ThirdPartyDlls.SetEnabled(validation,settings,"fresh",false,stableIds).Enabled,"Missing DLL could not be disabled");
+        Reject(() => ThirdPartyDlls.SetEnabled(validation,settings,"core",false,stableIds),"toggling a packaged component");
+        Reject(() => ThirdPartyDlls.SetEnabled(validation,settings,"absent",false,stableIds),"toggling an unregistered component");
         const string withoutFlag = "[component.no_flag]\r\nbinary=bin/no.dll\r\nloadOrder=1\r\n";
         Check(ThirdPartyDlls.RewriteEnabled(withoutFlag,"no_flag",false) == withoutFlag + "enabled=0\r\n","Missing enabled flag was not appended");
         Reject(() => ThirdPartyDlls.RewriteEnabled(withoutFlag + "enabled=maybe\r\n","no_flag",true),"invalid enabled value was rewritten");
@@ -311,32 +333,42 @@ internal static class DllModsTests
             ("unclosed",Fixture("[component.unclosed\r\nbinary=bin/u.dll\r\nenabled=0\r\n")),
             ("root_relative",Fixture("[component.loose]\r\nbinary=WorldOverhaulLoader.dll\r\nenabled=1\r\n")),
             ("package_shared",Fixture("[component.shared_component]\r\nbinary=bin/shared.dll\r\nenabled=1\r\n")),
-            ("loader_binary",Fixture("[component.loaderish]\r\nbinary=bin/WorldOverhaulLoader.dll\r\nenabled=1\r\n")),
-            ("loader_in_bin_exp",Fixture("[component.loaderish]\r\nbinary=bin-exp/WorldOverhaulLoader.dll\r\nenabled=1\r\n")),
             ("traversal_in_bin",Fixture("[component.escaped]\r\nbinary=bin/../unrelated.dll\r\nenabled=1\r\n")),
         })
         {
             string directory = Variant(name,text);
-            Reject(() => ThirdPartyDlls.Import(directory,settings,variantSource),$"admission: {name}");
+            Reject(() => ThirdPartyDlls.Import(directory,settings,variantSource,stableIds),$"admission: {name}");
             Check(!File.Exists(Path.Combine(directory,"bin","variant_mod.dll")) && !Directory.EnumerateFiles(directory,"*.tmp",SearchOption.AllDirectories).Any(),$"Admission staged or copied a file for {name}");
-            Check(ThirdPartyDlls.Read(directory,settings).Warning != null,$"Invalid registry reported no warning for {name}");
-            Reject(() => ThirdPartyDlls.SetEnabled(directory,settings,"easy_start",false),$"mutation admission: {name}");
+            Check(ThirdPartyDlls.Read(directory,settings,stableIds).Warning != null,$"Invalid registry reported no warning for {name}");
+            Reject(() => ThirdPartyDlls.SetEnabled(directory,settings,"easy_start",false,stableIds),$"mutation admission: {name}");
+        }
+        foreach (string folder in new[] {"bin","bin-exp"})
+        {
+            string directory = Variant("loader-in-" + folder,Fixture($"[component.loaderish]\r\nbinary={folder}/WorldOverhaulLoader.dll\r\nenabled=1\r\n"));
+            var loaderAlias = ThirdPartyDlls.Read(directory,settings,stableIds).Entries.Single(e => e.Id == "loaderish");
+            Check(loaderAlias.Enabled && loaderAlias.ManagementOwner != null && ThirdPartyDlls.CountEnabled(directory,stableIds) == 4,
+                $"The unlisted ID using the Loader binary in {folder} was not visible, counted and protected");
+            Reject(() => ThirdPartyDlls.Import(directory,settings,variantSource,stableIds),$"import with a Loader binary alias in {folder}");
+            Reject(() => ThirdPartyDlls.SetEnabled(directory,settings,"easy_start",false,stableIds),$"mutation with a Loader binary alias in {folder}");
+            Reject(() => ThirdPartyDlls.SetEnabled(directory,settings,"loaderish",false,stableIds),$"switching a Loader binary alias in {folder}");
+            Check(!File.Exists(Path.Combine(directory,"bin","variant_mod.dll")),$"A Loader alias registry admitted a DLL in {folder}");
         }
         string packageOwned = Variant("package-owned",Fixture());
-        Check(!ThirdPartyDlls.Read(packageOwned,settings).Entries.Any(e => e.Id == "shared"),"A supplied mapping was listed as third-party");
+        Check(ThirdPartyDlls.Read(packageOwned,settings,stableIds).Entries.Single(e => e.Id == "shared").ManagementOwner != null,
+            "An unlisted ID using a supplied binary was editable");
         string receipt = Configuration.Within(packageOwned,"state/gui_injector/experimental-packages.state");
         Directory.CreateDirectory(Path.GetDirectoryName(receipt)!);
         File.WriteAllText(receipt,Fixture("[component.variant_mod]\nbinary=bin/packaged_variant.dll\nenabled=0\n"));
-        var formerlyPackaged = ThirdPartyDlls.Import(packageOwned,settings,variantSource);
-        Check(formerlyPackaged.Enabled && !ThirdPartyDlls.SetEnabled(packageOwned,settings,formerlyPackaged.Id,false).Enabled,
+        var formerlyPackaged = ThirdPartyDlls.Import(packageOwned,settings,variantSource,stableIds);
+        Check(formerlyPackaged.Enabled && !ThirdPartyDlls.SetEnabled(packageOwned,settings,formerlyPackaged.Id,false,stableIds).Enabled,
             "An obsolete receipt blocked an explicitly imported mod");
         string tolerantText = Fixture() + "[mystery]\nfoo=bar\n";
         string tolerant = Variant("tolerant",tolerantText);
-        Reject(() => ThirdPartyDlls.Import(tolerant,settings,Write(sources,"tolerant_mod.dll",ComponentImageFixture())),"unknown component registry section");
+        Reject(() => ThirdPartyDlls.Import(tolerant,settings,Write(sources,"tolerant_mod.dll",ComponentImageFixture()),stableIds),"unknown component registry section");
         string upper = Variant("upper_enabled",Fixture("[component.upper_mod]\r\nbinary=bin/upper.dll\r\nloadOrder=3\r\nENABLED=0\r\n"));
         Directory.CreateDirectory(Path.Combine(upper,"bin"));
         File.Copy(valid,Path.Combine(upper,"bin","upper.dll"),true);
-        Check(ThirdPartyDlls.SetEnabled(upper,settings,"upper_mod",true).Enabled,"Uppercase ENABLED section could not be enabled");
+        Check(ThirdPartyDlls.SetEnabled(upper,settings,"upper_mod",true,stableIds).Enabled,"Uppercase ENABLED section could not be enabled");
         string upperText = File.ReadAllText(Path.Combine(upper,"wo_packages.ini"));
         Check(Section(upperText,"upper_mod") == "[component.upper_mod]\r\nbinary=bin/upper.dll\r\nloadOrder=3\r\nENABLED=1\r\n",
             "Uppercase ENABLED flag was duplicated or rewritten: " + Section(upperText,"upper_mod").Replace("\r\n","|"));
@@ -352,13 +384,13 @@ internal static class DllModsTests
         Directory.CreateDirectory(Path.Combine(conflict,"bin"));
         File.Copy(valid,Path.Combine(conflict,"bin","external.dll"),true);
         string toggleBase = File.ReadAllText(conflictConfiguration);
-        Check(ThirdPartyDlls.SetEnabled(conflict,settings,"external",true).Enabled,"Enabling a registered standalone component failed");
+        Check(ThirdPartyDlls.SetEnabled(conflict,settings,"external",true,stableIds).Enabled,"Enabling a registered standalone component failed");
         string toggled = File.ReadAllText(conflictConfiguration);
         Check(toggled.Length == toggleBase.Length && SingleDifference(toggleBase,toggled) == ('0','1'),"Toggle changed unrelated configuration bytes");
         Check(File.ReadAllBytes(conflictConfiguration).Take(3).SequenceEqual(new byte[]{0xEF,0xBB,0xBF}),"Toggle dropped the UTF-8 BOM");
-        Check(!ThirdPartyDlls.SetEnabled(conflict,settings,"external",false).Enabled && File.ReadAllText(conflictConfiguration) == toggleBase,"Disabling did not restore the original bytes");
-        Reject(() => ThirdPartyDlls.SetEnabled(conflict,externalFeed,"external",false),"feed-managed mapping switched on a stale row");
-        Reject(() => ThirdPartyDlls.SetEnabled(conflict,settings,"workshopmanager",false),"reserved retired component switched");
+        Check(!ThirdPartyDlls.SetEnabled(conflict,settings,"external",false,stableIds).Enabled && File.ReadAllText(conflictConfiguration) == toggleBase,"Disabling did not restore the original bytes");
+        Reject(() => ThirdPartyDlls.SetEnabled(conflict,externalFeed,"external",false,stableIds),"feed-managed mapping switched on a stale row");
+        Reject(() => ThirdPartyDlls.SetEnabled(conflict,settings,"workshopmanager",false,stableIds),"reserved retired component switched");
         string stale = File.ReadAllText(conflictConfiguration);
         string rewritten = ThirdPartyDlls.RewriteEnabled(stale,"external",true);
         File.AppendAllText(conflictConfiguration,"# External edit\n");
@@ -429,7 +461,7 @@ internal static class DllModsTests
 
         Console.WriteLine("PASS: DLL support key/value boolean, static PE/export/managed admission and file-name/component-ID rules.");
         Console.WriteLine("PASS: entry point must be file-backed executable-section code; header, data, truncated-range and section-crossing export names are refused.");
-        Console.WriteLine("PASS: third-party listing excludes mandatory, packaged, package-owned and feed-managed mappings and reports invalid registrations.");
+        Console.WriteLine("PASS: third-party rows and enabled counts follow branch catalogue IDs and registry flags, retain protected mappings as read-only, and report invalid registrations.");
         Console.WriteLine("PASS: explicit import stages and inspects the DLL, registers its component ID enabled in bin, shares the preparation lock and preserves protected registrations.");
         Console.WriteLine("PASS: enabling revalidates the installed DLL, missing DLLs stay visible and disableable, managed mappings cannot be switched, and toggles preserve unrelated bytes, the BOM and external edits.");
         Console.WriteLine("PASS: picker target helper refuses a stale installation or reloaded configuration.");
@@ -477,19 +509,52 @@ internal static class DllModsTests
         string runtime = Path.Combine(root,"WorldOverhaul");
         Directory.CreateDirectory(Path.Combine(runtime,"bin"));
         var config = InjectorConfiguration.LoadOrCreate(runtime);
-        File.WriteAllText(Path.Combine(runtime,"wo_packages.ini"),
-            Fixture("[component.broken_mod]\r\nbinary=bin/broken.dll\r\nloadOrder=20\r\nenabled=1\r\n"),new UTF8Encoding(true));
+        config.SaveUiMode(LauncherMode.ContentEditor);
+        string registryPath = Path.Combine(runtime,"wo_packages.ini");
+        File.WriteAllText(registryPath,Fixture(
+            "[component.broken_mod]\r\nbinary=bin/broken.dll\r\nloadOrder=20\r\nenabled=1\r\n" +
+            "[component.manual_alias]\r\nbinary=bin/wo_diagnostics.dll\r\nenabled=1\r\n"),new UTF8Encoding(true));
+        byte[] originalRegistry = File.ReadAllBytes(registryPath);
         File.Copy(Write(Path.Combine(root,"fixtures"),"ok.dll",ComponentImageFixture()),Path.Combine(runtime,"bin","other.dll"),true);
+        Write(Path.Combine(runtime,"bin"),"loose.dll",ComponentImageFixture());
         File.WriteAllBytes(Path.Combine(runtime,"bin","broken.dll"),[0x4D,0x5A,0x01]);
         string navigation = Path.Combine(runtime,"navigation.ini");
-        var window = new MainWindow(root);
+        var window = new MainWindow(root,launcherOnly:true);
         window.Show();
         try
         {
             string Page() => typeof(MainWindow).GetField("currentPage",System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(window) as string ?? "";
-            Button? DllModsButton() => window.GetVisualDescendants().OfType<Border>().Single(x => x.Name == "NavigationGroup_settings")
-                .GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.Name == "Navigation_dll_mods");
-            bool HasPageButton() => DllModsButton() != null;
+            Button CheckButton(string state)
+            {
+                var button = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "Navigation_dll_mods");
+                var group = window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "NavigationGroup_components");
+                Check(group.GetVisualDescendants().OfType<Button>().Last() == button && button.IsEffectivelyVisible && button.IsEnabled,
+                    "Third-party DLLs must be the last usable button in Components.");
+                var labels = button.GetVisualDescendants().OfType<TextBlock>().ToArray();
+                Check(labels.Any(label => label.Text == "Third-party DLLs") &&
+                    labels.Single(label => label.Name == "NavigationStatus_dll_mods").Text == state,
+                    $"Expected Third-party DLLs sidebar state '{state}', saw '{string.Join(" | ",labels.Select(label => label.Text))}'.");
+                return button;
+            }
+            void Browse(string state)
+            {
+                CheckButton(state).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
+                Check(Page() == ThirdPartyDlls.PageId,"Third-party DLLs did not open.");
+            }
+            ToggleSwitch[] Rows() => window.GetVisualDescendants().OfType<ToggleSwitch>().ToArray();
+            void CheckRows(params string[] files)
+            {
+                var actual = Rows().Select(t => AutomationProperties.GetName(t)).Order(StringComparer.Ordinal).ToArray();
+                Check(actual.SequenceEqual(files.Select(file => "Enable " + file).Order(StringComparer.Ordinal)),
+                    "Unexpected third-party DLL rows: " + string.Join(", ",actual));
+            }
+            void ReceiveCatalogue(params string[] stableIds)
+            {
+                var feed = ComponentConfigMenuUiTests.CatalogueFeed(stableIds,["workshopmanager","easy_start","third_party_a"]);
+                typeof(MainWindow).GetMethod("UpdateSidebarCatalogue",System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .Invoke(window,[feed]);
+                Dispatcher.UIThread.RunJobs();
+            }
             void Reload()
             {
                 window.Navigate("diagnostics"); Dispatcher.UIThread.RunJobs();
@@ -498,29 +563,27 @@ internal static class DllModsTests
                 Dispatcher.UIThread.RunJobs();
             }
 
-            // Support is disabled: an authored navigation entry stays hidden and
-            // direct navigation cannot reach the page.
             File.WriteAllText(navigation,"# Navigation\n$PAGE home|root|Home|\n$PAGE dll_mods|root|DLL mods|\n$PAGE workshop|root|Workshop|\n$PAGE settings|root|Settings|\n$PAGE diagnostics|root|Diagnostics|\n");
             Reload();
-            window.Navigate(ThirdPartyDlls.PageId); Dispatcher.UIThread.RunJobs();
-            Check(!HasPageButton(),"DLL mods page was exposed without DLL support");
-            Check(Page() == "home","Direct navigation reached the DLL mods page without DLL support");
-            Check(!File.ReadAllText(Path.Combine(runtime,"wo_packages.ini")).Contains("dll_mods"),"The hidden page changed the Loader configuration");
+            Browse("Catalogue unavailable");
+            CheckRows();
+            ReceiveCatalogue("workshopmanager");
+            CheckButton("4 enabled");
+            string[] stableFiles = ["shared.dll","easy_start.dll","external.dll","other.dll","high.dll","broken.dll","wo_diagnostics.dll"];
+            CheckRows(stableFiles);
+            Check(Rows().All(toggle => !toggle.IsEnabled),"A DLL toggle was enabled with third-party changes disabled.");
+            Check(!window.GetVisualDescendants().OfType<Button>().Any(b => AutomationProperties.GetName(b) == "Add DLL" && b.IsEnabled),
+                "The Add DLL action was enabled with third-party changes disabled.");
+            Check(File.ReadAllBytes(registryPath).SequenceEqual(originalRegistry),"Browsing changed the Loader registry.");
 
-            // Turning support on keeps an authored entry and adds one when
-            // navigation.ini has no entry for the page.
             File.WriteAllText(config.FilePath,File.ReadAllText(config.FilePath).Replace("dll_allowed=0","dll_allowed=1"));
-            Reload();
-            Check(HasPageButton(),"Authored DLL mods entry was dropped with DLL support enabled");
             File.WriteAllText(navigation,"# Navigation\n$PAGE home|root|Home|\n$PAGE workshop|root|Workshop|\n$PAGE settings|root|Settings|\n$PAGE diagnostics|root|Diagnostics|\n");
             Reload();
-            Check(HasPageButton(),"DLL mods entry was not added when navigation.ini omitted it");
-            Check(!window.GetVisualDescendants().OfType<Border>().Any(x => x.Name == "NavigationGroup_components"),
-                "A fresh installation with no cached catalogue generated component routes from local DLLs.");
-            DllModsButton()!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
-            Check(Page() == ThirdPartyDlls.PageId, "The explicit DLL mods utility was unreachable without a cached catalogue.");
-            var toggles = window.GetVisualDescendants().OfType<ToggleSwitch>().ToArray();
-            Check(toggles.Length == 6,"Expected six standalone rows, found " + toggles.Length);
+            Browse("4 enabled");
+            CheckRows(stableFiles);
+            Check(window.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "Add DLL").IsEnabled,
+                "The Add DLL action was unavailable after enabling third-party changes.");
+            var toggles = Rows();
             Check(toggles.All(t => t.IsEnabled == (AutomationProperties.GetName(t) is "Enable broken.dll" or "Enable other.dll" or "Enable easy_start.dll")),
                 "Unexpected switch availability: " + string.Join(",",toggles.Select(t => AutomationProperties.GetName(t) + "=" + t.IsEnabled)));
             Check(toggles.Single(t => AutomationProperties.GetName(t) == "Enable broken.dll").IsChecked == true,"Broken DLL was not shown enabled");
@@ -535,12 +598,17 @@ internal static class DllModsTests
             toggles.Single(t => AutomationProperties.GetName(t) == "Enable broken.dll").IsChecked = false; Dispatcher.UIThread.RunJobs();
             Check(File.ReadAllText(Path.Combine(runtime,"wo_packages.ini")).Contains("[component.broken_mod]\r\nbinary=bin/broken.dll\r\nloadOrder=20\r\nenabled=0"),
                 "Disabling a broken DLL did not persist");
-            Check(window.GetVisualDescendants().OfType<ToggleSwitch>().Single(t => AutomationProperties.GetName(t) == "Enable broken.dll").IsChecked == false,"Toggle did not reflect the saved state");
+            Check(Rows().Single(t => AutomationProperties.GetName(t) == "Enable broken.dll").IsChecked == false,"Toggle did not reflect the saved state");
+            CheckButton("3 enabled");
             Check(!SessionLog.Current!.Text.Contains("Action failed"),"DLL mods page construction failed");
 
+            ReceiveCatalogue("workshopmanager","third_party_a");
+            CheckButton("2 enabled");
+            CheckRows("shared.dll","easy_start.dll","external.dll","high.dll","broken.dll","wo_diagnostics.dll");
             File.WriteAllText(config.FilePath,File.ReadAllText(config.FilePath).Replace("release_branch=stable","release_branch=beta"));
             Reload();
-            Check(HasPageButton(),"Changing to Beta hid opted-in DLL mods");
+            Browse("1 enabled");
+            CheckRows("shared.dll","external.dll","high.dll","broken.dll","wo_diagnostics.dll");
 
             // The Settings checkbox writes the dll_allowed boolean,
             // refreshes the sidebar entry immediately and reverts while
@@ -558,12 +626,23 @@ internal static class DllModsTests
             SetBusy(window,false);
             support.IsChecked = false; Dispatcher.UIThread.RunJobs();
             Check(File.ReadAllLines(config.FilePath).Any(l => l.Trim() == "dll_allowed=0"),"Disabling support did not persist dll_allowed=0");
-            Check(!HasPageButton(),"Disabling support did not drop the DLL mods navigation entry immediately");
+            CheckButton("1 enabled");
             support.IsChecked = true; Dispatcher.UIThread.RunJobs();
             Check(File.ReadAllLines(config.FilePath).Count(l => l.Trim() == "dll_allowed=1") == 1 && !File.ReadAllLines(config.FilePath).Any(l => l.Trim() == "dll_allowed=0"),"Enabling support did not leave exactly one enabled key");
             Check(!File.ReadAllBytes(config.FilePath).Take(3).SequenceEqual(new byte[]{0xEF,0xBB,0xBF}),"The settings toggle introduced a BOM into a BOM-free configuration");
-            Check(HasPageButton(),"Enabling support did not add the DLL mods navigation entry immediately");
+            CheckButton("1 enabled");
             Check(!SessionLog.Current!.Text.Contains("Action failed"),"The settings page construction failed");
+
+            using (var locked = new FileStream(registryPath,FileMode.Open,FileAccess.Read,FileShare.None))
+            {
+                Reload();
+                CheckButton("Registry unavailable");
+            }
+            File.WriteAllText(registryPath,ThirdPartyDlls.RewriteEnabled(File.ReadAllText(registryPath),"manual_alias",false),new UTF8Encoding(true));
+            Reload();
+            Browse("0 enabled");
+            CheckRows("shared.dll","external.dll","high.dll","broken.dll","wo_diagnostics.dll");
+
             // A pending DLL change blocks an installation switch, and the
             // launcher keeps the selected installation. The refusal is a handled
             // error, so it is logged like the existing busy/monitoring guards.
@@ -583,7 +662,7 @@ internal static class DllModsTests
             Check(pendingSupport.IsChecked == true,"The DLL support checkbox did not revert while a DLL change was pending");
             Check(File.ReadAllLines(config.FilePath).Any(l => l.Trim() == "dll_allowed=1"),"A pending DLL change did not block the DLL support toggle");
             Check(SessionLog.Current!.Text.Contains("Finish the DLL change before changing DLL support"),"The pending-DLL-change refusal was not logged for DLL support");
-            Console.WriteLine("PASS: DLL mods navigation gate, reload, list, static status, toggle, settings checkbox persistence/refresh/busy/pending guards and headless render (dll-mods.png).");
+            Console.WriteLine("PASS: Third-party DLLs sidebar placement, enabled counts, read-only browsing, live catalogue updates, branch membership, edit guards and headless render (dll-mods.png).");
         }
         finally { window.Close(); }
     }

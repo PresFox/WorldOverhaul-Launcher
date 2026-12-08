@@ -4,15 +4,13 @@ namespace WorldOverhaul.Injector;
 
 public sealed partial class MainWindow
 {
-    // The Settings checkbox is the only write path for the zero-argument
-    // dll_allowed opt-in in config/launcher/settings.ini gates the DLL mods page;
-    // individual registrations keep their own enable state.
+    // The opt-in controls imports and edits to standalone DLL registrations.
     private void DllSupportSetting()
     {
         var allow = new CheckBox { Content = "Enable third-party DLL support", IsChecked = injectorConfig.Settings.DllAllowed };
         Avalonia.Automation.AutomationProperties.SetName(allow,"Enable third-party DLL support");
         page.Children.Add(allow);
-        page.Children.Add(Text("Manage third-party DLL mods from the DLL mods page. Individual mod settings are unchanged; changes to loaded mods take effect next game launch.",true));
+        page.Children.Add(Text("Allow imports and enable or disable individual registrations on the Third-party DLLs page. Changes apply on the next game launch.",true));
         bool reverting = false;
         allow.IsCheckedChanged += (_,_) =>
         {
@@ -28,11 +26,7 @@ public sealed partial class MainWindow
             try
             {
                 injectorConfig.SaveDllAllowed(next);
-                // The page gate reads the loaded settings, so refresh the catalogue
-                // and sidebar immediately instead of requiring a reload.
-                LoadMenu(); BuildNavigation();
-                if (!menu.Any(x => x.Id == currentPage)) currentPage = "home";
-                SetStatus(next ? "Third-party DLL support enabled. Manage third-party DLL mods from the DLL mods page." : "Third-party DLL support disabled. Individual DLL mod settings are unchanged.");
+                SetStatus(next ? "Third-party DLL editing enabled." : "Third-party DLLs are now read-only.");
             }
             catch (Exception ex)
             {

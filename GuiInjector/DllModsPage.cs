@@ -14,17 +14,33 @@ public sealed partial class MainWindow
 
     private void DllMods()
     {
-        var snapshot = ThirdPartyDlls.Read(RuntimeRoot,injectorConfig.Settings);
-        page.Children.Add(Text("Add DLL copies your selected component into bin and enables it for the next game launch.",true));
+        var catalogueIds = SidebarComponentIds;
+        if (catalogueIds.Count == 0)
+        {
+            SetDllNavigationCount(false, null);
+            var pending = Text("The component catalogue for this release branch is unavailable. Use Resync to see which registered DLLs are third-party.");
+            pending.Name = "DllCataloguePending";
+            page.Children.Add(Panel(pending));
+            return;
+        }
+
+        var settings = injectorConfig.Settings;
+        var snapshot = ThirdPartyDlls.Read(RuntimeRoot,settings,catalogueIds);
+        SetDllNavigationCount(true, snapshot.Warning == null ? snapshot.Entries.Count(entry => entry.Enabled) : null);
+        page.Children.Add(Text(settings.DllAllowed
+            ? "Add DLL copies your selected component into bin and enables it for the next game launch."
+            : "Enable third-party DLL support in Settings to add a DLL or change its enabled state.",true));
         var add = StyleLauncherAction(AsyncButton("Add DLL…",AddDllMod), "launcherSave");
-        add.IsEnabled = !busy;
+        add.IsEnabled = settings.DllAllowed && !busy;
         Avalonia.Automation.AutomationProperties.SetName(add,"Add DLL");
         page.Children.Add(add);
-        page.Children.Add(Text("Choose a 64-bit Windows DLL that exports WorldOverhaulComponentDescribe. The launcher reads the component ID from the file when available, or derives it from the filename. The Loader checks compatibility at startup.",true));
+        if (settings.DllAllowed)
+            page.Children.Add(Text("Choose a 64-bit Windows DLL that exports WorldOverhaulComponentDescribe. The launcher reads the component ID from the file when available, or derives it from the filename. The Loader checks compatibility at startup.",true));
         if (snapshot.Warning is { } warning) page.Children.Add(Text(warning,true));
         if (snapshot.Entries.Count == 0)
         {
-            page.Children.Add(Panel(Text("No third-party DLLs are registered for this installation.")));
+            if (snapshot.Warning == null)
+                page.Children.Add(Panel(Text("No third-party DLLs are registered for this installation.")));
             return;
         }
         var rows = new StackPanel { Name = "DllModRows", Spacing = 10 };
@@ -42,9 +58,12 @@ public sealed partial class MainWindow
         details.Children.Add(name);
         details.Children.Add(Text("component " + entry.Id + " · " + entry.Binary + (entry.LoadOrder is { } order ? " · loadOrder " + order : ""),true));
         details.Children.Add(Text(entry.Detail));
+        if (entry.ManagementOwner is { } owner)
+            details.Children.Add(Text("Managed by " + owner + " · Read-only",true));
         grid.Children.Add(details);
         var toggle = new ToggleSwitch { IsChecked = entry.Enabled, OnContent = "Enabled", OffContent = "Disabled",
-            VerticalAlignment = VerticalAlignment.Center, IsEnabled = !busy && (entry.Enabled || entry.Usable) };
+            VerticalAlignment = VerticalAlignment.Center,
+            IsEnabled = injectorConfig.Settings.DllAllowed && entry.ManagementOwner == null && !busy && (entry.Enabled || entry.Usable) };
         Avalonia.Automation.AutomationProperties.SetName(toggle,"Enable " + entry.FileName);
         bool reverting = false;
         toggle.IsCheckedChanged += (_,_) =>
@@ -61,19 +80,22 @@ public sealed partial class MainWindow
             try
             {
                 if (busy) throw new IOException("Wait for installation preparation to finish before changing DLL mods.");
-                ThirdPartyDlls.SetEnabled(RuntimeRoot,injectorConfig.Settings,entry.Id,next);
+                var catalogueIds = SidebarComponentIds;
+                if (catalogueIds.Count == 0) throw new IOException("Resync the component catalogue before changing DLLs.");
+                if (entry.ManagementOwner is { } manager) throw new IOException("This registration is managed by " + manager + ".");
+                ThirdPartyDlls.SetEnabled(RuntimeRoot,injectorConfig.Settings,entry.Id,next,catalogueIds);
                 BuildNavigation();
                 SetStatus(entry.FileName + (next ? " enabled" : " disabled") + " for the next game launch.");
             }
             catch (Exception ex)
             {
                 reverting = true; toggle.IsChecked = entry.Enabled; reverting = false;
+                if (currentPage == ThirdPartyDlls.PageId) Navigate(ThirdPartyDlls.PageId);
                 log.WriteException("DLL mod toggle failed",ex); DisplayStatus(ex.Message);
             }
             finally
             {
                 Volatile.Write(ref dllModOperation,0);
-                if (currentPage == ThirdPartyDlls.PageId) Navigate(ThirdPartyDlls.PageId);
             }
         };
         Grid.SetColumn(toggle,1); grid.Children.Add(toggle);
@@ -82,7 +104,8 @@ public sealed partial class MainWindow
 
     private async Task AddDllMod()
     {
-        if (!injectorConfig.Settings.DllAllowed) { SetStatus("Third-party DLL mods require DLL mod support enabled in Settings."); return; }
+        if (!injectorConfig.Settings.DllAllowed) { SetStatus("Enable third-party DLL support in Settings to add a DLL."); return; }
+        if (SidebarComponentIds.Count == 0) { SetStatus("Resync the component catalogue before adding a DLL."); return; }
         if (busy || monitoringGame) { SetStatus("Wait for the current operation before adding a DLL."); return; }
         if (Interlocked.Exchange(ref dllModOperation,1) == 1) { SetStatus("An earlier DLL change is still finishing."); return; }
         // The installation and its settings are captured on the UI thread: the
@@ -90,7 +113,7 @@ public sealed partial class MainWindow
         // anything is dispatched against it.
         var captured = injectorConfig;
         string root = RuntimeRoot;
-        var settings = captured.Settings;
+        var initialSettings = captured.Settings;
         try
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {
@@ -100,23 +123,30 @@ public sealed partial class MainWindow
             if (files.Count == 0) return;
             string? path = files[0].TryGetLocalPath();
             if (path == null) throw new IOException("Select a local DLL file.");
-            if (!injectorConfig.Settings.DllAllowed) { SetStatus("Third-party DLL mods are no longer enabled; nothing was imported."); return; }
-            if (busy || monitoringGame) { SetStatus("Preparation started while the file picker was open; nothing was imported."); return; }
-            if (!DllImportTargetStable(injectorConfig,RuntimeRoot,captured,root))
+            var settings = injectorConfig.Settings;
+            if (!settings.DllAllowed) { SetStatus("Enable third-party DLL support in Settings to add a DLL."); return; }
+            if (busy || monitoringGame) { SetStatus("Wait for the current operation before adding a DLL."); return; }
+            if (!DllImportTargetStable(injectorConfig,RuntimeRoot,captured,root)
+                || settings.ReleaseBranch != initialSettings.ReleaseBranch || settings.VersionUrl != initialSettings.VersionUrl)
             {
-                SetStatus("The selected installation or its configuration changed; nothing was imported.");
+                SetStatus("The installation or release catalogue changed. Open Add DLL again.");
                 return;
             }
-            var entry = await Task.Run(() => ThirdPartyDlls.Import(root,settings,path));
+            var catalogueIds = SidebarComponentIds;
+            if (catalogueIds.Count == 0) { SetStatus("Resync the component catalogue before adding a DLL."); return; }
+            var entry = await Task.Run(() => ThirdPartyDlls.Import(root,settings,path,catalogueIds));
             if (DllImportTargetStable(injectorConfig,RuntimeRoot,captured,root)) BuildNavigation();
             SetStatus(entry.FileName + " enabled as component " + entry.Id + " for the next game launch.");
         }
-        catch (Exception ex) { log.WriteException("HANDLED DLL import failed",ex); DisplayStatus(ex.Message); }
+        catch (Exception ex)
+        {
+            if (DllImportTargetStable(injectorConfig,RuntimeRoot,captured,root) && currentPage == ThirdPartyDlls.PageId)
+                Navigate(ThirdPartyDlls.PageId);
+            log.WriteException("HANDLED DLL import failed",ex); DisplayStatus(ex.Message);
+        }
         finally
         {
             Volatile.Write(ref dllModOperation,0);
-            // Never refresh a different installation's page after a switch.
-            if (DllImportTargetStable(injectorConfig,RuntimeRoot,captured,root) && currentPage == ThirdPartyDlls.PageId) Navigate(ThirdPartyDlls.PageId);
         }
     }
 

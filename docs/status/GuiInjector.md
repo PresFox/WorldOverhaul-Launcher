@@ -1,8 +1,8 @@
 ## Component buttons follow the selected release catalogue (8 December 2026)
 
-The left sidebar reads the selected branch's component IDs from the latest validated `version.json` for the current installation and feed. Buttons show Enabled or Disabled from the installed registration and DLL. A catalogued component with a missing DLL opens an explanatory page. The opt-in DLL mods utility is under Settings & support.
+The left sidebar reads the selected branch's component IDs from the latest validated `version.json` for the current installation and feed. Buttons show Enabled or Disabled from the installed registration and DLL. A catalogued component with a missing DLL opens an explanatory page. The final Components button, Third-party DLLs, lists the other component IDs in `wo_packages.ini`. Its subtitle counts registrations with an enabled flag, including missing binaries. Browsing is always available. Import and toggle actions require the DLL-support setting.
 
-An isolated Windows x64 Release build passed. The headless component-menu suite passed 46 assertions, including channel-specific lists, Enabled and Disabled subtitles, immediate switch updates and missing registrations. Core layout passed 88 checks and optional components passed 33. A 1200×900 render using the repository's Stable catalogue and copies of five installed DLLs showed four component buttons. Dronecam was disabled in that fixture and Easy Start was absent from the menu.
+The isolated Windows x64 Release build, launcher settings suite and all 48 headless component-menu assertions passed. The dedicated DLL page check covered opt-in, updated counts, catalogue changes, missing binaries and unavailable files. A 1200×900 render using the Stable catalogue and five copied component DLLs showed four catalogue buttons and one enabled registration on the Third-party DLLs page, Easy Start. All checks used temporary installations.
 
 ## Component registry generated after preparation (8 December 2026)
 

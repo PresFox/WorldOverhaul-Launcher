@@ -21,6 +21,11 @@ internal static class ComponentConfigMenuUiTests
             File.AppendAllText(config.FilePath, "\nversion_url=https://fixtures.example.test/version.json\n");
             config = InjectorConfiguration.LoadOrCreate(runtime);
         }
+        SidebarCatalogue.FromFeed(CatalogueFeed(stableExtra, betaExtra)).Save(runtime, config.Settings.VersionUrl);
+    }
+
+    internal static InjectorVersionInfo CatalogueFeed(string[]? stableExtra, string[]? betaExtra)
+    {
         var document = StableBetaFeedTests.Document();
         foreach (var (branch, extra) in new[] { ("stable", stableExtra), ("beta", betaExtra) }) {
             var components = document["branches"]![branch]!["components"]!.AsObject();
@@ -32,8 +37,7 @@ internal static class ComponentConfigMenuUiTests
                 }));
             }
         }
-        SidebarCatalogue.FromFeed(InjectorVersionFeed.Parse(JsonSerializer.SerializeToUtf8Bytes(document)))
-            .Save(runtime, config.Settings.VersionUrl);
+        return InjectorVersionFeed.Parse(JsonSerializer.SerializeToUtf8Bytes(document));
     }
 
     internal static int Run(string[] args)
@@ -85,8 +89,8 @@ internal static class ComponentConfigMenuUiTests
             string[] ComponentRoutes(Window host) => host.GetVisualDescendants().OfType<Border>().Single(x => x.Name == "NavigationGroup_components")
                 .GetVisualDescendants().OfType<Button>().Select(button => button.Name ?? "").ToArray();
             string[] standardRoutes = ["Navigation_core", "Navigation_infrastructure", "Navigation_mod_config_dronecam", "Navigation_mod_config_diagnostics"];
-            Check(ComponentRoutes(window).SequenceEqual(standardRoutes.Concat(["Navigation_mod_config_alpha", "Navigation_mod_config_bad", "Navigation_mod_config_future", "Navigation_mod_config_weather"])),
-                "The Beta sidebar must contain only its catalogue components, including missing binaries. Historical Easy Start and local Zulu must be absent.");
+            Check(ComponentRoutes(window).SequenceEqual(standardRoutes.Concat(["Navigation_mod_config_alpha", "Navigation_mod_config_bad", "Navigation_mod_config_future", "Navigation_mod_config_weather", "Navigation_dll_mods"])),
+                "The Beta component group must end with Third-party DLLs after the selected catalogue components.");
             Check(!window.GetVisualDescendants().OfType<Button>().Any(button => button.Name is "Navigation_mod_config_easy_start" or "Navigation_mod_config_zulu"),
                 "A local component outside the catalogue leaked into another sidebar group.");
             void CheckRow(string route, string name, string state) {
@@ -99,6 +103,7 @@ internal static class ComponentConfigMenuUiTests
             CheckRow("mod_config_weather", "Weather", "Disabled");
             CheckRow("mod_config_alpha", "Alpha", "Disabled");
             CheckRow("mod_config_future", "Future", "Disabled");
+            CheckRow("dll_mods", "Third-party DLLs", "1 enabled");
             Click("Navigation_mod_config_dronecam");
             var dronecamSwitch = Find<ToggleSwitch>("ComponentEnabled_dronecam");
             dronecamSwitch.IsChecked = false; Dispatcher.UIThread.RunJobs();
@@ -112,9 +117,9 @@ internal static class ComponentConfigMenuUiTests
             Click("Navigation_home"); Check(Route() == "home", "Home button did not return to Home.");
             Capture("catalogue-sidebar");
             var support = Find<Border>("NavigationGroup_settings").GetVisualDescendants().OfType<Button>().Select(button => button.Name).ToHashSet();
-            Check(support.IsSupersetOf(["Navigation_settings", "Navigation_get_help", "Navigation_bugreport", "Navigation_dll_mods"]),
-                "Settings & support lost an authored utility.");
-            Click("Navigation_dll_mods"); Check(Route() == "dll_mods", "DLL mods utility did not open.");
+            Check(support.IsSupersetOf(["Navigation_settings", "Navigation_get_help", "Navigation_bugreport"]) && !support.Contains("Navigation_dll_mods"),
+                "Settings & support should contain its utilities and leave Third-party DLLs under Components.");
+            Click("Navigation_dll_mods"); Check(Route() == "dll_mods", "Third-party DLLs did not open from Components.");
             Check(!window.GetVisualDescendants().OfType<Button>().Any(button => button.Name is "Navigation_screenshots" or "Navigation_diagnostics") &&
                 Find<Button>("Navigation_extra") != null, "Hidden shortcuts reappeared under Other, or the custom route disappeared.");
             Click("Navigation_get_help");
@@ -175,8 +180,10 @@ internal static class ComponentConfigMenuUiTests
             Check(!window.IsVisible && File.ReadAllBytes(settings).SequenceEqual(savedOnClose), "Close did not flush valid settings.");
             File.WriteAllText(injector, File.ReadAllText(injector).Replace("release_branch=beta", "release_branch=stable").Replace("is_dev=1", "is_dev=0"));
             var stable = new MainWindow(game, launcherOnly: true); stable.Show(); Dispatcher.UIThread.RunJobs();
-            Check(ComponentRoutes(stable).SequenceEqual(standardRoutes.Append("Navigation_mod_config_weather")),
+            Check(ComponentRoutes(stable).SequenceEqual(standardRoutes.Concat(["Navigation_mod_config_weather", "Navigation_dll_mods"])),
                 "Switching the selected channel to Stable did not remove the Beta-only sidebar entries.");
+            Check(stable.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "NavigationStatus_dll_mods").Text == "3 enabled",
+                "Stable should count the registered Easy Start, Bad and missing Future DLLs as enabled.");
             stable.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "Navigation_mod_config_weather")
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
             Check(stable.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "ModConfig_name").Text == "Carla",
