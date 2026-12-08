@@ -9,22 +9,23 @@ internal static class CatalogueEditorWindowTests
     // Called with Avalonia running so these are the actual screen coordinates of each client.
     internal static void Run()
     {
-        var host = new Window { Width = 1120, Height = 720, Position = new(45, 70), WindowStartupLocation = WindowStartupLocation.Manual };
+        var host = new Window { Title = "Launcher", Width = 1120, Height = 720, Position = new(45, 70), WindowStartupLocation = WindowStartupLocation.Manual };
         var picker = new Window { Width = 420, Height = 280, Position = new(160, 140), WindowStartupLocation = WindowStartupLocation.Manual };
-        var editor = new CatalogueEditorWindow();
+        var editor = new CatalogueEditorWindow { Title = "Edit catalogue item" };
         try
         {
             host.Show(); Pump();
             _ = picker.ShowDialog(host); Pump();
-            _ = editor.ShowDialog(picker); Pump();
+            var completion = editor.ShowDialog<bool>(picker); Pump();
             CheckFit(editor, host);
-            Check(editor.Owner == picker && editor.SystemDecorations == SystemDecorations.None,
-                "The full-size editor must keep its picker as modal owner without a second title bar.");
+            Check(editor.Owner == picker && editor.SystemDecorations == SystemDecorations.Full && editor.Title == "Edit catalogue item",
+                "The active editor must own its native title-bar close button and keep the picker as its modal owner.");
             host.Position = new(85, 100); host.Width = 680; host.Height = 490; Pump();
             CheckFit(editor, host);
             var lastSize = editor.ClientSize;
-            editor.Close(); Pump();
-            Check(picker.IsVisible, "Closing a catalogue editor must return to the same picker.");
+            CatalogueTitleBarTests.PressClose(editor);
+            Check(completion.IsCompletedSuccessfully && !completion.Result && picker.IsVisible && host.IsVisible && host.Title == "Launcher",
+                "The editor title-bar close must cancel the modal and leave the picker and launcher open.");
             host.Width = 960; Pump();
             Check(editor.Width == lastSize.Width, "The closed catalogue editor remained subscribed to the owner.");
         }

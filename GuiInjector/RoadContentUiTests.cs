@@ -64,7 +64,7 @@ internal static class RoadContentUiTests
                 Render(editor,output,"old-era-lamp-controls");CatalogueTabTests.Details(editor);
                 Click(Find<Button>(editor,"SaveRoadContent"));Pump();Click(Find<Button>(editor.OwnedWindows.Single(),"CancelContentSave"));Pump();Check(editor.IsVisible,"cancel save keeps editor open");
                 Click(Find<Button>(editor,"SaveRoadContent"));Pump();Click(Find<Button>(editor.OwnedWindows.Single(),"ConfirmContentSave"));Wait(()=>!editor.IsVisible||Find<Button>(editor,"SaveRoadContent").IsEffectivelyEnabled);
-                if(editor.IsVisible)throw new IOException(Find<TextBlock>(editor,"RoadContentError").Text);
+                if(editor.IsVisible)throw new IOException(Find<TextBlock>(editor,"CatalogueNotificationMessage").Text);
                 var saved=library.Load(RoadContentKind.Lights).Single(e=>e.Id==entry.Id);
                 Check(JsonNode.DeepEquals(saved.Data["era"]!["mid"],saved.Data["era"]!["default"]),"Mid is also the default on disk");
                 var lamp=saved.Data["era"]!["old"]!["lamps"]![0]!;

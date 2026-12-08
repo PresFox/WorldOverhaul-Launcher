@@ -22,7 +22,6 @@ internal sealed partial class SurfaceLibrary
     private const int MaxTextureBytes=64*1024*1024;
     private const int MaxSnapshotFileBytes=64*1024*1024;
 
-    private const int TextureHeight=2048;
     private const int MaxIdLength=128;
     private const int MaxNameLength=120;
     private const int MaxTokenLength=64;
@@ -137,13 +136,10 @@ internal sealed partial class SurfaceLibrary
         return options;
     }
 
-    internal string TextureRequirements=>string.Join(" ",new[]
-    {
-        "Textures are legacy DDS files: DXT5 (BC3) for the diffuse map and DXT1 or DXT5 for the optional specular and bump maps.",
-        "Replacement maps use the existing surface dimensions, with a complete mip chain and no DX10 header. New surfaces use a power-of-two width from 128 to 1024 and height 2048.",
-        "The specular and bump maps default to the installed blank maps; a custom map must have the same width as the diffuse map.",
-        "If you have a PNG or JPG, ask the AI chat to convert it to a DDS with these requirements."
-    });
+    internal string TextureRequirements =>
+        "Import PNG, JPG or DDS in a 1:4 or 1:8 aspect ratio. Landscape strips are rotated on import. " +
+        "For a detailed diffuse map, aim for at least 512 pixels wide and 2048 pixels tall. " +
+        "Specular and bump maps can use a different resolution with the same aspect ratio, or use the standard blank maps.";
 
     internal SurfaceDraft CopyDraft(SurfaceEntry entry)
     {
@@ -190,24 +186,7 @@ internal sealed partial class SurfaceLibrary
         if(NameIssue(draft.Name) is {} nameIssue)yield return new(Field.Name,nameIssue);
         if(draft.RenderChannel<0||draft.RenderChannel>255)yield return new(Field.General,"The render channel must be between 0 and 255.");
 
-        string? diffuse=string.IsNullOrWhiteSpace(draft.DiffusePath)?"Choose a diffuse texture.":ValidateDraftTexture(draft,draft.DiffusePath,false);
-        if(diffuse!=null)yield return new(Field.Diffuse,diffuse);
-        string? specular=ValidateDraftTexture(draft,draft.SpecularPath,true);
-        if(specular!=null)yield return new(Field.Specular,"Specular map: "+specular);
-        string? bump=ValidateDraftTexture(draft,draft.BumpPath,true);
-        if(bump!=null)yield return new(Field.Bump,"Bump map: "+bump);
-
-        if(diffuse==null&&ReadTextureFile(draft.DiffusePath,out byte[] diffuseBytes,out _)==null&&TryTextureWidth(diffuseBytes,out uint diffuseWidth))
-        {
-            if(specular==null&&ReadTextureFile(draft.SpecularPath,out byte[] specularBytes,out _)==null&&!IsBlank(specularBytes)
-                &&!RetainedTexturePair(draft,draft.SpecularPath,draft.OriginalAppearance?.SpecularPath)
-                &&(!TryTextureWidth(specularBytes,out uint specularWidth)||specularWidth!=diffuseWidth))
-                yield return new(Field.Specular,"The custom specular map must have the same width as the diffuse map.");
-            if(bump==null&&ReadTextureFile(draft.BumpPath,out byte[] bumpBytes,out _)==null&&!IsBlank(bumpBytes)
-                &&!RetainedTexturePair(draft,draft.BumpPath,draft.OriginalAppearance?.BumpPath)
-                &&(!TryTextureWidth(bumpBytes,out uint bumpWidth)||bumpWidth!=diffuseWidth))
-                yield return new(Field.Bump,"The custom bump map must have the same width as the diffuse map.");
-        }
+        foreach(var issue in TextureIssues(draft,TexturePaths(draft)))yield return issue;
 
         if(RecipeIssue(draft) is {} recipeIssue)yield return new(Field.Construction,recipeIssue);
     }
@@ -247,57 +226,74 @@ internal sealed partial class SurfaceLibrary
         }
         return draft.Phases.Any(phase=>phase.Cost.Keys.Contains("workers",StringComparer.OrdinalIgnoreCase))?null:"Add a positive workers amount before saving.";
     }
-    private bool RetainedTexturePair(SurfaceDraft draft,string optionalPath,string? originalOptionalPath)
-        =>draft.OriginalAppearance is {} original
-            &&string.Equals(optionalPath,originalOptionalPath,StringComparison.OrdinalIgnoreCase)
-            &&IsRetainedTexture(draft,optionalPath)
-            &&ReadTextureFile(draft.DiffusePath,out var bytes,out _)==null
-            &&DescribeDds(bytes,out uint width,out uint height,out _)==null
-            &&width==draft.OriginalTextureWidth&&height==draft.OriginalTextureHeight;
+    internal string TextureRequirementsFor(SurfaceDraft draft)=>draft.OriginalTextureWidth>0
+        ? $"{TextureRequirements} The original diffuse map is {draft.OriginalTextureWidth} × {draft.OriginalTextureHeight} pixels."
+        : TextureRequirements;
 
-    private bool IsRetainedTexture(SurfaceDraft draft,string path)
+    // Catalogue snapshots identify the original bytes by material role. An unchanged
+    // native or custom surface can retain its original mapping when copied or renamed.
+    private static byte[]? OriginalMap(SurfaceDraft? draft,Field role)
     {
-        string? folder=draft.Existing?.Folder??draft.CopyFolder;
-        if(folder==null||string.IsNullOrWhiteSpace(path))return false;
-        string relative=Path.GetRelativePath(folder,Path.GetFullPath(path));
-        if(!draft.OriginalFiles.TryGetValue(relative,out var original))return false;
-        return File.Exists(path)&&File.ReadAllBytes(path).AsSpan().SequenceEqual(original);
+        string? folder=draft?.Existing?.Folder??draft?.CopyFolder;
+        if(folder==null||draft?.OriginalAppearance is not {} original)return null;
+        string path=role switch {Field.Diffuse=>original.DiffusePath,Field.Specular=>original.SpecularPath,Field.Bump=>original.BumpPath,
+            _=>throw new ArgumentOutOfRangeException(nameof(role))};
+        return draft.OriginalFiles.GetValueOrDefault(Path.GetRelativePath(folder,path));
     }
-    internal string? ValidateDraftTexture(SurfaceDraft draft,string path,bool allowBlank)
-    {
-        if(IsRetainedTexture(draft,path))return ValidateTexture(path,allowBlank,true);
-        if(draft.OriginalTextureWidth==0)return ValidateTexture(path,allowBlank,false);
-        string? problem=ValidateTexture(path,allowBlank,true);
-        if(problem!=null)return problem;
-        if(ReadTextureFile(path,out byte[] bytes,out _)!=null)return "The texture is unreadable.";
-        if(allowBlank&&IsBlank(bytes))return null;
-        DescribeDds(bytes,out uint width,out uint height,out _);
-        return width==draft.OriginalTextureWidth&&height==draft.OriginalTextureHeight?null:
-            $"Replacement maps must match this surface's {draft.OriginalTextureWidth} x {draft.OriginalTextureHeight} pixel dimensions.";
-    }
-    internal string TextureRequirementsFor(SurfaceDraft draft)=>draft.OriginalTextureWidth>0?
-        $"DDS: {draft.OriginalTextureWidth} x {draft.OriginalTextureHeight} px. Diffuse: DXT5 with complete mipmaps. Optional maps may use native blanks.":TextureRequirements;
 
-    // Registered airport/foundation maps have other dimensions; retain their
-    // authored sizes. Replacement validation uses that entry's dimensions.
-    // Strict legacy DDS check. allowBlank additionally accepts the installed
-    // blank map, and permits DXT1; the diffuse map must stay DXT5.
-    internal string? ValidateTexture(string path,bool allowBlank=false)
-        =>ValidateTexture(path,allowBlank,false);
-    private string? ValidateTexture(string path,bool allowBlank,bool retained)
+    internal static bool IsImportSize(uint width,uint height)=>width>0&&width<=1024&&height<=4096
+        &&(width&(width-1))==0&&(height==4*width||height==8*width);
+
+    private readonly record struct TextureSize(uint Width,uint Height,bool Retained);
+
+    private string? ReadMap(SurfaceDraft? draft,Field role,string path,out TextureSize size)
     {
+        size=default;
+        if(role==Field.Diffuse&&string.IsNullOrWhiteSpace(path))return "Choose a diffuse texture.";
         string? problem=ReadTextureFile(path,out byte[] bytes,out _);
         if(problem!=null)return problem;
-        if(allowBlank&&IsBlank(bytes))return null;
+        if(role!=Field.Diffuse&&IsBlank(bytes))return null;
         problem=DescribeDds(bytes,out uint width,out uint height,out uint fourCc);
         if(problem!=null)return problem;
-        if(!allowBlank&&fourCc!=FourCcDxt5)return "The diffuse map must use DXT5 (BC3) compression.";
-        if(allowBlank&&fourCc!=FourCcDxt1&&fourCc!=FourCcDxt5)return "The optional map must use DXT1 or DXT5 compression.";
-        if(retained){if(width>4096||height>4096)return "The texture must be at most 4096 pixels per side.";return null;}
-        if(height!=TextureHeight)return "The texture height must be exactly 2048 pixels.";
-        if(width!=128&&width!=256&&width!=512&&width!=1024)return "The texture width must be 128, 256, 512 or 1024 pixels.";
-        return null;
+        if(role==Field.Diffuse&&fourCc!=FourCcDxt5)return "The diffuse map must use DXT5 (BC3) compression.";
+        if(width>4096||height>4096)return "The texture must be at most 4096 pixels per side.";
+        bool retained=OriginalMap(draft,role) is {} original&&bytes.AsSpan().SequenceEqual(original);
+        size=new(width,height,retained);
+        return retained||IsImportSize(width,height)?null:"Use a power-of-two DDS with a 1:4 or 1:8 aspect ratio.";
     }
+
+    private static (Field Role,string Path)[] TexturePaths(SurfaceDraft draft)=>
+        [(Field.Diffuse,draft.DiffusePath),(Field.Specular,draft.SpecularPath),(Field.Bump,draft.BumpPath)];
+
+    private IEnumerable<Issue> TextureIssues(SurfaceDraft draft,IEnumerable<(Field Role,string Path)> paths,Field? candidate=null)
+    {
+        var known=new List<(Field Role,TextureSize Size)>(3);
+        foreach(var (role,path) in paths) {
+            string? problem=ReadMap(draft,role,path,out var size);
+            if(problem!=null) {
+                if(candidate==null||candidate==role)yield return new(role,role==Field.Diffuse?problem:$"{role} map: {problem}");
+                continue;
+            }
+            if(size.Width==0)continue; // Optional catalogue blank.
+            foreach(var (other,prior) in known) {
+                if(candidate!=null&&candidate!=role&&candidate!=other)continue;
+                if((prior.Retained&&size.Retained)||prior.Width*size.Height==size.Width*prior.Height)continue;
+                yield return new(role,$"The {role.ToString().ToLowerInvariant()} map must have the same aspect ratio as the {other.ToString().ToLowerInvariant()} map ({prior.Width} × {prior.Height}).");
+            }
+            known.Add((role,size));
+        }
+    }
+
+    internal string? ValidateTextureSelection(SurfaceDraft draft,Field role,string candidatePath)
+    {
+        var paths=TexturePaths(draft).Select(map=>map.Role==role?(role,candidatePath):map);
+        return TextureIssues(draft,paths,role).FirstOrDefault()?.Message;
+    }
+
+    internal string? ValidateTexture(string path,bool allowBlank=false)=>ReadMap(null,allowBlank?Field.Specular:Field.Diffuse,path,out _);
+
+    internal string? ValidateDraftTexture(SurfaceDraft draft,string path,bool allowBlank)=>
+        ReadMap(draft,!allowBlank?Field.Diffuse:path==draft.BumpPath?Field.Bump:Field.Specular,path,out _);
 
     // PNG preview for the diffuse map, decoded through the shared DdsImage reader.
     internal byte[] Preview(string diffusePath)
@@ -345,12 +341,19 @@ internal sealed partial class SurfaceLibrary
 
     // The staged copy must itself be a valid texture and must still match the chosen source,
     // so a source edited between validation and publication is refused before any move.
-    private void RequireStaged(string staged,string source,bool allowBlank,string label,bool retained=false)
+    private void StageTextures(SurfaceDraft draft,string publication)
     {
-        string? problem=ValidateTexture(staged,allowBlank,retained);
-        if(problem!=null)throw new IOException("The staged "+label+" is invalid: "+problem);
-        if(ReadTextureFile(source,out byte[] sourceBytes,out _)!=null)throw new IOException("The "+label+" source changed before publication. Reopen the surface and try again.");
-        if(!File.ReadAllBytes(staged).AsSpan().SequenceEqual(sourceBytes))throw new IOException("The staged "+label+" does not match the chosen file. Reopen the surface and try again.");
+        var stagedPaths=new List<(Field Role,string Path)>(3);
+        foreach(var (role,name,source) in new[]{(Field.Diffuse,DiffuseName(draft),draft.DiffusePath),
+            (Field.Specular,SpecName(draft),draft.SpecularPath),(Field.Bump,BumpName(draft),draft.BumpPath)}) {
+            string staged=Configuration.Within(publication,name);
+            File.Copy(source,staged,true);
+            stagedPaths.Add((role,staged));
+            if(ReadTextureFile(source,out var selected,out _)!=null||!File.ReadAllBytes(staged).AsSpan().SequenceEqual(selected))
+                throw new IOException($"The {name} source changed before publication. Reopen the surface and try again.");
+        }
+        if(TextureIssues(draft,stagedPaths).FirstOrDefault() is {} issue)
+            throw new IOException($"The staged {issue.Field} map is invalid: {issue.Message}");
     }
 
     // Enumerates a surface folder without traversing links, so a junction cannot smuggle
@@ -559,13 +562,10 @@ internal sealed partial class SurfaceLibrary
         catch(UnauthorizedAccessException) { return null; }
     }
 
-    private static bool TryTextureWidth(byte[] bytes,out uint width)
-        =>DescribeDds(bytes,out width,out _,out _)==null;
-
     // Strict legacy DDS validation: a plain 2D, mipmapped, fourCC DXT1/DXT5 surface with a
     // complete mip chain and no DX10 header. The shared decoder only looks at mip 0, so the
     // header, mip count and total payload are re-derived here for save-time validation.
-    private static string? DescribeDds(byte[] bytes,out uint width,out uint height,out uint fourCc)
+    internal static string? DescribeDds(byte[] bytes,out uint width,out uint height,out uint fourCc)
     {
         width=0;height=0;fourCc=0;
         if(bytes.Length<128)return "The file is shorter than the 128 byte DDS header.";

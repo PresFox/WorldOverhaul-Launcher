@@ -95,6 +95,14 @@ internal static class CatalogueTabTests
             else if (selector.X < strip.Right || selector.Right > cancel.X || selector.Bottom > strip.Bottom + 1)
                 throw new IOException("The wide catalogue header must fit its selector between the tabs and actions.");
         }
+        var notice = editor.GetVisualDescendants().OfType<Control>()
+            .SingleOrDefault(control => control.Name == "CatalogueNotifications");
+        if (notice?.IsEffectivelyVisible == true)
+        {
+            var banner = Bounds(notice);
+            Near(banner.Y - lastRowBottom, 8, "spacing above the notification");
+            lastRowBottom = banner.Bottom;
+        }
         Near(page.Y - lastRowBottom, 8, "spacing above the selected page");
     }
 

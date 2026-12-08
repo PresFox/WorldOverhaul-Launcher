@@ -18,6 +18,9 @@ public static class DdsWriter
 
     public static byte[] EncodeDxt5(RgbaImage image, bool mipChain = true) => Encode(image, mipChain, FourCc("DXT5"), hasAlpha: true);
 
+    public static byte[] EncodeDxt5(RgbaImage image, Func<RgbaImage, RgbaImage> downsample) =>
+        Encode(image, mipChain: true, FourCc("DXT5"), hasAlpha: true, downsample);
+
     /// <summary>DXT5 when any pixel is translucent, DXT1 otherwise.</summary>
     public static byte[] Encode(RgbaImage image, Func<RgbaImage, RgbaImage>? downsample = null)
     {

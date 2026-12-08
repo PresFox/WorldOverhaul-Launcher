@@ -87,10 +87,13 @@ public sealed partial class MainWindow : Window
                             desktop.Shutdown(1);
                     }
                 }
-                if(IsVisible){editorOnlyCloseApproved=true;Close();}
+                // Let the modal finish closing and release its owner before the
+                // direct session shuts down the remaining top-level window.
+                Dispatcher.UIThread.Post(()=>{if(IsVisible){editorOnlyCloseApproved=true;Close();}});
             };
             Closing+=(_,e)=>{
                 if(editorOnlyCloseApproved)return;
+                if(CloseActiveCatalogueWorkspace(e))return;
                 if(savingDefinition){e.Cancel=true;return;}
                 if(definitionDirty?.Invoke()==true){e.Cancel=true;_=ConfirmDefinitionLeave(Close);}
             };
@@ -138,6 +141,7 @@ public sealed partial class MainWindow : Window
                 await PlayPreparedGame();
         };
         Closing += async (_,e) => {
+            if(CloseActiveCatalogueWorkspace(e))return;
             if (!shell.IsEnabled) { e.Cancel = true; SetStatus("Wait for preparation to finish before closing."); return; }
             if (buildingEditor is { } editor && !editor.IsClosed && !buildingEditorCloseConfirmed) {
                 e.Cancel = true;

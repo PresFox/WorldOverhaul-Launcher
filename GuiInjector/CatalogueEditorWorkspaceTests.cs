@@ -67,6 +67,20 @@ internal static class CatalogueEditorWorkspaceTests
         Check(window.GetVisualDescendants().OfType<Control>().Any(c=>c.Name=="TreeContentCards")&&
             trees.Load().Any(t=>t.Name=="Workspace saved tree"),"save returns to the refreshed tree catalogue");
         window.Navigate("home");Pump();
+        var original=trees.Load().First(t=>!t.IsNative);
+        var catalogue=Path.Combine(trees.RuntimeRoot,"vfx/core/trees/trees.json");
+        byte[] beforeClose=File.ReadAllBytes(catalogue);
+        window.OpenTreeContentEditor(trees,trees.Edit(original));Pump();
+        CatalogueTitleBarTests.PressClose(window);
+        CheckShell();
+        Check(window.IsVisible,"the clean tree editor's title-bar close must return to the launcher");
+        window.OpenTreeContentEditor(trees,trees.Edit(original));Pump();
+        CatalogueTitleBarTests.DirtyTreeAndClose(window);
+        CatalogueTitleBarTests.WaitFor(()=>ReferenceEquals(window.Content,shell),"the launcher shell after discarding a tree");
+        CheckShell();
+        Check(window.IsVisible,"discarding a dirty inline tree must keep the launcher open");
+        CatalogueTitleBarTests.DirectTree(Directory.GetParent(trees.RuntimeRoot)!.FullName,original.Reference);
+        Check(File.ReadAllBytes(catalogue).SequenceEqual(beforeClose),"title-bar close wrote the unsaved tree");
         Console.WriteLine("PASS inline catalogue workspaces: tree and electricity fill the launcher, follow its size, and restore its shell after save, cancel, navigation and viewer failure.");
     }
 

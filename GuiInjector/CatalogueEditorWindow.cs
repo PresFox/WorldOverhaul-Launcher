@@ -4,11 +4,11 @@ using Avalonia.Threading;
 
 namespace WorldOverhaul.Injector;
 
-// Keep the picker as the modal owner, while the editor fills the launcher's client area.
+// The active modal owns the visible title bar, including its native close button.
+// Its client still lines up with the launcher even when a smaller picker opened it.
 internal class CatalogueEditorWindow : Window
 {
     Window? host;
-    Action? restoreHostTitle;
     bool queued, fitting;
 
     internal CatalogueEditorWindow()
@@ -37,11 +37,9 @@ internal class CatalogueEditorWindow : Window
         {
             Detach();
             host = owner;
-            restoreHostTitle = ShowEditorTitle(host, Title);
             WindowStartupLocation = WindowStartupLocation.Manual;
-            SystemDecorations = SystemDecorations.None;
             ShowInTaskbar = false;
-            CanResize = false;
+            CanResize = host.CanResize;
             MinWidth = MinHeight = 0;
             host.SizeChanged += BoundsChanged;
             host.PositionChanged += BoundsChanged;
@@ -68,7 +66,15 @@ internal class CatalogueEditorWindow : Window
         {
             var origin = host.PointToScreen(new Point(0, 0));
             var far = host.PointToScreen(new Point(size.Width, size.Height));
-            if (Position != origin) Position = origin;
+            // Position is the frame origin; PointToScreen(0,0) is below its caption.
+            // Use this window's actual frame inset at its current monitor scaling.
+            var target = host.Position;
+            if (IsVisible)
+            {
+                var client = this.PointToScreen(new Point(0, 0));
+                target = new PixelPoint(Position.X + origin.X - client.X, Position.Y + origin.Y - client.Y);
+            }
+            if (Position != target) Position = target;
             // The owner and editor can receive their DPI changes in different turns.
             Width = (far.X - origin.X) / RenderScaling;
             Height = (far.Y - origin.Y) / RenderScaling;
@@ -83,12 +89,10 @@ internal class CatalogueEditorWindow : Window
         host.PositionChanged -= BoundsChanged;
         host.ScalingChanged -= BoundsChanged;
         ScalingChanged -= BoundsChanged;
-        restoreHostTitle?.Invoke();
-        restoreHostTitle = null;
         host = null;
     }
 
-    // Both inline and borderless editors use the title bar that remains visible.
+    // Inline editors temporarily own the launcher's title bar.
     internal static Action? ShowEditorTitle(Window host, string? title)
     {
         if (string.IsNullOrWhiteSpace(title)) return null;

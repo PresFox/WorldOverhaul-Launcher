@@ -5,7 +5,6 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Platform.Storage;
 using System.Globalization;
 using SurfaceField = WorldOverhaul.Injector.SurfaceLibrary.Field;
 
@@ -13,9 +12,8 @@ namespace WorldOverhaul.Injector;
 
 // Add/Edit surface modal. Every edit stays in the draft and in these UI rows
 // until Save succeeds; the owning page only reloads after ShowDialog(true).
-// Texture handling never converts a file: an invalid pick is reported with the
-// requirements so the user can convert it outside the launcher.
-internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
+// Imported textures are staged for this draft and published by its normal Save.
+internal sealed partial class SurfaceEditorDialog : CatalogueEditorWindow
 {
     private sealed record PhaseChoice(string Token,string Name,int ShowChannel){public override string ToString()=>CultureInfo.InvariantCulture.TextInfo.ToTitleCase((Name.Length>0?Name:Token).Replace("SOVIET_CONSTRUCTION_","").Replace('_',' ').ToLowerInvariant());}
 
@@ -81,7 +79,7 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
                     token=selected;
                     // Existing channels and phase metadata survive a token change.
                     SetTitle(Index);owner.RefreshValidation();
-                }catch(Exception ex){owner.error.Text="The construction phase could not be changed: "+ex.Message;}
+                }catch(Exception ex){owner.notifications.Error("The construction phase could not be changed: "+ex.Message);}
             };
             Show.ValueChanged+=(_,_)=>owner.RefreshValidation();
             title=new TextBlock{Text="Phase "+(index+1),FontSize=15,FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center};
@@ -127,7 +125,7 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
                 Add(resource.Value.Id,owner.Label(resource.Value.Id),(double)resource.Value.Amount);
                 owner.Renumber();
                 owner.RefreshValidation();
-            }catch(Exception ex){owner.error.Text="The resource could not be added: "+ex.Message;}
+            }catch(Exception ex){owner.notifications.Error("The resource could not be added: "+ex.Message);}
         }
     }
 
@@ -144,23 +142,20 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
     private readonly TextBox name,description,identifier,diffuse,specular,bump;
     private readonly CatalogueTagEditor tags;
     private readonly NumericUpDown renderChannel;
-    private readonly TextBlock error,saveReason,diffuseHint,specularHint,bumpHint;
+    private readonly CatalogueNotificationArea notifications=new();
     private readonly CatalogueCompletion completion=new();
     private SurfaceLibrary.Issue[] issues=[];
     private readonly CatalogueMaterialSliders materialSliders;
     private readonly Slider ambientStrength,shininess;
-    private readonly TextBlock materialError=new(){Name="SurfacePreviewError",FontSize=15,TextWrapping=TextWrapping.Wrap,
-        Foreground=Brushes.White,Margin=new(20),TextAlignment=TextAlignment.Center,
-        HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
     private readonly CatalogueEditorLayout editContent;
     private readonly Button save,cancel,blankSpecular,blankBump,addPhase;
     private readonly StackPanel phaseList;
     private readonly List<SurfacePhaseDraft> originalRecipe;
-    private readonly ComboBox priceEra=new(){Name="SurfaceCostEra",ItemsSource=new[]{"old","mid","late"},SelectedIndex=1,MinWidth=100};
+    private string priceEra="mid";
     private readonly ContentControl constructionTotals=new(){Name="SurfaceConstructionTotals",HorizontalContentAlignment=HorizontalAlignment.Stretch};
     private readonly List<Bitmap> totalImages=[];
     private readonly string openSignature;
-    private bool ready,working,closeAllowed,renumbering;
+    private bool ready,working,closeAllowed,renumbering,confirmingDiscard;
 
     internal SurfaceEditorDialog(SurfaceLibrary library,SurfaceDraft draft,bool headless=false,Func<Task<byte[]>>? capturePreview=null)
     {
@@ -182,39 +177,33 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         diffuse=Box("SurfaceDiffusePath",draft.DiffusePath,"Path to the diffuse .dds texture");
         specular=Box("SurfaceSpecularPath",draft.SpecularPath,"Path to the specular .dds texture");
         bump=Box("SurfaceBumpPath",draft.BumpPath,"Path to the bump .dds texture");
-        diffuseHint=Hint("SurfaceDiffuseHint");
-        specularHint=Hint("SurfaceSpecularHint");
-        bumpHint=Hint("SurfaceBumpHint");
         phaseList=new StackPanel{Name="SurfacePhaseList",Spacing=5};
         renderChannel=new NumericUpDown{Name="SurfaceRenderChannel",Minimum=0m,Maximum=255m,Increment=1m,FormatString="0",Value=(decimal)draft.RenderChannel,MinHeight=30,MinWidth=90,ShowButtonSpinner=true};
         renderChannel.ValueChanged+=(_,_)=>RefreshValidation();
-        saveReason=new TextBlock{Name="SurfaceSaveReason",FontSize=14,TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#9C352A")};
-        error=new TextBlock{Name="SurfaceEditorError",FontSize=14,TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#9C352A")};
-        blankSpecular=ResetButton("BlankSurfaceSpecular",()=>specular.Text=blankSpecularPath);
-        blankBump=ResetButton("BlankSurfaceBump",()=>bump.Text=blankBumpPath);
+        blankSpecular=ResetButton("BlankSurfaceSpecular",()=>SelectTexture(specular,SurfaceField.Specular,blankSpecularPath));
+        blankBump=ResetButton("BlankSurfaceBump",()=>SelectTexture(bump,SurfaceField.Bump,blankBumpPath));
 
-        var textureTable=new CatalogueAppearanceTable("Textures","Auto,*,1.4*","Map","DDS file","Actions");
+        textureTable=new CatalogueAppearanceTable("Textures","Auto,*,1.4*","Map","DDS file","Actions");
         AddTextureRow(textureTable,SurfaceField.Diffuse,diffuse);
         AddTextureRow(textureTable,SurfaceField.Specular,specular,blankSpecular);
         AddTextureRow(textureTable,SurfaceField.Bump,bump,blankBump);
-        var textures=new StackPanel{Spacing=6,Children={textureTable,diffuseHint,specularHint,bumpHint}};
+        var textures=new StackPanel{Spacing=6,Children={textureTable}};
         var requirements=new TextBlock{Name="SurfaceTextureRequirements",Text=library.TextureRequirementsFor(draft),FontSize=13,TextWrapping=TextWrapping.Wrap};
-        ToolTip.SetTip(requirements,Requirements(library));textures.Children.Add(requirements);
+        textures.Children.Add(requirements);
         materialSliders=new CatalogueMaterialSliders("Surface",draft.DiffuseStrength,draft.SpecularStrength,draft.BumpStrength,()=>{
             if(ready){RefreshValidation();RefreshMaterialPreview();}
         });
         ambientStrength=materialSliders.AddSlider("SurfaceAmbientStrength","Ambient",draft.AmbientStrength);
         shininess=materialSliders.AddSlider("SurfaceShininess","Reflection sharpness",draft.SpecularPower,1,128,1,percent:false);
         ToolTip.SetTip(shininess,"Higher values make sunlight reflections smaller and sharper. Lower values spread reflections over a wider area.");
-        materialError.PropertyChanged+=(_,e)=>{if(e.Property==TextBlock.TextProperty)materialError.IsVisible=!string.IsNullOrEmpty(materialError.Text);};materialError.IsVisible=false;
-        var viewer=new Grid{Background=nativePreview.Background,Children={nativePreview,materialError}};
+        var viewer=new Grid{Background=nativePreview.Background,Children={nativePreview}};
         var construction=new StackPanel{Spacing=6};
         addPhase=ConstructionCostPresentation.Button("+ Add phase","AddSurfacePhase","create");
         addPhase.Click+=async(_,_)=>{
             try {
                 var token=await ConstructionPickers.Phase(this,library.GameRoot);
                 if(token!=null)AddPhase(new SurfacePhaseDraft{Token=token,ShowChannel=phaseChoices.FirstOrDefault(choice=>choice.Token.Equals(token,StringComparison.OrdinalIgnoreCase))?.ShowChannel??2});
-            }catch(Exception ex){error.Text="The construction phase could not be added: "+ex.Message;}
+            }catch(Exception ex){notifications.Error("The construction phase could not be added: "+ex.Message);}
         };
         var constructionHead=new Grid{ColumnDefinitions=new("*,Auto,Auto"),ColumnSpacing=8};
         var constructionHeading=new StackPanel{Orientation=Orientation.Horizontal,Spacing=6,VerticalAlignment=VerticalAlignment.Center};
@@ -232,12 +221,11 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         Grid.SetColumn(resetRecipe,2);constructionHead.Children.Add(resetRecipe);
         construction.Children.Add(Field(SurfaceField.Construction,constructionHead));
         construction.Children.Add(phaseList);
-        var totalsHeader=new Grid{Name="SurfaceConstructionTotalsHeader",ColumnDefinitions=new("*,Auto,Auto"),ColumnSpacing=8};
-        totalsHeader.Children.Add(new TextBlock{Text="Total",FontWeight=FontWeight.Bold,VerticalAlignment=VerticalAlignment.Center});
-        var priceEraLabel=new TextBlock{Text="Price era",VerticalAlignment=VerticalAlignment.Center};
-        Grid.SetColumn(priceEraLabel,1);totalsHeader.Children.Add(priceEraLabel);
-        Grid.SetColumn(priceEra,2);totalsHeader.Children.Add(priceEra);
-        priceEra.SelectionChanged+=(_,_)=>RefreshValidation();
+        var totalsHeader=ConstructionCostPresentation.PriceHeader("SurfaceCostEra",priceEra,selected=>{
+            if(selected==priceEra)return;
+            priceEra=selected;RefreshConstructionTotals();
+        });
+        totalsHeader.Name="SurfaceConstructionTotalsHeader";
         construction.Children.Add(totalsHeader);
         construction.Children.Add(constructionTotals);
         var details=new StackPanel{Spacing=8};
@@ -247,13 +235,12 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         details.Children.Add(CatalogueEditorFields.Field("Description",description));
         details.Children.Add(CatalogueEditorFields.Field("Tags",tags));
         details.Children.Add(construction);
-        details.Children.Add(saveReason);
         // The catalogue assigns a new ID at save time. Keep that working value and
         // the original render channel out of the editable fields.
         details.Children.Add(new StackPanel{IsVisible=false,Children={identifier,diffuse,specular,bump,renderChannel}});
         cancel=EditorButton("CancelSurface","Cancel",()=>Close(false),"secondaryAction");
         save=EditorButton("SaveSurface","Save",()=>_=SaveAsync(),"saveAction");
-        Content=editContent=new CatalogueEditorLayout(Title!,save,cancel,textures,viewer,details,adjustments:materialSliders,status:error);
+        Content=editContent=new CatalogueEditorLayout(Title!,save,cancel,textures,viewer,details,adjustments:materialSliders,status:notifications);
 
         diffuse.TextChanged+=(_,_)=>{RefreshValidation();RefreshMaterialPreview();};
         specular.TextChanged+=(_,_)=>{RefreshValidation();RefreshMaterialPreview();};
@@ -276,9 +263,11 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
             _=ConfirmAndCloseAsync();
         };
         Closed+=(_,_)=>{
+            closed=true;
             foreach(var bitmap in totalImages)bitmap.Dispose();
             foreach(var bitmap in previews)bitmap.Dispose();
             nativePreview.Dispose();previews.Clear();
+            if(!importingTexture)ReleaseImportedTextures();
         };
 
         ready=true;
@@ -296,7 +285,7 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         totalImages.Clear();
         constructionTotals.Content=ConstructionCostPresentation.Totals(draft.Phases.Select(phase=>new ConstructionCostPhase(
             phase.Token,phase.OriginalMetadata?["amount_basis"]?.ToString()??phase.OriginalMetadata?["basis"]?.ToString()??"SURFACE_AREA",
-            phase.Cost.ToDictionary(cost=>cost.Key,cost=>(decimal)cost.Value,StringComparer.OrdinalIgnoreCase))),library.GameRoot,priceEra.SelectedItem?.ToString()??"mid",totalImages,defaultBasis:"SURFACE_AREA");
+            phase.Cost.ToDictionary(cost=>cost.Key,cost=>(decimal)cost.Value,StringComparer.OrdinalIgnoreCase))),library.GameRoot,priceEra,totalImages,defaultBasis:"SURFACE_AREA");
     }
 
     private void AddPhase(SurfacePhaseDraft? seed)
@@ -368,29 +357,15 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         try {issues=library.Issues(draft).ToArray();}
         catch(Exception ex){issues=[new(SurfaceField.General,"Validation failed: "+ex.Message)];}
         completion.Refresh();
-        RefreshHints();
         RefreshConstructionTotals();
-        string? problem=issues.FirstOrDefault()?.Message;
-        saveReason.Text=problem??"Ready to save.";
-        saveReason.Foreground=Brush.Parse(problem==null?"#2F6B45":"#9C352A");
-        save.IsEnabled=problem==null;
+        notifications.SetValidationWarning((SelectedTextureIssue()??issues.FirstOrDefault())?.Message);
+        save.IsEnabled=!importingTexture && issues.Length==0;
     }
 
     private Control Field(SurfaceField field,Control content)=>completion.Field(field.ToString(),content,()=>IssueFor(field));
     private string? IssueFor(SurfaceField field)=>issues.FirstOrDefault(issue=>issue.Field==field)?.Message;
-
-    private void RefreshHints()
-    {
-        SetHint(diffuseHint,draft.DiffusePath.Length==0?null:IssueFor(SurfaceField.Diffuse),"Required. Power-of-two DDS; see the requirements above.");
-        SetHint(specularHint,IssueFor(SurfaceField.Specular),"Optional. The installed blank map keeps the native specular response.");
-        SetHint(bumpHint,IssueFor(SurfaceField.Bump),"Optional. The installed blank map keeps the surface flat.");
-    }
-
-    private static void SetHint(TextBlock hint,string? problem,string description)
-    {
-        if(problem==null){hint.Text=description;hint.Foreground=Brush.Parse("#706855");hint.IsVisible=false;return;}
-        hint.Text=problem;hint.Foreground=Brush.Parse("#9C352A");hint.IsVisible=true;
-    }
+    private SurfaceLibrary.Issue? SelectedTextureIssue()=>issues.FirstOrDefault(i=>
+        i.Field is SurfaceField.Specular or SurfaceField.Bump || (i.Field==SurfaceField.Diffuse && draft.DiffusePath.Length>0));
 
     private string Signature()
     {
@@ -403,9 +378,13 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
 
     private async Task ConfirmAndCloseAsync()
     {
-        if(!await ConfirmDiscard())return;
-        closeAllowed=true;
-        Close(false);
+        if(confirmingDiscard)return;
+        confirmingDiscard=true;
+        try {
+            if(!await ConfirmDiscard())return;
+            closeAllowed=true;
+            Close(false);
+        } finally {confirmingDiscard=false;}
     }
 
     private async Task<bool> ConfirmDiscard()=>await Confirm(this,"Unsaved changes","Discard your unsaved changes?","Keep editing","Discard changes","confirmDangerAction");
@@ -431,17 +410,17 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         if(!ready||working)return;
         try {
             Sync();
-            if(!File.Exists(draft.DiffusePath)){
+            if(issues.Any(i=>i.Field is SurfaceField.Diffuse or SurfaceField.Specular or SurfaceField.Bump)){
                 nativePreview.IsVisible=false;
-                materialError.Text="Choose a diffuse texture to preview the material.";
+                notifications.SetPreviewError(null);
                 return;
             }
             nativePreview.ShowScene(library.NativePreview(draft));
             nativePreview.IsVisible=true;
-            materialError.Text="";
+            notifications.SetPreviewError(null);
         }catch(Exception ex){
             nativePreview.IsVisible=false;
-            materialError.Text="Preview unavailable: "+ex.Message;
+            notifications.SetPreviewError("Preview unavailable: "+ex.Message);
         }
     }
 
@@ -450,10 +429,10 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
 
     private async Task SaveAsync()
     {
-        if(working)return;
+        if(working || importingTexture)return;
         tags.CommitPending();
         RefreshValidation();
-        if(issues.FirstOrDefault() is {} issue){error.Text="The surface was not saved: "+issue.Message;return;}
+        if(issues.Length>0){notifications.Clear();return;}
         working=true;editContent.IsEnabled=false;save.IsEnabled=false;cancel.IsEnabled=false;
         try {
             if(existing&&!await ConfirmSurfaceUpdate())return;
@@ -464,41 +443,19 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
             byte[] png=await capturePreview();
             await Task.Run(()=>library.Save(draft,true,png));
             working=false;closeAllowed=true;Close(true);
-        }catch(Exception ex){error.Text="The surface could not be saved: "+ex.Message;}
+        }catch(Exception ex){notifications.Error("The surface could not be saved: "+ex.Message);}
         finally {
             working=false;editContent.IsEnabled=true;cancel.IsEnabled=true;save.Content="Save";
             if(!closeAllowed)RefreshValidation();
         }
     }
 
-    private async Task Browse(TextBox target)
+    private void SelectTexture(TextBox target,SurfaceField field,string path)
     {
-        try
-        {
-            var files=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{
-                Title="Choose a DDS texture",
-                AllowMultiple=false,
-                SuggestedStartLocation=await SuggestedFolder(),
-                FileTypeFilter=[new FilePickerFileType("DirectDraw Surface"){Patterns=["*.dds"]}]
-            });
-            if(files.Count==0)return;
-            string? path=files[0].TryGetLocalPath();
-            if(string.IsNullOrWhiteSpace(path)){error.Text="The chosen file could not be read from disk.";return;}
-            error.Text="";
-            target.Text=path;
-        }
-        catch(Exception ex){error.Text="The texture could not be selected: "+ex.Message;}
-    }
-
-    private async Task<IStorageFolder?> SuggestedFolder()
-    {
-        try
-        {
-            string? start=draft.DiffusePath.Length>0?Path.GetDirectoryName(draft.DiffusePath):null;
-            if(!string.IsNullOrEmpty(start)&&Directory.Exists(start))return await StorageProvider.TryGetFolderFromPathAsync(start);
-        }
-        catch(Exception){}
-        return null;
+        target.Text=path;
+        RefreshValidation();
+        if(SelectedTextureIssue()==null && IssueFor(field)==null)notifications.Success("Selected "+Path.GetFileName(path)+".");
+        else notifications.Clear();
     }
 
     private static PhaseChoice[] SafePhaseChoices(SurfaceLibrary library)
@@ -513,12 +470,6 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
         catch(Exception){return [];}
     }
 
-    private static string Requirements(SurfaceLibrary library)
-    {
-        try{return library.TextureRequirements;}
-        catch(Exception){return "Textures are DDS files with a power-of-two width between 128 and 1024 pixels and a height of 2048 pixels.";}
-    }
-
     private static (string Specular,string Bump) BlankDefaults(SurfaceLibrary library)
     {
         try{var probe=library.NewDraft();return (probe.SpecularPath??"",probe.BumpPath??"");}
@@ -526,8 +477,6 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
     }
 
     private static TextBox Box(string name,string value,string watermark)=>new(){Name=name,Text=value,Watermark=watermark,MinHeight=32,HorizontalAlignment=HorizontalAlignment.Stretch};
-
-    private static TextBlock Hint(string name)=>new(){Name=name,FontSize=14,TextWrapping=TextWrapping.Wrap,IsVisible=false};
 
     private static Button ResetButton(string name,Action action)
     {
@@ -554,16 +503,14 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
             FontSize = 12, Foreground = Brush.Parse("#615D50") });
         var filename = new TextBlock { Name = "Surface" + map + "Filename", VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis };
-        var choose = new Button { Name = "BrowseSurface" + map, Classes = { "editorAction", "catalogueEditAction" },
-            FontSize = 14, MinHeight = 38, MinWidth = 124, Padding = new(10,6),
-            HorizontalContentAlignment = HorizontalAlignment.Center };
-        choose.Click += async (_, _) => await Browse(path);
+        var choose = CatalogueAppearanceTable.ActionButton("BrowseSurface" + map, "");
+        choose.Click += async (_, _) => await BrowseTexture(map);
         void Update()
         {
             bool empty = string.IsNullOrWhiteSpace(path.Text);
             filename.Text = empty ? "No texture selected" : Path.GetFileName(path.Text);
             ToolTip.SetTip(filename, empty ? null : path.Text);
-            string action = empty ? "Choose texture" : "Change texture";
+            string action = empty ? "Add texture" : "Change texture";
             choose.Content = action;
             AutomationProperties.SetName(choose, action + " for " + map.ToString().ToLowerInvariant());
         }

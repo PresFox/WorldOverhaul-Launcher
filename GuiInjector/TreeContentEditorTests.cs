@@ -31,6 +31,10 @@ internal static class TreeContentEditorTests
         var window=new Window{Width=1100,Height=980,Content=editor};window.Show();Pump();
         try{
             Check(!editor.IsDirty&&draft.Data.ToJsonString()==before,"open does not mutate draft");
+            Check(Find<Button>(editor,"ChooseTree_model").Classes.Contains("catalogueEditAction") &&
+                Find<Button>(editor,"ChooseTree_material").Classes.Contains("catalogueEditAction") &&
+                Find<Button>(editor,"ChooseTree_preview_top").IsEffectivelyVisible,
+                "Appearance shows the shared model and material actions and both catalogue previews");
             var controls=editor.GetVisualDescendants().OfType<NumericUpDown>().ToDictionary(c=>c.Name!);
             foreach(string key in new[]{"mature_height_m","scale0","scale1","color0","color1","color_variation0","color_variation1","color_variation2","billboard_distance","billboard_variations","wind_factor"})
                 Check(controls.ContainsKey("TreeValue_"+key),"visible rendering control "+key);
@@ -41,7 +45,7 @@ internal static class TreeContentEditorTests
             foreach(string key in new[]{"clip_offset_high","clip_offset_billboard","clip_offset_shot_diff","clip_offset_shot_bump","optimization_clip_x","optimization_clip_y"})Check(controls.ContainsKey("TreeValue_"+key),"clip control "+key);
             controls["TreeValue_color_variation0"].Value=.65m;controls["TreeValue_clip_offset_high"].Value=-.2m;controls["TreeValue_billboard_variations"].Value=2.5m;Pump();
             Check(editor.IsDirty&&TreeContentLibrary.Number(draft.Data["billboard_variations"],"variations")==2.5,"fractional input is not truncated");
-            Check(editor.GetVisualDescendants().OfType<TextBlock>().Single(c=>c.Name=="TreeContentError").Text?.Contains("integer")==true,"fractional variation count explained");
+            CatalogueNotificationTests.CheckMessage(editor, "Warning", "integer");
             controls["TreeValue_billboard_variations"].Value=3;Pump();
             using(var capture=new RenderTargetBitmap(new PixelSize(1100,980),new Vector(96,96))){capture.Render(window);capture.Save(Path.Combine(output,"tree-editor.png"));}
             advanced.BringIntoView();Pump();

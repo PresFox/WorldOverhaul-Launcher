@@ -6286,3 +6286,11 @@ The surface phase cards and price table fill the same width. Price era sits imme
 ## Shared editor header (8 December 2026)
 
 The road and catalogue editors share a header grid and a 12-DIP page inset. In asset editors, Appearance, Details, Cancel and Save align along both edges at 48 DIPs high. Their widths grow together to accommodate the longest caption or validation badge, with a 112-DIP minimum. The road editor retains its 42-DIP action buttons. Catalogue era and season selectors wrap onto a separate row when space is tight. UI checks cover surface, light and inline electricity headers, including narrowing and widening a light editor.
+
+## Catalogue editor layout and surface import (8 December 2026)
+
+The five shared catalogue editor implementations use the same Appearance and Details header, notification area and action sizing. Asset rows align filenames with their actions, material settings sit beside the quarter-size native preview, and special controls sit below it. The price years above construction totals change the displayed prices independently of the recipe. A direct editor session exits through the title-bar close button. Editors opened from a catalogue return there after completing the normal draft check.
+
+Surface Add texture and Change texture accept PNG, JPEG and supported 2D DDS. The editor rotates horizontal strips into portrait orientation, including the tangent directions of normal maps. Custom maps use matching 1:4 or 1:8 proportions and can have independent resolutions. Only diffuse sources below 512 pixels wide or 2048 pixels tall receive a quality warning. Game-ready DDS bytes survive import unchanged. Other inputs are converted into staged DDS files with full mip chains. Original assets survive Cancel, and unchanged legacy material sets survive edits and copies.
+
+Verification covered the published Windows picker with a low-resolution PNG and discard, native model renders for a streetlight, fence and junction, DDS encoding/decoding, and the launcher suites for surface, road content, assembly, electricity, tree, construction, launch, marking and native preview behavior.

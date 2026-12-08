@@ -22,11 +22,13 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     readonly StackPanel construction = new() { Spacing = 6 };
     readonly ContentControl junctionSettings = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     readonly ComboBox parts = new() { Name = "AssemblyPart", HorizontalAlignment = HorizontalAlignment.Stretch };
-    readonly TextBlock modelName = Label(""), materialName = Label(""), status = Label("");
-    readonly Image thumbnail = new() { Height = 88, MaxWidth = 144, Stretch = Stretch.Uniform };
+    readonly TextBlock modelName = Label(""), materialName = Label("");
+    readonly CatalogueNotificationArea notifications = new();
+    readonly Image thumbnail = new() { Height = 52, MaxWidth = 144, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
     readonly Button save, generate;
     readonly CatalogueTagEditor? tagEditor;
-    readonly Control modelField, materialField, partField;
+    readonly Control partField;
+    readonly CatalogueAppearanceTable.Row modelField, materialField;
     readonly CatalogueCompletion completion = new();
     CatalogueCompletion partChecks = new();
     readonly Control? eraSelector;
@@ -41,6 +43,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     AssemblyPart? selected;
     Bitmap? image;
     NativeAssetScene? scene;
+    string? sceneError, thumbnailError;
 
     internal AssemblyEditorDialog(AssemblyDraft draft)
     {
@@ -70,21 +73,24 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             if (!populatingParts && parts.SelectedIndex >= 0 && parts.SelectedIndex < available.Count)
                 Select(available[parts.SelectedIndex]);
         };
-        modelField = AssetField("Model", modelName, "Choose model", "ChooseAssemblyModel", () => Run(PickModel));
-        modelField = Required("Model", modelField, () => selected?.ModelKey != null && !draft.Exists(selected.Model) ? "Choose the model for this part." : null);
-        assets.Children.Add(modelField);
-        materialField = Required("Material", AssetField("Material", materialName, "Choose material", "ChooseAssemblyMaterial", () => Run(PickMaterial)),
+        var assetTable = CatalogueAppearanceTable.Assets();
+        assets.Children.Add(assetTable);
+        modelField = AssetRow("Model", modelName, "Choose model", "ChooseAssemblyModel", PickModel,
+            () => selected?.ModelKey != null && !draft.Exists(selected.Model) ? "Choose the model for this part." : null);
+        materialField = AssetRow("Material", materialName, "Choose material", "ChooseAssemblyMaterial", PickMaterial,
             () => selected != null && !draft.Exists(selected.Material) ? "Choose the material for this part." : null);
-        assets.Children.Add(materialField);
-        generate = ActionButton("Use viewer image", "GenerateAssemblyPreview", "saveAction", () => _ = Run(Capture));
+        CatalogueAppearanceTable.Row AssetRow(string title, TextBlock value, string action, string id, Func<Task> choose, Func<string?> issue)
+        {
+            value.VerticalAlignment = VerticalAlignment.Center;
+            return assetTable.AddRow(Required(title, CatalogueAppearanceTable.AssetLabel(title), issue), value,
+                CatalogueAppearanceTable.ActionButton(id, action, () => _ = Run(choose)));
+        }
+        generate = CatalogueAppearanceTable.GeneratePreview("GenerateAssemblyPreview", () => _ = Run(Capture));
         ToolTip.SetTip(generate, "Use the displayed part for this appearance’s catalogue thumbnail.");
-        var previewRow = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 10 };
-        previewRow.Children.Add(thumbnail);
-        Grid.SetColumn(generate, 1); previewRow.Children.Add(generate);
-        assets.Children.Add(Field("Catalogue preview", previewRow));
+        assetTable.AddRow(CatalogueAppearanceTable.AssetLabel("Preview"), thumbnail, generate);
         save = ActionButton("Save changes", "SaveAssembly", "saveAction", () => _ = Run(Save));
         var cancel = ActionButton("Cancel", "CancelAssembly", "secondaryAction", () => Close(false));
-        var details = new StackPanel { Spacing = 12 };
+        var details = new StackPanel { Spacing = 8 };
         details.Children.Add(Pair(TextField("name", "Name"), SourceField("AssemblySource", CatalogueIdentity.Source(draft.Data))));
         details.Children.Add(TextField("description", "Description"));
         var classification = new List<Control>();
@@ -94,7 +100,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             {
                 draft.Data["tags"] = new JsonArray(tagEditor!.Tags.Select(tag => (JsonNode?)JsonValue.Create(tag)).ToArray());
             }) { Name = "AssemblyTagEditor" };
-            classification.Add(Field("Tags", tagEditor));
+            details.Children.Add(Field("Tags", tagEditor));
         }
         foreach (var key in new[] { "category", "type", "bridge_type", "medium" })
             if (draft.Data[key] is JsonValue value && value.TryGetValue<string>(out var text))
@@ -106,7 +112,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
                 Limit("max_speed_kmh", "Maximum speed (km/h)", optional: true)));
             details.Children.Add(Limit("usableDeck", "Usable deck width (%)", optional: false, percent: true));
         }
-        details.Children.Add(Required("Construction", MainWindow.ComponentSettingsRow(construction), () => draft.RecipeIssue(era)));
+        details.Children.Add(Required("Construction", construction, () => draft.RecipeIssue(era)));
         if (classification.Count > 0)
         {
             var fields = new StackPanel { Spacing = 8 };
@@ -116,7 +122,6 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             advanced.Name = "AssemblyClassification";
             details.Children.Add(advanced);
         }
-        status.Name = "AssemblyStatus";
         eraSelector = eras ? CatalogueEditorLayout.EraSelector(era, SelectEra) : null;
         Control? appearanceChoices = eraSelector;
         if (eraSelector != null && draft.IsNew)
@@ -126,7 +131,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         }
         layout = new(Title, save, cancel, assets, viewer, details, adjustments: tuning,
             objectSettings: draft.Catalogue.Family == "junctions" ? junctionSettings : null,
-            eraSelector: appearanceChoices, status: status);
+            eraSelector: appearanceChoices, status: notifications);
         Content = layout;
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this, () =>
         {
@@ -194,7 +199,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         if (!recipes.TryGetValue(appearance, out var recipe))
         {
             recipe = new(appearance, effective == "default" ? "Construction" : "Construction · " + DefinitionDraft.Label(effective),
-                draft.Catalogue.GameRoot, () => effective, phase=>draft.NewPhaseBasis(effective,phase));
+                draft.Catalogue.GameRoot, effective, phase=>draft.NewPhaseBasis(effective,phase));
             recipe.Changed += UpdateSave;
             recipes.Add(appearance, recipe);
         }
@@ -220,13 +225,14 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     {
         if (closed) return;
         scene = null;
+        sceneError = null;
         try
         {
             if (selected != null) scene = draft.Scene(EffectiveEra, selected);
-            status.Text = scene == null ? "Choose the files for this part to see it in the viewer." : "";
             if (scene != null) viewer.ShowScene(scene, preserveView);
         }
-        catch (Exception e) { status.Text = "Preview unavailable. " + e.Message; }
+        catch (Exception e) { scene = null; sceneError = "Preview unavailable. " + e.Message; }
+        notifications.SetPreviewError(sceneError ?? thumbnailError);
         viewer.IsVisible = scene != null;
         generate.IsEnabled = scene != null && !draft.UsesMid(era);
         UpdateSave();
@@ -241,6 +247,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     void RefreshThumbnail()
     {
         thumbnail.Source = null;
+        thumbnailError = null;
         image?.Dispose(); image = null;
         try
         {
@@ -250,7 +257,8 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
                 thumbnail.Source = image = Bitmap.DecodeToWidth(input, 144);
             }
         }
-        catch (Exception e) { status.Text = "Catalogue preview unavailable. " + e.Message; }
+        catch (Exception e) { thumbnailError = "Catalogue preview unavailable. " + e.Message; }
+        notifications.SetPreviewError(sceneError ?? thumbnailError);
     }
 
     async Task PickModel()
@@ -262,6 +270,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         draft.ImportModel(era, selected, files.ModelPath);
         if (files.MaterialPath is {} material) draft.ImportMaterial(era, selected, material);
         Select(selected);
+        notifications.Success("Model imported for " + selected.Label + ".");
     }
 
     async Task PickMaterial()
@@ -274,6 +283,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         if (chosen.FirstOrDefault()?.TryGetLocalPath() is not {} path) return;
         draft.ImportMaterial(era, selected, path);
         Select(selected);
+        notifications.Success("Imported " + Path.GetFileName(path) + ".");
     }
 
     async Task Capture()
@@ -283,7 +293,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         if (scene == null) throw new IOException("Choose a model and material before generating a preview.");
         await CaptureFrame(era, scene);
         RefreshThumbnail();
-        status.Text = "Catalogue preview captured.";
+        notifications.Success("Catalogue preview captured.");
     }
 
     async Task CaptureFrame(string appearance, NativeAssetScene source)
@@ -353,7 +363,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         if (busy) return;
         busy = true; layout.IsEnabled = false;
         try { await action(); }
-        catch (Exception e) { if (!closed) status.Text = e.Message; }
+        catch (Exception e) { if (!closed) notifications.Error(e.Message); }
         finally { busy = false; if (!closed) layout.IsEnabled = true; }
     }
 
@@ -393,7 +403,6 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
                 invalidLimits.Remove(key);
             }
             else invalidLimits.Add(key);
-            status.Text = invalidLimits.Count == 0 ? "" : "Enter a positive limit. Usable deck width must be at most 100%.";
             UpdateSave();
         };
         return Field(caption, input);
@@ -404,32 +413,24 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
 
     void UpdateSave()
     {
-        bool ready = invalidLimits.Count == 0 && draft.NameIssue() == null;
+        string? issue = invalidLimits.Count > 0 ? "Enter a positive limit. Usable deck width must be at most 100%." : draft.NameIssue();
         if (draft.IsNew)
         {
             completion.Refresh();
             partChecks.Refresh();
             foreach (string key in draft.Data.ContainsKey("era") ? new[] { "old", "mid", "late" } : new[] { "default" })
             {
-                string? issue = draft.EraIssue(key);
-                CatalogueEditorLayout.SetAppearanceIssue(eraSelector, key, issue);
-                if (issue != null) ready = false;
+                string? eraIssue = draft.EraIssue(key);
+                CatalogueEditorLayout.SetAppearanceIssue(eraSelector, key, eraIssue);
+                issue ??= eraIssue;
             }
         }
-        save.IsEnabled = ready;
+        save.IsEnabled = issue == null;
+        notifications.SetValidationWarning(issue ?? (scene == null && sceneError == null
+            ? "Choose the files for this part to see it in the viewer." : null));
     }
     static string FileLabel(string? file) => string.IsNullOrWhiteSpace(file) ? "Choose a file" : Path.GetFileName(file);
     static TextBlock Label(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
-    static Control AssetField(string title, TextBlock value, string action, string id, Func<Task> choose)
-    {
-        var row = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
-        value.VerticalAlignment = VerticalAlignment.Center;
-        row.Children.Add(value);
-        var button = ActionButton(action, id, "secondaryAction", () => _ = choose());
-        Grid.SetColumn(button, 1); row.Children.Add(button);
-        return Field(title, row);
-    }
-
     static Button ActionButton(string caption, string name, string role, Action action)
     {
         var button = new Button { Content = caption, Name = name, Padding = new(12, 8),

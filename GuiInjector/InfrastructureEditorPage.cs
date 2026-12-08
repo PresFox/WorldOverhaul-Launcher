@@ -420,25 +420,7 @@ public sealed partial class MainWindow
                 if(prefix=="SUBCATEGORY_")subcategory=combo;
             }
             var eraChoice=new ComboBox{Name="ConstructionViewingEra",ItemsSource=new[]{"Default","Old","Mid","Late"},SelectedIndex=compactRoad?2:0,Width=160};
-            Control CostEraButtons() {
-                var group=new StackPanel{Name="ConstructionEraButtons",Orientation=Orientation.Horizontal,Spacing=3,VerticalAlignment=VerticalAlignment.Center};
-                string[] years=["1920","1950","1980"];
-                void RefreshButtons() {
-                    for(int i=0;i<group.Children.Count;i++) {
-                        var button=(Avalonia.Controls.Primitives.ToggleButton)group.Children[i];
-                        bool selected=eraChoice.SelectedIndex==i+1;
-                        button.IsChecked=selected;button.Background=Brush.Parse(selected?"#E7D8AE":"#F8F3E8");
-                        button.Foreground=Brush.Parse("#302D26");button.BorderBrush=Brush.Parse(selected?"#895D2D":"#9D8E73");
-                    }
-                }
-                for(int i=0;i<years.Length;i++) {
-                    int choice=i+1;
-                    var button=new Avalonia.Controls.Primitives.ToggleButton{Name="ConstructionEra"+years[i],Content=years[i],MinWidth=76,Height=28,MinHeight=28,FontSize=12,FontWeight=FontWeight.SemiBold,Padding=new(8,3),HorizontalContentAlignment=HorizontalAlignment.Center};
-                    ToolTip.SetTip(button,"Construction costs in "+years[i]);
-                    button.Click+=(_,_)=>{eraChoice.SelectedIndex=choice;RefreshButtons();};group.Children.Add(button);
-                }
-                RefreshButtons();return group;
-            }
+            string[] costEras=["default","old","mid","late"];
             bool catalogueCosts=family is "conveyors" or "factory_connections";
             if(catalogueCosts) {
                 cost.Children.Add(new StackPanel {Orientation=Orientation.Horizontal,Spacing=8,Children={new TextBlock {Text="Viewing era",VerticalAlignment=VerticalAlignment.Center},eraChoice}});
@@ -460,7 +442,7 @@ public sealed partial class MainWindow
                 string? projectedText=null;bool parsed=false;
                 try {
                     await Task.Delay(120);if(revision!=projectionRevision||completion.Task.IsCompleted)return;
-                    string era=new[]{"default","old","mid","late"}[Math.Max(0,eraChoice.SelectedIndex)];
+                    string era=costEras[Math.Max(0,eraChoice.SelectedIndex)];
                     projectedText=draft.Text;
                     string json=await DefinitionSave.ProjectCostsAsync(draft,era);
                     if(revision!=projectionRevision||projectedText!=draft.Text||completion.Task.IsCompleted)return;
@@ -473,7 +455,8 @@ public sealed partial class MainWindow
                             const string explanation="Lamps, props, barriers and trees have their own construction costs. These are added to the road's base costs and can change with the selected era.";
                             var info=ConstructionCostPresentation.Info("ComponentConstructionCostsInfo",explanation);
                             projectedCosts.Children.Add(new StackPanel {Orientation=Orientation.Horizontal,Spacing=6,Children={new TextBlock {Text="Added costs for special infrastructure components",FontWeight=FontWeight.Bold},info}});
-                        }else if(compactRoad)projectedCosts.Children.Add(new StackPanel {Orientation=Orientation.Horizontal,Spacing=14,Children={new TextBlock{Text=title,FontWeight=FontWeight.Bold,VerticalAlignment=VerticalAlignment.Center},CostEraButtons()}});
+                        }else if(compactRoad)projectedCosts.Children.Add(new StackPanel {Orientation=Orientation.Horizontal,Spacing=14,Children={new TextBlock{Text=title,FontWeight=FontWeight.Bold,VerticalAlignment=VerticalAlignment.Center},
+                            ConstructionCostPresentation.PriceEraButtons("ConstructionEra",era,selected=>eraChoice.SelectedIndex=Array.IndexOf(costEras,selected))}});
                         else projectedCosts.Children.Add(new TextBlock{Text=title,FontWeight=FontWeight.Bold});
                         var phases=projection.RootElement.GetProperty(key);
                         if(key=="total") {CostTable(phases,projectedModifier,era);continue;}
@@ -494,7 +477,7 @@ public sealed partial class MainWindow
                 costSummaryImages.AddRange(artwork);images.AddRange(artwork);projectedCosts.Children.Add(table);
             }
             eraChoice.SelectionChanged+=(_,_)=>{
-                string era=new[]{"default","old","mid","late"}[Math.Max(0,eraChoice.SelectedIndex)];
+                string era=costEras[Math.Max(0,eraChoice.SelectedIndex)];
                 previewEra=era;Attempt(()=>layoutEditor?.ViewEra(era));nativePreview?.ViewEra(era);RefreshProjection();
             };
             var phasePanel=new StackPanel {Spacing=7};
@@ -813,7 +796,7 @@ public sealed partial class MainWindow
                 nativePreview=new RoadNativePreview(draft,gameRoot,ReviewDefinitionExports,message=>log.Write(message));
                 NativeViewerViewport.SetCloseEditorOnInitializationFailure(nativePreview,()=>Complete(false));
                 nativePreview.LaneClicked+=x=>{roadTabs!.SelectedIndex=0;layoutEditor?.SelectLaneAt(x);};
-                nativePreview.EraChanged+=era=>eraChoice.SelectedIndex=Array.IndexOf(new[]{"default","old","mid","late"},era);
+                nativePreview.EraChanged+=era=>eraChoice.SelectedIndex=Array.IndexOf(costEras,era);
                 if(layoutEditor!=null) {
                     if(footpath) {
                         if(!ReviewDefinitionExports)layoutEditor.CaptureFootpathIcon=nativePreview.CaptureFootpathIconAsync;

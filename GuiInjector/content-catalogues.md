@@ -4,6 +4,8 @@ Infrastructure discovers its catalogues under `WorldOverhaul/vfx/infrastructure/
 
 The editor uses the full launcher window. Select **Appearance** or **Details** in the top bar to switch pages. On Appearance, the asset files and material adjustments share the left column. The live viewer occupies the upper-right quarter. Asset-specific controls, such as a light’s lamp positions, sit below the viewer. **Cancel** and **Save** stay at the upper right on both tabs. Either returns to the catalogue or picker when complete.
 
+The file table aligns each asset role with its file and action. Import results and validation messages appear directly below the header on either tab. In **Details**, use the **1920**, **1950** and **1980** buttons above the construction totals to view prices for that year. Switching price years leaves the recipe quantities intact.
+
 | Catalogue files | Appearance and controls |
 |---|---|
 | `surfaces/surfaces.json` | Diffuse, specular and normal textures on two adjoining 4.6 m road lanes. Save captures the edited material in the native viewer for the catalogue PNG. |
@@ -36,7 +38,11 @@ Choose **Create new**, then **Start blank** to open an unnamed draft. **Copy def
 
 For a new era-enabled item, complete Mid and then select Old and Late. Each can have its own assets or use **Use Mid appearance**. Switching that choice off before saving restores that era’s draft. A tree with seasonal materials uses Grow, Fall and Winter instead.
 
-A new surface needs a name and a valid diffuse DDS. The standard specular and normal maps are valid defaults. The appearance can be previewed before naming it. When you select **Save**, the launcher captures the native preview, publishes the new asset folder under `surfaces/` and adds its entry to `surfaces.json`. Cancelling discards the draft.
+A new surface needs a name and a diffuse texture. **Add texture** and **Change texture** accept PNG, JPEG and DDS. Choose an image with a 1:4 or 1:8 width-to-height ratio, such as 512 × 2048 or 512 × 4096. The editor rotates horizontal strips into portrait orientation and reports any conversion to game DDS. A diffuse image below 512 pixels wide or 2048 pixels tall after rotation shows a quality warning. You can still use it.
+
+Custom specular and bump maps must cover the same strip as the diffuse map. For example, a 512 × 2048 diffuse and a 256 × 1024 bump both have a 1:4 ratio. The standard blank maps work with either ratio. To switch an existing surface to a different ratio, select **Use blank** on its custom companion maps, change the diffuse, then add the new companions.
+
+You can preview the appearance before naming it. **Save** captures the native preview, publishes the new asset folder under `surfaces/` and adds its entry to `surfaces.json`. **Cancel** discards the draft and its imported textures.
 
 ## Materials, eras and costs
 

@@ -42,5 +42,5 @@ public sealed partial class MainWindow
     internal Task OpenTreeContentEditor(TreeContentLibrary library,TreeContentDraft draft) =>
         ShowCatalogueWorkspace((saved,close)=>new TreeContentEditor(library,draft,_=>saved(),close,
             ()=>ConfirmCoreAction(this,"Save shared tree","Saving updates this catalogue tree for all definitions using it. Continue?","Save everywhere","saveAction"),owner:this),
-            editor=>editor.IsDirty,TreeContentOverview);
+            editor=>editor.IsDirty,editor=>editor.IsSaving,TreeContentOverview);
 }

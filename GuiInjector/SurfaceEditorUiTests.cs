@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -17,7 +18,7 @@ namespace WorldOverhaul.Injector;
 // Add/Edit surface modal. Everything happens in a private copy under --output;
 // the source installation is only read from. Run with a new, unused output path:
 //   worldOverhaul.exe --surface-library-ui-test --output <new-dir> [--runtime-root <dir>]
-internal static class SurfaceEditorUiTests
+internal static partial class SurfaceEditorUiTests
 {
     private const string FixtureName = "UI fixture lane";
     private const int CopiedSurfaces = 8;
@@ -53,6 +54,7 @@ internal static class SurfaceEditorUiTests
             var native = entries.First(entry => !entry.IsCustom && library.Edit(entry).Phases.Count > 0 && library.Validate(library.Edit(entry)) == null);
             SelfTests.SuppressSteamRefresh = SelfTests.SuppressRemoteFeeds = true;
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+            CatalogueTitleBarTests.DirectSurface(game, native.Id);
             VerifyEmptyShelf(output, sourceGame, sourceRuntime, FindDiffuse(library));
             var window = new MainWindow(game);
             try
@@ -87,8 +89,10 @@ internal static class SurfaceEditorUiTests
                 Click(Named<Button>(window, "EditSurface_" + native.Id));
                 Click(Named<Button>(Child(window, "CatalogueEditChoice"), "EditSharedItem"));
                 var existing = Child(window, "SurfaceEditorDialog");
+                CatalogueTabTests.Details(existing);
+                Click(Named<ToggleButton>(existing, "SurfaceCostEra1980"));
                 Click(Named<Button>(existing, "CancelSurface"));
-                WaitFor(() => !existing.IsVisible, "closing an unchanged shared surface prompted to discard");
+                WaitFor(() => !existing.IsVisible, "changing only the price era prompted to discard");
 
                 VerifySharedSave(window, library, native, surfacesRoot, output);
                 VerifyEmptyRecipes(window, library);
@@ -103,6 +107,7 @@ internal static class SurfaceEditorUiTests
                 Check(Directory.Exists(created.Folder), "a new surface was removed before confirmation");
                 Click(confirm.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Remove")));
                 WaitFor(() => !library.Load().Any(e => e.Id == created.Id), "confirmed removal did not remove the custom surface");
+                VerifyTextureImports(window, library, output);
                 Console.WriteLine("PASS surface editor UI: appearance and details, blank/copy/edit entry points, construction, capture failure and retry, freshly captured previews, metadata-only save, discard and removal. Private fixture: " + output);
                 return 0;
             }
@@ -192,10 +197,17 @@ internal static class SurfaceEditorUiTests
             diffuse.Text = invalid;
             string invalidReason = library.ValidateTexture(invalid) ?? throw new IOException("Malformed fixture texture passed validation");
             CheckBadges(editor, ("Diffuse", invalidReason), ("Appearance", "Appearance · " + invalidReason));
+            CatalogueNotificationTests.CheckMessage(editor, "Warning", invalidReason);
             Check(!save.IsEnabled, "a name and an invalid texture enabled Save");
             diffuse.Text = validDiffuse;
             CheckBadges(editor);
             Check(save.IsEnabled && Equal(originalFiles, Hashes(shelf)), "a completed unsaved draft changed the empty catalogue or remained invalid");
+            Named<TextBox>(editor, "SurfaceSpecularPath").Text = validDiffuse;
+            Click(Named<Button>(editor, "BlankSurfaceSpecular"));
+            string selectedMap = Path.GetFileName(defaults.SpecularPath!);
+            CatalogueNotificationTests.CheckMessage(editor, "Success", selectedMap);
+            CatalogueTabTests.Details(editor);
+            CatalogueNotificationTests.CheckMessage(editor, "Success", selectedMap);
             Click(Named<Button>(editor, "CancelSurface"));
             Click(Named<Button>(Child(editor, "SurfaceDiscardConfirm"), "DiscardChanges"));
             WaitFor(() => !editor.IsVisible, "discarding the first surface kept its editor open");
@@ -225,7 +237,7 @@ internal static class SurfaceEditorUiTests
         CheckBadges(editor, ("Details", "Details · Enter a name."));
         var scene = library.NativePreview(blank);
         Check(Named<NativeAssetPreview>(editor, "SurfaceNativePreview").IsEffectivelyVisible &&
-            string.IsNullOrEmpty(Named<TextBlock>(editor, "SurfacePreviewError").Text) && blank.Id.Length == 0 &&
+            Named<NativeAssetPreview>(editor, "SurfaceNativePreview").Error == null && blank.Id.Length == 0 &&
             scene.RoadSurface?.MaterialText.Contains(Path.GetFullPath(validDiffuse).Replace('\\', '/'), StringComparison.OrdinalIgnoreCase) == true,
             "choosing a diffuse before entering a name could not prepare a native road material");
         var previewSize = Named<NativeAssetPreview>(editor, "SurfaceNativePreview").Bounds.Size;
@@ -257,7 +269,7 @@ internal static class SurfaceEditorUiTests
         CheckBadges(editor);
         Check(save.IsEnabled && blank.Id.Length == 0 && Equal(originalFiles, Hashes(shelf)), "the identity or catalogue changed before a capture");
         Click(save);
-        WaitFor(() => Named<TextBlock>(editor, "SurfaceEditorError").Text?.Contains("PNG") == true, "missing PNG did not reach the editor");
+        WaitFor(() => Named<TextBlock>(editor, "CatalogueNotificationMessage").Text?.Contains("PNG") == true, "missing PNG did not reach the editor");
         Check(blank.Id.Length == 0 && !Directory.EnumerateDirectories(shelf).Any() && Equal(originalFiles, Hashes(shelf)) &&
             save.IsEffectivelyEnabled, "failed first capture published files, consumed an identity, or blocked retry");
         Click(save);
@@ -298,7 +310,7 @@ internal static class SurfaceEditorUiTests
         var name = Named<TextBox>(editor, "SurfaceName");
         var save = Named<Button>(editor, "SaveSurface");
         Check(viewer.IsEffectivelyVisible && !Named<Grid>(editor, "CatalogueDetails").IsVisible && save.IsEffectivelyVisible,
-            "incorrect first page: " + Named<TextBlock>(editor, "SurfacePreviewError").Text);
+            "incorrect first page: " + Named<TextBlock>(editor, "CatalogueNotificationMessage").Text);
         Check(Named<TextBlock>(editor, "SurfaceDiffuseFilename").Text == Path.GetFileName(draft.DiffusePath),
             "diffuse row does not show the current file");
         var diffuse = Named<Slider>(editor, "SurfaceDiffuseStrength");
@@ -318,7 +330,7 @@ internal static class SurfaceEditorUiTests
         CatalogueTabTests.Details(editor);
         Check(Named<TextBox>(editor, "SurfaceDescription").Text == "Fixture metadata", "switching pages lost metadata");
         Render(editor, Path.Combine(output, "surface-details.png"), (int)editor.Width, (int)editor.Height);
-        Check(save.IsEnabled, "valid shared draft cannot save: " + Named<TextBlock>(editor, "SurfaceSaveReason").Text);
+        Check(save.IsEnabled, "valid shared draft cannot save: " + Named<TextBlock>(editor, "CatalogueNotificationMessage").Text);
         Click(save);
         var confirm = Child(editor, "SurfaceUpdateRoads");
         Render(confirm, Path.Combine(output, "surface-update-choice.png"), 610, 280);
@@ -327,12 +339,13 @@ internal static class SurfaceEditorUiTests
         Check(captures == 0, "a cancelled save requested a frame");
         Click(save);
         Click(Named<Button>(Child(editor, "SurfaceUpdateRoads"), "DiscardChanges"));
-        WaitFor(() => Named<TextBlock>(editor, "SurfaceEditorError").Text?.Contains("Fixture capture failure") == true, "capture failure wasn't shown");
+        WaitFor(() => Named<TextBlock>(editor, "CatalogueNotificationMessage").Text?.Contains("Fixture capture failure") == true, "capture failure wasn't shown");
         Check(captures == 1 && editor.IsVisible && save.IsEffectivelyEnabled, "capture failure lost the editable draft");
+        CatalogueNotificationTests.CheckMessage(editor, "Error", "Fixture capture failure");
         Check(Equal(filesBefore, Hashes(entry.Folder)) && catalogueBefore.SequenceEqual(File.ReadAllBytes(catalogue)), "cancelled or failed save changed the catalogue or surface files");
         Click(save);
         Click(Named<Button>(Child(editor, "SurfaceUpdateRoads"), "DiscardChanges"));
-        WaitFor(() => !editor.IsVisible, "metadata save did not close the editor: " + Named<TextBlock>(editor, "SurfaceEditorError").Text);
+        WaitFor(() => !editor.IsVisible, "metadata save did not close the editor: " + Named<TextBlock>(editor, "CatalogueNotificationMessage").Text);
         var updated = library.Edit(library.Load().Single(e => e.Id == entry.Id));
         Check(captures == 2 && File.ReadAllBytes(entry.PreviewPath).SequenceEqual(SurfaceLibraryTests.FramePng), "a metadata-only save omitted the freshly captured frame");
         Check(updated.Description == "Fixture metadata" && updated.Tags.SequenceEqual(originalTags), "metadata or tag order changed during save");
@@ -373,7 +386,7 @@ internal static class SurfaceEditorUiTests
             Named<TextBox>(editor, "SurfaceDescription").Text = description;
             Dispatcher.UIThread.RunJobs();
             var save = Named<Button>(editor, "SaveSurface");
-            Check(save.IsEffectivelyEnabled, entry.Id + " cannot save without phases: " + Named<TextBlock>(editor, "SurfaceSaveReason").Text);
+            Check(save.IsEffectivelyEnabled, entry.Id + " cannot save without phases: " + Named<TextBlock>(editor, "CatalogueNotificationMessage").Text);
             Click(save);
             Click(Named<Button>(Child(editor, "SurfaceUpdateRoads"), "DiscardChanges"));
             WaitFor(() => !editor.IsVisible, entry.Id + " could not save an empty recipe");
@@ -404,7 +417,7 @@ internal static class SurfaceEditorUiTests
         File.WriteAllText(invalid, "invalid DDS");
         diffuse.Text = invalid;
         Dispatcher.UIThread.RunJobs();
-        Check(Named<TextBlock>(editor, "SurfaceDiffuseHint").IsVisible, "invalid texture has no diagnostic");
+        Check(!string.IsNullOrEmpty(Named<TextBlock>(editor, "CatalogueNotificationMessage").Text), "invalid texture has no diagnostic");
         diffuse.Text = validDiffuse;
         Dispatcher.UIThread.RunJobs();
         Check(Named<TextBlock>(editor, "SurfaceDiffuseFilename").Text == Path.GetFileName(validDiffuse) &&
@@ -450,7 +463,7 @@ internal static class SurfaceEditorUiTests
         Check(amount.Value == .25m, "worker amount lost after selection");
         Check(Named<Border>(editor, "SurfaceCostRow_0_workers").GetVisualDescendants().OfType<Image>().Any(image => image.Source != null), "worker resource icon missing");
         var phase = Named<Border>(editor, "SurfacePhase_0");
-        var price = Named<ComboBox>(editor, "SurfaceCostEra");
+        var price = Named<StackPanel>(editor, "SurfaceCostEraButtons");
         var totals = Named<Grid>(editor, "ConstructionTotals");
         var header = Named<Grid>(editor, "SurfaceConstructionTotalsHeader");
         var phaseOrigin = phase.TranslatePoint(default, editor)!.Value;
@@ -460,11 +473,25 @@ internal static class SurfaceEditorUiTests
             totalsOrigin.Y >= headerOrigin.Y + header.Bounds.Height - 1, "price era belongs between the phase cards and the totals table");
         Check(Math.Abs(totalsOrigin.X - phaseOrigin.X) <= 1 && Math.Abs(totals.Bounds.Width - phase.Bounds.Width) <= 1,
             "price table must align with both edges of the phase cards");
+        var yearButtons = price.Children.OfType<ToggleButton>().ToArray();
+        Check(yearButtons.Select(b => b.Content?.ToString()).SequenceEqual(new[] { "1920", "1950", "1980" }) &&
+            yearButtons[1].IsChecked == true, "price era must start on 1950 and offer all three years");
+        var prices = ConstructionStartPrices.Load(library.GameRoot);
+        foreach (var (index, era) in new[] { (0, "old"), (2, "late"), (1, "mid") })
+        {
+            Click(yearButtons[index]);
+            Check(yearButtons.Count(b => b.IsChecked == true) == 1 && yearButtons[index].IsChecked == true, "expected only the chosen year to be selected");
+            Check(prices.TryGet("workers", era, out var rates), "fixture lacks workday prices for " + era);
+            var firstRow = Named<Grid>(editor, "ConstructionTotals").Children.OfType<Border>().Where(b => Grid.GetRow(b) == 1)
+                .OrderBy(b => Grid.GetColumn(b)).Select(b => (b.Child as TextBlock)?.Text).ToArray();
+            Check(firstRow.Skip(1).SequenceEqual(new[] { ConstructionCostPresentation.Number(.25m), ConstructionCostPresentation.Number(rates.Rub * .25m),
+                ConstructionCostPresentation.Number(rates.Usd * .25m) }), "wrong workdays or price totals for " + era);
+        }
         var changePhase = Named<Button>(editor, "ChangeSurfacePhase_0");
         Check(Equals(changePhase.Content, "Change phase") && changePhase.MinWidth == 140 && changePhase.Height == 36 &&
             changePhase.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == Avalonia.Media.Color.Parse("#0078D4"),
             "changing a phase must retain its text and button size with the blue edit colour");
-        Check(save.IsEnabled, "valid new surface cannot save: " + Named<TextBlock>(editor, "SurfaceSaveReason").Text);
+        Check(save.IsEnabled, "valid new surface cannot save: " + Named<TextBlock>(editor, "CatalogueNotificationMessage").Text);
         AddPhase();
         Check(!save.IsEnabled, "incomplete second phase allowed Save");
         Click(Named<Button>(editor, "RemoveSurfacePhase_1"));
@@ -476,7 +503,7 @@ internal static class SurfaceEditorUiTests
         Render(editor, Path.Combine(output, "surface-construction.png"), (int)editor.Width, (int)editor.Height);
         tagInput.Text = "paths"; // Saving also consumes a final tag typed without Enter.
         Click(save);
-        WaitFor(() => !editor.IsVisible, "new surface did not save: " + Named<TextBlock>(editor, "SurfaceEditorError").Text);
+        WaitFor(() => !editor.IsVisible, "new surface did not save: " + Named<TextBlock>(editor, "CatalogueNotificationMessage").Text);
         var entry = library.Load().Single(e => e.Name == FixtureName);
         var saved = library.Edit(entry);
         Check(captures == 1 && File.ReadAllBytes(entry.PreviewPath).SequenceEqual(SurfaceLibraryTests.FramePng), "new surface did not publish the captured image");

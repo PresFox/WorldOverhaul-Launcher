@@ -27,7 +27,13 @@ public static class DdsImage
     const uint FourCcDxt3 = 0x33545844;
     const uint FourCcDxt5 = 0x35545844;
 
-    public static RgbaImage Decode(byte[] dds, string sourceName)
+    public static RgbaImage Decode(byte[] dds, string sourceName) => Decode(dds, sourceName, forConversion: false);
+
+    /// <summary>Decode one source texture for conversion. Allows larger strips within the
+    /// existing pixel budget and the equivalent BC1/2/3 DX10 two-dimensional formats.</summary>
+    public static RgbaImage DecodeForConversion(byte[] dds, string sourceName) => Decode(dds, sourceName, forConversion: true);
+
+    static RgbaImage Decode(byte[] dds, string sourceName, bool forConversion)
     {
         ArgumentNullException.ThrowIfNull(dds);
         string source = string.IsNullOrEmpty(sourceName) ? "the DDS data" : sourceName;
@@ -38,7 +44,14 @@ public static class DdsImage
         uint height = BinaryPrimitives.ReadUInt32LittleEndian(dds.AsSpan(12));
         uint width = BinaryPrimitives.ReadUInt32LittleEndian(dds.AsSpan(16));
         if (height == 0 || width == 0) throw new InvalidDataException($"{source}: the DDS header declares a {width}x{height} surface.");
-        if (width > MaxDimension || height > MaxDimension) throw new InvalidDataException($"{source}: the DDS is {width}x{height}, above the {MaxDimension} pixel limit.");
+        if (forConversion)
+        {
+            if ((ulong)width * height > (ulong)MaxDimension * MaxDimension)
+                throw new InvalidDataException($"{source}: the DDS exceeds the {MaxDimension * MaxDimension:N0} pixel import limit.");
+            if (BinaryPrimitives.ReadUInt32LittleEndian(dds.AsSpan(112)) != 0 || BinaryPrimitives.ReadUInt32LittleEndian(dds.AsSpan(24)) > 1)
+                throw new InvalidDataException($"{source}: choose one two-dimensional texture. Cubemaps and volumes cannot be imported.");
+        }
+        else if (width > MaxDimension || height > MaxDimension) throw new InvalidDataException($"{source}: the DDS is {width}x{height}, above the {MaxDimension} pixel limit.");
 
         uint pixelFormatSize = BinaryPrimitives.ReadUInt32LittleEndian(dds.AsSpan(76));
         if (pixelFormatSize != 32) throw new InvalidDataException($"{source}: the DDS pixel format size is {pixelFormatSize}, expected 32.");
@@ -53,8 +66,26 @@ public static class DdsImage
 
         if ((pixelFormatFlags & PixelFormatFourCc) != 0)
         {
-            if (fourCc == FourCcDx10) throw new InvalidDataException($"{source}: the DX10 extended DDS header is not supported.");
-            var surface = dds.AsSpan(HeaderBytes);
+            int offset = HeaderBytes;
+            if (fourCc == FourCcDx10)
+            {
+                if (!forConversion) throw new InvalidDataException($"{source}: the DX10 extended DDS header is not supported.");
+                if (dds.Length < HeaderBytes + 20) throw new InvalidDataException($"{source}: the DX10 DDS header is truncated.");
+                var header = dds.AsSpan(HeaderBytes, 20);
+                if (BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) != 3 ||
+                    (BinaryPrimitives.ReadUInt32LittleEndian(header[8..]) & 4) != 0 ||
+                    BinaryPrimitives.ReadUInt32LittleEndian(header[12..]) != 1)
+                    throw new InvalidDataException($"{source}: choose a single 2D DDS texture.");
+                fourCc = BinaryPrimitives.ReadUInt32LittleEndian(header) switch
+                {
+                    71 or 72 => FourCcDxt1, // BC1 UNORM / sRGB
+                    74 or 75 => FourCcDxt3, // BC2
+                    77 or 78 => FourCcDxt5, // BC3
+                    _ => throw new InvalidDataException($"{source}: expected BC1, BC2 or BC3 in the DX10 DDS header.")
+                };
+                offset += 20;
+            }
+            var surface = dds.AsSpan(offset);
             if (fourCc == FourCcDxt1) return DecodeBlocks(source, surface, width, height, 8, DecodeDxt1Block, dxt1: true);
             if (fourCc == FourCcDxt3) return DecodeBlocks(source, surface, width, height, 16, DecodeDxt3Block, dxt1: false);
             if (fourCc == FourCcDxt5) return DecodeBlocks(source, surface, width, height, 16, DecodeDxt5Block, dxt1: false);
@@ -63,7 +94,9 @@ public static class DdsImage
         if ((pixelFormatFlags & PixelFormatRgb) != 0)
         {
             if (bitCount is not (24 or 32)) throw new InvalidDataException($"{source}: uncompressed DDS with {bitCount} bits per pixel is not supported; only 24 and 32 are.");
-            return DecodeUncompressed(source, dds.AsSpan(HeaderBytes), width, height, bitCount, masks);
+            uint pitch = forConversion && (BinaryPrimitives.ReadUInt32LittleEndian(dds.AsSpan(8)) & 8) != 0
+                ? BinaryPrimitives.ReadUInt32LittleEndian(dds.AsSpan(20)) : width * (bitCount / 8);
+            return DecodeUncompressed(source, dds.AsSpan(HeaderBytes), width, height, bitCount, pitch, masks);
         }
         throw new InvalidDataException($"{source}: the DDS pixel format flags 0x{pixelFormatFlags:X8} describe neither a fourCC nor uncompressed RGB.");
     }
@@ -219,17 +252,21 @@ public static class DdsImage
         return (byte)((value * 255 + max / 2) / max);
     }
 
-    static RgbaImage DecodeUncompressed(string source, ReadOnlySpan<byte> surface, uint width, uint height, uint bitCount, (uint R, uint G, uint B, uint A) masks)
+    static RgbaImage DecodeUncompressed(string source, ReadOnlySpan<byte> surface, uint width, uint height, uint bitCount, uint pitch, (uint R, uint G, uint B, uint A) masks)
     {
         int bytesPerPixel = (int)bitCount / 8;
-        long required = (long)width * height * bytesPerPixel;
+        if (pitch < width * bytesPerPixel) throw new InvalidDataException($"{source}: the DDS pitch is shorter than one row.");
+        long required = (long)pitch * height;
         if (surface.Length < required) throw new InvalidDataException($"{source}: the DDS is truncated; {required} bytes are needed but {surface.Length} follow the header.");
         if (masks.R == 0 || masks.G == 0 || masks.B == 0) throw new InvalidDataException($"{source}: an uncompressed DDS needs red, green and blue bit masks.");
         var rgba = new byte[(int)width * (int)height * RgbaImage.BytesPerPixel];
-        for (int i = 0; i < (int)width * (int)height; i++)
+        for (int y = 0; y < (int)height; y++)
+        for (int x = 0; x < (int)width; x++)
         {
+            int i = y * (int)width + x;
+            int start = y * (int)pitch + x * bytesPerPixel;
             uint packed = 0;
-            for (int b = 0; b < bytesPerPixel; b++) packed |= (uint)surface[i * bytesPerPixel + b] << (8 * b);
+            for (int b = 0; b < bytesPerPixel; b++) packed |= (uint)surface[start + b] << (8 * b);
             rgba[i * 4] = ExpandMasked(packed, masks.R);
             rgba[i * 4 + 1] = ExpandMasked(packed, masks.G);
             rgba[i * 4 + 2] = ExpandMasked(packed, masks.B);

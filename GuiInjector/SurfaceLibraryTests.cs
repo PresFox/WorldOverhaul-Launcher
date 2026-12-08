@@ -52,9 +52,10 @@ internal static partial class SurfaceLibraryTests
         File.WriteAllBytes(Path.Combine(resources,"gravel.png"),new byte[]{137,80,78,71});
 
         string diffuse512=Path.Combine(assets,"diffuse512.dds");File.WriteAllBytes(diffuse512,Dds(512,2048,Dxt5));
-        string diffuse128=Path.Combine(assets,"diffuse128.dds");File.WriteAllBytes(diffuse128,Dds(128,2048,Dxt5));
+        string diffuse128=Path.Combine(assets,"diffuse128.dds");File.WriteAllBytes(diffuse128,Dds(128,1024,Dxt5));
         string spec512=Path.Combine(assets,"spec512.dds");File.WriteAllBytes(spec512,Dds(512,2048,Dxt1));
-        string spec128=Path.Combine(assets,"spec128.dds");File.WriteAllBytes(spec128,Dds(128,2048,Dxt1));
+        string spec128=Path.Combine(assets,"spec128.dds");File.WriteAllBytes(spec128,Dds(128,512,Dxt1));
+        string specLong=Path.Combine(assets,"spec-long.dds");File.WriteAllBytes(specLong,Dds(512,4096,Dxt1));
 
         SeedNative(surfaces);
         SeedRoadCatalogueMetadata(surfaces);
@@ -71,7 +72,8 @@ internal static partial class SurfaceLibraryTests
         Section("central catalogue migration",()=>CentralCatalogue(output,runtimeRoot));
         Section("material editing and road transactions",()=>MaterialAndRoadUpdates(library,runtime,runtimeRoot));
         Section("texture validation",()=>TextureValidation(library,assets,diffuse512,diffuse128,spec512));
-        Section("draft defaults and width coupling",()=>DraftDefaults(library,diffuse512,spec128,spec512));
+        Section("draft defaults and map aspect ratios",()=>DraftDefaults(library,diffuse512,spec128,specLong));
+        Section("retained legacy surface maps",()=>LegacyTextureRoundtrip(game));
         Section("native protection",()=>NativeProtection(library,surfaces));
         Section("create, discover and remove",()=>CreateDiscoverRemove(library,game,runtime,surfaces,diffuse512));
         Section("concurrent blank surface creation",()=>ConcurrentBlankCreates(game,diffuse128));
@@ -227,7 +229,7 @@ internal static partial class SurfaceLibraryTests
     private static void TextureValidation(SurfaceLibrary library,string assets,string diffuse512,string diffuse128,string spec512)
     {
         Check(library.ValidateTexture(diffuse512)==null,"a valid 512x2048 DXT5 diffuse was rejected: "+library.ValidateTexture(diffuse512));
-        Check(library.ValidateTexture(diffuse128)==null,"a valid 128x2048 DXT5 diffuse was rejected: "+library.ValidateTexture(diffuse128));
+        Check(library.ValidateTexture(diffuse128)==null,"a low-resolution 1:8 DXT5 diffuse was rejected: "+library.ValidateTexture(diffuse128));
         Check(library.ValidateTexture(spec512,true)==null,"a valid DXT1 optional map was rejected: "+library.ValidateTexture(spec512,true));
         Check(library.ValidateTexture(spec512,false)!=null,"a DXT1 diffuse was accepted");
         string empty=Path.Combine(assets,"empty.dds");File.WriteAllBytes(empty,Array.Empty<byte>());
@@ -236,13 +238,15 @@ internal static partial class SurfaceLibraryTests
         Check(library.ValidateTexture(text)!=null,"a non-DDS file was accepted");
         Check(library.ValidateTexture(Path.Combine(assets,"missing.dds"))!=null,"a missing texture was accepted");
         string narrow=Path.Combine(assets,"narrow.dds");File.WriteAllBytes(narrow,Dds(64,2048,Dxt5));
-        Check(library.ValidateTexture(narrow)!=null,"a 64 pixel wide texture was accepted");
+        Check(library.ValidateTexture(narrow)!=null,"a fresh 1:32 map was accepted");
         string wide=Path.Combine(assets,"wide.dds");File.WriteAllBytes(wide,Dds(2048,2048,Dxt5));
-        Check(library.ValidateTexture(wide)!=null,"a 2048 pixel wide texture was accepted");
-        string npot=Path.Combine(assets,"npot.dds");File.WriteAllBytes(npot,Dds(192,2048,Dxt5));
-        Check(library.ValidateTexture(npot)!=null,"a non power of two width was accepted");
+        Check(library.ValidateTexture(wide)!=null,"a square map was accepted");
+        string oversized=Path.Combine(assets,"oversized.dds");File.WriteAllBytes(oversized,Dds(1024,8192,Dxt5));
+        Check(library.ValidateTexture(oversized)!=null,"a 1:8 DDS exceeding 4096 pixels per side was accepted");
+        string npot=Path.Combine(assets,"npot.dds");File.WriteAllBytes(npot,Dds(192,768,Dxt5));
+        Check(library.ValidateTexture(npot)!=null,"non-power-of-two dimensions at 1:4 were accepted as a prepared DDS");
         string shortHeight=Path.Combine(assets,"shortheight.dds");File.WriteAllBytes(shortHeight,Dds(512,1024,Dxt5));
-        Check(library.ValidateTexture(shortHeight)!=null,"a texture shorter than 2048 was accepted");
+        Check(library.ValidateTexture(shortHeight)!=null,"a fresh 1:2 map was accepted");
         string truncated=Path.Combine(assets,"truncated.dds");File.WriteAllBytes(truncated,Dds(512,2048,Dxt5,payloadDelta:-512));
         Check(library.ValidateTexture(truncated)!=null,"a truncated mip chain was accepted");
         string shortMips=Path.Combine(assets,"shortmips.dds");File.WriteAllBytes(shortMips,Dds(512,2048,Dxt5,mipCount:11));
@@ -263,7 +267,7 @@ internal static partial class SurfaceLibraryTests
         Check(library.ValidateTexture(lookalike,false)!=null,"a same-sized look-alike of the blank map was accepted as a diffuse map");
     }
 
-    private static void DraftDefaults(SurfaceLibrary library,string diffuse512,string spec128,string spec512)
+    private static void DraftDefaults(SurfaceLibrary library,string diffuse512,string spec128,string specLong)
     {
         var draft=library.NewDraft();
         Check(draft.Phases.Count==0,"a new draft should start with no construction phases");
@@ -278,14 +282,15 @@ internal static partial class SurfaceLibraryTests
         Check(library.Validate(draft)!=null,"an out of range render channel was accepted");
         draft.RenderChannel=2;draft.Name="";
         Check(library.Validate(draft)!=null,"an empty name was accepted");
-        draft.Name="Fixture draft lane";draft.SpecularPath=spec512;
-        Check(library.Validate(draft)==null,"a same-width custom specular map was rejected: "+library.Validate(draft));
-        draft.SpecularPath=spec128;
-        string? mismatch=library.Validate(draft);
-        Check(mismatch!=null&&mismatch.Contains("same width",StringComparison.Ordinal),"a custom specular map with a different width was accepted");
-        draft.BumpPath=spec128;
-        mismatch=library.Validate(draft);
-        Check(mismatch!=null&&mismatch.Contains("same width",StringComparison.Ordinal),"a custom bump map with a different width was accepted");
+        draft.Name="Fixture draft lane";draft.SpecularPath=spec128;draft.BumpPath=spec128;
+        Check(library.Validate(draft)==null,"1:4 optional maps at a different resolution were rejected: "+library.Validate(draft));
+        Check(library.ValidateTexture(specLong,true)==null,"the prepared 1:8 optional map itself is invalid");
+        draft.SpecularPath=specLong;
+        Check(library.Issues(draft).Any(issue=>issue.Field==SurfaceLibrary.Field.Specular&&issue.Message.Contains("aspect ratio",StringComparison.OrdinalIgnoreCase)),
+            "a 1:8 specular map with the same width as the 1:4 diffuse has no specular ratio issue");
+        draft.SpecularPath=spec128;draft.BumpPath=specLong;
+        Check(library.Issues(draft).Any(issue=>issue.Field==SurfaceLibrary.Field.Bump&&issue.Message.Contains("aspect ratio",StringComparison.OrdinalIgnoreCase)),
+            "a 1:8 bump map with the same width as the 1:4 diffuse has no bump ratio issue");
     }
 
     private static void NativeProtection(SurfaceLibrary library,string surfaces)
@@ -304,6 +309,59 @@ internal static partial class SurfaceLibraryTests
         Throws<InvalidDataException>(()=>library.Remove(stale),"removing a native surface through a stale custom selection must be refused");
         var staleDraft=library.Edit(stale);library.Save(staleDraft,false,FramePng);
         Check(!library.Load().Single(e=>e.Id==native.Id).IsCustom,"stale selection converted native to custom");
+    }
+
+    private static void LegacyTextureRoundtrip(string game)
+    {
+        foreach (var (width, isCustom) in new[] { (128u, false), (1024u, true) })
+        {
+            var (runtime, shelf, _) = EmptySurfaceShelf(game, "legacy-width-" + width);
+            SeedNative(shelf);
+            var folder = Path.Combine(shelf, "native_lane");
+            var row = ReadFixtureEntry(folder);
+            row["source"] = isCustom ? "Custom" : "Native";
+            row["native"] = !isCustom;
+            WriteFixtureEntry(folder, row);
+            // These are registered catalogue maps, including an independently sized specular.
+            byte[] diffuse = Dds(width, 2048, Dxt5), specular = Dds(512, 2048, Dxt1), bump = Dds(width, 2048, Dxt1);
+            File.WriteAllBytes(Path.Combine(folder, "native_lane.dds"), diffuse);
+            File.WriteAllBytes(Path.Combine(folder, "native_lane_spec.dds"), specular);
+            File.WriteAllBytes(Path.Combine(folder, "native_lane_bump.dds"), bump);
+            File.WriteAllText(Path.Combine(folder, "native_lane.mtl"),
+                "$SUBMATERIAL road1\n$TEXTURE_MTL 0 native_lane.dds\n$TEXTURE_MTL 1 native_lane_spec.dds\n$TEXTURE_MTL 2 native_lane_bump.dds\n$END\n");
+            var library = new SurfaceLibrary(runtime);
+            var original = library.Load().Single();
+            var edit = library.Edit(original);
+            void CheckMaps(SurfaceDraft draft)
+            {
+                Check(library.Validate(draft) == null, "registered legacy maps could not reopen: " + library.Validate(draft));
+                Check(File.ReadAllBytes(draft.DiffusePath).SequenceEqual(diffuse) &&
+                    File.ReadAllBytes(draft.SpecularPath).SequenceEqual(specular) &&
+                    File.ReadAllBytes(draft.BumpPath).SequenceEqual(bump), "legacy map contents changed");
+            }
+            CheckMaps(edit);
+            Check(library.ValidateTexture(edit.DiffusePath) != null, "a legacy map was accepted as a fresh texture");
+            string retained = edit.DiffusePath;
+            string replacement = Path.Combine(runtime, "replacement.dds");
+            var changedPixels = (byte[])diffuse.Clone();
+            changedPixels[HeaderBytes] ^= 0x80;
+            File.WriteAllBytes(replacement, changedPixels);
+            edit.DiffusePath = replacement;
+            Check(library.Issues(edit).Any(issue => issue.Field == SurfaceLibrary.Field.Diffuse),
+                "replacing legacy pixels was incorrectly treated as retaining the registered map");
+            edit.DiffusePath = retained;
+            edit.Description = "Metadata edit with legacy maps";
+            var saved = library.Save(edit, false, FramePng);
+            var reopened = library.Edit(library.Load().Single());
+            Check(reopened.Description == edit.Description && saved.IsCustom == isCustom, "metadata or ownership changed on reopen");
+            CheckMaps(reopened);
+            var copy = library.CopyDraft(saved);
+            CheckMaps(copy);
+            var copied = library.Save(copy, false, FramePng);
+            Check(copied.IsCustom && copied.Folder != saved.Folder && copied.Id != saved.Id, "legacy copy did not get independent assets");
+            CheckMaps(library.Edit(library.Load().Single(item => item.Id == copied.Id)));
+            CheckMaps(library.Edit(library.Load().Single(item => item.Id == saved.Id)));
+        }
     }
     private static void CreateDiscoverRemove(SurfaceLibrary library,string game,string runtime,string surfaces,string diffuse512)
     {

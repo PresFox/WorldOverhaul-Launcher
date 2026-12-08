@@ -2,7 +2,6 @@
 using WorldOverhaul.BuildingEditor.Formats.Convert;
 using Avalonia;
 using Avalonia.Automation;
-using Avalonia.VisualTree;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -21,13 +20,14 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
     private readonly RoadContentDraft draft;
     private readonly string runtime;
     private readonly RoadAssetModelViewer viewer=new(pointControlsInViewer:false){Name="ContentViewer"};
-    private readonly Image previewImage=new(){Name="SelectedContentPreview",Height=110,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left};
+    private readonly Image previewImage=new(){Name="SelectedContentPreview",Height=52,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left};
     private Avalonia.Media.Imaging.Bitmap? previewBitmap,topBitmap;
-    private readonly Image topImage=new(){Name="ContentTopPreview",Height=110,Stretch=Stretch.Uniform};
+    private readonly Image topImage=new(){Name="ContentTopPreview",Height=52,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left};
     private readonly TextBox name,description,category,model,material,preview,previewTop;
     readonly ComboBox season=new(){Name="ContentSeason",ItemsSource=new[]{"grow","harvest","winter"},SelectedIndex=0};
     bool changingAppearance;
-    private readonly TextBlock error=new(){Name="RoadContentError",Foreground=Brush.Parse("#9C352A"),TextWrapping=TextWrapping.Wrap};
+    private readonly CatalogueNotificationArea notifications=new();
+    private string? modelPreviewIssue,imagePreviewIssue;
     private readonly CatalogueEditorLayout layout;
     private readonly CatalogueCompletion? completion;
     private readonly Control? eraSelector;
@@ -59,27 +59,24 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         var cancel=Button("Cancel",()=>Close(false),"secondaryAction");cancel.Name="CancelRoadContent";
         if(draft.Existing==null)completion=new CatalogueCompletion();
         save=Button("Save changes",()=>_=Save(),"saveAction");save.Name="SaveRoadContent";
-        var identity=new StackPanel{Spacing=8};
+        var details=new StackPanel{Spacing=8};
         var nameField=Mark("Name",Field("Name",name),()=>RoadContentRequirements.Name(name.Text));
         var sourceField=SourceField("ContentSource",CatalogueIdentity.Source(draft.Data));
-        if(draft.Existing==null||draft.Data.ContainsKey("category")){
-            identity.Children.Add(nameField);
-            identity.Children.Add(Pair(sourceField,Field("Category",category)));
-        }else identity.Children.Add(Pair(nameField,sourceField));
-        identity.Children.Add(Field("Description",description));
-        var details=new StackPanel{Spacing=10};
-        details.Children.Add(Panel(identity));details.Children.Add(Panel(Mark("Construction",construction,()=>RoadContentRequirements.Recipe(draft.Active))));
+        details.Children.Add(Pair(nameField,sourceField));
+        details.Children.Add(Field("Description",description));
+        if(draft.Existing==null||draft.Data.ContainsKey("category"))details.Children.Add(Field("Category",category));
+        details.Children.Add(Mark("Construction",construction,()=>RoadContentRequirements.Recipe(draft.Active)));
         if(lights)details.Children.Add(Label(RequiresSharedSaveConfirmation?"Saving updates this light and all definitions using it after confirmation.":"Save creates a new light in your catalogue."));
-        assets.Children.Add(TitleText("Model and material"));
-        assets.Children.Add(FileField("Model (NMF, OBJ or GLB)",model,"*.nmf","model",()=>RefreshModel()));
         bool seasonal=Appearances.Any(a=>a.Data["material_variants"] is JsonObject);
         if(seasonal){assets.Children.Add(Field("Material season",season));season.SelectionChanged+=(_,_)=>{if(changingAppearance||season.SelectedItem is not string selected)return;Sync();draft.SelectSeason(selected);SetAsset(material,draft.MaterialPath);RefreshModel();};}
-        assets.Children.Add(FileField("MTL material",material,"*.mtl","material",()=>RefreshModel()));
+        var assetTable=CatalogueAppearanceTable.Assets();
+        assets.Children.Add(assetTable);
+        AddFileRow(assetTable,"Model",model,"*.nmf","model",RefreshModel);
+        AddFileRow(assetTable,"Material",material,"*.mtl","material",RefreshModel);
+        var capture=CatalogueAppearanceTable.GeneratePreview("GenerateContentPreview",Capture);
+        AddFileRow(assetTable,"Preview",preview,"*.png","preview",RefreshPreview,previewImage,capture);
+        AddFileRow(assetTable,"Top preview",previewTop,"*.png","top preview",()=>{draft.PreviewTopPath=AssetPath(previewTop);RefreshPreview();},topImage);
         assets.Children.Add(Label("Diffuse (slot 0) required. Missing specular/bump use blank textures. Keep DDS files beside the MTL."));
-        assets.Children.Add(FileField("Preview image (PNG)",preview,"*.png","preview",RefreshPreview));
-        var capture=Button("Generate preview",()=>Capture(),"saveAction");capture.Name="GenerateContentPreview";capture.HorizontalAlignment=HorizontalAlignment.Right;assets.Children.Add(capture);
-        assets.Children.Add(Pair(Field("Front preview",previewImage),Field("Authored road top view",topImage)));
-        assets.Children.Add(FileField("Top preview (PNG)",previewTop,"*.png","top preview",()=>{draft.PreviewTopPath=AssetPath(previewTop);RefreshPreview();}));
         assets.Children.Add(Label("Authored top previews are preserved. Import a calibrated 20 pixels/metre PNG with its transparent margins and base marker."));
         if(draft.Kind==RoadContentKind.Barriers)barrierPreview=new CatalogueBarrierPreview(viewer);
         bool hasObjectSettings=lights||barrierPreview!=null||RoadContentLibrary.IsPole(draft.Kind)||draft.Kind==RoadContentKind.TreeHoles;
@@ -99,8 +96,8 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         }
         Control? settings=RoadContentLibrary.IsPole(draft.Kind)?Mark("Overhead wire height",objectSettings,()=>RoadContentRequirements.WireHeight(draft.Active)):
             hasObjectSettings?objectSettings:null;
-        layout=new CatalogueEditorLayout(Title,save,cancel,assets,viewer,details,adjustments:Advanced("Material adjustments",materialControls),
-            objectSettings:settings,eraSelector:appearanceControls,status:error);
+        layout=new CatalogueEditorLayout(Title,save,cancel,assets,viewer,details,adjustments:materialControls,
+            objectSettings:settings,eraSelector:appearanceControls,status:notifications);
         Content=layout;
         name.TextChanged+=(_,_)=>RefreshCompletion();
         viewer.LampPositionChanged+=(index,point)=>{
@@ -148,37 +145,46 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
     {
         if(completion==null)return;
         completion.Refresh();
-        bool ready=RoadContentRequirements.Name(name.Text)==null&&(draft.Eras.Count>0||RoadContentRequirements.Appearance(draft)==null);
+        string? missing=completion.FirstIssue??RoadContentRequirements.Name(name.Text);
+        if(draft.Eras.Count==0)missing??=RoadContentRequirements.Appearance(draft);
         foreach(var era in draft.Eras.Keys.Where(key=>key!="default")){
             string? issue=RoadContentRequirements.Era(draft,era);
             CatalogueEditorLayout.SetAppearanceIssue(eraSelector,era,issue);
-            ready&=issue==null;
+            if(issue!=null)missing??=char.ToUpperInvariant(era[0])+era[1..]+" era. "+issue;
         }
-        save.IsEnabled=!busy&&!completion.HasIssues&&ready;
+        notifications.SetValidationWarning(missing);
+        save.IsEnabled=!busy&&missing==null;
     }
     private static TextBox Box(string id,string value)=>new(){Name=id,Text=value,FontSize=13,MinHeight=32,Padding=new(8,4),HorizontalAlignment=HorizontalAlignment.Stretch};
     private static TextBlock Label(string text)=>new(){Text=text,TextWrapping=TextWrapping.Wrap,FontSize=12};
     private static TextBlock TitleText(string text)=>new(){Text=text,FontSize=16,FontWeight=FontWeight.SemiBold};
-    private static Border Panel(Control content)=>new(){Background=Brush.Parse("#F8F3E8"),BorderBrush=Brush.Parse("#C9BFA4"),BorderThickness=new(1),Padding=new(10),Child=content};
     private static Button Button(string text,Action action,string? style=null){var b=new Button{Content=text,Classes={"editorAction"},Padding=new(9,5),MinHeight=32,FontSize=13};if(style!=null)b.Classes.Add(style);b.Click+=(_,_)=>action();return b;}
     private static NumericUpDown Number(string id,double value,double min,double max)=>new(){Name=id,Value=(decimal)Math.Clamp(value,min,max),Minimum=(decimal)min,Maximum=(decimal)max,Increment=.1m,FormatString="0.###",HorizontalAlignment=HorizontalAlignment.Stretch};
-    private Control FileField(string title,TextBox box,string pattern,string asset,Action? changed=null)
+    private void AddFileRow(CatalogueAppearanceTable table,string title,TextBox box,string pattern,string asset,
+        Action changed,Image? thumbnail=null,Button? generate=null)
     {
         string path=box.Text??"";box.Tag=path;box.Text=Path.GetFileName(path);box.IsReadOnly=true;
+        box.Background=Brushes.Transparent;box.BorderThickness=default;box.Padding=default;box.Watermark="No file selected";
         AutomationProperties.SetName(box,title);
-        var grid=new Grid{ColumnDefinitions=new("*,Auto"),ColumnSpacing=8};grid.Children.Add(box);
-        var browse=Button("Browse…",()=>{},"secondaryAction");browse.Name="ChooseContent"+asset;
-        AutomationProperties.SetName(browse,"Choose "+asset);browse.Click+=(_,_)=>_=Pick();
-        Grid.SetColumn(browse,1);grid.Children.Add(browse);
-        return Mark(title,Field(title,grid),()=>box==model?RoadContentRequirements.Model(draft.Active):
+        var browse=CatalogueAppearanceTable.ActionButton("ChooseContent"+asset,"",()=>_ = Pick());
+        void Caption(){
+            browse.Content=(string.IsNullOrEmpty(AssetPath(box))?"Add ":"Change ")+asset;
+            AutomationProperties.SetName(browse,(string)browse.Content);
+            ToolTip.SetTip(box,AssetPath(box));
+        }
+        Caption();box.TextChanged+=(_,_)=>Caption();
+        var role=Mark(title,CatalogueAppearanceTable.AssetLabel(title),()=>box==model?RoadContentRequirements.Model(draft.Active):
             box==material?RoadContentRequirements.Material(draft.Active):
             box==preview?RoadContentRequirements.Preview(draft.Active):RoadContentRequirements.Top(draft.Active));
+        Control file=thumbnail==null?box:new StackPanel {Children={thumbnail,box}};
+        Control actions=generate==null?browse:new StackPanel {Spacing=4,Children={browse,generate}};
+        table.AddRow(role,file,actions);
         async Task Pick(){try{
             if(box==model){
                 var imported=await ModelImportDialog.PickAsync(this,allowAnimations:false);if(imported==null)return;
                 if(closed){imported.Dispose();return;}modelImports.Add(imported);
                 if(imported.MaterialPath is string generatedMaterial){library.ValidateMaterial(generatedMaterial);CatalogueMaterialTuning.Clear(draft.ActiveData,draft.Active.MaterialRole);draft.Active.MaterialImported=true;SetAsset(material,generatedMaterial);}
-                SetAsset(model,imported.ModelPath);error.Text="";changed?.Invoke();return;
+                SetAsset(model,imported.ModelPath);changed();notifications.Success("Model imported.");return;
             }
             var options=new FilePickerOpenOptions{Title="Select "+title,AllowMultiple=false,FileTypeFilter=[new FilePickerFileType(title){Patterns=[pattern]}]};
             string? directory=Path.GetDirectoryName(AssetPath(box));if(directory!=null&&Directory.Exists(directory))options.SuggestedStartLocation=await StorageProvider.TryGetFolderFromPathAsync(directory);
@@ -186,21 +192,23 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
             string selected=files[0].TryGetLocalPath()??"";
             if(box==material){library.ValidateMaterial(selected);CatalogueMaterialTuning.Clear(draft.ActiveData,draft.Active.MaterialRole);draft.Active.MaterialImported=true;}
             if(box==preview||box==previewTop){using var check=new Avalonia.Media.Imaging.Bitmap(selected);}
-            SetAsset(box,selected);error.Text="";changed?.Invoke();
-        }catch(Exception ex){error.Text=ex.Message;}}
+            SetAsset(box,selected);notifications.Success(Path.GetFileName(selected)+" selected.");changed();
+        }catch(Exception ex){notifications.Error(ex.Message);}}
     }
     private static string AssetPath(TextBox box)=>box.Tag as string??"";
-    private static void SetAsset(TextBox box,string path){box.Tag=path;box.Text=Path.GetFileName(path);}
+    private static void SetAsset(TextBox box,string path){box.Tag=path;box.Text=Path.GetFileName(path);ToolTip.SetTip(box,path);}
     private void RefreshPreview()
     {
+        imagePreviewIssue=null;
         draft.PreviewPath=AssetPath(preview);draft.PreviewTopPath=AssetPath(previewTop);
         previewImage.Source=null;previewBitmap?.Dispose();previewBitmap=null;
         try{if(File.Exists(AssetPath(preview))){previewBitmap=new Avalonia.Media.Imaging.Bitmap(AssetPath(preview));previewImage.Source=previewBitmap;}}
-        catch(Exception ex){error.Text="Preview image could not be loaded: "+ex.Message;}
+        catch(Exception ex){imagePreviewIssue="Could not load the preview image. "+ex.Message;}
         previewImage.IsVisible=previewBitmap!=null;
         topImage.Source=null;topBitmap?.Dispose();topBitmap=null;
         try{if(File.Exists(draft.PreviewTopPath)){topBitmap=new Avalonia.Media.Imaging.Bitmap(draft.PreviewTopPath);topImage.Source=topBitmap;}}
-        catch(Exception ex)when(ex is IOException or ArgumentException){error.Text="Top preview image could not be loaded: "+ex.Message;}
+        catch(Exception ex)when(ex is IOException or ArgumentException){imagePreviewIssue??="Could not load the top preview image. "+ex.Message;}
+        notifications.SetPreviewError(modelPreviewIssue??imagePreviewIssue);
         RefreshCompletion();
     }
     private void RefreshLamps()
@@ -239,7 +247,7 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
     {
         construction.Children.Clear();
         if(!recipeEditors.TryGetValue(draft.ActiveData,out var editor)){
-            editor=new CatalogueRecipeEditor(draft.ActiveData,draft.Eras.Count>0?"Construction · "+draft.SelectedEra:"Construction",Directory.GetParent(runtime)!.FullName,()=>draft.SelectedEra);
+            editor=new CatalogueRecipeEditor(draft.ActiveData,draft.Eras.Count>0?"Construction · "+draft.SelectedEra:"Construction",Directory.GetParent(runtime)!.FullName,draft.SelectedEra);
             if(completion!=null)editor.Changed+=RefreshCompletion;
             recipeEditors.Add(draft.ActiveData,editor);
         }
@@ -273,8 +281,12 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         materialControls.RefreshSelection();
         viewer.IsVisible=File.Exists(draft.ModelPath);
         viewer.VerticalOffset=(float)(draft.ActiveData["verticalOffset"]?.Deserialize<double>()??0);
-        try{if(File.Exists(draft.ModelPath))viewer.LoadModel(draft.ModelPath,string.IsNullOrWhiteSpace(draft.MaterialPath)?null:draft.MaterialPath,Path.Combine(Path.GetDirectoryName(runtime)!,"media_soviet"),string.IsNullOrWhiteSpace(draft.MaterialPath)?null:library.MaterialText(draft),library.NormalMaps(draft));}
-        catch(Exception ex)when(ex is IOException or ArgumentException){viewer.ClearModel();error.Text="Model preview unavailable: "+ex.Message;}
+        try{
+            if(viewer.IsVisible)viewer.LoadModel(draft.ModelPath,string.IsNullOrWhiteSpace(draft.MaterialPath)?null:draft.MaterialPath,Path.Combine(Path.GetDirectoryName(runtime)!,"media_soviet"),string.IsNullOrWhiteSpace(draft.MaterialPath)?null:library.MaterialText(draft),library.NormalMaps(draft));
+            modelPreviewIssue=viewer.IsVisible?viewer.Error:null;
+        }
+        catch(Exception ex)when(ex is IOException or ArgumentException){viewer.ClearModel();modelPreviewIssue="Could not load the model preview. "+ex.Message;}
+        notifications.SetPreviewError(modelPreviewIssue??imagePreviewIssue);
         barrierPreview?.UpdateModel(draft);
         RefreshLamps();
         RefreshCompletion();
@@ -287,14 +299,18 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         string capturedModel=appearance.ModelPath,capturedMaterial=appearance.MaterialPath;
         viewer.CapturePreview(bytes=>{
             if(closed||busy||version!=previewVersion||!ReferenceEquals(appearance,draft.Active)||appearance.ModelPath!=capturedModel||appearance.MaterialPath!=capturedMaterial)return;
-            if(bytes==null){error.Text=viewer.Error??"Choose a model and wait for the preview, or choose a PNG file.";return;}
+            if(bytes==null){
+                if(viewer.Error is {} problem)notifications.Error(problem);
+                else notifications.Warning("Choose a model and wait for its preview, or choose a PNG file.");
+                return;
+            }
             try{
                 generatedPreview=Path.Combine(Path.GetTempPath(),"wo-content-preview-"+Guid.NewGuid().ToString("N")+".png");generatedPreviews.Add(generatedPreview);File.WriteAllBytes(generatedPreview,bytes);appearance.PreviewPath=generatedPreview;
+                notifications.Success("Preview captured. Save to keep it.");
                 if(ReferenceEquals(appearance,draft.Active)){
-                    SetAsset(preview,generatedPreview);RefreshPreview();var choose=this.GetVisualDescendants().OfType<Button>().FirstOrDefault(b=>b.Name=="ChooseContentpreview");if(choose!=null)choose.Content="Change preview";
+                    SetAsset(preview,generatedPreview);RefreshPreview();
                 }
-                error.Text="Preview captured.";
-            }catch(Exception ex){error.Text=ex.Message;}
+            }catch(Exception ex){notifications.Error(ex.Message);}
         });
     }
     private void Sync()
@@ -309,11 +325,11 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
     private async Task Save()
     {
         if(busy)return;Sync();RefreshCompletion();if(!save.IsEnabled)return;
-        busy=true;layout.IsEnabled=false;error.Text="Validating and saving…";
+        busy=true;layout.IsEnabled=false;
         try{
-            if(RequiresSharedSaveConfirmation&&!await ConfirmSave()){error.Text="";return;}
+            if(RequiresSharedSaveConfirmation&&!await ConfirmSave())return;
             SavedEntry=await Task.Run(()=>library.Save(draft,RequiresSharedSaveConfirmation));closingApproved=true;busy=false;Close(true);
-        }catch(Exception ex){error.Text=ex.Message;}finally{busy=false;layout.IsEnabled=true;if(!closed){RefreshModel();RefreshPreview();}}
+        }catch(Exception ex){notifications.Error(ex.Message);}finally{busy=false;layout.IsEnabled=true;if(!closed){RefreshModel();RefreshPreview();}}
     }
     private Task<bool> ConfirmSave()
     {

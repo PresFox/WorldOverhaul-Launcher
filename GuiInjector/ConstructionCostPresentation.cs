@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -13,6 +14,40 @@ internal sealed record ConstructionCostPhase(string Token,string Basis,IReadOnly
 internal static class ConstructionCostPresentation
 {
     internal const string ComponentsExplanation="Lamps, props, barriers and trees have their own construction costs. These are added to the base costs and can change with the selected era.";
+    internal static Grid PriceHeader(string selectorName,string selectedEra,Action<string> selectEra)
+    {
+        var header=new Grid{ColumnDefinitions=new("*,Auto,Auto"),ColumnSpacing=8};
+        header.Children.Add(new TextBlock{Text="Total",FontWeight=FontWeight.Bold,VerticalAlignment=VerticalAlignment.Center});
+        var label=new TextBlock{Text="Price era",VerticalAlignment=VerticalAlignment.Center};
+        Grid.SetColumn(label,1);header.Children.Add(label);
+        var buttons=PriceEraButtons(selectorName,selectedEra,selectEra);
+        Grid.SetColumn(buttons,2);header.Children.Add(buttons);
+        return header;
+    }
+
+    internal static StackPanel PriceEraButtons(string name,string selectedEra,Action<string> selectEra)
+    {
+        var group=new StackPanel{Name=name+"Buttons",Orientation=Orientation.Horizontal,Spacing=3,VerticalAlignment=VerticalAlignment.Center};
+        void RefreshButtons()
+        {
+            foreach(var button in group.Children.OfType<ToggleButton>()) {
+                bool selected=Equals(button.Tag,selectedEra);
+                button.IsChecked=selected;
+                button.Background=Brush.Parse(selected?"#E7D8AE":"#F8F3E8");
+                button.Foreground=Brush.Parse("#302D26");
+                button.BorderBrush=Brush.Parse(selected?"#895D2D":"#9D8E73");
+            }
+        }
+        foreach(var (year,era) in new[]{("1920","old"),("1950","mid"),("1980","late")}) {
+            var button=new ToggleButton{Name=name+year,Content=year,Tag=era,MinWidth=76,Height=28,MinHeight=28,FontSize=12,
+                FontWeight=FontWeight.SemiBold,Padding=new(8,3),HorizontalContentAlignment=HorizontalAlignment.Center};
+            ToolTip.SetTip(button,"Construction costs in "+year);
+            button.Click+=(_,_)=>{selectedEra=era;RefreshButtons();selectEra(era);};
+            group.Children.Add(button);
+        }
+        RefreshButtons();
+        return group;
+    }
     internal static Button Button(string caption,string name,string kind="primary")
     {
         var button=new Button {Content=caption,Name=name,Classes={"editorAction","constructionAction"}};

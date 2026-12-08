@@ -12,7 +12,8 @@ namespace WorldOverhaul.Injector;
 internal sealed class CatalogueCompletion
 {
     readonly List<(CatalogueIssueIcon Icon, Action Refresh)> fields = [];
-    internal bool HasIssues { get; private set; }
+    internal string? FirstIssue { get; private set; }
+    internal bool HasIssues => FirstIssue != null;
 
     internal Control Field(string label, Control content, Func<string?> issue)
     {
@@ -39,11 +40,11 @@ internal sealed class CatalogueCompletion
 
     internal void Refresh()
     {
-        HasIssues = false;
+        FirstIssue = null;
         foreach (var (icon, refresh) in fields)
         {
             refresh();
-            HasIssues |= icon.IsVisible;
+            if (icon.IsVisible) FirstIssue ??= icon.Issue;
         }
     }
 }

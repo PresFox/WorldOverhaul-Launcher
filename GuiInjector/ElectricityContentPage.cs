@@ -49,10 +49,8 @@ public sealed partial class MainWindow
     }
     internal Task OpenElectricityContentEditor(ElectricityContentLibrary library,ElectricityContentDraft draft)
     {
-        return ShowCatalogueWorkspace((saved,close)=>{
-            void Cancel(){if(definitionDirty?.Invoke()==true)_=ConfirmDefinitionLeave(close);else close();}
-            return new ElectricityContentEditor(library,draft,RuntimeRoot,saved,Cancel,
-                ()=>ConfirmCoreAction(this,"Save electricity model","Saving this catalogue model affects definitions that reference it. Continue?","Save","saveAction"));
-        },editor=>editor.IsDirty,ElectricityContentOverview);
+        return ShowCatalogueWorkspace((saved,close)=>new ElectricityContentEditor(library,draft,RuntimeRoot,saved,close,
+                ()=>ConfirmCoreAction(this,"Save electricity model","Saving this catalogue model affects definitions that reference it. Continue?","Save","saveAction")),
+            editor=>editor.IsDirty,editor=>editor.IsSaving,ElectricityContentOverview);
     }
 }

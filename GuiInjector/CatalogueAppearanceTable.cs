@@ -30,12 +30,51 @@ internal class CatalogueAppearanceTable : Border
         }).ToArray());
     }
 
-    internal void AddRow(params Control[] cells)
+    internal static CatalogueAppearanceTable Assets()
+    {
+        var table=new CatalogueAppearanceTable("Assets", "Auto,*,Auto", "Asset", "File", "Actions");
+        table.grid.ColumnDefinitions[0].MinWidth=100;
+        table.grid.ColumnDefinitions[2].MinWidth=168;
+        return table;
+    }
+
+    internal static TextBlock AssetLabel(string text) => new() { Text = text, FontWeight = FontWeight.SemiBold,
+        TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+
+    internal static Button ActionButton(string name, string text, Action? clicked = null, string role = "catalogueEditAction")
+    {
+        var button = new Button { Name = name, Content = text, Classes = { "editorAction", role },
+            FontSize = 14, MinHeight = 38, MinWidth = 124, Padding = new(10, 6),
+            HorizontalContentAlignment = HorizontalAlignment.Center };
+        if (clicked != null) button.Click += (_, _) => clicked();
+        return button;
+    }
+
+    internal static Button GeneratePreview(string name,Action generate) =>
+        ActionButton(name,"Generate preview",generate,"saveAction");
+
+    // Hide the cells together so an optional asset leaves neither an empty row nor its borders.
+    internal sealed class Row(IReadOnlyList<Border> cells)
+    {
+        internal bool IsVisible
+        {
+            get => cells[0].IsVisible;
+            set { foreach (var cell in cells) cell.IsVisible = value; }
+        }
+        internal bool IsEnabled
+        {
+            get => cells[0].IsEnabled;
+            set { foreach (var cell in cells) cell.IsEnabled = value; }
+        }
+    }
+
+    internal Row AddRow(params Control[] cells)
     {
         if (cells.Length != grid.ColumnDefinitions.Count)
             throw new ArgumentException("Supply one cell per column.", nameof(cells));
         int row = grid.RowDefinitions.Count;
         grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+        var borders = new Border[cells.Length];
         for (int column = 0; column < cells.Length; column++)
         {
             var cell = new Border {
@@ -46,6 +85,8 @@ internal class CatalogueAppearanceTable : Border
             Grid.SetRow(cell, row);
             Grid.SetColumn(cell, column);
             grid.Children.Add(cell);
+            borders[column] = cell;
         }
+        return new Row(borders);
     }
 }

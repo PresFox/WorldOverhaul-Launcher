@@ -20,13 +20,12 @@ internal sealed class CatalogueEditorLayout : Grid
 
     internal CatalogueEditorLayout(string title, Button save, Button cancel,
         Control assets, Control viewer, Control details, Control? adjustments = null,
-        Control? objectSettings = null, Control? eraSelector = null, Control? status = null)
+        Control? objectSettings = null, Control? eraSelector = null, CatalogueNotificationArea? status = null)
     {
         EditorTitle = title;
         AutomationProperties.SetName(this, title);
         Margin = new Thickness(DefinitionEditorHeader.PageInset);
-        RowDefinitions = new RowDefinitions("Auto,*,Auto");
-        RowSpacing = DefinitionEditorHeader.ContentSpacing;
+        RowDefinitions = new RowDefinitions("Auto,Auto,*");
 
         Grid.SetIsSharedSizeScope(this, true);
         appearanceTab = DefinitionEditorHeader.Tab("Appearance", "CatalogueAppearanceTab", CatalogueIssueIcon.Caption("Appearance", appearanceIssue), shareButtonWidth: true);
@@ -38,7 +37,15 @@ internal sealed class CatalogueEditorLayout : Grid
         var actions = DefinitionEditorHeader.Actions(cancel, save, alignWithTabs: true);
         Children.Add(new DefinitionEditorHeader.Bar(tabs, eraSelector, actions, allowWrap: true));
 
-        appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,*"), ColumnSpacing = 12 };
+        var spacing = new Thickness(0, DefinitionEditorHeader.ContentSpacing, 0, 0);
+        if (status != null)
+        {
+            status.Margin = spacing;
+            SetRow(status, 1);
+            Children.Add(status);
+        }
+
+        appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,*"), ColumnSpacing = 12, Margin = spacing };
         var materials = new StackPanel { Spacing = 10, Children = { assets } };
         if (adjustments != null) materials.Children.Add(adjustments);
         appearance.Children.Add(Scroll(materials));
@@ -54,20 +61,15 @@ internal sealed class CatalogueEditorLayout : Grid
         }
         SetColumn(scene, 1);
         appearance.Children.Add(scene);
-        SetRow(appearance, 1);
+        SetRow(appearance, 2);
         Children.Add(appearance);
 
-        detailsPage = new Grid { Name = "CatalogueDetails", IsVisible = false };
+        detailsPage = new Grid { Name = "CatalogueDetails", IsVisible = false, Margin = spacing };
         var detailsScroll = Scroll(details);
         detailsScroll.Name = "ContentBodyScroll";
         detailsPage.Children.Add(detailsScroll);
-        SetRow(detailsPage, 1);
+        SetRow(detailsPage, 2);
         Children.Add(detailsPage);
-        if (status != null)
-        {
-            SetRow(status, 2);
-            Children.Add(status);
-        }
 
         tabs.SelectionChanged += (_, e) =>
         {

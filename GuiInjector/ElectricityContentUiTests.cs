@@ -29,6 +29,12 @@ internal static class ElectricityContentUiTests
    CatalogueTabTests.Details(editor);
    CatalogueTabTests.CheckHeader(editor,1,"SaveElectricityContent","CancelElectricityContent");
    CatalogueTabTests.CheckRoadHeaderGeometry(editor,"SaveElectricityContent","CancelElectricityContent");
+   var years=Find<StackPanel>("ElectricityCostEraButtons").Children.OfType<Avalonia.Controls.Primitives.ToggleButton>().ToArray();
+   if(!years.Select(button=>button.Content).SequenceEqual(new[]{"1920","1950","1980"}) || years[1].IsChecked!=true)
+    throw new Exception("Electricity prices must start at 1950 and offer all three years.");
+   Click("ElectricityCostEra1980");
+   if(years.Count(button=>button.IsChecked==true)!=1 || years[2].IsChecked!=true || editor.IsDirty)
+    throw new Exception("Viewing late-era electricity prices must only change the selected year.");
    if(Find<TextBlock>("ElectricityContentSource").Text!=draft.Entry.Source || editor.GetVisualDescendants().OfType<Control>().Any(c=>c.Name=="ElectricityContentset"))
     throw new Exception("Electricity metadata must show the recorded source and omit the Set field");
    if(!Find<TextBox>("ElectricityContentName").IsEffectivelyVisible || Find<ComboBox>("ElectricityModelRole").IsEffectivelyVisible)
@@ -54,14 +60,18 @@ internal static class ElectricityContentUiTests
     Find<ComboBox>("ElectricityVariant").SelectedIndex=1;Dispatcher.UIThread.RunJobs();
     if(!editor.Viewer.HasModel)throw new Exception("Portal model failed");
    }
-   editor.GetVisualDescendants().OfType<Expander>().Single(e=>Equals(e.Header,"Material adjustments")).IsExpanded=true;
-   Dispatcher.UIThread.RunJobs();
    var diffuse=Find<Slider>("CatalogueDiffuseStrength");
+   if(!diffuse.IsEffectivelyVisible ||
+      !Find<Button>("ChangeElectricityModel").Classes.Contains("catalogueEditAction") ||
+      !Find<Button>("ChangeElectricityMaterial").Classes.Contains("catalogueEditAction"))
+    throw new Exception("Appearance must expose material adjustments and the shared catalogue file actions.");
    diffuse.Value=diffuse.Value==.4 ? .35 : .4;
    string modelRole=(string)Find<ComboBox>("ElectricityModelRole").SelectedItem!;
    string? appearance=category=="underground"?draft.Data["variants"]![0]!["id"]!.GetValue<string>():null;
    if(CatalogueMaterialTuning.Records(draft.Owner(appearance),modelRole)==null)throw new Exception("Adjustments did not reach the selected model and appearance");
    CatalogueTabTests.Details(editor);
+   if(Find<Avalonia.Controls.Primitives.ToggleButton>("ElectricityCostEra1980").IsChecked!=true)
+    throw new Exception("Switching electricity variants should preserve the selected price year.");
    if(!editor.GetVisualDescendants().OfType<CatalogueRecipeEditor>().Any(recipe=>recipe.IsEffectivelyVisible))
     throw new Exception("Missing construction recipe on Details");
    Find<TextBox>("ElectricityContentdescription").Text="Edited description";Dispatcher.UIThread.RunJobs();

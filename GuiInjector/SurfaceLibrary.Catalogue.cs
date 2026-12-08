@@ -137,9 +137,7 @@ internal sealed partial class SurfaceLibrary
             if(!editing&&d.CopyFolder!=null){RequireUnchanged(d,d.CopyFolder);CopyUnrelated(d.CopyFolder,publication,new HashSet<string>(StringComparer.OrdinalIgnoreCase));}
             foreach(string name in names)Directory.CreateDirectory(Path.GetDirectoryName(Configuration.Within(publication,name))!);
             File.WriteAllText(Path.Combine(publication,MaterialName(d)),MaterialText(d),Utf8NoBom);
-            foreach(var pair in new[]{(DiffuseName(d),d.DiffusePath,false),(SpecName(d),d.SpecularPath,true),(BumpName(d),d.BumpPath,true)}){
-                string target=Path.Combine(publication,pair.Item1);File.Copy(pair.Item2,target,true);RequireStaged(target,pair.Item2,pair.Item3,pair.Item1,d.OriginalTextureWidth>0||IsRetainedTexture(d,pair.Item2));
-            }
+            StageTextures(d,publication);
             CatalogueNormalMap.WriteSurface(d,node,publication,BumpName(d));
             File.WriteAllBytes(Configuration.Within(publication,d.PreviewName),nativePreviewPng);
             var changes=editing&&updateRoads?PrepareRoadUpdates(d,publication,staging):new List<SurfaceFolderUpdate>();

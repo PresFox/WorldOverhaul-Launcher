@@ -255,7 +255,7 @@ public static class ImportMaterials
     }
 
     // Diffuse filtering is linear-light and alpha weighted; normal filtering averages vectors then renormalizes.
-    internal static RgbaImage Filter(RgbaImage image, int width, int height, bool srgb, bool normal, bool preserveNormalAlpha = false)
+    public static RgbaImage Filter(RgbaImage image, int width, int height, bool srgb, bool normal, bool preserveNormalAlpha = false)
     {
         if (width == image.Width && height == image.Height && !normal) return image;
         var bytes = new byte[width * height * 4];

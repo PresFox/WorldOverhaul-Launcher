@@ -555,7 +555,7 @@ internal static class LanePropSelectorTests
         Console.WriteLine("PASS " + kind + " selector UI and nested content editor handoff.");
     }
 
-    private static string FindError(Window window) => window.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Name == "RoadContentError")?.Text ?? "unknown";
+    private static string FindError(Window window) => window.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault(t => t.Name == "CatalogueNotificationMessage")?.Text ?? "unknown";
     private static void CloseEditor(Window editor)
     {
         Click(Find<Button>(editor, "CancelRoadContent"));

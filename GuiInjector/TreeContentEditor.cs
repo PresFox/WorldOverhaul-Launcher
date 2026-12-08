@@ -17,8 +17,8 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
     readonly TreeContentLibrary library;
     readonly TreeContentDraft draft;
     readonly List<ModelImportFiles> modelImports=new();
-    readonly TextBlock error=new(){Name="TreeContentError",Foreground=Brush.Parse("#9C352A"),TextWrapping=TextWrapping.Wrap};
-    readonly Image preview=new(){Height=110,Stretch=Stretch.Uniform};
+    readonly CatalogueNotificationArea notifications=new();
+    readonly Image preview=new(){MaxHeight=80,MaxWidth=120,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left};
     readonly Dictionary<string,TextBlock> assetLabels=new();
     readonly NativeAssetPreview nativePreview;
     readonly Button generatePreview,save;
@@ -39,6 +39,7 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
     Bitmap? bitmap;bool busy,disposed;
     readonly string baseline;
     internal bool IsDirty=>baseline!=Signature();
+    internal bool IsSaving=>busy;
     string Signature()=>draft.Data.ToJsonString()+string.Join("|",draft.Assets.OrderBy(p=>p.Key).Select(p=>p.Key+"="+p.Value))+(draft.GeneratedPreview==null?"":"|generated preview");
     static TextBlock Label(string text)=>new(){Text=text,TextWrapping=TextWrapping.Wrap};
     static Button ActionButton(string text,string name,Action action,string role="secondaryAction"){var b=new Button{Content=text,Name=name,Classes={"editorAction",role},Padding=new Thickness(10,5)};b.Click+=(_,_)=>action();return b;}
@@ -51,8 +52,7 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this,cancelled);
         nativePreview=new NativeAssetPreview(Path.GetDirectoryName(library.RuntimeRoot)!,headless:headless){Name="TreeNativePreview"};
         this.capturePreview=capturePreview??nativePreview.CaptureModelPreviewAsync;
-        generatePreview=ActionButton("Generate preview","GenerateTreePreview",()=>_ = GeneratePreviewAsync(),"saveAction");
-        generatePreview.HorizontalAlignment=HorizontalAlignment.Right;
+        generatePreview=CatalogueAppearanceTable.GeneratePreview("GenerateTreePreview",()=>_ = GeneratePreviewAsync());
         if (nativePreview.Viewport is {} viewport)
             viewport.Ready += client => { if (viewport.SelectedSeason != selectedSeason) seasonReady=ApplySeasonAsync(client, selectedSeason); };
         var details=new StackPanel{Spacing=8};
@@ -62,18 +62,15 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         var nameField=Field("Name",name);
         var identity=completion?.Field("Name",nameField,()=>string.IsNullOrWhiteSpace(draft.Name)?"Enter a tree name.":null)??nameField;
         details.Children.Add(Pair(identity,SourceField("TreeContentSource",CatalogueIdentity.Source(draft.Data, nativeFallback:draft.Existing?.IsNative==true))));
-        details.Children.Add(AssetRow("preview_top","Top preview"));
-        var assets=new StackPanel{Spacing=8};
-        assets.Children.Add(AssetRow("model","Model"));
-        var seasonRows = TreeSeasons.ToDictionary(item => item.Key, item => AssetRow(item.Key, "Material"));
-        foreach (var row in seasonRows.Values) assets.Children.Add(row);
+        var assets=new StackPanel{Spacing=10};
+        var files=CatalogueAppearanceTable.Assets();
+        AddAssetRow(files,"model","Model");
+        var seasonRows=TreeSeasons.ToDictionary(item=>item.Key,item=>AddAssetRow(files,item.Key,item.Label+" material"));
         var seasonal=new CheckBox{Name="TreeSeasonal",Content="Seasonal materials",IsChecked=draft.Seasonal};
         assets.Children.Add(seasonal);
-        assets.Children.Add(AssetRow("preview","Front preview"));
-        var previewRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
-        previewRow.Children.Add(preview);
-        Grid.SetColumn(generatePreview, 1); previewRow.Children.Add(generatePreview);
-        assets.Children.Add(previewRow);
+        AddAssetRow(files,"preview","Front preview");
+        AddAssetRow(files,"preview_top","Top preview");
+        assets.Children.Add(files);
         void SelectSeason(string role)
         {
             ++previewRevision;
@@ -126,6 +123,7 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
             return completion?.Field(label,field,Issue)??field;
         }
         var values = new StackPanel { Spacing = 8 };
+        values.Children.Add(new TextBlock{Text="Tree settings",FontSize=17,FontWeight=FontWeight.SemiBold});
         values.Children.Add(Pair(Number("mature_height_m", "Mature height (m)", .01, 1000,
             explanation:"Sets the mature height used for lane placement. Model scale and growth are set separately."),
             Number("wind_factor", "Wind factor", 0, 100, .05)));
@@ -160,25 +158,25 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         var clipping = completion?.Field("Rendering and clipping", renderingOptions,
             () => renderingOptions.IsExpanded ? null : clipIssues.Select(validate => validate()).FirstOrDefault(issue => issue != null)) ?? (Control)renderingOptions;
         renderingOptions.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty) RefreshCompletion(); };
-        var renderingSettings = new StackPanel { Spacing = 8, Children = { values, clipping } };
+        var renderingSettings = new StackPanel { Spacing = 8, Children = { MainWindow.ComponentSettingsRow(values), clipping } };
         save.Click+=async(_,_)=>{
             if(busy||capturing||disposed||!save.IsEnabled)return;
             try{
                 busy=true;RefreshCompletion();
                 if(!draft.IsNew&&!await confirmShared())return;
-                if(disposed)return;var result=library.Save(draft);saved(result);
-            }catch(Exception e){error.Text=e.Message;}finally{busy=false;if(!disposed)RefreshCompletion();}
+                if(disposed)return;var result=library.Save(draft);notifications.Success("Tree saved.");saved(result);
+            }catch(Exception e){notifications.Error(e.Message);}finally{busy=false;if(!disposed)RefreshCompletion();}
         };
         var cancel=ActionButton("Cancel","CancelTreeContent",cancelled);
         var viewer=new Grid{Children={nativePreview,missingPreview}};
         Content=new CatalogueEditorLayout(draft.IsNew?"Create tree":"Edit tree",save,cancel,assets,viewer,
-            details,objectSettings:renderingSettings,eraSelector:seasonControl,status:error);
+            details,objectSettings:renderingSettings,eraSelector:seasonControl,status:notifications);
         RefreshPreview();RefreshAssetIssues();RefreshNativePreview();baseline=Signature();
     }
     async Task<bool> ApplySeasonAsync(NativeViewerClient client, NativeViewerSeason season)
     {
         try { await client.SetSeasonAsync(season); return true; }
-        catch(Exception ex) { if (!disposed && selectedSeason == season) error.Text = ex.Message; return false; }
+        catch(Exception ex) { if (!disposed && selectedSeason == season) notifications.Error(ex.Message); return false; }
     }
     async Task GeneratePreviewAsync()
     {
@@ -195,22 +193,32 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
             var image=new Bitmap(stream);
             preview.Source=image;bitmap?.Dispose();bitmap=image;
             draft.GeneratedPreview=png;
-            assetLabels["preview"].Text="Generated preview";
-            error.Text="";
-        }catch(Exception ex){if(!disposed&&revision==previewRevision)error.Text=ex.Message;}
+            assetLabels["preview"].Text="Generated preview";ToolTip.SetTip(assetLabels["preview"],null);
+            notifications.Success("Preview captured. Save to keep it.");
+        }catch(Exception ex){if(!disposed&&revision==previewRevision)notifications.Error(ex.Message);}
         finally{capturing=false;if(!disposed){RefreshCompletion();RefreshPreviewVisibility();}}
     }
-    Control AssetRow(string key,string label)
+    CatalogueAppearanceTable.Row AddAssetRow(CatalogueAppearanceTable table,string key,string label)
     {
-        var filename=new TextBlock{Name="TreeAsset_"+key,Text=draft.Assets.TryGetValue(key,out var path)?Path.GetFileName(path):"Not selected",VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};assetLabels[key]=filename;
-        var row=new Grid{ColumnDefinitions=new("*,Auto"),ColumnSpacing=8};row.Children.Add(filename);
-        var choose=ActionButton("Choose…","ChooseTree_"+key,()=>_ = Choose(key));Grid.SetColumn(choose,1);row.Children.Add(choose);
-        string fieldLabel = key.StartsWith("material", StringComparison.Ordinal)
-            ? TreeSeasons.Single(season => season.Key == key).Label + " material" : label;
-        AutomationProperties.SetName(choose, "Choose " + fieldLabel);
-        var field=Field(label,row);
-        if(completion==null||key.StartsWith("preview",StringComparison.Ordinal))return field;
-        return completion.Field(fieldLabel,field,()=>assetIssues.GetValueOrDefault(key));
+        var filename=new TextBlock{Name="TreeAsset_"+key,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};assetLabels[key]=filename;
+        ShowFilename(key);
+        string noun=key=="model"?"model":key.StartsWith("material",StringComparison.Ordinal)?"material":"image";
+        var choose=CatalogueAppearanceTable.ActionButton("ChooseTree_"+key,"Choose "+noun,()=>_ = Choose(key));
+        AutomationProperties.SetName(choose,"Choose "+label);
+        Control caption=CatalogueAppearanceTable.AssetLabel(label);
+        if(completion!=null&&!key.StartsWith("preview",StringComparison.Ordinal))
+            caption=completion.Field(label,caption,()=>assetIssues.GetValueOrDefault(key));
+        if(key!="preview")return table.AddRow(caption,filename,choose);
+        var image=new StackPanel{Spacing=4,Children={filename,preview}};
+        var actions=new StackPanel{Spacing=4,HorizontalAlignment=HorizontalAlignment.Left,Children={choose,generatePreview}};
+        return table.AddRow(caption,image,actions);
+    }
+    void ShowFilename(string key)
+    {
+        string? path=draft.Assets.GetValueOrDefault(key);
+        var label=assetLabels[key];
+        label.Text=path==null?"Not selected":Path.GetFileName(path);
+        ToolTip.SetTip(label,path);
     }
     async Task Choose(string key)
     {
@@ -220,16 +228,19 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
                 if(top is not Window owner)return;
                 var imported=await ModelImportDialog.PickAsync(owner,allowAnimations:false);if(imported==null)return;
                 if(disposed){imported.Dispose();return;}modelImports.Add(imported);
-                if(imported.MaterialPath is string material){library.ImportAsset(draft,"material",material);assetLabels["material"].Text=Path.GetFileName(material);}
-                library.ImportAsset(draft,"model",imported.ModelPath);assetLabels[key].Text=Path.GetFileName(imported.ModelPath);error.Text="";RefreshAssetIssues();RefreshNativePreview();return;
+                if(imported.MaterialPath is string material){library.ImportAsset(draft,"material",material);ShowFilename("material");}
+                library.ImportAsset(draft,"model",imported.ModelPath);ShowFilename(key);
+                RefreshAssetIssues();RefreshNativePreview();notifications.Success("Model imported.");return;
             }
             string[] patterns=key.StartsWith("preview",StringComparison.Ordinal)?["*.png","*.dds"]:["*.mtl"];
             var result=await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose tree "+key.Replace('_',' '),AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("Tree asset"){Patterns=patterns}]});
             if(disposed||result.Count==0)return;
             library.ImportAsset(draft,key,result[0].TryGetLocalPath()??throw new IOException("Choose a local file."));
-            assetLabels[key].Text=Path.GetFileName(draft.Assets[key]);if(key=="preview"){++previewRevision;RefreshPreview();}error.Text="";
+            ShowFilename(key);
+            notifications.Success(assetLabels[key].Text+" selected.");
+            if(key=="preview"){++previewRevision;RefreshPreview();}
             if(!key.StartsWith("preview",StringComparison.Ordinal)){RefreshAssetIssues();RefreshNativePreview();}
-        }catch(Exception e){RefreshAssetIssues();error.Text=e.Message;}
+        }catch(Exception e){RefreshAssetIssues();notifications.Error(e.Message);}
     }
     // Validate model slots and decode DDS files only when their inputs change.
     // Typing a name or changing a rendering number only refreshes the badges.
@@ -244,13 +255,14 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
     void RefreshCompletion()
     {
         completion?.Refresh();
+        notifications.SetValidationWarning(completion?.FirstIssue??renderingIssue);
         save.IsEnabled=!busy&&!capturing&&(completion==null||(!completion.HasIssues&&renderingIssue==null));
     }
     void RefreshPreview()
     {
         bitmap?.Dispose();bitmap=null;preview.Source=null;
         if(!draft.Assets.TryGetValue("preview",out string? path)||!File.Exists(path))return;
-        try{bitmap=RoadLightDialog.LoadPreview(path);preview.Source=bitmap;}catch(Exception e)when(e is IOException or ArgumentException){error.Text="Preview cannot be displayed: "+e.Message;}
+        try{bitmap=RoadLightDialog.LoadPreview(path);preview.Source=bitmap;}catch(Exception e)when(e is IOException or ArgumentException){notifications.Error("Could not display the preview image. "+e.Message);}
     }
     void RefreshNativePreview()
     {
@@ -259,7 +271,6 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         if(disposed)return;
         try {
             TreeContentLibrary.ValidateRenderingValues(draft.Data);
-            if(renderingIssue!=null&&error.Text==renderingIssue)error.Text="";
             renderingIssue=null;
             if(!draft.Assets.ContainsKey("model")||!draft.Assets.ContainsKey("material"))return;
             // The engine requires three materials for a seasonal tree. Allow editing the
@@ -269,9 +280,9 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
                 assets.TryAdd("material_fall",assets["material"]);
                 assets.TryAdd("material_winter",assets["material"]);
             }
-            nativePreview.ShowTree(draft.Data,assets);error.Text="";
+            nativePreview.ShowTree(draft.Data,assets);
         }
-        catch(Exception e)when(e is IOException or ArgumentException){renderingIssue=e.Message;error.Text=e.Message;}
+        catch(Exception e)when(e is IOException or ArgumentException){renderingIssue=e.Message;}
         finally{RefreshCompletion();}
     }
     void RefreshPreviewVisibility()
