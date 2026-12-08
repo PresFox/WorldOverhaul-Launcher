@@ -18,6 +18,7 @@ internal static class ConvertTests
         var mesh = quad.Meshes[0];
         Check.Equal("Object", mesh.Name, "the default object name");
         Check.Equal(0, mesh.MaterialIndex, "the default material index");
+        Check.Equal("default", quad.Materials.Single(), "a face without usemtl gets a default material record");
         Check.Equal(4, mesh.Positions.Count, "one vertex per corner");
         Check.Equal(2, mesh.Triangles.Count, "a quad is two triangles");
         Check.Equal((0, 1, 3), mesh.Triangles[0], "fan triangle 1");
@@ -29,24 +30,30 @@ internal static class ConvertTests
         var neg = ObjReader.Parse("v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\n", "neg.obj");
         Check.Equal(0.0, neg.Meshes[0].Positions[0].X, "negative index resolves from the end");
 
-        // A usemtl before the first face is lost: the default object always gets material 0.
-        var lost = ObjReader.Parse("v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl a\nusemtl b\nf 1 2 3\n", "lost.obj");
-        Check.Equal(2, lost.Materials.Count, "both materials are recorded");
-        Check.Equal("a", lost.Materials[0], "first material");
-        Check.Equal(0, lost.Meshes[0].MaterialIndex, "the last pre-face usemtl is lost");
+        // The first face uses b. Switching back to a starts a new mesh in the same object.
+        var switched = ObjReader.Parse("""
+            v 0 0 0
+            v 1 0 0
+            v 0 1 0
+            usemtl a
+            usemtl b
+            f 1 2 3
+            usemtl a
+            f 3 2 1
+            """, "materials.obj");
+        Check.Require(switched.Materials.SequenceEqual(new[] { "a", "b" }), "material names follow first declaration order");
+        Check.Equal(2, switched.Meshes.Count, "only material runs with faces produce meshes");
+        Check.Equal(1, switched.Meshes[0].MaterialIndex, "the first face uses the last pre-face usemtl");
+        Check.Equal(0, switched.Meshes[1].MaterialIndex, "switching back reuses the first material");
 
-        // Switching material mid-object is rejected with the Python message.
-        Check.Reject(() => ObjReader.Parse(
-            "v 0 0 0\nv 1 0 0\nv 0 1 0\no a\nusemtl x\nf 1 2 3\nusemtl y\nf 1 2 3\n", "sw.obj"),
-            "a mid-object material switch", "switches material mid-way");
+        var exported = NmfReader.Read(NmfWriter.Write(MeshPreparation.Prepare(switched).Model), "materials.nmf");
+        var faceMaterials = exported.Meshes.Select(m => exported.MaterialNames[m.Ranges.Single().MaterialIndex]);
+        Check.Require(faceMaterials.SequenceEqual(new[] { "b", "a" }), "the exported NMF keeps both face materials in order");
 
         // Objects without faces are dropped.
         var dropped = ObjReader.Parse("v 0 0 0\nv 1 0 0\nv 0 1 0\no a\nf 1 2 3\no b\n", "drop.obj");
         Check.Equal(1, dropped.Meshes.Count, "the face-less object is dropped");
         Check.Equal("a", dropped.Meshes[0].Name, "the kept object");
-
-        // No usemtl at all -> zero material records.
-        Check.Equal(0, ObjReader.Parse("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "nomat.obj").Materials.Count, "no usemtl means no materials");
     }
 
     public static void Writer()

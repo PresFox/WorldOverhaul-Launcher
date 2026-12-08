@@ -28,6 +28,7 @@ Keep model import shared across screens. OBJ with MTL and glTF/GLB use the same 
 
 | Installation | Result |
 | --- | --- |
+| Isolated Windows x64 Release editor, 8 December 2026 | The published standalone self-test passed all 43 checks that run without external fixtures and skipped 31. The OBJ check verified that the last `usemtl` before a face selects its material, and that both material assignments survive a mid-object switch and NMF export. |
 | `_WODEV/gameDev`, 5 December 2026 | The x64 `RelWithDebInfo` build installed the standalone host and its three dependencies. All four SHA-256 hashes matched the publication. All 21 build-script contract checks passed. The standalone host converted the two-floor GLB fixture to NMF, game MTL and DDS. |
 | Former Dev, 2 December 2026 | A native garage session verified two-click placement, endpoint height editing, cancellation, selection at shared waypoint positions, and saving and reopening both files. The full suites reported 68/74 core and 32/43 UI checks passing. [Dated journal](status/BuildingEditor.md) |
 
