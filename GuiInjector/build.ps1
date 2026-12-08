@@ -1,3 +1,4 @@
+[CmdletBinding()]
 param(
     [switch]$Deploy,
     [ValidateSet('Debug', 'RelWithDebInfo', 'Release')][string]$Configuration = 'RelWithDebInfo',
@@ -5,8 +6,7 @@ param(
     [string]$OutputRoot = '',
     [string]$GameRoot = '',
     [string]$Version = '',
-    # Optional legacy installer payload only. These are prebuilt artifacts, never source.
-    [string]$ModArtifactsRoot = '',
+    [ValidateNotNullOrEmpty()][string]$LoaderPath,
     [switch]$LauncherRuntimeOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -23,7 +23,8 @@ if ($BuildRoot -eq $OutputRoot -or $BuildRoot.StartsWith($OutputRoot + '\', [Str
 if ($LauncherRuntimeOnly -and !$Deploy) { throw '-LauncherRuntimeOnly requires -Deploy.' }
 if ($Deploy) { $GameRoot = Resolve-LauncherGameRoot $GameRoot }
 $defaults = Join-Path $sourceRoot 'distribution'
-foreach ($name in @('configuration.ini','config/launcher/settings.ini','navigation.ini','README.txt','settings.ini','launcher-baseline.json')) {
+$authoredFiles = @('config/launcher/settings.ini','navigation.ini','README.txt')
+foreach ($name in $authoredFiles + 'launcher-baseline.json') {
     if (!(Test-Path -LiteralPath (Join-Path $defaults $name) -PathType Leaf)) { throw "Missing launcher-owned distribution default: $name" }
 }
 $baseline = Get-Content -LiteralPath (Join-Path $defaults 'launcher-baseline.json') -Raw | ConvertFrom-Json
@@ -32,11 +33,10 @@ if (!$Version) { $Version = [string]$baseline.version }
 if ($Version -notmatch '^\d+\.\d+\.\d+(\.0)?$' -or @($Version.Split('.') | Where-Object { [long]$_ -gt 65535 }).Count) {
     throw 'Version must be major.minor.patch[.0] with components in 0..65535.'
 }
-if ($ModArtifactsRoot) {
-    $ModArtifactsRoot = [IO.Path]::GetFullPath($ModArtifactsRoot)
-    foreach ($name in @('WorldOverhaulLoader.dll','bin/workshopManager.dll')) {
-        if (!(Test-Path -LiteralPath (Join-Path $ModArtifactsRoot $name) -PathType Leaf)) { throw "Missing explicit prebuilt legacy artifact: $name" }
-    }
+$Version = ([version]$Version).ToString(3)
+if ($PSBoundParameters.ContainsKey('LoaderPath')) {
+    . (Join-Path $sourceRoot 'installer/loader-input.ps1')
+    $loaderBytes = Read-InstallerLoader $LoaderPath
 }
 if (Test-Path -LiteralPath $OutputRoot) {
     if (@(Get-ChildItem -LiteralPath $OutputRoot -Force).Count -gt 0 -and !(Test-Path -LiteralPath (Join-Path $OutputRoot 'worldOverhaul.exe') -PathType Leaf)) {
@@ -60,25 +60,14 @@ if ($validation.ExitCode -ne 0) { throw 'Injector validation failed.' }
 $updaterOutput = Join-Path $BuildRoot 'updater'
 & (Join-Path $launcherRoot 'InjectorUpdater/build-updater.ps1') -Configuration $Configuration -Version $Version -OutputRoot $updaterOutput -BuildRoot (Join-Path $BuildRoot 'updater-build')
 Copy-Item -LiteralPath (Join-Path $BuildRoot "updater-build/$Configuration/worldoverhaul_updater.exe") -Destination $publishRoot
-foreach ($name in @('configuration.ini','navigation.ini','README.txt')) {
-    Copy-Item -LiteralPath (Join-Path $defaults $name) -Destination $publishRoot
-}
-New-Item -ItemType Directory -Path (Join-Path $publishRoot 'config/core') -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $defaults 'settings.ini') -Destination (Join-Path $publishRoot 'config/core/settings.ini')
+if ($LoaderPath) { [IO.File]::WriteAllBytes((Join-Path $publishRoot 'WorldOverhaulLoader.dll'), $loaderBytes) }
 New-Item -ItemType Directory -Path (Join-Path $publishRoot 'config/launcher') -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $defaults 'config/launcher/settings.ini') -Destination (Join-Path $publishRoot 'config/launcher/settings.ini')
-New-Item -ItemType Directory -Path (Join-Path $publishRoot 'bin-exp') -Force | Out-Null
-Get-ChildItem -LiteralPath (Join-Path $defaults 'bin-exp') -Filter '*.menu' -File | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $publishRoot ('bin-exp/' + $_.Name))
+foreach ($name in $authoredFiles) {
+    Copy-Item -LiteralPath (Join-Path $defaults $name) -Destination (Join-Path $publishRoot $name)
 }
 # Only the generated package marker reflects a version override; authored defaults are immutable inputs.
-[ordered]@{schemaVersion=1;version=$Version} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $publishRoot 'launcher-baseline.json') -Encoding UTF8
-if ($ModArtifactsRoot) {
-    New-Item -ItemType Directory -Path (Join-Path $publishRoot 'bin') -Force | Out-Null
-    foreach ($name in @('WorldOverhaulLoader.dll','bin/workshopManager.dll')) {
-        Copy-Item -LiteralPath (Join-Path $ModArtifactsRoot $name) -Destination (Join-Path $publishRoot $name)
-    }
-}
+$marker = [ordered]@{schemaVersion=1;version=$Version} | ConvertTo-Json
+[IO.File]::WriteAllText((Join-Path $publishRoot 'launcher-baseline.json'), $marker + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 # Test fixtures are never publication content.
 $testWork = [IO.Path]::GetFullPath((Join-Path $publishRoot 'include/test-work'))
 if (!$testWork.StartsWith($publishRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe test cleanup path.' }

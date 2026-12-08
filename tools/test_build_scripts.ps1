@@ -76,18 +76,24 @@ function Default-Hashes {
     return (@(Get-ChildItem -LiteralPath (Join-Path $checkout 'GuiInjector/distribution') -File -Recurse |
         Sort-Object FullName | ForEach-Object { $_.FullName.Substring($checkout.Length) + ':' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }) -join '\n')
 }
-function Assert-Publication([string]$Path, [string]$Version, [bool]$Symbols) {
-    foreach ($relative in @('worldOverhaul.exe','include/WorldOverhaul.Injector.dll','include/System.Runtime.dll',
-        'worldoverhaul_updater.exe','configuration.ini','config/launcher/settings.ini','navigation.ini','README.txt','config/core/settings.ini','bin-exp/diagnostics.menu')) {
+function Assert-Publication([string]$Path, [string]$Version, [bool]$Symbols, [string]$LoaderPath = '') {
+    $expected = @('worldOverhaul.exe','worldoverhaul_updater.exe','launcher-baseline.json','README.txt','navigation.ini','config/launcher/settings.ini')
+    if ($LoaderPath) {
+        $expected += 'WorldOverhaulLoader.dll'
+        $publishedLoader = Join-Path $Path 'WorldOverhaulLoader.dll'
+        Assert-Equal (Get-FileHash -LiteralPath $publishedLoader).Hash (Get-FileHash -LiteralPath $LoaderPath).Hash 'Published Loader bytes differ from the explicit input'
+    }
+    $outsideInclude = @(Get-ChildItem -LiteralPath $Path -File -Recurse | ForEach-Object {
+        $_.FullName.Substring($Path.Length + 1).Replace('\','/')
+    } | Where-Object { $_ -notlike 'include/*' })
+    Assert-Equal (($outsideInclude | Sort-Object) -join ',') (($expected | Sort-Object) -join ',') 'Unexpected launcher file set outside include/'
+    foreach ($relative in @('include/WorldOverhaul.Injector.dll','include/System.Runtime.dll')) {
         Assert-True (Test-Path -LiteralPath (Join-Path $Path $relative) -PathType Leaf) "Missing publication file $relative"
     }
     Assert-True (!(Test-Path -LiteralPath (Join-Path $Path 'include/test-work'))) 'Test fixtures were published'
-    Assert-True (!(Test-Path -LiteralPath (Join-Path $Path 'injector.ini'))) 'Legacy launcher settings were published'
     Assert-True ((Get-Content -LiteralPath (Join-Path $Path 'config/launcher/settings.ini')) -contains 'language=en') 'Launcher language default is missing'
     Assert-Equal (Test-Path -LiteralPath (Join-Path $Path 'include/fake.pdb')) $Symbols 'Publication symbols policy'
     Assert-Equal ((Get-Content -LiteralPath (Join-Path $Path 'launcher-baseline.json') -Raw | ConvertFrom-Json).version) $Version 'Generated publication version'
-    Assert-True (!(Test-Path -LiteralPath (Join-Path $Path 'WorldOverhaulLoader.dll'))) 'Ordinary publication included Loader'
-    Assert-True (!(Test-Path -LiteralPath (Join-Path $Path 'bin/workshopManager.dll'))) 'Ordinary publication included retired WorkshopManager'
     Assert-Equal (Default-Hashes) $defaultsBefore 'Authored distribution defaults changed'
 }
 
@@ -160,7 +166,7 @@ function powershell { Trace-Command 'powershell' $args; throw 'Nested process te
 
 try {
     ${env:ProgramFiles(x86)} = Join-Path $fixtureRoot 'no-installed-toolchain'
-    $copied = @('tools/build-paths.ps1','GuiInjector/build.ps1','InjectorUpdater/build-updater.ps1',
+    $copied = @('tools/build-paths.ps1','GuiInjector/build.ps1','GuiInjector/installer/loader-input.ps1','InjectorUpdater/build-updater.ps1',
         'BuildingEditor/build.ps1','debugInjector/prepare_debug.ps1')
     foreach ($relative in $copied) {
         $target = Join-Path $checkout $relative
@@ -169,7 +175,7 @@ try {
     }
     $defaults = Join-Path $checkout 'GuiInjector/distribution'
     Microsoft.PowerShell.Management\New-Item -ItemType Directory -Path $defaults -Force | Out-Null
-    foreach ($name in @('configuration.ini','config/launcher/settings.ini','navigation.ini','README.txt','settings.ini','launcher-baseline.json','bin-exp/diagnostics.menu')) {
+    foreach ($name in @('config/launcher/settings.ini','navigation.ini','README.txt','launcher-baseline.json')) {
         Microsoft.PowerShell.Management\New-Item -ItemType Directory -Path (Split-Path (Join-Path $defaults $name) -Parent) -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $repository "GuiInjector/distribution/$name") -Destination (Join-Path $defaults $name)
     }
@@ -197,20 +203,48 @@ try {
     Test-Case 'Release explicit output preserves authored defaults' {
         $build = Join-Path $evidenceRoot 'release-build'
         $output = Join-Path $evidenceRoot 'release-publish'
-        & $launcher -Configuration Release -BuildRoot $build -OutputRoot $output -Version '8.9.10' | Out-Null
+        & $launcher -Configuration Release -BuildRoot $build -OutputRoot $output -Version '8.9.10.0' | Out-Null
         Assert-Publication $output '8.9.10' $false
         Assert-True (Test-Path -LiteralPath (Join-Path $build 'dotnet/mock-dotnet-output.txt')) 'Explicit dotnet artifacts root unused'
     }
-    Test-Case 'Explicit prebuilt legacy payload is copied without compilation' {
-        $payload = Join-Path $fixtureRoot 'prebuilt'
-        Write-FixtureFile (Join-Path $payload 'WorldOverhaulLoader.dll') 'loader fixture'
-        Write-FixtureFile (Join-Path $payload 'bin/workshopManager.dll') 'legacy workshop fixture'
-        $output = Join-Path $evidenceRoot 'legacy-publish'
-        & $launcher -Configuration Release -BuildRoot (Join-Path $evidenceRoot 'legacy-build') -OutputRoot $output -ModArtifactsRoot $payload | Out-Null
-        foreach ($name in @('WorldOverhaulLoader.dll','bin/workshopManager.dll')) {
-            Assert-Equal (Get-FileHash -LiteralPath (Join-Path $output $name)).Hash (Get-FileHash -LiteralPath (Join-Path $payload $name)).Hash 'Prebuilt payload bytes changed'
+    Test-Case 'Republishing drops component files from a previous launcher publication' {
+        $output = Join-Path $evidenceRoot 'previous-publish'
+        foreach ($name in @('worldOverhaul.exe','WorldOverhaulLoader.dll','bin/workshopManager.dll','configuration.ini','config/core/settings.ini','bin-exp/diagnostics.menu')) {
+            Write-FixtureFile (Join-Path $output $name) 'previous publication'
         }
-        Assert-Equal (Default-Hashes) $defaultsBefore 'Legacy packaging changed authored defaults'
+        & $launcher -Configuration Release -BuildRoot (Join-Path $evidenceRoot 'republish-build') -OutputRoot $output -Version '8.9.10' | Out-Null
+        Assert-Publication $output '8.9.10' $false
+    }
+    Test-Case 'An explicit Loader enters installer publication while runtime-only deployment preserves the installed Loader' {
+        $loader = Join-Path $fixtureRoot 'prebuilt/WorldOverhaulLoader.dll'
+        Write-FixtureFile $loader
+        # Use a real native x64 test image from this checkout. Only its version-resource identity is mocked.
+        Copy-Item -LiteralPath (Join-Path $repository 'NativeSupport/buildingGraph/win-x64/buildingGraph.dll') -Destination $loader -Force
+        function Get-ItemPropertyValue([string]$LiteralPath,[string]$Name) {
+            Assert-Equal $LiteralPath $loader 'Unexpected Loader identity lookup'
+            Assert-Equal $Name 'VersionInfo' 'Expected a version-resource lookup'
+            return [pscustomobject]@{OriginalFilename='WorldOverhaulLoader.dll';FileVersion='1.0.0.0'}
+        }
+        Write-FixtureFile (Join-Path (Split-Path $loader) 'workshopManager.dll') 'sibling must not ship'
+        $game = Join-Path $fixtureRoot 'runtime-only-game'
+        Write-FixtureFile (Join-Path $game 'SOVIET64.exe') 'not executable'
+        $installed = Join-Path $game 'WorldOverhaul/WorldOverhaulLoader.dll'
+        Write-FixtureFile $installed 'installed Loader'
+        $output = Join-Path $evidenceRoot 'installer-publication'
+        & $launcher -BuildRoot (Join-Path $evidenceRoot 'installer-build') -OutputRoot $output -Configuration Release -Version '8.9.10' -LoaderPath $loader -Deploy -GameRoot $game -LauncherRuntimeOnly | Out-Null
+        Assert-Publication $output '8.9.10' $false $loader
+        Assert-Equal (Get-Content -LiteralPath $installed -Raw) 'installed Loader' 'Runtime-only deployment replaced the Loader'
+        Write-FixtureFile $loader 'damaged image'
+        Assert-Rejected { & $launcher -LoaderPath $loader } 'Windows x64 DLL'
+    }
+    Test-Case 'Missing or incorrect installer Loader fails before building' {
+        $dir = Join-Path $fixtureRoot 'invalid-loader'
+        $loader = Join-Path $dir 'WorldOverhaulLoader.dll'
+        Assert-Rejected { & $launcher -LoaderPath $loader } 'Missing prebuilt Loader'
+        Write-FixtureFile (Join-Path $dir 'different.dll')
+        Assert-Rejected { & $launcher -LoaderPath (Join-Path $dir 'different.dll') } 'must name WorldOverhaulLoader.dll'
+        Write-FixtureFile $loader 'different file renamed as Loader'
+        Assert-Rejected { & $launcher -LoaderPath $loader } 'does not identify itself'
     }
     Test-Case 'Updater defaults work without game ancestor' {
         & $updater -Configuration Release | Out-Null
@@ -239,10 +273,8 @@ try {
     Test-Case 'Building editor run requires explicit GameRoot before building' {
         Assert-Rejected { & $building -Run } 'explicit -GameRoot'
     }
-    Test-Case 'Incomplete explicit prebuilt legacy payload rejects before building' {
-        $payload = Join-Path $fixtureRoot 'incomplete-prebuilt'
-        Write-FixtureFile (Join-Path $payload 'WorldOverhaulLoader.dll')
-        Assert-Rejected { & $launcher -ModArtifactsRoot $payload } 'Missing explicit prebuilt legacy artifact: bin/workshopManager.dll'
+    Test-Case 'Launcher rejects the retired mod artifacts parameter before building' {
+        Assert-Rejected { & $launcher -ModArtifactsRoot $fixtureRoot } 'ModArtifactsRoot'
     }
     Test-Case 'All build scripts reject source output paths' {
         foreach ($scriptPath in @($launcher,$updater,$building)) {
@@ -264,7 +296,7 @@ try {
         & $launcher -Deploy -GameRoot $fakeGame | Out-Null
         Assert-True (!(Test-Path -LiteralPath (Join-Path $runtime 'config/launcher/settings.ini'))) 'Default settings would mask legacy preferences'
         Assert-Equal (Get-Content -LiteralPath (Join-Path $runtime 'injector.ini') -Raw) '$UI_MODE asset_creator' 'Legacy settings changed'
-        Assert-True (Test-Path -LiteralPath (Join-Path $runtime 'config/core/settings.ini')) 'Core settings were conflated with launcher settings'
+        Assert-True (!(Test-Path -LiteralPath (Join-Path $runtime 'config/core/settings.ini'))) 'Launcher deployment installed Core settings'
     }
     Test-Case 'Launcher deployment preserves new key-value settings' {
         $settings = Join-Path $fakeGame 'WorldOverhaul/config/launcher/settings.ini'
@@ -276,8 +308,8 @@ try {
         $freshGame = Join-Path $fixtureRoot 'fresh-game'
         Write-FixtureFile (Join-Path $freshGame 'SOVIET64.exe') 'not executable'
         & $launcher -Deploy -GameRoot $freshGame | Out-Null
-        Assert-True ((Get-Content -LiteralPath (Join-Path $freshGame 'WorldOverhaul/config/launcher/settings.ini')) -contains 'language=en') 'Fresh settings default missing'
-        Assert-True (!(Test-Path -LiteralPath (Join-Path $freshGame 'WorldOverhaul/injector.ini'))) 'Fresh deployment recreated token settings'
+        $version = (Get-Content -LiteralPath (Join-Path $defaults 'launcher-baseline.json') -Raw | ConvertFrom-Json).version
+        Assert-Publication (Join-Path $freshGame 'WorldOverhaul') $version $true
     }
     Test-Case 'Debug preparation requires explicit prebuilt mod root' {
         Assert-Rejected { & $debug -GameRoot $fakeGame } 'Provide -ModBuildRoot'

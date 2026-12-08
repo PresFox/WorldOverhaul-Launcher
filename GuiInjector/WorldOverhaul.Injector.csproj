@@ -24,6 +24,7 @@
     <Content Include="../NativeSupport/LICENSE" Link="WorldOverhaul.NativeSupport.LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="../InjectorUpdater/tools/manual-wine/detect-wine.py" LogicalName="UpdaterWineDetection" />
     <EmbeddedResource Include="updater-systemd.py" LogicalName="UpdaterSystemd" />
+    <EmbeddedResource Include="distribution/bin-exp/diagnostics.menu" LogicalName="WorldOverhaul.Diagnostics.menu" />
     <PackageReference Include="Avalonia" Version="11.3.21" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.21" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.21" />

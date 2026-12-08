@@ -6,7 +6,7 @@ On Stable and Beta, the launcher reads `<component-id>.menu` beside the DLL regi
 
 For an existing `[component.easy_start]` registration with `binary=bin/wo_easystart.dll`, install `bin/easy_start.menu`. A registration pointing to `bin-exp/wo_easystart.dll` uses `bin-exp/easy_start.menu`. The filename uses the **registered component ID**. The host resolves `$FILE "settings.ini"` to `WorldOverhaul/config/easy_start/settings.ini`.
 
-The launcher scans top-level DLLs in `bin` and `bin-exp` for the **Components** buttons, with Core, Infrastructure, Dronecam, Diagnostics and Easy Start first. When a DLL exists in both folders, its registered path determines the active copy. Other components can use their first `$HEADER` as their label. Registered `.menu` pages are editable on Experimental. Disabled components remain configurable. A registration produces a button when its DLL exists at the registered path. Core and Infrastructure have a Component settings action if they supply a menu.
+The launcher scans top-level DLLs in `bin` and `bin-exp` for the **Components** buttons, with Core, Infrastructure, Dronecam, Diagnostics and Easy Start first. When a DLL exists in both folders, its registered path determines the active copy. Other components can use their first `$HEADER` as their label. Registered `.menu` pages are editable on Stable and Beta. Disabled components remain configurable. A registration produces a button when its DLL exists at the registered path. Core and Infrastructure have a Component settings action if they supply a menu.
 
 The launcher discovers menus when it builds navigation. After adding or removing a `.menu` file, restart the launcher to see the change under **Components**. A broken descriptor reports its error on that component's page. Opening a component page leaves configuration and registrations untouched.
 
@@ -23,7 +23,7 @@ Select your start date
 startDate=[CHOICE:1920:1930:1940]
 ```
 
-This example illustrates the connection; use keys and choices supported by the component. The authored Diagnostics menu is in `distribution/bin-exp/diagnostics.menu` and is included when publishing the launcher. Other components supply their own menus. The launcher never loads a component DLL to display its page. Dronecam currently has no settings file: its host page only offers an enable/disable switch for its existing Loader registration, without creating a fake settings file.
+Use keys and choices supported by the component. The launcher embeds `distribution/bin-exp/diagnostics.menu` as its default descriptor for registered Diagnostics. A `diagnostics.menu` beside the registered DLL takes precedence. If the descriptor changes or the package adds or removes its override while the page is open, reopen the page before saving. Both sources write settings under `WorldOverhaul/config/diagnostics/`. Other components supply their own menus. The launcher never loads a component DLL to display its page. Dronecam currently has no settings file. Its host page offers an enable/disable switch for its existing Loader registration.
 
 Host usage starts with `ModConfigDescriptor.Parse(text, descriptorFilename)`, then `ModConfigDocument(componentConfigDirectory, descriptor)` and `ModConfigPageView(document)`. The host supplies the assigned component config directory and owns navigation and discard handling. Flush the view's autosave before leaving and dispose it when leaving. Create a fresh document to reload after an external edit. Show open and parse errors on the affected page.
 

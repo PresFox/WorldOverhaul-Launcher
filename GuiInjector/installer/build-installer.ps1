@@ -12,9 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $launcherRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 . (Join-Path $launcherRoot 'tools/build-paths.ps1')
-# This is the legacy MSI payload contract. Supply a complete prebuilt payload;
-# ordinary launcher publication does not require the retired Workshop Manager.
-if (!$Payload) { throw 'Provide -Payload with the complete prebuilt legacy installer payload. No mod binaries are built by this script.' }
+if (!$Payload) { throw 'Provide -Payload with the complete prebuilt Windows launcher publish directory.' }
 $Payload = (Resolve-Path -LiteralPath $Payload).Path
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $launcherRoot 'artifacts/Installer/packages' }
 $OutputDirectory = Resolve-LauncherOutputPath $OutputDirectory
@@ -31,16 +29,41 @@ if ($parts[0] -gt 255 -or $parts[1] -gt 255 -or $parts[2] -gt 65535) { throw 'MS
 if (!$CertificateThumbprint -and !$AllowUnsigned) { throw 'Provide -CertificateThumbprint and -TimestampUrl for a signed package, or explicitly use -AllowUnsigned for local pre-alpha testing.' }
 if ($CertificateThumbprint -and !$TimestampUrl) { throw 'Signing requires a timestamp URL.' }
 $build = Join-Path $BuildRoot ($Version + '-' + [guid]::NewGuid().ToString('N'))
-$files = @(Get-ChildItem -LiteralPath $Payload -Recurse -File | Sort-Object FullName)
+$files = @(Get-ChildItem -LiteralPath $Payload -Recurse -File -Force | Sort-Object FullName)
 foreach ($entry in Get-ChildItem -LiteralPath $Payload -Recurse -Force) {
     if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Payload contains a reparse point: $($entry.FullName)" }
 }
-$required = @('worldOverhaul.exe','worldoverhaul_updater.exe','launcher-baseline.json','WorldOverhaulLoader.dll','bin/workshopManager.dll','configuration.ini','config/launcher/settings.ini','navigation.ini','README.txt','include/WorldOverhaul.Injector.dll','include/WorldOverhaul.BuildingEditor.dll','include/SharpGLTF.Core.dll','include/WorldOverhaul.Injector.runtimeconfig.json','include/hostfxr.dll','include/coreclr.dll','include/Avalonia.dll')
+$topLevelPrograms = @('worldOverhaul.exe', 'worldoverhaul_updater.exe', 'WorldOverhaulLoader.dll')
+$launcherFiles = $topLevelPrograms + @('launcher-baseline.json', 'navigation.ini', 'config/launcher/settings.ini', 'README.txt')
+$launcherLibrariesAndTools = @(
+    'include/WorldOverhaul.Injector.dll',
+    'include/WorldOverhaul.BuildingEditor.dll',
+    'include/WorldOverhaul.CoreValidator.exe',
+    'include/WorldOverhaul.DefinitionValidator.exe',
+    'include/WorldOverhaul.NativeViewer.exe',
+    'include/buildingGraph.dll'
+)
+$required = $launcherFiles + $launcherLibrariesAndTools + @(
+    'include/WorldOverhaul.Injector.deps.json',
+    'include/WorldOverhaul.Injector.runtimeconfig.json',
+    'include/WorldOverhaul.NativeSupport.LICENSE.txt',
+    'include/SharpGLTF.Core.dll',
+    'include/hostfxr.dll',
+    'include/hostpolicy.dll',
+    'include/coreclr.dll',
+    'include/System.Private.CoreLib.dll',
+    'include/Avalonia.dll'
+)
 foreach ($name in $required) { if (!(Test-Path -LiteralPath (Join-Path $Payload $name) -PathType Leaf)) { throw "Incomplete payload: $name" } }
 foreach ($file in $files) {
     $relative = $file.FullName.Substring($Payload.Length+1).Replace('\','/')
-    if ($relative -notmatch '^(worldOverhaul\.exe|worldoverhaul_updater\.exe|launcher-baseline\.json|WorldOverhaulLoader\.dll|configuration\.ini|config/launcher/settings\.ini|navigation\.ini|README\.txt|bin/workshopManager\.dll|include/[^:]+)$' -or $relative -match '(?i)(\.pdb$|(^|/)test-work/|.+/(injector|navigation)\.ini$|\.state$)') { throw "Unexpected release payload file: $relative" }
+    if (($relative -notin $launcherFiles -and !$relative.StartsWith('include/', [StringComparison]::OrdinalIgnoreCase)) -or
+        $relative -match '(?i)(\.pdb$|(^|/)test-work/|.+/(injector|navigation)\.ini$|\.state$)') {
+        throw "Unexpected release payload file: $relative"
+    }
 }
+. (Join-Path $PSScriptRoot 'loader-input.ps1')
+$loaderBytes = Read-InstallerLoader (Join-Path $Payload 'WorldOverhaulLoader.dll')
 # The updater needs the baseline installer exactly once, so the marker must be
 # the real payload version and must never be stale or hand written.
 try { $baseline = Get-Content -LiteralPath (Join-Path $Payload 'launcher-baseline.json') -Raw | ConvertFrom-Json } catch { throw "launcher-baseline.json is not valid JSON: $($_.Exception.Message)" }
@@ -57,7 +80,15 @@ if ($LASTEXITCODE -ne 0) { throw 'WiX UI extension restore failed.' }
 # Snapshot the input. Signing only modifies this private copy, never the supplied payload.
 $stage = Join-Path $build 'payload'
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
-Get-ChildItem -LiteralPath $Payload | Copy-Item -Destination $stage -Recurse
+foreach ($file in $files) {
+    $target = Join-Path $stage $file.FullName.Substring($Payload.Length+1)
+    New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
+    if ($file.FullName -eq (Join-Path $Payload 'WorldOverhaulLoader.dll')) {
+        [IO.File]::WriteAllBytes($target, $loaderBytes)
+    } else {
+        Copy-Item -LiteralPath $file.FullName -Destination $target
+    }
+}
 
 # Steam library artwork is installer-owned and staged privately into the MSI. It
 # is deliberately not part of the launcher payload or its launcher-baseline
@@ -85,7 +116,7 @@ $signTool = $null
 if ($CertificateThumbprint) {
     $signTool = (Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName -Descending | Select-Object -First 1).FullName
     if (!$signTool) { throw 'Windows SDK SignTool was not found.' }
-    foreach ($name in @('worldOverhaul.exe','worldoverhaul_updater.exe','WorldOverhaulLoader.dll','bin/workshopManager.dll','include/WorldOverhaul.Injector.dll','include/WorldOverhaul.BuildingEditor.dll')) {
+    foreach ($name in ($topLevelPrograms + $launcherLibrariesAndTools)) {
         & $signTool sign /sha1 $CertificateThumbprint /fd SHA256 /tr $TimestampUrl /td SHA256 (Join-Path $stage $name)
         if ($LASTEXITCODE -ne 0) { throw "Signing failed: $name" }
     }
@@ -100,7 +131,7 @@ function Identity([string]$path) {
 $xml = [Text.StringBuilder]::new()
 [void]$xml.AppendLine('<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"><Fragment><DirectoryRef Id="INSTALLFOLDER">')
 $dirs = @{ '' = 'INSTALLFOLDER' }
-$allDirs = @('bin','include','cache','dumps','logs','state') + @(Get-ChildItem $stage -Directory -Recurse | ForEach-Object { $_.FullName.Substring($stage.Length+1).Replace('\','/') })
+$allDirs = @('cache','dumps','logs','state') + @(Get-ChildItem -LiteralPath $stage -Directory -Recurse -Force | ForEach-Object { $_.FullName.Substring($stage.Length+1).Replace('\','/') })
 foreach ($dir in $allDirs | Sort-Object -Unique) { $dirs[$dir] = 'd' + (Identity $dir) }
 foreach ($dir in $dirs.Keys | Where-Object { $_ } | Sort-Object) {
     $parent = $dir -replace '/[^/]+$',''; if ($parent -eq $dir) { $parent='' }
@@ -109,7 +140,7 @@ foreach ($dir in $dirs.Keys | Where-Object { $_ } | Sort-Object) {
 }
 [void]$xml.AppendLine('</DirectoryRef><ComponentGroup Id="Payload">')
 $inventory = @()
-foreach ($file in Get-ChildItem $stage -File -Recurse | Sort-Object FullName) {
+foreach ($file in Get-ChildItem -LiteralPath $stage -File -Recurse -Force | Sort-Object FullName) {
     $relative = $file.FullName.Substring($stage.Length+1).Replace('\','/')
     $inventory += [ordered]@{path=$relative;size=$file.Length;sha256=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
     # Navigation follows the versioned apphost, overriding MSI's normal rule
@@ -118,7 +149,7 @@ foreach ($file in Get-ChildItem $stage -File -Recurse | Sort-Object FullName) {
     $parent = $relative -replace '/[^/]+$',''; if ($parent -eq $relative) { $parent='' }
     $id = Identity $relative
     $guid = ([guid]::ParseExact($id,'N')).ToString('B')
-    $keep = if ($relative -in @('configuration.ini','config/launcher/settings.ini')) {
+    $keep = if ($relative -eq 'config/launcher/settings.ini') {
         if ($CleanRelease) { ' Permanent="yes"' } else { ' Permanent="yes" NeverOverwrite="yes"' }
     } else { '' }
     if ($relative -eq 'config/launcher/settings.ini' -and !$CleanRelease) {

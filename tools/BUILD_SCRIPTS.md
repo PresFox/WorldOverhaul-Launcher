@@ -37,20 +37,9 @@ editor; supplying GameRoot also enables its asset-dependent screenshot check.
 Ordinary synthetic/headless build checks do not need game assets. Native viewer
 integration requires runtime game assets and `C3DDLL64.dll` separately.
 
-## Explicit prebuilt mod inputs
+## Installer and component packages
 
-Ordinary launcher publication does not ship or require the retired standalone
-Workshop Manager, nor compile Loader/components. For legacy payload preparation
-only, `GuiInjector/build.ps1 -ModArtifactsRoot <folder>` copies the supplied
-`WorldOverhaulLoader.dll` and `bin/workshopManager.dll` from that folder.
-
-The legacy MSI command requires an explicit complete `-Payload`; it retains its
-existing payload allowlist (including those two prebuilt DLLs). Supply a curated
-legacy payload matching that allowlist, which excludes `config/core/settings.ini`
-and PDBs present in ordinary development publications. It does not compile mod
-binaries. `-BuildRoot`, `-ToolsRoot` and `-OutputDirectory` select its generated
-locations; WiX remains pinned at 6.0.2. Signing options and MSI behavior are
-unchanged. No installer is run by this build command.
+Use `GuiInjector/build.ps1 -Configuration Release -LoaderPath <prebuilt-WorldOverhaulLoader.dll>` to prepare a complete MSI input. Package it on Windows with `GuiInjector/installer/build-installer.ps1 -Payload <published-directory>`. For local verification add `-AllowUnsigned`. Release builds use a signing certificate and timestamp. The script emits the MSI, its inventory and the Linux helper. The installer contains the launcher, updater and root Loader. The selected Workshop packages supply the components. [Installer payload contract](../GuiInjector/installer/README.md#launcher-payload)
 
 Component Workshop preparation is prebuilt-only:
 

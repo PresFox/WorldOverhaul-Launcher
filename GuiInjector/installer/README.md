@@ -1,84 +1,46 @@
 # WorldOverhaul installer
 
-Windows-only MSI build tooling; one x64 MSI for Windows and Wine/Proton. The Releaser asks GitHub Actions on Ubuntu to bundle that MSI and its matching `install-linux.sh` into one `.run` download. Wine/Proton compatibility must be verified on a Linux test system before advertising support.
+The Windows installer and Linux helper use the same x64 MSI. Release Studio can ask GitHub Actions to bundle that MSI and its matching helper into a Linux `.run` download.
 
 ## Build
 
-Requires Windows, .NET SDK, CMake, Visual Studio 2022 C++ tools and Windows SDK. The script restores pinned WiX 6.0.2 and its UI extension. It snapshots the explicit `-Payload` directory, never launches it, and builds only the installer custom-action DLL. It does not rebuild or deploy the injector/game components. No game installation or sibling source tree is needed.
+From the launcher checkout on Windows, use the .NET 8 SDK, CMake, Visual Studio 2022 C++ tools and Windows SDK. The first command publishes the self-contained launcher and its updater, then copies the selected prebuilt x64 Loader into the payload. The second packages that directory with WiX 6.0.2 and generates a Linux helper bound to the MSI.
 
 ```powershell
-# Explicitly unsigned pre-alpha artifact:
-.\build-installer.ps1 -Payload D:/packages/legacy-launcher -Version 0.1.0 -AllowUnsigned
-# Publisher certificate must already be available in the signing identity's certificate store:
-.\build-installer.ps1 -Payload D:/packages/legacy-launcher -Version 0.1.1 -CertificateThumbprint <thumbprint> -TimestampUrl <publisher-timestamp-url>
+./GuiInjector/build.ps1 -Configuration Release -OutputRoot D:/packages/launcher -LoaderPath D:/packages/core/WorldOverhaulLoader.dll
+./GuiInjector/installer/build-installer.ps1 -Payload D:/packages/launcher -AllowUnsigned
 ```
 
-Outputs default to `artifacts/Installer/packages` in the launcher checkout; `-BuildRoot`, `-ToolsRoot` and `-OutputDirectory` override generated locations. Existing same-version MSI output is never overwritten. Increment the three-part MSI version for each distributed update; the upgrade code and path-derived component GUIDs must stay stable. File inventories and MSI SHA256 are diagnostics, not a substitute for signature verification. First-party payloads are signed in the private staging copy; third-party signatures remain intact.
+For a signed release, supply `-CertificateThumbprint` and `-TimestampUrl`. The builder signs the staged first-party binaries, custom actions and MSI. The input publication and its third-party binaries keep their original bytes. The MSI version defaults to the version in the payload's baseline marker. An explicit `-Version` must match that marker. Use a new version for a distributed upgrade.
+
+The default output is `artifacts/Installer/packages`. `-BuildRoot`, `-ToolsRoot` and `-OutputDirectory` select alternative locations. Output includes `WorldOverhaul-<version>-win-x64.msi`, its file inventory and SHA-256, and `install-linux.sh`. A separate GitHub Actions workflow creates the public Linux bundle.
 
 ## Launcher payload
 
-The installer packages the launcher payload the Releaser staged; it does not
-build the launcher, the updater or the marker. `build-installer.ps1` requires
-`worldOverhaul.exe`, `worldoverhaul_updater.exe` and `launcher-baseline.json`
-at the payload root and rejects any file outside the known launcher layout.
-This retained legacy contract also requires explicit prebuilt `WorldOverhaulLoader.dll`
-and `bin/workshopManager.dll`. Ordinary launcher publication does not require the
-retired standalone Workshop Manager. Curate a separate legacy payload matching
-the allowlist; do not include development PDBs or `config/core/settings.ini`.
+| Path under WorldOverhaul | Purpose |
+| --- | --- |
+| `worldOverhaul.exe`, `worldoverhaul_updater.exe` | Launcher apphost and standalone updater |
+| `WorldOverhaulLoader.dll` | Prebuilt x64 Loader, installed at the root beside the launcher |
+| `launcher-baseline.json` | Installer baseline with schema 1 and the three-part MSI version |
+| `navigation.ini`, `README.txt` | Launcher navigation and player instructions |
+| `config/launcher/settings.ini` | Fresh-install launcher defaults |
+| `include/` | Complete Release publication for Windows x64, including launcher DLL and its deps/runtimeconfig, hosted building editor, buildingGraph, SharpGLTF, native viewer, both validators, NativeSupport license and bundled .NET/Avalonia dependencies |
+| `steam-artwork/` | Five installer-supplied PNGs for Steam library integration |
 
-The payload must contain the complete launcher application
-(`worldOverhaul.exe`, `navigation.ini`, `include/WorldOverhaul.Injector.dll`,
-its `deps.json` and `runtimeconfig.json`, and
-`include/WorldOverhaul.BuildingEditor.dll`) plus whatever runtime dependencies
-the MSI ships. `INJECTOR_UPDATER` in `release/publisher.ini` names the exact
-`worldoverhaul_updater.exe` to copy; it is never discovered by scanning a
-directory or by newest timestamp.
+The MSI packages the supplied files and adds the artwork. It checks the Loader file identity, version resource, x64 machine type and DLL header before signing or building. Release Studio can stage the Loader directly at the payload root. During preparation, the launcher verifies the selected branch’s Loader against the Core Workshop package. Core, Infrastructure, Diagnostics, Dronecam and component settings are delivered through Workshop. Existing root `configuration.ini` belongs to the earlier installation. New installs use `wo_packages.ini` from Workshop preparation.
 
-`launcher-baseline.json` is installer-owned and must be
-`{schemaVersion:1, version:"<MSI version>"}`; the build fails when either field
-disagrees with the MSI version being built, so the updater-capable version a
-launcher later advertises always matches what was actually installed.
-`worldoverhaul_updater.exe` is the standalone updater the launcher starts before
-it closes, and it is signed with the same pathway as `worldOverhaul.exe`; the
-Workshop launcher package never replaces it.
-
-Workshop launcher packages built by the Releaser are cumulative and thin. They
-ship the launcher application in every package, plus only the launcher-owned
-files that differ from the version recorded in the release jobs'
-`launcher-payload-baseline.json` (schemaVersion 2) or that an earlier package
-already managed, plus `appendSetting` operations from
-`injector-workshop/launcher-recipe.json`. Launcher settings live in
-`config/launcher/settings.ini` as flat `key=value` lines. Additions target that
-exact path, use an empty section, an ASCII letter followed by letters/digits/
-underscores (up to 120 characters), and an explicit string value (empty is
-allowed, up to 1024 characters with no CR/LF/NUL). Keys are normalized to
-lowercase. `$TOKEN` keys, presence flags and `null` values are rejected. The
-updater only appends a key that the player's file does not already contain. A manifest is limited to the updater's 4096
-operations, and a package that leaves a stale file behind is refused before
-upload.
-
-Both branch items converge. When a release adds, changes or removes a managed
-file, the Releaser also rebuilds the sibling branch's package from the payload
-that branch last published, so a switch to the sibling cannot leave a stale or
-obsolete file behind. The sibling keeps its own version and bytes; only its
-manifest digest changes, which is what lets an installed launcher upgrade it at
-the same version. If that payload is no longer retained, the release stops and
-asks for the branch to be imported or rebuilt instead of shipping an incomplete
-switch.
+Stable and Beta share one launcher Workshop package. Its manifest records the minimum installer baseline needed for that update. The launcher checks the installed baseline before applying it. Installer publication is independent of the public `version.json` catalogue. [Feed contract](../../website/README.md)
 
 ## Windows installation
 
 ### Clean releases
 
-The Releaser has a **Clean release** checkbox, off by default and available only
-when Injector or DLL is selected and Beta only is off. It persists in the retry
-journal. Standalone Windows builds use `build-installer.ps1 -CleanRelease`.
+Standalone Windows builds opt into clean-release behavior with `build-installer.ps1 -CleanRelease`. The default MSI preserves player settings.
 
 A clean MSI permanently deletes the complete `WorldOverhaul` directory beside
 the selected `SOVIET64.exe` before creating folders and installing its payload.
 This includes installed components, unknown files, configuration, logs, dumps,
-cache and state. `config/launcher/settings.ini` and root `configuration.ini` are replaced by the
-release defaults. There is no retained backup, and MSI rollback cannot recover
+cache and state. Setup then seeds the release defaults in `config/launcher/settings.ini`. There is no retained backup, and MSI rollback cannot recover
 deleted user files. Both Windows setup and the Linux review display this policy.
 Game files and game saves outside `WorldOverhaul` are not removed.
 
@@ -129,11 +91,11 @@ Open the MSI, browse to `SOVIET64.exe`, review the destination and choose deskto
 msiexec /i WorldOverhaul-0.1.0-win-x64.msi GAMEEXE="D:\SteamLibrary\steamapps\common\SovietRepublic\SOVIET64.exe" /qn /L*v install.log
 ```
 
-One registered installation per Windows installation/Wine prefix. A newer MSI upgrades the existing registered path. Relocation requires uninstall first. Downgrades are rejected. The same version offers uninstall; use a newer version to update. Existing manually copied installations can be adopted: declared payload binaries are replaced, unknown files remain untouched. Only files tracked by MSI components are subsequently removed. No recursive runtime-directory deletion is performed.
+One registered installation per Windows installation/Wine prefix. A newer MSI upgrades the existing registered path. Relocation requires uninstall first. Downgrades are rejected. The same version offers uninstall; use a newer version to update. Existing manually copied installations can be adopted: declared payload binaries are replaced, unknown files remain untouched. Only files tracked by MSI components are subsequently removed. Ordinary upgrades preserve existing player data.
 
-The payload must include authored `config/launcher/settings.ini` and root `navigation.ini` defaults. Both are embedded in the MSI and retain those paths under WorldOverhaul. Release builds and the Releaser carry these exact copies forward; they never source them from a live installation.
+The payload must include authored `config/launcher/settings.ini` and root `navigation.ini` defaults. Both are embedded in the MSI and retain those paths under WorldOverhaul. Release builds take both files from the authored distribution directory.
 
-- `config/launcher/settings.ini`: installed only if absent. Its file-keyed component is permanent and never overwritten, so existing settings survive adoption, upgrades and uninstall/reinstall. Normal installs skip this default if legacy `injector.ini` or `config/gui_injector` preferences exist, leaving first-launch conversion to the launcher. This preserves identity, mode and existing preferences rather than masking them with defaults. Clean releases intentionally install fresh defaults. `configuration.ini` keeps its existing preservation policy.
+- `config/launcher/settings.ini`: installed only if absent. Its file-keyed component is permanent and never overwritten, so existing settings survive adoption, upgrades and uninstall/reinstall. Normal installs skip this default if legacy `injector.ini` or `config/gui_injector` preferences exist, leaving first-launch conversion to the launcher. This preserves identity, mode and existing preferences rather than masking them with defaults. Clean releases install fresh defaults.
 - `navigation.ini`: replaced during installation/upgrade, including an edited existing copy. It is a companion file of the versioned launcher in the launcher's existing component, so MSI applies launcher versioning instead of preserving it as modified unversioned user data. It is removed with the launcher on uninstall.
 
 Other user settings, caches, reports and state are not payload files and remain unowned. Empty cache/dumps/logs/state folders are created explicitly and removed on uninstall only if empty. Upgrade removes the old MSI within the installation transaction so rollback can restore it. Keep the game and injector closed during installation; locked/inaccessible destinations fail rather than terminating applications. The game, Workshop items and Steam client are not bundled.

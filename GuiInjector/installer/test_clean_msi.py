@@ -42,17 +42,20 @@ def fixture(build, version, is_clean):
     (folder / 'Package.wxs').write_text(package)
     payload = ET.parse(build / 'Payload.wxs')
     expected = {}
+    fixture_files = {'worldOverhaul.exe', 'WorldOverhaulLoader.dll', 'navigation.ini', 'config/launcher/settings.ini', 'README.txt'}
     for group in payload.iter(ns + 'ComponentGroup'):
         for component in list(group):
-            files = list(component.iter(ns + 'File'))
-            if files and any(f.get('Name') not in {'worldOverhaul.exe', 'navigation.ini', 'settings.ini', 'configuration.ini', 'README.txt'} for f in files):
+            sources = [Path(f.get('Source')) for f in component.iter(ns + 'File')]
+            paths = [p.relative_to(build / 'payload').as_posix() for p in sources]
+            assert 'configuration.ini' not in paths, 'The installer must leave the obsolete registry unowned'
+            if any(path not in fixture_files for path in paths):
                 group.remove(component); continue
             component.set('Guid', '{' + str(uuid.uuid5(identity, component.get('Guid'))) + '}')
-            for f in files:
-                relative = 'config/launcher/settings.ini' if f.get('Name') == 'settings.ini' else f.get('Name')
-                expected[relative] = Path(f.get('Source')).read_bytes()
+            for path, file in zip(paths, sources):
+                expected[path] = file.read_bytes()
             for value in component.iter(ns + 'RegistryValue'):
                 value.set('Root', 'HKCU'); value.set('Key', value.get('Key').replace('Software\\WorldOverhaul\\Installer', key))
+    assert expected.keys() == fixture_files, 'Missing transaction fixture files: ' + repr(fixture_files - expected.keys())
     payload.write(folder / 'Payload.wxs', encoding='utf-8', xml_declaration=True)
     msi = folder / 'fixture.msi'
     code = '{' + str(uuid.uuid5(identity, version)) + '}'
@@ -73,12 +76,13 @@ def install(msi, extra=()):
 
 first, _, expected = fixture(normal, '1.0.0', False)
 second, _, expected_clean = fixture(clean, '1.0.1', True)
-third, _, _ = fixture(normal, '1.0.2', False)
+third, _, expected_upgrade = fixture(normal, '1.0.2', False)
 current = None
 try:
     # Fresh normal installation, then deliberately edited/unknown files.
     install(first); current = first
     assert all((target / name).read_bytes() == value for name, value in expected.items())
+    assert not (target / 'configuration.ini').exists(), 'A fresh install created the obsolete registry'
     (target / 'config/launcher/settings.ini').write_text('user settings')
     (target / 'configuration.ini').write_text('user component settings')
     (target / 'navigation.ini').write_text('user navigation')
@@ -88,21 +92,42 @@ try:
     install(second); current = second
     assert all((target / name).read_bytes() == value for name, value in expected_clean.items()), 'Clean upgrade did not install the complete matching-version payload'
     assert not (target / 'obsolete').exists() and not (target / 'state/old.state').exists()
+    assert not (target / 'configuration.ini').exists(), 'A clean upgrade restored the obsolete registry'
     assert all((target / name).is_dir() for name in ('cache', 'dumps', 'logs', 'state'))
     # A subsequent normal release must revert to preserving edited INIs/data.
     (target / 'config/launcher/settings.ini').write_text('keep after clean')
+    (target / 'configuration.ini').write_text('keep component selections')
+    component_settings = target / 'config/core/settings.ini'
+    component_settings.parent.mkdir()
+    component_settings.write_text('keep component preferences')
+    component_dll = target / 'bin/wo_core.dll'
+    component_dll.parent.mkdir(exist_ok=True)
+    component_dll.write_bytes(b'installed by Workshop')
     (target / 'state/new.state').write_text('keep state')
+    loader = target / 'WorldOverhaulLoader.dll'
+    loader.write_bytes(b'obsolete unversioned fixture Loader')
     install(third); current = third
-    assert (target / 'config/launcher/settings.ini').read_text() == 'keep after clean'
+    assert loader.read_bytes() == expected_upgrade['WorldOverhaulLoader.dll'], 'Ordinary upgrade did not replace the obsolete Loader'
+    def check_player_files():
+        assert (target / 'config/launcher/settings.ini').read_text() == 'keep after clean'
+        assert (target / 'configuration.ini').read_text() == 'keep component selections'
+        assert component_settings.read_text() == 'keep component preferences'
+        assert component_dll.read_bytes() == b'installed by Workshop'
+    check_player_files()
     assert (target / 'state/new.state').read_text() == 'keep state'
     assert (game / 'unrelated-save.txt').read_text() == 'untouched'
     install(third, ['REMOVE=ALL']); current = None
+    assert not loader.exists(), 'Ordinary uninstall retained the MSI-owned Loader'
+    check_player_files()
     # No MSI product is installed now, but user data remains from that uninstall.
     install(second); current = second
     assert all((target / name).read_bytes() == value for name, value in expected_clean.items())
+    assert not component_settings.exists() and not component_dll.exists(), 'Clean adoption retained old component files'
+    assert not (target / 'configuration.ini').exists(), 'Clean adoption retained the obsolete registry'
     assert not (target / 'state/new.state').exists(), 'Clean adoption retained old data'
     (target / 'state/after-clean.state').write_text('preserve on uninstall')
     install(second, ['REMOVE=ALL']); current = None
+    assert not loader.exists(), 'Clean MSI uninstall retained the MSI-owned Loader'
     assert (target / 'state/after-clean.state').read_text() == 'preserve on uninstall', 'Clean MSI uninstall must not recursively clean'
     print('PASS: real isolated MSI fresh install, normal-to-clean upgrade, matching-version payload/default INIs restored, stale files removed, empty folders recreated, next normal upgrade preserves settings/state, clean adoption and non-destructive uninstall.', flush=True)
 finally:

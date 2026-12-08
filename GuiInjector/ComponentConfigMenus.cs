@@ -23,6 +23,7 @@ internal sealed class ComponentConfigMenuSession
 internal static class ComponentConfigMenus
 {
     internal const int MaximumDescriptorBytes = 256 * 1024;
+    private const string DiagnosticsDescriptor = "WorldOverhaul.Diagnostics.menu";
 
     internal static ComponentConfigMenuSnapshot Read(string runtimeRoot)
     {
@@ -38,9 +39,11 @@ internal static class ComponentConfigMenus
                 try
                 {
                     descriptorPath = Configuration.Within(root, descriptorPath);
-                    if (!File.Exists(descriptorPath)) continue;
+                    var source = ReadDescriptor(descriptorPath, component.Id);
+                    if (source is null) continue;
                     RequireBinary(root, component);
-                    var descriptor = Parse(ReadBytes(descriptorPath, MaximumDescriptorBytes), descriptorPath);
+                    descriptorPath = source.Value.Name;
+                    var descriptor = Parse(source.Value.Bytes, descriptorPath);
                     // Check the host-supplied root too, even if settings.ini is
                     // not yet present. A component cannot redirect its writes.
                     Configuration.Within(root, "config/" + component.Id + "/" + descriptor.File);
@@ -67,8 +70,8 @@ internal static class ComponentConfigMenus
         RequireBinary(root, component);
         string relative = RelativeDescriptor(component);
         string path = Configuration.Within(root, relative);
-        byte[] bytes = ReadBytes(path, MaximumDescriptorBytes);
-        var descriptor = Parse(bytes, path);
+        var source = ReadDescriptor(path, component.Id) ?? throw new FileNotFoundException("Component menu missing: " + path, path);
+        var descriptor = Parse(source.Bytes, source.Name);
         string configRoot = Configuration.Within(root, "config/" + component.Id);
         Configuration.Within(root, "config/" + component.Id + "/" + descriptor.File);
         var document = new ModConfigDocument(configRoot, descriptor, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -83,12 +86,13 @@ internal static class ComponentConfigMenus
             if (Find(root, component.Id) != component)
                 throw new IOException("This component registration changed. Reopen its settings page before saving.");
             RequireBinary(root, component);
-            if (!ReadBytes(Configuration.Within(root, relative), MaximumDescriptorBytes).SequenceEqual(bytes))
+            var current = ReadDescriptor(Configuration.Within(root, relative), component.Id);
+            if (current is null || current.Value.Name != source.Name || !current.Value.Bytes.SequenceEqual(source.Bytes))
                 throw new IOException("This component menu changed. Reopen its settings page before saving.");
             Configuration.Within(root, "config/" + component.Id + "/" + descriptor.File);
         }
         Validate();
-        return new(Entry(component, path, descriptor), document, Validate);
+        return new(Entry(component, source.Name, descriptor), document, Validate);
     }
 
     private static bool Expected(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
@@ -114,10 +118,24 @@ internal static class ComponentConfigMenus
         using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: true);
         return reader.ReadToEnd();
     }
-    private static byte[] ReadBytes(string path, int maximum)
+    private static (string Name, byte[] Bytes)? ReadDescriptor(string path, string componentId)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length > maximum) throw new InvalidDataException($"{path}: File exceeds the {maximum / 1024} KiB limit.");
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            return (path, ReadBytes(file, path));
+        }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+        if (!componentId.Equals("diagnostics", StringComparison.OrdinalIgnoreCase)) return null;
+        using var resource = typeof(ComponentConfigMenus).Assembly.GetManifestResourceStream(DiagnosticsDescriptor)
+            ?? throw new InvalidDataException("The launcher is missing its embedded Diagnostics menu.");
+        return (DiagnosticsDescriptor, ReadBytes(resource, DiagnosticsDescriptor));
+    }
+
+    private static byte[] ReadBytes(Stream stream, string path)
+    {
+        if (stream.Length > MaximumDescriptorBytes) throw new InvalidDataException($"{path}: File exceeds the {MaximumDescriptorBytes / 1024} KiB limit.");
         var bytes = new byte[checked((int)stream.Length)];
         stream.ReadExactly(bytes);
         if (stream.ReadByte() != -1) throw new IOException("The file changed while it was read: " + path);

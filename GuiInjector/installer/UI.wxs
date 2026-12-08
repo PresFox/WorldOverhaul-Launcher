@@ -247,7 +247,7 @@
       </Dialog>
       <Dialog Id="MaintenanceDlg" Width="400" Height="240" Title="WorldOverhaul Setup">
         <Control Id="Title" Type="Text" X="15" Y="15" Width="370" Height="25" Text="{\WixUI_Font_Bigger}WorldOverhaul is already installed" />
-        <Control Id="Description" Type="Text" X="15" Y="50" Width="370" Height="120" Text="This installer version is already installed. To update, run a newer versioned MSI. Uninstall removes installer-owned program files and Windows shortcuts, preserving configuration and user data. The Steam shortcut is removed only after a successful uninstall, so a cancelled uninstall keeps it. Linux shortcuts can be removed using install-linux.sh --remove-shortcuts." />
+        <Control Id="Description" Type="Text" X="15" Y="50" Width="370" Height="120" Text="This installer version is already installed. Open the launcher to check for Workshop updates. Uninstall removes installer-owned program files and Windows shortcuts, preserving configuration and user data. The Steam shortcut is removed after a successful uninstall. On Linux, use install-linux.sh --remove-shortcuts to remove shortcuts." />
         <!-- Reachable retry paths: add the shortcut now, and clean up an entry a
              previous uninstall could not remove because Steam was running. -->
         <Control Id="AddSteam" Type="PushButton" X="15" Y="180" Width="175" Height="20" Text="Add Steam shortcut">

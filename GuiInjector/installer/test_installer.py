@@ -1,8 +1,11 @@
 """Offline MSI database and custom-action tests. Never invokes Install/ExecuteAction.
-Usage: python test_installer.py PACKAGE.msi InstallerActions.dll PAYLOAD BUILD_TEST_ROOT [--settings-only]
+Usage: python test_installer.py PACKAGE.msi InstallerActions.dll INSTALLER_INPUT_PAYLOAD BUILD_TEST_ROOT [NEWER.msi] [--settings-only]
+       python test_installer.py --tables-only PACKAGE.msi INSTALLER_INPUT_PAYLOAD
+The input payload includes the pre-staged root WorldOverhaulLoader.dll.
 """
 import ctypes as c
 from ctypes import wintypes as w
+import json
 import pathlib
 import re
 import shutil
@@ -12,13 +15,18 @@ import uuid
 
 settings_only = '--settings-only' in sys.argv
 if settings_only: sys.argv.remove('--settings-only')
-msi_path, actions_path, payload, parent = map(lambda x: pathlib.Path(x).resolve(), sys.argv[1:5])
-root = parent / ('installer-validation-' + uuid.uuid4().hex)
-root.mkdir(parents=True)
-game = root / 'Game space unicode ÃƒÂ©'
-game.mkdir()
-exe = game / 'SOVIET64.exe'
-shutil.copy2(payload / 'worldOverhaul.exe', exe)  # Header-only fixture, never launched.
+tables_only = sys.argv[1:2] == ['--tables-only']
+if tables_only:
+    if settings_only: raise SystemExit('Choose either --tables-only or --settings-only.')
+    msi_path, payload = (pathlib.Path(x).resolve() for x in sys.argv[2:])
+else:
+    msi_path, actions_path, payload, parent = map(lambda x: pathlib.Path(x).resolve(), sys.argv[1:5])
+    root = parent / ('installer-validation-' + uuid.uuid4().hex)
+    root.mkdir(parents=True)
+    game = root / 'Game space unicode ÃƒÂ©'
+    game.mkdir()
+    exe = game / 'SOVIET64.exe'
+    shutil.copy2(payload / 'worldOverhaul.exe', exe)  # Header-only fixture, never launched.
 msi = c.WinDLL('msi')
 handle = w.UINT
 msi.MsiOpenPackageExW.argtypes = [w.LPCWSTR,w.DWORD,c.POINTER(handle)]
@@ -33,14 +41,11 @@ msi.MsiRecordGetStringW.argtypes = [handle,w.UINT,w.LPWSTR,c.POINTER(w.DWORD)]
 msi.MsiCloseHandle.argtypes = [handle]
 msi.MsiSetInternalUI.argtypes = [w.UINT,c.c_void_p]
 msi.MsiSetInternalUI(2,None)  # INSTALLUILEVEL_NONE; suppress error dialog in tests.
-actions = c.WinDLL(str(actions_path))
-for name in ('InitializeInstaller','ValidateSelection','ValidateInstallation'):
-    getattr(actions,name).argtypes=[handle]
-    getattr(actions,name).restype=w.UINT
-# Read-only identity probe: it reports the interactive user and the same
-# allow/deny decision the shortcut actions make, without touching Steam or state.
-actions.ProbeUserIdentity.argtypes=[handle]
-actions.ProbeUserIdentity.restype=w.UINT
+if not tables_only:
+    actions = c.WinDLL(str(actions_path))
+    for name in ('InitializeInstaller','ValidateSelection','ValidateInstallation','ProbeUserIdentity'):
+        getattr(actions,name).argtypes=[handle]
+        getattr(actions,name).restype=w.UINT
 def ok(result):
     assert result == 0, f'MSI error {result}'
 def prop(h,name,value): ok(msi.MsiSetPropertyW(h,name,value))
@@ -78,36 +83,60 @@ properties=dict(rows('SELECT `Property`, `Value` FROM `Property`'))
 clean_release=properties.get('CLEANRELEASE')=='1'
 assert properties['UpgradeCode']=='{725BA8DC-E299-43E5-B52C-651064806222}'
 artwork_slots=('cover','landscape','hero','logo','icon')
-# The MSI carries the launcher payload plus the five installer-owned Steam
-# artwork slots staged privately from installer/steam-artwork; the artwork is
-# deliberately not part of the launcher payload or its baseline allowlist.
-assert not (payload/'steam-artwork').exists(), 'Steam artwork must not ride in the launcher payload'
-assert len(rows('SELECT `File` FROM `File`')) == len(list(payload.rglob('*.*'))) + len(artwork_slots)
-# Long names can have a generated 8.3 prefix. Inspect the compiled database,
-# not just authoring XML: the installer must enforce both distinct INI policies.
-files={name.split('|')[-1]: (identifier,component,version) for identifier,component,name,version in rows('SELECT `File`, `Component_`, `FileName`, `Version` FROM `File`')}
-for name in ('configuration.ini','settings.ini'):
-    identifier,component,version=files[name]
-    attrs,key,directory=rows("SELECT `Attributes`, `KeyPath`, `Directory_` FROM `Component` WHERE `Component` = '"+component+"'")[0]
-    assert int(attrs) & 16 and bool(int(attrs) & 128) is not clean_release, name+' must be permanent; clean builds must replace it'
-    assert key==identifier, name+' must preserve its existing file'
-    if name=='configuration.ini':
-        assert directory=='INSTALLFOLDER'
-    else:
-        parent,leaf=rows("SELECT `Directory_Parent`, `DefaultDir` FROM `Directory` WHERE `Directory` = '"+directory+"'")[0]
-        grandparent,parent_leaf=rows("SELECT `Directory_Parent`, `DefaultDir` FROM `Directory` WHERE `Directory` = '"+parent+"'")[0]
-        assert leaf.split('|')[-1]=='launcher' and parent_leaf.split('|')[-1]=='config' and grandparent=='INSTALLFOLDER', 'Launcher settings must be under config/launcher'
-        condition=rows("SELECT `Condition` FROM `Component` WHERE `Component` = '"+component+"'")[0][0]
-        assert clean_release or condition=='NOT LEGACYLAUNCHERSETTINGS', 'Defaults must not mask legacy settings awaiting conversion'
+artwork_paths={f'steam-artwork/{slot}.png' for slot in artwork_slots}
+installer_files={'worldoverhaul.exe','worldoverhaul_updater.exe','worldoverhaulloader.dll',
+                 'launcher-baseline.json','config/launcher/settings.ini','navigation.ini','readme.txt'}
+required_include={'worldoverhaul.injector.dll','worldoverhaul.injector.deps.json','worldoverhaul.injector.runtimeconfig.json',
+                  'worldoverhaul.buildingeditor.dll','worldoverhaul.nativeviewer.exe','worldoverhaul.corevalidator.exe',
+                  'worldoverhaul.definitionvalidator.exe','worldoverhaul.nativesupport.license.txt',
+                  'buildinggraph.dll','sharpgltf.core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll',
+                  'system.private.corelib.dll','avalonia.dll'}
+staged={p.relative_to(payload).as_posix().casefold() for p in payload.rglob('*') if p.is_file()}
+unexpected={path for path in staged if path not in installer_files and not path.startswith('include/')}
+assert not unexpected, 'Unexpected files in installer payload: '+repr(sorted(unexpected))
+required=installer_files | {'include/'+name for name in required_include}
+assert required <= staged, 'Missing installer files: '+repr(sorted(required-staged))
+baseline=json.loads((payload/'launcher-baseline.json').read_text(encoding='utf-8-sig'))
+assert baseline['schemaVersion']==1 and baseline['version']==properties['ProductVersion'], 'Payload marker must match the MSI version'
+
+# Windows Installer records a file's target directory on its component. Resolve
+# full paths so similarly named files in different directories stay distinct.
+directories={directory:(parent_id,name) for directory,parent_id,name in rows('SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`')}
+component_dirs=dict(rows('SELECT `Component`, `Directory_` FROM `Component`'))
+files={}
+for identifier,component,name,version in rows('SELECT `File`, `Component_`, `FileName`, `Version` FROM `File`'):
+    parts=[name.split('|')[-1]]
+    directory=component_dirs[component]
+    visited=set()
+    while directory!='INSTALLFOLDER':
+        assert directory in directories and directory not in visited, f'{identifier} is outside INSTALLFOLDER'
+        visited.add(directory)
+        directory,default_dir=directories[directory]
+        # DefaultDir permits target:source and 8.3|long names. A dot means
+        # that the directory uses its parent's target.
+        leaf=default_dir.split(':')[0].split('|')[-1]
+        if leaf!='.':
+            parts.append(leaf)
+    relative='/'.join(reversed(parts)).casefold()
+    assert relative not in files, 'Duplicate MSI target: '+relative
+    files[relative]=(identifier,component,version)
+expected=staged | artwork_paths
+assert files.keys()==expected, f'MSI file paths differ: missing={sorted(expected-files.keys())}, extra={sorted(files.keys()-expected)}'
+loader_id,loader_component,loader_version=files['worldoverhaulloader.dll']
+attrs,key,directory,condition=rows("SELECT `Attributes`, `KeyPath`, `Directory_`, `Condition` FROM `Component` WHERE `Component` = '"+loader_component+"'")[0]
+assert key==loader_id and directory=='INSTALLFOLDER' and not condition, 'The root Loader must be installed as its own file component'
+assert not int(attrs) & (16|128) and re.fullmatch(r'\d+(?:\.\d+){1,3}',loader_version), 'The Loader must be a versioned, replaceable, removable MSI file'
+assert ['Main'] in rows("SELECT `Feature_` FROM `FeatureComponents` WHERE `Component_` = '"+loader_component+"'"), 'The main installation must include the Loader'
+identifier,component,_=files['config/launcher/settings.ini']
+attrs,key,condition=rows("SELECT `Attributes`, `KeyPath`, `Condition` FROM `Component` WHERE `Component` = '"+component+"'")[0]
+assert int(attrs) & 16 and bool(int(attrs) & 128) is not clean_release, 'Launcher settings must be permanent and ordinary upgrades must preserve edits'
+assert key==identifier, 'Launcher settings file must be its component key path'
+assert condition==('' if clean_release else 'NOT LEGACYLAUNCHERSETTINGS'), 'Only an ordinary install defers default seeding to legacy settings migration'
 navigation_id,navigation_component,navigation_version=files['navigation.ini']
-apphost_id,apphost_component,apphost_version=files['worldOverhaul.exe']
+apphost_id,apphost_component,apphost_version=files['worldoverhaul.exe']
 assert navigation_component==apphost_component and navigation_version==apphost_id, 'Navigation must follow the versioned launcher, including edited INIs'
 for slot in artwork_slots:
-    artwork_id,artwork_component,artwork_version=files[slot+'.png']
-    artwork_directory=rows("SELECT `Directory_` FROM `Component` WHERE `Component` = '"+artwork_component+"'")[0][0]
-    parent,default_dir=rows("SELECT `Directory_Parent`, `DefaultDir` FROM `Directory` WHERE `Directory` = '"+artwork_directory+"'")[0]
-    assert parent=='INSTALLFOLDER' and default_dir.split('|')[-1]=='steam-artwork', \
-        slot+' artwork must land in <InstallFolder>/steam-artwork for the Linux helper and the Windows shortcut'
+    artwork_id,artwork_component,artwork_version=files[f'steam-artwork/{slot}.png']
     assert not artwork_version and artwork_component!=navigation_component, \
         slot+' artwork is installer-owned data, not part of the versioned launcher component'
 assert apphost_version and apphost_version[0].isdigit(), 'Navigation needs a versioned companion parent'
@@ -169,13 +198,13 @@ assert {'SteamAccountDlg','SteamCloseDlg','SteamCloseRetryDlg','MaintenanceDlg'}
     'account choice, the two close pages and the maintenance page must all exist'
 # A single resolved path is reviewed directly, so the refresh search page opens
 # only for an unresolved or ambiguous selection; an installed product opens the
-# maintenance page instead. All three are mutually exclusive and run before the
-# transaction.
+# maintenance page instead. The Linux helper supplies the selection and uses
+# the review page. All three are mutually exclusive and precede the transaction.
 ui=rows("SELECT `Action`, `Condition`, `Sequence` FROM `InstallUISequence` ORDER BY `Sequence`")
 ui_by_action={row[0]: row for row in ui}
-assert ui_by_action['GameDlg'][1]=='NOT Installed AND STEAMDIRECTREVIEW <> 1', ui_by_action['GameDlg']
-assert ui_by_action['SetupDlg'][1]=='NOT Installed AND STEAMDIRECTREVIEW = 1', ui_by_action['SetupDlg']
-assert ui_by_action['MaintenanceDlg'][1]=='Installed AND NOT (REMOVE ~= "ALL")', ui_by_action['MaintenanceDlg']
+assert ui_by_action['GameDlg'][1]=='NOT Installed AND NOT HELPERGAME AND STEAMDIRECTREVIEW <> 1', ui_by_action['GameDlg']
+assert ui_by_action['SetupDlg'][1]=='(NOT Installed AND STEAMDIRECTREVIEW = 1 OR HELPERGAME) AND NOT (REMOVE ~= "ALL")', ui_by_action['SetupDlg']
+assert ui_by_action['MaintenanceDlg'][1]=='Installed AND NOT HELPERGAME AND NOT (REMOVE ~= "ALL")', ui_by_action['MaintenanceDlg']
 assert int(ui_by_action['GameDlg'][2]) < int(ui_by_action['SetupDlg'][2]) < int(ui_by_action['MaintenanceDlg'][2]) < int(ui_by_action['ExecuteAction'][2]), \
     'the three entry pages are ordered before the transaction'
 assert int(ui_by_action['InitializeInstaller'][2]) < int(ui_by_action['DetectSteam'][2]) < int(ui_by_action['ValidateSelection'][2]) < int(ui_by_action['GameDlg'][2]), \
@@ -222,7 +251,8 @@ review_conditions=rows("SELECT `Control_`, `Action`, `Condition` FROM `ControlCo
 # previously covered the Steam checkbox despite successful client detection.
 msi.MsiEvaluateConditionW.argtypes=[handle,w.LPCWSTR]
 msi.MsiEvaluateConditionW.restype=c.c_int
-visibility_session=session()
+visibility_session=handle()
+ok(msi.MsiOpenPackageExW(str(msi_path),1,c.byref(visibility_session)))
 steam_attributes={name:int(attrs) for name,attrs in rows("SELECT `Control`, `Attributes` FROM `Control` WHERE `Dialog_` = 'SetupDlg'") if name in ('SteamCheck','SteamInfo','SteamNone')}
 for count,available in (('1',True),('',False),('0',False),('2',True),('10',True)):
     prop(visibility_session,'STEAMTARGETCOUNT',count)
@@ -291,7 +321,7 @@ for dialog in ('SteamCloseDlg','SteamCloseRetryDlg'):
         ['[ADDSTEAM]','0','1','1'], ['EndDialog','Return','1','2']], \
         'skipping the Steam shortcut clears the choice and still installs on '+dialog
 assert rows("SELECT `Event`, `Argument`, `Condition`, `Ordering` FROM `ControlEvent` WHERE `Dialog_` = 'ExitDialog' AND `Control_` = 'Finish' ORDER BY `Ordering`")==[
-    ['DoAction','RemoveSteamShortcut','REMOVE ~= "ALL" AND NOT UPGRADINGPRODUCTCODE','1'],
+    ['DoAction','RemoveSteamShortcut','REMOVE ~= "ALL" AND NOT UPGRADINGPRODUCTCODE AND NOT HELPERGAME','1'],
     ['DoAction','RegisterSteamShortcut','ADDSTEAM = 1 AND NOT (REMOVE ~= "ALL") AND NOT HELPERGAME','2'],
     ['DoAction','RestartSteam','STEAMNEEDSRESTART = 1 AND NOT (REMOVE ~= "ALL") AND NOT HELPERGAME','3'],
     ['DoAction','LaunchWorldOverhaul','WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed AND NOT (REMOVE ~= "ALL") AND NOT HELPERGAME AND (STEAMNEEDSRESTART <> 1 OR STEAMREADY = 1)','4'],
@@ -302,7 +332,7 @@ assert 'RegisterSteamShortcut' not in sequence, 'the shortcut is registered afte
 # the success exit dialog, and an upgrade's uninstall of the old product is
 # excluded so the new install never deletes its own entry.
 assert [row for row in rows("SELECT `Dialog_`, `Control_`, `Argument`, `Condition` FROM `ControlEvent` WHERE `Event` = 'DoAction' AND `Argument` = 'RemoveSteamShortcut'")]==[
-    ['ExitDialog','Finish','RemoveSteamShortcut','REMOVE ~= "ALL" AND NOT UPGRADINGPRODUCTCODE']], \
+    ['ExitDialog','Finish','RemoveSteamShortcut','REMOVE ~= "ALL" AND NOT UPGRADINGPRODUCTCODE AND NOT HELPERGAME']], \
     'per-user Steam cleanup runs only from the successful exit dialog, and never during an upgrade uninstall'
 for action in ('RemoveSteamShortcut','RemoveSteamShortcutInteractive','RetrySteamIntegration','RestartSteam','RegisterSteamShortcut'):
     assert action not in sequence, action+' must never run inside the installation transaction'
@@ -332,6 +362,9 @@ for dialog in ('GameDlg','SetupDlg','MaintenanceDlg'):
         dialog+' must keep its Cancel action'
 components=dict(rows('SELECT `Component`, `ComponentId` FROM `Component`'))
 msi.MsiCloseHandle(db)
+if tables_only:
+    print('PASS: compiled MSI payload, settings, sequence, wizard and Steam table checks. No custom actions ran.')
+    raise SystemExit(0)
 if len(sys.argv)>5:
     ok(msi.MsiOpenDatabaseW(str(pathlib.Path(sys.argv[5]).resolve()),None,c.byref(db)))
     newer=dict(rows('SELECT `Property`, `Value` FROM `Property`'))

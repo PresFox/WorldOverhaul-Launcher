@@ -69,6 +69,35 @@ internal static class ComponentConfigMenusTests
             var afterSave = Files(root); session.Save();
             Check(Same(afterSave, Files(root)), "Repeated Save changed files.");
 
+            string diagnostics = Path.Combine(parent, "embedded-diagnostics", "WorldOverhaul");
+            Write(diagnostics, "wo_packages.ini", "[component.diagnostics]\nbinary=bin/wo_diagnostics.dll\nenabled=1\n");
+            Write(diagnostics, "bin-exp/wo_diagnostics.dll", "inactive DLL");
+            Write(diagnostics, "bin-exp/diagnostics.menu", Descriptor);
+            Reject(() => ComponentConfigMenus.Open(diagnostics, "diagnostics"), "Embedded menu without the registered binary");
+            Write(diagnostics, "bin/wo_diagnostics.dll", "active DLL");
+            var cleanDiagnostics = Files(diagnostics);
+            var embedded = ComponentConfigMenus.Open(diagnostics, "diagnostics");
+            Check(ComponentConfigMenus.Read(diagnostics).Entries.Single() == embedded.Entry && embedded.Entry.Label == "Diagnostics"
+                && Same(cleanDiagnostics, Files(diagnostics)), "Embedded Diagnostics discovery modified files or used the inactive descriptor.");
+            embedded.Document.Set("performance_display", "on");
+            embedded.Save();
+            string diagnosticsSettings = Path.Combine(diagnostics, "config", "diagnostics", "settings.ini");
+            Check(File.ReadAllText(diagnosticsSettings).Contains("performance_display=on"), "Embedded menu saved outside Diagnostics settings.");
+            string overridePath = Path.Combine(diagnostics, "bin", "diagnostics.menu");
+            // Even identical bytes belong to a different source after a package adds an override.
+            using (var publishedMenu = typeof(ComponentConfigMenus).Assembly.GetManifestResourceStream(embedded.Entry.DescriptorPath)!)
+            using (var copy = File.Create(overridePath)) publishedMenu.CopyTo(copy);
+            Reject(embedded.Save, "Package override appeared while embedded menu was open");
+            var identicalOverride = ComponentConfigMenus.Open(diagnostics, "diagnostics");
+            Check(identicalOverride.Entry.DescriptorPath == overridePath, "An installed descriptor did not take precedence.");
+            File.Delete(overridePath);
+            Reject(identicalOverride.Save, "Package override disappeared while the menu was open");
+            Write(diagnostics, "bin/diagnostics.menu", Descriptor.Replace("Easy start", "Package Diagnostics"));
+            Check(ComponentConfigMenus.Read(diagnostics).Entries.Single().Label == "Package Diagnostics", "Package-specific menu was ignored.");
+            Write(diagnostics, "bin/diagnostics.menu", "not a descriptor");
+            Check(ComponentConfigMenus.Read(diagnostics).Entries.Single().Error != null, "A broken package menu silently fell back to the embedded menu.");
+            Reject(() => ComponentConfigMenus.Open(diagnostics, "diagnostics"), "Broken Diagnostics override");
+
             string mixed = Fixture("registered-folder");
             Write(mixed, "wo_packages.ini", Registry.Replace("bin-exp/", "bin/"));
             Write(mixed, "bin/wo_easystart.dll", "inert fixture");

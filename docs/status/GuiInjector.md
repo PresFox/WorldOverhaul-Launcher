@@ -1,3 +1,9 @@
+## Launcher and Loader installer (8 December 2026)
+
+The MSI installs the launcher, its updater, application dependencies and defaults, Steam artwork and the root Stable Loader. Steam Workshop supplies runtime components and component configuration. The Linux helper uses the same MSI.
+
+An isolated Release publication of 0.3.7 ran the launcher's self-test and the updater's 139 checks. The hosted editor passed 43 checks and skipped 31 that require game data. All 233 cabinet members matched their source files and the manifest. The MSI table and settings-preservation checks passed, as did Bash syntax validation and 76 Linux helper checks. The unsigned MSI SHA-256 was `40840912f008fbcae4d72fbe0391cca1530e1c3a1d8c6a1f041302813cbb1db1`. No installation or release publication was performed.
+
 ## Stable and Beta backend (8 December 2026)
 
 The launcher reads its shared Workshop update, Stable and Beta component packages, required content and incompatible Workshop IDs from schema 5 `version.json`. Release announcements appear alongside other Home news in `news.json`. Both release channels list the same five development DLLs across Core (including Loader), Infrastructure, Diagnostics and Dronecam. Their versions and hashes are recorded. Both channels await Workshop publication. Launcher and in-game reports omit Discord forum tags. The launcher form keeps the player's selected categories in the report text.

@@ -76,7 +76,10 @@ internal static class ComponentConfigMenuUiTests
             Check(!window.GetVisualDescendants().OfType<Button>().Any(x => x.Name is "Navigation_mod_config_core" or "Navigation_mod_config_infrastructure"), "Built-in component routes were duplicated by discovered DLLs.");
             Open("alpha"); Check(Find<TextBlock>("ComponentConfigUnavailable") != null && !window.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Name == "ComponentConfigMenuError"), "Component without a descriptor should show information, not an error.");
             Back(); Check(Route() == "home", "Informational component Back did not return to Home.");
-            Open("diagnostics"); Check(window.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Text == "Diagnostics") && !window.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Name is "ComponentConfigMenuError" or "ComponentConfigUnavailable"), "Diagnostics did not use its built-in settings fallback.");
+            Open("diagnostics");
+            Check(new[]{ "ModConfig_performance_display","ModConfig_performance_log","ModConfig_agent" }.All(name =>
+                window.GetVisualDescendants().OfType<CheckBox>().Any(box => box.Name == name && box.IsChecked == false)),
+                "Registered Diagnostics did not show all three settings from the embedded descriptor.");
             Back(); Check(Route() == "home", "Built-in Diagnostics Back did not return to Home.");
             foreach (string owner in new[] { "core", "infrastructure" }) {
                 Open(owner); _ = View(); Back();
