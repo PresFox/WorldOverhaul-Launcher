@@ -39,7 +39,7 @@ public sealed partial class MainWindow
                 blankTypes:[("overhead","Overhead"),("underground","Underground")]){Icon=Icon,ShowInTaskbar=false};
             if(await chooser.ShowDialog<NewContentChoice?>(this) is not {} choice)return;
             var draft=choice.TemplateId is {} id?library.CopyDraft(entries.Single(entry=>entry.Id==id)):library.NewDraft(choice.PropType);
-            OpenElectricityContentEditor(library,draft);
+            await OpenElectricityContentEditor(library,draft);
         } catch(Exception e){page.Children.Add(Text("Cannot create electricity model: "+e.Message));}
     }
     private void EditElectricityContent(ElectricityContentLibrary library,ElectricityContentEntry entry,bool copy=false)
@@ -47,9 +47,9 @@ public sealed partial class MainWindow
         try {OpenElectricityContentEditor(library,copy||entry.IsNative?library.CopyDraft(entry):library.Edit(entry));}
         catch(Exception e){page.Children.Add(Text("Cannot edit electricity model: "+e.Message));}
     }
-    internal void OpenElectricityContentEditor(ElectricityContentLibrary library,ElectricityContentDraft draft)
+    internal Task OpenElectricityContentEditor(ElectricityContentLibrary library,ElectricityContentDraft draft)
     {
-        ShowCatalogueWorkspace((saved,close)=>{
+        return ShowCatalogueWorkspace((saved,close)=>{
             void Cancel(){if(definitionDirty?.Invoke()==true)_=ConfirmDefinitionLeave(close);else close();}
             return new ElectricityContentEditor(library,draft,RuntimeRoot,saved,Cancel,
                 ()=>ConfirmCoreAction(this,"Save electricity model","Saving this catalogue model affects definitions that reference it. Continue?","Save","saveAction"));

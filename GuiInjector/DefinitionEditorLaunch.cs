@@ -98,8 +98,12 @@ internal sealed record DefinitionEditorLaunch(string GameRoot,string Root,string
             throw new InvalidDataException("This editor mode accepts "+mode+" and optional --game-root <installation>.");
         }
         if(!seen)throw new InvalidDataException("Missing editor mode: "+mode);
-        return InstallationPaths.ResolveDirectory(suppliedRoot==null?Configuration.DiscoverGameRoot():FullPath(suppliedRoot,Path.GetFullPath(workingDirectory??Environment.CurrentDirectory)));
+        return EditorGameRoot(suppliedRoot,workingDirectory);
     }
+
+    internal static string EditorGameRoot(string? suppliedRoot, string? workingDirectory) =>
+        suppliedRoot == null ? Configuration.DiscoverGameRoot() :
+        InstallationPaths.ResolveDirectory(FullPath(suppliedRoot, Path.GetFullPath(workingDirectory ?? Environment.CurrentDirectory)));
 
     private static string FullPath(string path,string basis)
     {

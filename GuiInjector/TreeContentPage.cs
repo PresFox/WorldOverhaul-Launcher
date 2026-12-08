@@ -25,7 +25,7 @@ public sealed partial class MainWindow
                         if(choice==CatalogueEditChoice.Cancel)return;
                         draft=choice==CatalogueEditChoice.Copy?library.CopyDraft(entry):library.EditShared(entry);
                     }
-                    OpenTreeContentEditor(library,draft);
+                    await OpenTreeContentEditor(library,draft);
                 }catch(Exception ex){page.Children.Add(Text("Cannot open the tree editor: "+ex.Message));}
             }
             var add=EditorActionButton("+ Add tree",()=>_=Edit(null));add.Name="AddTree";add.Classes.Add("saveAction");add.HorizontalAlignment=HorizontalAlignment.Left;page.Children.Add(add);
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         }catch(Exception ex){error.Text="Cannot open the tree library: "+ex.Message;}
     }
 
-    internal void OpenTreeContentEditor(TreeContentLibrary library,TreeContentDraft draft) =>
+    internal Task OpenTreeContentEditor(TreeContentLibrary library,TreeContentDraft draft) =>
         ShowCatalogueWorkspace((saved,close)=>new TreeContentEditor(library,draft,_=>saved(),close,
             ()=>ConfirmCoreAction(this,"Save shared tree","Saving updates this catalogue tree for all definitions using it. Continue?","Save everywhere","saveAction"),owner:this),
             editor=>editor.IsDirty,TreeContentOverview);

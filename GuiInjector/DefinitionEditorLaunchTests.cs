@@ -51,6 +51,7 @@ internal static class DefinitionEditorLaunchTests
             string oversized=Definition("roads/custom/large/definition.ini",original+new string(' ',1024*1024));
             Reject(["--edit-definition",oversized],"oversized definition");
             Check(File.ReadAllText(file)==original,"parsing changed the supplied definition");
+            CheckCatalogueLaunch(temp,game);
             Console.WriteLine("PASS: direct-definition CLI paths, installation inference, family parsing, validation and source preservation.");
         } finally {
             string ownedName=Path.GetRelativePath(Path.GetTempPath(),Path.GetFullPath(temp));
@@ -58,5 +59,49 @@ internal static class DefinitionEditorLaunchTests
                 throw new IOException("Refusing to remove an unexpected test fixture path.");
             Directory.Delete(temp,true);
         }
+    }
+
+    private static void CheckCatalogueLaunch(string temp, string game)
+    {
+        static void Check(bool success, string message)
+        {
+            if (!success) throw new IOException("Catalogue editor launch: " + message);
+        }
+        static void Reject(Action operation, string description)
+        {
+            try { operation(); }
+            catch (InvalidDataException) { return; }
+            throw new IOException("Catalogue editor launch accepted " + description);
+        }
+
+        Check(CatalogueEditorLaunch.Parse(["--game-root", game], temp) == null, "normal launcher startup");
+        Check(CatalogueEditorLaunch.Parse(["--new-road", "--game-root", game], temp) == null, "other editor modes");
+        var launch = CatalogueEditorLaunch.Parse(["--edit-asset", "surfaces", "River brick", "--game-root", game], temp);
+        Check(launch is { Catalogue: "surfaces", Asset: "River brick" } &&
+            launch.GameRoot == InstallationPaths.ResolveDirectory(game), "asset name with spaces and explicit installation");
+        var relative = CatalogueEditorLaunch.Parse(["--game-root", Path.GetRelativePath(temp, game),
+            "--edit-asset", "surfaces", "River brick"], temp);
+        Check(relative == launch, "relative installation before the asset option");
+        string[][] invalid =
+        [
+            ["--edit-asset"], ["--edit-asset", "surfaces"], ["--edit-asset", "surfaces", " "],
+            ["--edit-asset", "--game-root", game], ["--edit-asset", "surfaces", "--game-root", game],
+            ["--edit-asset", "surfaces", "Brick", "--game-root"],
+            ["--edit-asset", "surfaces", "Brick", "surplus"],
+            ["--edit-asset", "surfaces", "Brick", "--new-road"],
+            ["--edit-asset", "surfaces", "Brick", "--edit-asset", "lights", "Lamp"],
+            ["--game-root", game, "--edit-asset", "surfaces", "Brick", "--game-root", game]
+        ];
+        foreach (var args in invalid)
+            Reject(() => CatalogueEditorLaunch.Parse(args, temp), string.Join(" ", args));
+
+        (string Id, string Name)[] entries =
+            [("brick_1", "Brick"), ("brick_2", "Brick"), ("rough_3", "River brick"), ("wood_4", "brick_1")];
+        string Resolve(string input) => CatalogueEditorTarget.Find(entries, "surfaces", input, e => e.Id, e => e.Name).Id;
+        Check(Resolve("BRICK_1") == "brick_1", "reference wins over another item's display name");
+        Check(Resolve("river BRICK") == "rough_3", "unique case-insensitive display name");
+        Reject(() => Resolve("Brick"), "ambiguous display name");
+        Reject(() => Resolve("Absent"), "missing asset");
+        Console.WriteLine("PASS: direct catalogue editor command arguments and asset selection.");
     }
 }

@@ -255,16 +255,20 @@ internal static class Program
         if (args.Contains("--ui-smoke-test")) return SelfTests.RunUi(args);
         try
         {
-            BuildApp().StartWithClassicDesktopLifetime(args);
-            return 0;
+            return BuildApp().StartWithClassicDesktopLifetime(args);
         }
         catch (Exception ex)
         {
-            SessionLog.Current?.WriteException("Fatal application exception", ex);
-            if (OperatingSystem.IsWindows()) MessageBoxW(0, ex.Message + "\n\n" + (SessionLog.Current?.FilePath ?? "No session log was created. Start with --game-root and the installation path."), "World Overhaul — startup failed", 0x10);
-            else Console.Error.WriteLine(ex);
+            ReportStartupFailure(ex);
             return 1;
         }
+    }
+
+    internal static void ReportStartupFailure(Exception ex)
+    {
+        SessionLog.Current?.WriteException("Fatal application exception", ex);
+        Console.Error.WriteLine(ex.Message);
+        if (OperatingSystem.IsWindows()) MessageBoxW(0, ex.Message + "\n\n" + (SessionLog.Current?.FilePath ?? "No session log was created. Start with --game-root and the installation path."), "World Overhaul — startup failed", 0x10);
     }
 
     internal static string? Argument(string[] args, string key)
@@ -289,7 +293,9 @@ public sealed class InjectorApp : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             string[] args=desktop.Args??[];
-            if(args.Contains("--new-bridge")) {
+            if(CatalogueEditorLaunch.Parse(args) is {} assetLaunch) {
+                desktop.MainWindow = new MainWindow(assetLaunch);
+            }else if(args.Contains("--new-bridge")) {
                 string gameRoot=DefinitionEditorLaunch.NewGameRoot(args,"--new-bridge");
                 string runtime=Configuration.Within(gameRoot,"WorldOverhaul");
                 string root=Configuration.Within(runtime,"config/infrastructure");

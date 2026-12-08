@@ -14,6 +14,11 @@ The definition selects its own installation and infrastructure category.
 Only the editor opens; installation updates, Steam preparation and auto_start are
 skipped. Save/Cancel closes the editor. Logs go to logs/definition_editor.log.
 
+Direct catalogue asset editor:
+  worldOverhaul.exe --edit-asset surfaces Brick
+Supply a catalogue and a unique display name or catalogue reference. Quote names
+containing spaces. Use --game-root <installation> to select another game folder.
+
 Sign in to Steam before preparing the installation. Stable and Beta share the
 launcher. Your selected branch determines which component packages the launcher
 retrieves from Workshop. The release catalogue supplies the paths and hashes

@@ -18,6 +18,18 @@ The editor uses the full launcher window. Select **Appearance** or **Details** i
 | `junctions/junctions.json` | Signal poles and heads, priority signs and optional pedestrian signals. The signal controls edit lamps, emissives, phases and authored transforms. |
 | Core `trees.json` | Tree model, seasonal materials and forestry settings. Seasonal species offer Grow, Fall and Winter in the preview. |
 
+## Open an existing asset from the command line
+
+Run the installed launcher with `--edit-asset <catalogue> <asset>`. For example, from the WorldOverhaul folder:
+
+```powershell
+.\worldOverhaul.exe --edit-asset surfaces Brick
+```
+
+The asset can be its catalogue reference (for example, `brick_lane_3`) or a unique display name. Enclose names containing spaces in quotes. The catalogue is the JSON filename without its extension, except that road bridge types use `road_bridges`. Add `--game-root "<game directory>"` to select another installation.
+
+The command opens the asset on Appearance. Save and Cancel finish the editor session. Shared assets keep their usual save confirmation, and native electricity models open as editable copies.
+
 ## Start a new item
 
 Choose **Create new**, then **Start blank** to open an unnamed draft. **Copy definition** starts the same editor with the selected item’s assets. An amber exclamation mark identifies a required setting or appearance that needs attention. The corresponding tab carries the same mark. Hover over it for the reason. Once both pages are complete, you can save from either one.

@@ -6262,3 +6262,9 @@ The shared Create new picker can display very thin authored top views. Scaling a
 Private launcher captures verified the brick surface and the Moscow single light with C3D rendering. The tab and action edges aligned exactly on both pages at 143.75% display scaling. The road editor's existing pointer and keyboard navigation, button placement and tab appearance matched the previous build across six states.
 
 The managed launcher DLL was installed in gameDev. The 12 catalogue, native preview and settings suites passed through the installed launcher, as did the barrier and furniture picker workflow and the road header comparison. The picker fixture verified 253 source files after the run.
+
+## Direct catalogue editor launch (8 December 2026)
+
+`--edit-asset <catalogue> <asset>` opens an existing entry by reference or unique display name. It shares the launcher’s editor-only startup and the catalogue’s regular editor and save behavior. Argument parsing, reference resolution and the tree and electricity workspace checks passed through the bundled apphost.
+
+The managed launcher was built against the installed 0.3.7 editor assembly. In gameDev, the Brick command opened the Edit surface window and started its native viewer.

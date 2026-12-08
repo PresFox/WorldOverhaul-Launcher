@@ -48,12 +48,13 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(string? root = null,bool launcherOnly=false) : this(root,null,launcherOnly) { }
     internal MainWindow(DefinitionEditorLaunch launch) : this(launch.GameRoot,launch,false) { }
-    private MainWindow(string? root,DefinitionEditorLaunch? editorLaunch,bool launcherOnly)
+    internal MainWindow(CatalogueEditorLaunch launch) : this(launch.GameRoot,null,false,launch) { }
+    private MainWindow(string? root,DefinitionEditorLaunch? editorLaunch,bool launcherOnly,CatalogueEditorLaunch? assetLaunch=null)
     {
-        editorOnly=editorLaunch!=null;
+        editorOnly=editorLaunch!=null || assetLaunch!=null;
         gameRoot = InstallationPaths.ResolveDirectory(root ?? Configuration.DiscoverGameRoot());
         if(!editorOnly)InGameScreenshots.EnsureDirectory(gameRoot);
-        log = new SessionLog(RuntimeRoot,fileName:editorOnly?"definition_editor.log":"gui_injector.log"); ConnectLog();
+        log = new SessionLog(RuntimeRoot,fileName:assetLaunch!=null?"catalogue_editor.log":editorOnly?"definition_editor.log":"gui_injector.log"); ConnectLog();
 #if DEBUG
         Title = "World Overhaul — Development Injector";
 #else
@@ -63,17 +64,29 @@ public sealed partial class MainWindow : Window
         using (var iconStream = AssetLoader.Open(new Uri("avares://WorldOverhaul.Injector/world-overhaul-icon.ico")))
             Icon = new WindowIcon(iconStream);
         Width = 1200; Height = 900; CanResize = false; WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        if(editorLaunch!=null) {
+        if(editorOnly) {
             // Direct editor launches do not prepare/update the installation,
             // initialize Steam, or honor launcher auto-start flags.
-            Name="StandaloneDefinitionEditor";CanResize=true;MinWidth=850;MinHeight=620;
-            Title=(editorLaunch.Draft?.IsNew==true?(editorLaunch.Family=="road_bridges"?"Create road bridge — ":"Create road — "):"Edit definition — ")+editorLaunch.Source.Name;
+            Name=assetLaunch!=null?"StandaloneCatalogueEditor":"StandaloneDefinitionEditor";CanResize=true;MinWidth=850;MinHeight=620;
+            if(editorLaunch!=null)
+                Title=(editorLaunch.Draft?.IsNew==true?(editorLaunch.Family=="road_bridges"?"Create road bridge — ":"Create road — "):"Edit definition — ")+editorLaunch.Source.Name;
+            else Title="Edit asset — "+assetLaunch!.Asset;
             Background=Brush.Parse("#F0E9D8");
             injectorConfig=InjectorConfiguration.LoadOrCreate(RuntimeRoot);
             UiAudience.SetCurrentMode(injectorConfig.Settings.UiMode??LauncherMode.Player);
             Opened+=async (_,_)=>{
                 if(!await LauncherModePage.EnsureSelectionAsync(this,injectorConfig)){editorOnlyCloseApproved=true;Close();return;}
-                await EditInfrastructure(editorLaunch.Root,editorLaunch.Family,editorLaunch.Source,editorLaunch.Draft);
+                if(editorLaunch!=null)
+                    await EditInfrastructure(editorLaunch.Root,editorLaunch.Family,editorLaunch.Source,editorLaunch.Draft);
+                else {
+                    try {
+                        await CatalogueEditorTarget.Open(this,RuntimeRoot,assetLaunch!.Catalogue,assetLaunch.Asset);
+                    } catch(Exception error) {
+                        Program.ReportStartupFailure(error);
+                        if(Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime desktop)
+                            desktop.Shutdown(1);
+                    }
+                }
                 if(IsVisible){editorOnlyCloseApproved=true;Close();}
             };
             Closing+=(_,e)=>{
