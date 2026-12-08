@@ -10,38 +10,31 @@ internal sealed class ComponentInstaller
     private readonly string root;
     private readonly List<InstallFile> files = [];
     private readonly List<string> directories = [], removals = [], resets = [];
-    private InstallFile? registry;
-    private string? registryExpected;
-    private readonly List<BranchDll> expectedDlls = [];
     private ComponentInstaller(string root) { this.root = root; }
 
-    public static ComponentInstaller Inspect(string runtimeRoot,IEnumerable<ComponentPackage> packages,IEnumerable<BranchDll>? branchDlls = null,bool mergeRegistry = false)
+    public static ComponentInstaller Inspect(string runtimeRoot,IEnumerable<ComponentPackage> packages,IEnumerable<BranchDll>? branchDlls = null)
     {
         var plan = new ComponentInstaller(Path.GetFullPath(runtimeRoot));
         var destinations = new List<string>();
-        var packageList=packages.ToArray();
-        bool replacesRegistry=packageList.SelectMany(p=>p.Manifest.Operations).Any(op=>op.Operation=="remove" && (PackagePaths.Overlaps(op.Destination,ExperimentalPackages.FileName)||PackagePaths.Overlaps(op.Destination,ExperimentalPackages.BaselinePath)));
-        foreach (var package in packageList)
+        foreach (var package in packages)
         foreach (var op in package.Manifest.Operations)
         {
-            if(mergeRegistry && !replacesRegistry && op.Destination.Equals(ExperimentalPackages.FileName,StringComparison.OrdinalIgnoreCase) && op.Operation is ("copy-only" or "update") && op.Files==null)
-            {
-                if(plan.registry!=null) throw new InvalidDataException("Multiple packages supplied wo_packages.ini.");
-                plan.registry=new(op.Operation,PackagePaths.Resolve(package.Folder,op.Source!),ExperimentalPackages.FileName,op.Sha256!);
+            // Older manifests could supply or retire the root registry as a single file.
+            // The launcher now owns it. Their other operations still apply normally.
+            if (op.Files == null && op.Destination.Equals(ExperimentalPackages.FileName,StringComparison.OrdinalIgnoreCase))
                 continue;
-            }
-            PackagePaths.Destination(op.Destination,op.Operation);
+            PackagePaths.Destination(op.Destination);
             var replacements=package.Manifest.Operations.Where(x=>x.Destination.Equals(op.Destination,StringComparison.OrdinalIgnoreCase)).ToArray();
             if (op.Operation == "remove" && replacements.Length==2 && ReferenceEquals(replacements[0],op) && replacements[1].Operation is ("copy-only" or "update"))
             {
                 if (destinations.Any(d => PackagePaths.Overlaps(d,op.Destination))) throw new InvalidDataException("Conflicting directory reset.");
                 plan.resets.Add(op.Destination);
-                plan.CheckRemoval(PackagePaths.Resolve(plan.root,op.Destination));
+                plan.CheckRemoval(plan.TargetPath(op.Destination));
                 continue;
             }
             if (destinations.Any(d => PackagePaths.Overlaps(d,op.Destination))) throw new InvalidDataException("Conflicting component operations at " + op.Destination);
             destinations.Add(op.Destination);
-            string destination = PackagePaths.Resolve(plan.root,op.Destination);
+            string destination = plan.TargetPath(op.Destination);
             if (op.Operation == "remove") { plan.removals.Add(op.Destination); plan.CheckRemoval(destination); continue; }
             if (op.Files != null)
             {
@@ -55,7 +48,6 @@ internal sealed class ComponentInstaller
             else plan.AddFile(op.Operation,PackagePaths.Resolve(package.Folder,op.Source!),op.Destination,op.Sha256!);
         }
         if(branchDlls != null) {
-            plan.expectedDlls.AddRange(branchDlls);
             var dllPaths=branchDlls.Select(d=>d.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             for(int i=0;i<plan.files.Count;i++)if(dllPaths.Contains(plan.files[i].Destination))plan.files[i]=plan.files[i] with { Operation="update" };
         }
@@ -74,10 +66,19 @@ internal sealed class ComponentInstaller
         }
         return plan;
     }
+    private string TargetPath(string relative)
+    {
+        string target = PackagePaths.Resolve(root,relative);
+        // Windows expands an existing 8.3 alias in GetFullPath. Check the
+        // resulting destination too, including when a plan is applied later.
+        if (OperatingSystem.IsWindows() && relative.Contains('~'))
+            PackagePaths.Destination(Path.GetRelativePath(root,target).Replace('\\','/'));
+        return target;
+    }
     private void AddFile(string operation,string source,string destination,string hash)
     {
-        PackagePaths.Destination(destination,operation);
-        string target = PackagePaths.Resolve(root,destination);
+        PackagePaths.Destination(destination);
+        string target = TargetPath(destination);
         if (!File.Exists(source)) throw new IOException("Missing package file: " + source);
         if (Directory.Exists(target)) throw new IOException("Expected a file: " + target);
         files.Add(new(operation,source,destination,hash));
@@ -109,24 +110,10 @@ internal sealed class ComponentInstaller
         try
         {
             var staged = new Dictionary<InstallFile,string>(); int checkedFiles = 0;
-            string? registryOriginal=null,baselineOriginal=null,incomingRegistry=null,mergedRegistry=null;
-            string registryPath=Configuration.Within(root,ExperimentalPackages.FileName),baselinePath=Configuration.Within(root,ExperimentalPackages.BaselinePath);
-            if(registry is {} supplied)
-            {
-                string temp=Configuration.Within(staging,"registry");File.Copy(supplied.Source,temp);
-                if(Hash(temp)!=supplied.Sha256)throw new InvalidDataException("Package registry payload hash mismatch.");
-                incomingRegistry=File.ReadAllText(temp,new System.Text.UTF8Encoding(false,true));
-                ExperimentalPackages.ValidateSupplied(incomingRegistry,expectedDlls);
-                registryOriginal=File.Exists(registryPath)?File.ReadAllText(registryPath):null;
-                baselineOriginal=File.Exists(baselinePath)?File.ReadAllText(baselinePath):null;
-                mergedRegistry=ExperimentalPackages.Merge(registryOriginal,baselineOriginal,incomingRegistry);
-                registryExpected=mergedRegistry;
-                if(File.Exists(registryPath)){using var check=File.Open(registryPath,FileMode.Open,FileAccess.ReadWrite,FileShare.None);}
-            }
             foreach (var file in files)
             {
                 token.ThrowIfCancellationRequested();
-                string target = PackagePaths.Resolve(root,file.Destination);
+                string target = TargetPath(file.Destination);
                 bool needed = IsResetFile(file.Destination) || !File.Exists(target) || ((file.Operation == "update" || overwriteCopyOnly) && Hash(target) != file.Sha256);
                 string temp = Configuration.Within(staging,(checkedFiles++).ToString());
                 using (var source = File.Open(file.Source,FileMode.Open,FileAccess.Read,FileShare.Read))
@@ -143,29 +130,22 @@ internal sealed class ComponentInstaller
                 }
                 report($"Verifying component files · {checkedFiles}/{files.Count}");
             }
-            foreach (var relative in removals.Concat(resets)) CheckRemoval(PackagePaths.Resolve(root,relative));
-            void CheckRegistrySnapshot()
-            {
-                if(registry==null)return;
-                if((File.Exists(registryPath)?File.ReadAllText(registryPath):null)!=registryOriginal || (File.Exists(baselinePath)?File.ReadAllText(baselinePath):null)!=baselineOriginal)
-                    throw new IOException("Component registrations changed during preparation. Resync to retry.");
-            }
-            CheckRegistrySnapshot();
+            foreach (var relative in removals.Concat(resets)) CheckRemoval(TargetPath(relative));
             // Replacement payloads have all been staged and verified before resetting directories.
             foreach (var relative in resets)
             {
                 token.ThrowIfCancellationRequested();
-                string target = PackagePaths.Resolve(root,relative);
+                string target = TargetPath(relative);
                 CheckRemoval(target);
                 if (Directory.Exists(target)) Directory.Delete(target,true);
                 else if (File.Exists(target)) File.Delete(target);
                 report("Reset component directory · " + relative);
             }
             int done = 0;
-            foreach (var directory in directories) { token.ThrowIfCancellationRequested(); Directory.CreateDirectory(PackagePaths.Resolve(root,directory)); }
+            foreach (var directory in directories) { token.ThrowIfCancellationRequested(); Directory.CreateDirectory(TargetPath(directory)); }
             foreach (var (file,temp) in staged)
             {
-                token.ThrowIfCancellationRequested(); string target = PackagePaths.Resolve(root,file.Destination);
+                token.ThrowIfCancellationRequested(); string target = TargetPath(file.Destination);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 if (file.Operation == "copy-only" && !overwriteCopyOnly && !IsResetFile(file.Destination))
                 {
@@ -178,21 +158,9 @@ internal sealed class ComponentInstaller
             // Explicit removals follow verified copies; absent targets are already complete.
             foreach (var relative in removals)
             {
-                token.ThrowIfCancellationRequested(); string target = PackagePaths.Resolve(root,relative); CheckRemoval(target);
+                token.ThrowIfCancellationRequested(); string target = TargetPath(relative); CheckRemoval(target);
                 if (Directory.Exists(target)) Directory.Delete(target,true); else if (File.Exists(target)) File.Delete(target);
                 report("Removed obsolete component path · " + relative);
-            }
-            if(registry!=null)
-            {
-                token.ThrowIfCancellationRequested();CheckRegistrySnapshot();
-                Configuration.SaveAtomic(registryPath,mergedRegistry!,registryOriginal);
-                try { Configuration.SaveAtomic(baselinePath,incomingRegistry!,baselineOriginal); }
-                catch {
-                    if(registryOriginal==null)File.Delete(registryPath);
-                    else Configuration.SaveAtomic(registryPath,registryOriginal,mergedRegistry);
-                    throw;
-                }
-                report("Updated package registrations and preserved user registrations.");
             }
             Verify(overwriteCopyOnly);
         }
@@ -201,21 +169,15 @@ internal sealed class ComponentInstaller
     private bool IsResetFile(string path) => resets.Any(r => path.Equals(r,StringComparison.OrdinalIgnoreCase)||path.StartsWith(r + "/",StringComparison.OrdinalIgnoreCase));
     public void Verify(bool verifyCopyOnly = false)
     {
-        if(registry!=null)
-        {
-            string path=Configuration.Within(root,ExperimentalPackages.FileName);
-            if(registryExpected==null||!File.Exists(path)||File.ReadAllText(path)!=registryExpected)throw new IOException("The package registry is not ready.");
-            ExperimentalPackages.Validate(registryExpected);
-        }
-        foreach (var directory in directories) if (!Directory.Exists(PackagePaths.Resolve(root,directory))) throw new IOException("Missing installed directory: " + directory);
+        foreach (var directory in directories) if (!Directory.Exists(TargetPath(directory))) throw new IOException("Missing installed directory: " + directory);
         foreach (var file in files)
         {
-            string target = PackagePaths.Resolve(root,file.Destination);
+            string target = TargetPath(file.Destination);
             if (!File.Exists(target) || ((file.Operation == "update" || verifyCopyOnly || IsResetFile(file.Destination)) && Hash(target) != file.Sha256)) throw new IOException("Installed component file is not ready: " + file.Destination);
         }
         foreach (var removal in removals)
         {
-            string target = PackagePaths.Resolve(root,removal);
+            string target = TargetPath(removal);
             if (File.Exists(target) || Directory.Exists(target)) throw new IOException("Obsolete component path remains: " + removal);
         }
     }

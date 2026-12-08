@@ -4,50 +4,67 @@ internal static class ExperimentalInstallTests
 {
     internal static void Run()
     {
-        string fixture=Path.Combine(Path.GetTempPath(),"wo-experimental-install-"+Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(fixture);
+        string fixture = Directory.CreateTempSubdirectory("wo-registry-install-").FullName;
         try
         {
-            void Check(bool condition,string message){if(!condition)throw new Exception(message);}
-            void Reject(Action action){try{action();}catch(Exception e) when(e is InvalidDataException or IOException){return;}throw new Exception("Unsafe experimental installation accepted.");}
-            void Write(string path,string text){Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,text);}
-            string root=Path.Combine(fixture,"runtime"),payload=Path.Combine(fixture,"payload");
-            string registry=Path.Combine(root,ExperimentalPackages.FileName);
-            string classic=Path.Combine(root,"configuration.ini");
-            Write(classic,"classic configuration must remain unchanged");
-            (ComponentPackage Package,BranchDll[] Dlls) Package(string binary,string body,bool includeRegistry=true,bool badHash=false)
+            string root = Directory.CreateDirectory(Path.Combine(fixture,"runtime")).FullName;
+            string payload = Directory.CreateDirectory(Path.Combine(fixture,"payload")).FullName;
+            string registry = Path.Combine(root,ExperimentalPackages.FileName);
+            string baseline = Path.Combine(root,"state/gui_injector/experimental-packages.state");
+            string binary = "bin/wo_core.dll";
+            string source = Path.Combine(payload,"core.dll");
+            File.WriteAllText(source,"current package binary");
+            string hash = GameLaunch.Hash(source);
+            var dll = new BranchDll(123,binary,"1.0.0",hash);
+            var operations = new List<ManifestOperation> {
+                new("copy-only",binary,"core.dll",hash,null),
+                new("copy-only","WO_PACKAGES.INI","legacy-registry.ini",new string('0',64),null)
+            };
+            ComponentInstaller Plan() => ComponentInstaller.Inspect(root,[new(payload,new(123,"1.0.0",operations))],[dll]);
+            void Check(bool condition,string message) { if (!condition) throw new Exception(message); }
+
+            // Registry payloads from older releases have no bearing on the package's binaries.
+            Plan().Apply(_=>{},CancellationToken.None);
+            Check(File.ReadAllText(Path.Combine(root,binary))=="current package binary","Legacy registry entry blocked installation");
+            Check(!File.Exists(registry) && !File.Exists(baseline),"Package created a registry or ownership baseline");
+
+            File.WriteAllText(registry,"# Player registry\r\n[component.user_mod]\r\nbinary=bin/user.dll\r\nenabled=0\r\n",System.Text.Encoding.UTF8);
+            Directory.CreateDirectory(Path.GetDirectoryName(baseline)!);
+            File.WriteAllText(baseline,"[component.core]\nbinary=bin-exp/wo_core.dll\nenabled=1\n");
+            byte[] originalRegistry = File.ReadAllBytes(registry), originalBaseline = File.ReadAllBytes(baseline);
+            string obsolete = "bin/old_core.dll";
+            File.WriteAllText(Path.Combine(root,obsolete),"retired");
+            operations.Insert(0,new("remove",ExperimentalPackages.FileName,null,null,null));
+            operations.Add(new("remove",obsolete,null,null,null));
+            operations.Add(new("update",ExperimentalPackages.FileName,"old-update.ini",new string('0',64),null));
+            File.WriteAllText(Path.Combine(root,binary),"older binary");
+            var refresh = Plan();
+            refresh.Apply(_=>{},CancellationToken.None,overwriteCopyOnly:true);
+            refresh.Verify(verifyCopyOnly:true);
+            Check(File.ReadAllText(Path.Combine(root,binary))=="current package binary" && !File.Exists(Path.Combine(root,obsolete)),
+                "Force refresh did not update the component binary or retire its obsolete file");
+            Check(File.ReadAllBytes(registry).SequenceEqual(originalRegistry) && File.ReadAllBytes(baseline).SequenceEqual(originalBaseline),
+                "A legacy package changed the launcher registry or its previous ownership baseline");
+
+            operations.Clear();
+            operations.Add(new("remove",ExperimentalPackages.FileName,null,null,null));
+            var retirement = Plan();
+            retirement.Apply(_=>{},CancellationToken.None);
+            retirement.Verify();
+            Check(File.ReadAllBytes(registry).SequenceEqual(originalRegistry),"Package retirement deleted the launcher registry");
+
+            void Reject(ManifestOperation operation)
             {
-                Write(Path.Combine(payload,"core.dll"),"new "+binary);
-                Write(Path.Combine(payload,"registry.ini"),body);
-                var operations=new List<ManifestOperation>{new("copy-only",binary,"core.dll",GameLaunch.Hash(Path.Combine(payload,"core.dll")),null)};
-                if(includeRegistry)operations.Add(new("copy-only",ExperimentalPackages.FileName,"registry.ini",badHash?new string('0',64):GameLaunch.Hash(Path.Combine(payload,"registry.ini")),null));
-                return (new(payload,new ComponentManifest(123,"1.0.0",operations)),new[]{new BranchDll(123,binary,"1.0.0",GameLaunch.Hash(Path.Combine(payload,"core.dll")))});
+                operations.Clear();
+                operations.Add(operation);
+                try { Plan(); }
+                catch (InvalidDataException) { return; }
+                throw new Exception("Package accepted a directory operation targeting the launcher registry");
             }
-            ComponentInstaller Plan((ComponentPackage Package,BranchDll[] Dlls) p)=>ComponentInstaller.Inspect(root,new[]{p.Package},p.Dlls,mergeRegistry:true);
-            string initial="[component.core]\nbinary=bin-exp/core.dll\nenabled=1\n";
-            var first=Package("bin-exp/core.dll",initial);Plan(first).Apply(_=>{},CancellationToken.None);
-            Check(File.ReadAllText(registry)==initial,"Initial registry missing");
-            Check(File.ReadAllText(Path.Combine(root,ExperimentalPackages.BaselinePath))==initial,"Registry ownership baseline missing");
-            string user="[component.user_mod]\nbinary=bin-exp/user.dll\nenabled=0\ndelay=13\nloadOrder=42\n";
-            File.AppendAllText(registry,user);
-            string changed="[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n";
-            var refresh=Package("bin/wo_core.dll",changed);Plan(refresh).Apply(_=>{},CancellationToken.None);
-            Check(File.ReadAllText(registry).Contains(user),"Refresh discarded third-party registration");
-            Check(ExperimentalPackages.Parse(File.ReadAllText(registry)).Single(e=>e.Id=="core").Binary=="bin/wo_core.dll","Managed mapping not updated across component directories");
-            Plan(refresh).Apply(_=>{},CancellationToken.None,overwriteCopyOnly:true);
-            Check(File.ReadAllText(registry).Contains(user),"Forced refresh discarded third-party registration");
-            Check(File.ReadAllText(classic)=="classic configuration must remain unchanged","Experimental touched classic registry");
-            string before=File.ReadAllText(registry);
-            var malformed=Package("bin-exp/new_core.dll","[component.core]\nbinary=bin-exp/new_core.dll\nenabled=0\n");
-            Reject(()=>Plan(malformed).Apply(_=>{},CancellationToken.None));
-            Check(!File.Exists(Path.Combine(root,"bin-exp/new_core.dll"))&&File.ReadAllText(registry)==before,"Invalid registry changed installed assets");
-            var hashFailure=Package("bin-exp/hash_core.dll",initial,badHash:true);
-            Reject(()=>Plan(hashFailure).Apply(_=>{},CancellationToken.None));
-            Check(!File.Exists(Path.Combine(root,"bin-exp/hash_core.dll"))&&File.ReadAllText(registry)==before,"Bad registry hash changed installed assets");
-            Plan(Package("bin-exp/missing_registry.dll",initial,includeRegistry:false));
-            Check(!File.Exists(Path.Combine(root,"bin-exp/missing_registry.dll")),"Missing registry changed assets");
-            Console.WriteLine("PASS: Experimental registry installation, managed mapping refresh, preserved third-party entries, forced refresh, preflight rejection and classic isolation.");
+            Reject(new("update","wo_packages.ini","payload",null,[]));
+            Reject(new("remove","WO_PACKAGES.INI/nested",null,null,null));
+            Console.WriteLine("PASS: legacy package install, refresh and removal preserve the launcher registry and prior ownership baseline.");
         }
-        finally {Directory.Delete(fixture,true);}
+        finally { Directory.Delete(fixture,true); }
     }
 }

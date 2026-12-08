@@ -76,9 +76,11 @@ internal static class PackagePaths
         if (Directory.Exists(result) && (File.GetAttributes(result) & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked package directories are not supported.");
         return result;
     }
-    internal static void Destination(string relative,string operation)
+    internal static void Destination(string relative)
     {
         Validate(relative);
+        if (Overlaps(relative,ExperimentalPackages.FileName))
+            throw new InvalidDataException("The launcher owns the root package registry: " + relative);
         if(relative.Split('/')[0].Equals("cache",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Manifest cannot manage cache: "+relative);
     }
     internal static bool Overlaps(string a,string b) => a.Equals(b,StringComparison.OrdinalIgnoreCase)

@@ -7,6 +7,8 @@ namespace WorldOverhaul.Injector;
 // informational only.
 internal sealed record DllInspection(bool Valid, string Status, long Size, string? Version, bool HasShutdown)
 {
+    // Available when the Describe export directly returns a readable descriptor.
+    internal string? ComponentId { get; init; }
     internal static DllInspection Broken(string status, long size = 0, string? version = null) => new(false, status, size, version, false);
 }
 
@@ -229,10 +231,13 @@ internal static class DllInspector
             // COMIMAGE_FLAGS_ILONLY: the image carries only managed IL.
             if ((image.U32(cor + 16) & 0x1) != 0) return Fail("Managed .NET assembly; a native component DLL is required");
         }
-        string? componentVersion = describeAddress == 0 ? null : StaticDescriptorVersion(describeAddress);
-        return new DllInspection(true, NativeStatus, bytes.LongLength, componentVersion, hasShutdown);
+        var descriptorInfo = ReadStaticDescriptor(describeAddress);
+        return new DllInspection(true, NativeStatus, bytes.LongLength, descriptorInfo?.Version, hasShutdown)
+        {
+            ComponentId = descriptorInfo?.Id
+        };
 
-        string? StaticDescriptorVersion(uint address)
+        (string Id, string Version)? ReadStaticDescriptor(uint address)
         {
             // The public x64 Describe export returns an address of immutable component_api.h data.
             // MSVC incremental builds can put one relative jump before the address-returning stub.
@@ -263,8 +268,10 @@ internal static class DllInspector
                 char c = (char)image.U16(id + 2L * i);
                 if (c == '\0')
                 {
-                    if (!ComponentSwitches.ValidId(componentId.ToString())) return null;
-                    return FormattableString.Invariant($"{image.U32(descriptor + 16)}.{image.U32(descriptor + 20)}.{image.U32(descriptor + 24)}");
+                    string idText = componentId.ToString();
+                    if (!ComponentSwitches.ValidId(idText)) return null;
+                    string version = FormattableString.Invariant($"{image.U32(descriptor + 16)}.{image.U32(descriptor + 20)}.{image.U32(descriptor + 24)}");
+                    return (idText, version);
                 }
                 componentId.Append(c);
             }

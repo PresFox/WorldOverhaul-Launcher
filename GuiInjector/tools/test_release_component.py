@@ -207,6 +207,17 @@ class ReleasePackaging(unittest.TestCase):
                 run(self.ini, prebuilt=True)
             self.assertEqual((output / 'manifest.json').read_bytes(), before)
 
+    def test_release_cannot_supply_the_local_registry(self):
+        output = run(self.ini, prebuilt=True)
+        original_recipe = self.ini.read_text()
+        before = (output / 'manifest.json').read_bytes()
+        (self.root / 'wo_packages.ini').write_text('[component.core]\nenabled=1\n')
+        self.ini.write_text(original_recipe + '$UPDATE wo_packages.ini wo_packages.ini\n')
+        with self.assertRaisesRegex(ValueError, 'manages wo_packages.ini locally'):
+            run(self.ini, prebuilt=True)
+        self.assertEqual((output / 'manifest.json').read_bytes(), before)
+        self.assertFalse((output / 'wo_packages.ini').exists())
+
 
 if __name__ == '__main__':
     unittest.main()

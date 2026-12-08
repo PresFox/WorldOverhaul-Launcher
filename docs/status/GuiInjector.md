@@ -1,3 +1,9 @@
+## Component registry generated after preparation (8 December 2026)
+
+After Workshop updates and subscription retirement, the launcher scans component DLLs in `WorldOverhaul/bin` before enabling Play. The root `wo_packages.ini` records each component ID and binary, with new components enabled. Reconciliation preserves existing enablement, delay, order and Loader settings. Workshop manifests cannot overwrite or remove the registry. Manual DLL imports share the preparation lock and enable a new component.
+
+The isolated Windows x64 Release build, launcher settings and branch suites passed. An offline scan of copies of the five installed component binaries registered Core, Diagnostics, Dronecam, Easy Start and Infrastructure. A copy of the building graph dependency was excluded. After disabling Dronecam, a second scan left the registry byte-for-byte identical. The package recipe suites passed all 22 tests.
+
 ## Launcher and Loader installer (8 December 2026)
 
 The MSI installs the launcher, its updater, application dependencies and defaults, Steam artwork and the root Stable Loader. Steam Workshop supplies runtime components and component configuration. The Linux helper uses the same MSI.

@@ -16,8 +16,8 @@ skipped. Save/Cancel closes the editor. Logs go to logs/definition_editor.log.
 
 Sign in to Steam before preparing the installation. Stable and Beta share the
 launcher. Your selected branch determines which component packages the launcher
-retrieves from Workshop. During preparation the launcher verifies the Loader for
-that branch and uses the paths registered in wo_packages.ini for component DLLs.
+retrieves from Workshop. The release catalogue supplies the paths and hashes
+used to verify the Loader and component DLLs during preparation.
 
 Launcher preferences are saved in config/launcher/settings.ini. On first
 launch, an installation with earlier launcher preferences can import them.

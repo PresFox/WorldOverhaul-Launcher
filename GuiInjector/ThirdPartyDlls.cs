@@ -48,13 +48,14 @@ internal static class ThirdPartyDlls
     // or listed as a third-party mod.
     private static readonly HashSet<string> ProtectedIds = new(StringComparer.OrdinalIgnoreCase)
         { "loader","core","workshopmanager","world_overhaul","worldoverhaul" };
-    private static readonly HashSet<string> ProtectedFileNames = new(StringComparer.OrdinalIgnoreCase)
-        { "core.dll","wo_core.dll","WorldOverhaulLoader.dll","WorldOverhaul.dll","workshopManager.dll","easy_start.dll","WorldOverhaul.Injector.dll" };
+    private static readonly HashSet<string> ProtectedImportNames = new(StringComparer.OrdinalIgnoreCase)
+        { "WorldOverhaulLoader.dll","easy_start.dll","WorldOverhaul.Injector.dll" };
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
         { "CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9" };
     private const string LoaderFileName = "WorldOverhaulLoader.dll";
     private static readonly HashSet<string> ReservedBinaries = new(StringComparer.OrdinalIgnoreCase)
-        { "core.dll","wo_core.dll","WorldOverhaul.dll","workshopManager.dll" };
+        { "core.dll","wo_core.dll","wo_infrastructure.dll","wo_diagnostics.dll","wo_dronecam.dll","wo_easy_start.dll",
+          "WorldOverhaul.dll","workshopManager.dll" };
 
     internal static (List<DllModEntry> Entries, string? Warning) Read(string runtimeRoot, InjectorSettings settings)
     {
@@ -74,7 +75,7 @@ internal static class ThirdPartyDlls
         var entries = new List<DllModEntry>();
         foreach (var component in registry.Components)
         {
-            if (component.Binary is null || registry.ManagedIds.Contains(component.Id) || IsManaged(component.Id,component.Binary,settings,registry.PackageBinaries)) continue;
+            if (component.Binary is null || IsManaged(component.Id,component.Binary,settings,registry.PackageBinaries)) continue;
             string? absolute = null, pathError = null;
             DllInspection inspection;
             try
@@ -97,7 +98,6 @@ internal static class ThirdPartyDlls
         RequireAllowed(settings);
         string fileName = Path.GetFileName(sourcePath);
         ValidateFileName(fileName);
-        string id = ComponentId(fileName);
         FileInfo source;
         try { source = new FileInfo(sourcePath); }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
@@ -110,20 +110,9 @@ internal static class ThirdPartyDlls
 
         // Admission validates the complete registry before anything is staged or
         // copied, so a broken or conflicting registration cannot be extended.
+        using var preparation = RequiredPreparation.Acquire(runtimeRoot);
         var registry = RequireValid(Load(runtimeRoot));
-        if (registry.Components.Any(c => c.Id.Equals(id,StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException($"Component ID '{id}' is already registered in wo_packages.ini. Rename the DLL or remove the existing section first.");
-        if (registry.ManagedIds.Contains(id))
-            throw new InvalidDataException($"Component ID '{id}' belongs to an installed package.");
-        string directoryName = "bin";
-        if (settings.IsDev)
-        {
-            // Developer builds may use an isolated binary directory. The validated
-            // Core registration identifies which directory the installation uses.
-            string coreBinary = FindComponent(registry,"core").Binary!;
-            directoryName = coreBinary.Split('/')[0];
-        }
-        string relative = directoryName + "/" + fileName;
+        string relative = "bin/" + fileName;
         if (registry.Binaries.TryGetValue(relative,out var owner))
             throw new InvalidDataException($"{relative} is already registered to {owner}. Rename the DLL.");
         if (ManagedOwner(relative,settings,registry.PackageBinaries) is { } managedOwner)
@@ -134,27 +123,21 @@ internal static class ThirdPartyDlls
         long loadOrder = NextLoadOrder(registry.Components);
 
         string staging = Configuration.Within(runtimeRoot,"cache/gui_injector/" + Guid.NewGuid().ToString("N") + ".tmp");
-        string? stagingDirectory = Path.GetDirectoryName(staging);
-        // Track only the directories this operation creates so cleanup never
-        // removes a pre-existing cache directory.
-        var created = new List<string>();
-        if (stagingDirectory != null)
-        {
-            for (string? directory = stagingDirectory; directory != null && !Directory.Exists(directory); directory = Path.GetDirectoryName(directory))
-                created.Add(directory);
-            Directory.CreateDirectory(stagingDirectory);
-        }
-        DllInspection? inspection = null;
         try
         {
             // Inspect the staged bytes that will be installed, so a change to
             // the selected file after inspection cannot install different bytes.
             CopyBounded(sourcePath,staging);
-            inspection = DllInspector.InspectComponent(staging);
+            var inspection = DllInspector.InspectComponent(staging);
             if (!inspection.Valid) throw new InvalidDataException($"Rejected {fileName}: {inspection.Status}.");
+            string id = inspection.ComponentId ?? ComponentId(fileName);
+            if (ProtectedIds.Contains(id) || InstalledComponents.KnownKind(id) != null)
+                throw new InvalidDataException($"Component ID '{id}' belongs to WorldOverhaul.");
+            if (registry.Components.Any(c => c.Id.Equals(id,StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException($"Component ID '{id}' is already registered in wo_packages.ini.");
             string newline = registry.Text.Contains("\r\n") ? "\r\n" : "\n";
             string section = (registry.Text.Length == 0 || registry.Text.EndsWith('\n') ? "" : newline)
-                + $"[component.{id}]{newline}binary={relative}{newline}delay=0{newline}loadOrder={loadOrder.ToString(CultureInfo.InvariantCulture)}{newline}enabled=0{newline}";
+                + $"[component.{id}]{newline}binary={relative}{newline}delay=0{newline}loadOrder={loadOrder.ToString(CultureInfo.InvariantCulture)}{newline}enabled=1{newline}";
             string updated = registry.Text + section;
             RequireValid(Parse(updated,registry.Bom,registry.Path));
             ExperimentalPackages.Validate(updated);
@@ -162,23 +145,22 @@ internal static class ThirdPartyDlls
             File.Move(staging,target,false);
             try { SaveConfiguration(registry.Path,updated,registry.Text,registry.Bom); }
             catch { TryDelete(target); throw; }
+            return new DllModEntry(id,relative,true,loadOrder,target,null,inspection);
         }
         finally
         {
             TryDelete(staging);
-            foreach (string directory in created) TryDeleteEmptyDirectory(directory);
         }
-        return Read(runtimeRoot,settings).Entries.FirstOrDefault(x => x.Id.Equals(id,StringComparison.OrdinalIgnoreCase))
-            ?? new DllModEntry(id,relative,false,loadOrder,target,null,inspection ?? DllInspection.Broken("Not inspected"));
     }
 
     internal static DllModEntry SetEnabled(string runtimeRoot, InjectorSettings settings, string id, bool enabled)
     {
         RequireAllowed(settings);
+        using var preparation = RequiredPreparation.Acquire(runtimeRoot);
         var registry = RequireValid(Load(runtimeRoot));
         var component = FindComponent(registry,id);
         if (component.Binary is null) throw new InvalidDataException($"[component.{component.Id}] is not a standalone DLL registration.");
-        if (ProtectedIds.Contains(component.Id) || registry.ManagedIds.Contains(component.Id))
+        if (ProtectedIds.Contains(component.Id))
             throw new InvalidDataException($"[component.{component.Id}] is a reserved WorldOverhaul component and cannot be switched here.");
         if (ManagedOwner(component.Binary,settings,registry.PackageBinaries) is { } owner)
             throw new InvalidDataException($"{component.Binary} belongs to {owner} and cannot be switched here.");
@@ -232,8 +214,8 @@ internal static class ThirdPartyDlls
             || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             throw new InvalidDataException("The selected file name contains unsupported characters.");
         if (ReservedNames.Contains(fileName[..^4])) throw new InvalidDataException("The selected file name is a reserved Windows device name.");
-        if (ProtectedFileNames.Contains(fileName))
-            throw new InvalidDataException(fileName + " is an official WorldOverhaul, Loader or injection binary. Rename the file and package the component differently.");
+        if (ReservedBinaries.Contains(fileName) || ProtectedImportNames.Contains(fileName))
+            throw new InvalidDataException(fileName + " is reserved for WorldOverhaul.");
     }
 
     internal static string ComponentId(string fileName)
@@ -272,12 +254,7 @@ internal static class ThirdPartyDlls
     {
         var (text,bom,path) = ReadConfiguration(runtimeRoot);
         ExperimentalPackages.Validate(text);
-        var registry = Parse(text,bom,path);
-        string baseline = Configuration.Within(runtimeRoot,ExperimentalPackages.BaselinePath);
-        if(File.Exists(baseline))
-            foreach(var entry in ExperimentalPackages.Parse(File.ReadAllText(baseline,new UTF8Encoding(false,true))))
-            { registry.PackageBinaries.Add(entry.Binary); registry.ManagedIds.Add(entry.Id); }
-        return registry;
+        return Parse(text,bom,path);
     }
 
     // The single managed/reserved predicate used by listing, enabling and
@@ -326,7 +303,7 @@ internal static class ThirdPartyDlls
     private static (string Text, bool Bom, string Path) ReadConfiguration(string runtimeRoot)
     {
         string path = Configuration.Within(runtimeRoot,"wo_packages.ini");
-        if (!File.Exists(path)) throw new IOException("Loader wo_packages.ini is missing.");
+        if (!File.Exists(path)) throw new IOException("Loader wo_packages.ini is missing. Prepare the installation before adding or changing DLL mods.");
         byte[] bytes = File.ReadAllBytes(path);
         if (bytes.Length > 1024 * 1024) throw new IOException("Loader wo_packages.ini is too large.");
         if (Array.IndexOf(bytes,(byte)0) >= 0) throw new InvalidDataException("Loader wo_packages.ini contains NUL bytes.");
@@ -359,15 +336,8 @@ internal static class ThirdPartyDlls
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    private static void TryDeleteEmptyDirectory(string directory)
-    {
-        try { if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any()) Directory.Delete(directory); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-    }
-
     private sealed record Registration(string Id, string? Binary, string? Package, bool Enabled, long LoadOrder, int Line, bool IsPackage);
-    private sealed record Registry(string Text, bool Bom, string Path, List<Registration> Components, List<Registration> Packages, List<string> Errors, HashSet<string> PackageBinaries, Dictionary<string,string> Binaries)
-    { internal HashSet<string> ManagedIds { get; } = new(StringComparer.OrdinalIgnoreCase); }
+    private sealed record Registry(string Text, bool Bom, string Path, List<Registration> Components, List<Registration> Packages, List<string> Errors, HashSet<string> PackageBinaries, Dictionary<string,string> Binaries);
     private sealed record SectionSpan(bool Component, bool Package, bool WellFormed, string Id, int Start, int Body, int End, int Line);
 
     // Structural admission shared by listing and mutation. Only component and

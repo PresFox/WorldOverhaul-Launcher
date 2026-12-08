@@ -49,7 +49,7 @@ public sealed partial class MainWindow
             if (!await EnsureLauncherCurrent(config,branchFeed,launcherInventory)) return;
         }
         if (branchFeed != null) log.Run("configuration.save-branch-rules",() => config.SaveBranchRules(branchFeed));
-        string snapshot = File.ReadAllText(config.FilePath);
+        string snapshot = config.SavedText;
         var settings = config.Settings;
         log.Write($"Preparation configuration: path={config.FilePath}; requiredItems={settings.RequiredWorkshopIds.Count}; subscriptionTimeoutSeconds={settings.SteamTimeoutSeconds}; downloadTimeoutSeconds={settings.SteamDownloadTimeoutSeconds}");
         SetStatus("Checking required subscriptions and downloads with Steam…");
@@ -66,7 +66,7 @@ public sealed partial class MainWindow
         await Task.Run(() =>
         {
             var packages = log.Run("packages.validate-manifests",() => RequiredPreparation.Packages(settings,result));
-            var installer = log.Run("packages.inspect-installation",() => ComponentInstaller.Inspect(RuntimeRoot,packages,settings.BranchDlls,mergeRegistry:!settings.IsDev));
+            var installer = log.Run("packages.inspect-installation",() => ComponentInstaller.Inspect(RuntimeRoot,packages,settings.BranchDlls));
             if (packages.Count > 0) GameLaunch.EnsureNotRunning(gameRoot);
             if (overwriteCopyOnly && !settings.IsDev) SetStatus("Force refresh: restoring all manifest files, including locally edited copy-only definitions…");
             log.Run("packages.apply-and-verify",() => installer.Apply(SetStatus,token,overwriteCopyOnly));
@@ -78,15 +78,28 @@ public sealed partial class MainWindow
             GameLaunch.EnsureNotRunning(gameRoot);
             log.Run("loader.prepare-policy",() => RequiredRuntime.PreparePolicy(RuntimeRoot));
             log.Run("catalogue.generate-marking-profiles",() => RoadMarkingLibrary.GenerateProfiles(RuntimeRoot));
-            log.Run("installation.validate",() => GameLaunch.Validate(gameRoot));
+            log.Run("installation.validate-game",() => GameLaunch.ValidateGameFiles(gameRoot));
         },token);
         CheckConfiguration();
         token.ThrowIfCancellationRequested();
         if(!settings.IsDev && (settings.RetiredWorkshopIds.Count>0 || settings.RetiredInjectorWorkshopIds.Count>0)) {
             SetStatus("Removing previous branch subscriptions…");
             inventory = await SteamInventory.QueryIsolated(gameRoot,token,settings.SteamTimeoutSeconds,retire:true);
-            CheckConfiguration();config.ClearRetired();
+            CheckConfiguration();
+            config.ClearRetired();
+            snapshot = config.SavedText;
         }
+        SetStatus("Checking installed component DLLs…");
+        await Task.Run(() => log.Run("packages.scan-bin",() =>
+        {
+            CheckConfiguration();
+            PackageRegistryScan.Reconcile(RuntimeRoot,token,registry =>
+            {
+                RequiredRuntime.Validate(RuntimeRoot,registry);
+                GameLaunch.EnsureNotRunning(gameRoot);
+                CheckConfiguration();
+            });
+        }),token);
         installationReady = true;
         SetStatus(settings.IsDev ? "Development files preserved · ready to play" : "Installation prepared and verified · ready to play");
         statusbar.Text = "INSTALLATION READY · GAME NOT STARTED";
@@ -155,7 +168,7 @@ internal static class RequiredPreparation
         // Remove only current requirements from the optional list, including entries
         // inserted by the older injector. Unrelated user selections remain intact.
         bool changed = ids.RemoveWhere(id => required.Contains(id)) > 0;
-        if (!changed && existing.RequiredContentIds.SetEquals(required)) return;
+        if (original != null && !changed && existing.RequiredContentIds.SetEquals(required)) return;
         Configuration.SaveAtomic(path,WorkshopCatalogue.SerializeWhitelist(existing.Enabled,ids,existing.LoadWorkshopWip,required),original);
     }
 }

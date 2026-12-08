@@ -677,7 +677,7 @@ workarounds to make injection succeed.
   and busy-operation guards. It does not enable individual DLL registrations.
   It gates the DLL mods page and import/toggle actions. Import standalone native
   x64 Loader components into bin without overwriting existing files; register
-  disabled with a loadOrder after existing components. Protect packaged and
+  enabled with a loadOrder after existing components. Protect packaged and
   launcher-managed registrations. Inspect candidate PE files and exports only;
   never execute or load a selected DLL to check compatibility. Static checks do
   not prove dependency resolution, ABI compatibility or runtime behavior.

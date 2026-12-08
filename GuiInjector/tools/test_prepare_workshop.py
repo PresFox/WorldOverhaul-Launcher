@@ -56,6 +56,18 @@ class Packaging(unittest.TestCase):
                     self.run_recipe()
                 self.assertFalse(self.output.exists())
 
+    def test_local_registry_is_reserved(self):
+        for action in ['copy-only', 'update', 'remove']:
+            for path in ['wo_packages.ini', 'WO_PACKAGES.INI', 'wo_packages.ini/child']:
+                with self.subTest(action=action, path=path):
+                    operation = {'operation': action, 'destination': path}
+                    if action != 'remove':
+                        operation['source'] = 'config/example/definition.ini'
+                    self.recipe['operations'] = [operation]
+                    with self.assertRaisesRegex(ValueError, 'manages wo_packages.ini locally'):
+                        self.run_recipe()
+                    self.assertFalse(self.output.exists())
+
     def test_exact_road_state_update_only(self):
         from prepare_workshop import destination
         path = 'state/infrastructure/roads/type_ids.state'

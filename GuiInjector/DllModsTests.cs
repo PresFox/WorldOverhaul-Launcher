@@ -109,7 +109,7 @@ internal static class DllModsTests
         Check(!DllInspector.Inspect(Write(fixtures,"directory_in_headers.dll",PeImage(new() { ExportDirectoryInHeaders = true }))).Valid,"Export directory in the PE headers accepted");
         Check(!DllInspector.Inspect(Write(fixtures,"truncated_section.dll",PeImage(new() { TruncatedSection = true }))).Valid,"Truncated raw section range accepted");
         Check(!DllInspector.Inspect(Write(fixtures,"name_past_section.dll",PeImage(new() { UnterminatedName = true }))).Valid,"Export name past its mapped section accepted");
-        CheckDescriptorVersions(fixtures);
+        CheckStaticDescriptors(fixtures);
 
         // 3. File-name and component-ID admission rules.
         Check(ThirdPartyDlls.ComponentId("My Mod v2.dll") == "my_mod_v2","File-name sanitizing failed");
@@ -119,6 +119,7 @@ internal static class DllModsTests
         Reject(() => ThirdPartyDlls.ValidateFileName("WorldOverhaulLoader.dll"),"protected Loader name");
         Reject(() => ThirdPartyDlls.ValidateFileName("workshopManager.dll"),"protected Workshop Manager name");
         Reject(() => ThirdPartyDlls.ValidateFileName("easy_start.dll"),"protected Easy Start name");
+        Reject(() => ThirdPartyDlls.ValidateFileName("wo_diagnostics.dll"),"protected modular Diagnostics binary");
         Reject(() => ThirdPartyDlls.ValidateFileName("..\\escape.dll"),"path traversal in the selected name");
         Reject(() => ThirdPartyDlls.ValidateFileName("sub/escape.dll"),"directory in the selected name");
         Reject(() => ThirdPartyDlls.ValidateFileName("component.txt"),"non-DLL selection");
@@ -168,7 +169,7 @@ internal static class DllModsTests
         var windowsFeed = settings with { BranchDlls = ImmutableArray.Create(BranchReleases.Dll(1,"bin-exp/easy_start.dll","0.1.0",new string('a',64))) };
         Reject(() => ThirdPartyDlls.SetEnabled(windowsPaths,windowsFeed,"easy_start",false),"Windows-path managed mapping switched");
 
-        // 5. Gated actions, then import: stage, inspect, register disabled at
+        // 5. Gated actions, then import: stage, inspect, register enabled at
         // max+1 and preserve every existing byte.
         string spaced = Write(sources,"Fixture Mod v2.dll",ComponentImageFixture());
         string original = File.ReadAllText(configuration);
@@ -177,26 +178,45 @@ internal static class DllModsTests
         Check(File.ReadAllText(configuration) == original,"A gated operation changed the configuration");
         var imported = ThirdPartyDlls.Import(runtime,settings,spaced);
         Check(imported.Id == "fixture_mod_v2","Derived component ID: " + imported.Id);
-        Check(!imported.Enabled,"Imported component was not registered disabled");
+        Check(imported.Enabled,"Imported component was not enabled for the next launch");
         Check(imported.LoadOrder == 901,"Imported loadOrder was " + imported.LoadOrder + " instead of max+1");
         Check(imported.Usable,"Imported component was not statically valid: " + imported.Detail);
         Check(File.Exists(Path.Combine(runtime,"bin","Fixture Mod v2.dll")),"Imported DLL was not copied into bin");
         string registered = File.ReadAllText(configuration);
         Check(registered.StartsWith(original,StringComparison.Ordinal),"Import changed existing configuration bytes");
-        Check(registered.Contains("[component.fixture_mod_v2]\r\nbinary=bin/Fixture Mod v2.dll\r\ndelay=0\r\nloadOrder=901\r\nenabled=0"),
+        Check(registered.Contains("[component.fixture_mod_v2]\r\nbinary=bin/Fixture Mod v2.dll\r\ndelay=0\r\nloadOrder=901\r\nenabled=1"),
             "Imported section text: " + registered[original.Length..]);
         Check(File.ReadAllBytes(configuration).Take(3).SequenceEqual(new byte[]{0xEF,0xBB,0xBF}),"Import dropped the UTF-8 BOM");
         var second = ThirdPartyDlls.Import(runtime,beta,Write(sources,"second_mod.dll",ComponentImageFixture()));
         string development = Variant("development",Fixture().Replace("bin/core.dll",@"bin-exp\core.dll"));
         var devImport = ThirdPartyDlls.Import(development,beta with { IsDev = true },spaced);
-        Check(devImport.Binary == "bin-exp/Fixture Mod v2.dll" && devImport.Usable,"Developer import did not use Core's bin-exp directory");
+        Check(devImport.Binary == "bin/Fixture Mod v2.dll" && devImport.Usable,"Developer import did not use bin");
         string migrated = Variant("migrated",Fixture().Replace("bin/core.dll","bin-exp/core.dll"));
         var migratedImport = ThirdPartyDlls.Import(migrated,beta,spaced);
         Check(migratedImport.Binary == "bin/Fixture Mod v2.dll" && migratedImport.Usable,"Production import used a legacy binary directory");
         Check(ThirdPartyDlls.SetEnabled(runtime,beta,second.Id,true).Enabled,"Beta could not enable an imported mod");
         Check(second.LoadOrder == 902,"Second import loadOrder was " + second.LoadOrder);
         Check(!Directory.EnumerateFiles(runtime,"*.tmp",SearchOption.AllDirectories).Any(),"Import left a staging file");
-        Check(!Directory.Exists(Path.Combine(runtime,"cache")),"Import left a staging directory");
+        string descriptorSource = Write(sources,"renamed-file.dll",DescriptorImageFixture("survey_mod"));
+        var renamed = ThirdPartyDlls.Import(runtime,settings,descriptorSource);
+        Check(renamed.Id == "survey_mod" && renamed.Enabled && renamed.Binary == "bin/renamed-file.dll"
+            && File.ReadAllText(configuration).Contains("[component.survey_mod]\r\nbinary=bin/renamed-file.dll"),
+            "A renamed DLL did not register under its authored component ID");
+        Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"second-name.dll",DescriptorImageFixture("survey_mod"))),
+            "duplicate descriptor ID under a different filename");
+        foreach (string official in new[] { "loader", "core", "workshopmanager", "infrastructure", "dronecam", "diagnostics", "easy_start" })
+            Reject(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"renamed-official.dll",DescriptorImageFixture(official))),
+                "renamed DLL using the official ID " + official);
+        Check(!File.Exists(Path.Combine(runtime,"bin","second-name.dll")) && !File.Exists(Path.Combine(runtime,"bin","renamed-official.dll")),
+            "A rejected descriptor was copied");
+        string beforeLock = File.ReadAllText(configuration);
+        using (RequiredPreparation.Acquire(runtime))
+        {
+            RejectFile(() => ThirdPartyDlls.Import(runtime,settings,Write(sources,"locked.dll",ComponentImageFixture())), "concurrent preparation and import");
+            RejectFile(() => ThirdPartyDlls.SetEnabled(runtime,settings,renamed.Id,false), "concurrent preparation and toggle");
+        }
+        Check(File.ReadAllText(configuration) == beforeLock && !File.Exists(Path.Combine(runtime,"bin","locked.dll")),
+            "An import or toggle changed the installation while another preparation held the lock");
 
         // 6. Duplicate, protected, colliding and unrunnable imports are refused
         // without changing the configuration or copying a file.
@@ -231,7 +251,7 @@ internal static class DllModsTests
         finally { File.SetAttributes(rollbackConfiguration,FileAttributes.Normal); }
         Check(!File.Exists(Path.Combine(rollback,"bin","rollback_mod.dll")),"Failed import left its copied DLL behind");
         Check(File.Exists(keep) && File.ReadAllText(rollbackConfiguration) == rollbackBefore,"Failed import damaged pre-existing files");
-        Check(!Directory.Exists(Path.Combine(rollback,"cache")),"Failed import left a staging directory");
+        Check(!Directory.EnumerateFiles(rollback,"*.tmp",SearchOption.AllDirectories).Any(),"Failed import left staged files");
         string linkedRoot = Variant("linked-root",Fixture());
         string outside = Path.Combine(work,"outside-root"); Directory.CreateDirectory(outside);
         if (TryJunction(Path.Combine(linkedRoot,"bin"),outside))
@@ -298,16 +318,18 @@ internal static class DllModsTests
         {
             string directory = Variant(name,text);
             Reject(() => ThirdPartyDlls.Import(directory,settings,variantSource),$"admission: {name}");
-            Check(!File.Exists(Path.Combine(directory,"bin","variant_mod.dll")) && !Directory.Exists(Path.Combine(directory,"cache")),$"Admission staged or copied a file for {name}");
+            Check(!File.Exists(Path.Combine(directory,"bin","variant_mod.dll")) && !Directory.EnumerateFiles(directory,"*.tmp",SearchOption.AllDirectories).Any(),$"Admission staged or copied a file for {name}");
             Check(ThirdPartyDlls.Read(directory,settings).Warning != null,$"Invalid registry reported no warning for {name}");
             Reject(() => ThirdPartyDlls.SetEnabled(directory,settings,"easy_start",false),$"mutation admission: {name}");
         }
         string packageOwned = Variant("package-owned",Fixture());
         Check(!ThirdPartyDlls.Read(packageOwned,settings).Entries.Any(e => e.Id == "shared"),"A supplied mapping was listed as third-party");
-        string receipt = Configuration.Within(packageOwned,ExperimentalPackages.BaselinePath);
+        string receipt = Configuration.Within(packageOwned,"state/gui_injector/experimental-packages.state");
         Directory.CreateDirectory(Path.GetDirectoryName(receipt)!);
         File.WriteAllText(receipt,Fixture("[component.variant_mod]\nbinary=bin/packaged_variant.dll\nenabled=0\n"));
-        Reject(() => ThirdPartyDlls.Import(packageOwned,settings,variantSource),"import with a package-owned ID and a new filename");
+        var formerlyPackaged = ThirdPartyDlls.Import(packageOwned,settings,variantSource);
+        Check(formerlyPackaged.Enabled && !ThirdPartyDlls.SetEnabled(packageOwned,settings,formerlyPackaged.Id,false).Enabled,
+            "An obsolete receipt blocked an explicitly imported mod");
         string tolerantText = Fixture() + "[mystery]\nfoo=bar\n";
         string tolerant = Variant("tolerant",tolerantText);
         Reject(() => ThirdPartyDlls.Import(tolerant,settings,Write(sources,"tolerant_mod.dll",ComponentImageFixture())),"unknown component registry section");
@@ -408,7 +430,7 @@ internal static class DllModsTests
         Console.WriteLine("PASS: DLL support key/value boolean, static PE/export/managed admission and file-name/component-ID rules.");
         Console.WriteLine("PASS: entry point must be file-backed executable-section code; header, data, truncated-range and section-crossing export names are refused.");
         Console.WriteLine("PASS: third-party listing excludes mandatory, packaged, package-owned and feed-managed mappings and reports invalid registrations.");
-        Console.WriteLine("PASS: import validates the whole registry before staging, registers disabled at max(loadOrder)+1, rolls back its own file and refuses duplicates, protected names, overflow and malformed configuration.");
+        Console.WriteLine("PASS: explicit import stages and inspects the DLL, registers its component ID enabled in bin, shares the preparation lock and preserves protected registrations.");
         Console.WriteLine("PASS: enabling revalidates the installed DLL, missing DLLs stay visible and disableable, managed mappings cannot be switched, and toggles preserve unrelated bytes, the BOM and external edits.");
         Console.WriteLine("PASS: picker target helper refuses a stale installation or reloaded configuration.");
         Console.WriteLine("PASS: the settings toggle persists dll_allowed=1/0, preserves BOM/CRLF/comments, is idempotent and refuses an external edit.");
@@ -457,9 +479,6 @@ internal static class DllModsTests
         var config = InjectorConfiguration.LoadOrCreate(runtime);
         File.WriteAllText(Path.Combine(runtime,"wo_packages.ini"),
             Fixture("[component.broken_mod]\r\nbinary=bin/broken.dll\r\nloadOrder=20\r\nenabled=1\r\n"),new UTF8Encoding(true));
-        string baseline = Configuration.Within(runtime,ExperimentalPackages.BaselinePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(baseline)!);
-        File.WriteAllText(baseline,"[component.core]\nbinary=bin/core.dll\nenabled=1\n[component.shared]\nbinary=bin/shared.dll\nenabled=0\n");
         File.Copy(Write(Path.Combine(root,"fixtures"),"ok.dll",ComponentImageFixture()),Path.Combine(runtime,"bin","other.dll"),true);
         File.WriteAllBytes(Path.Combine(runtime,"bin","broken.dll"),[0x4D,0x5A,0x01]);
         string navigation = Path.Combine(runtime,"navigation.ini");
@@ -496,7 +515,7 @@ internal static class DllModsTests
             Check(HasPageButton(),"DLL mods entry was not added when navigation.ini omitted it");
             window.Navigate(ThirdPartyDlls.PageId); Dispatcher.UIThread.RunJobs();
             var toggles = window.GetVisualDescendants().OfType<ToggleSwitch>().ToArray();
-            Check(toggles.Length == 5,"Expected five standalone rows, found " + toggles.Length);
+            Check(toggles.Length == 6,"Expected six standalone rows, found " + toggles.Length);
             Check(toggles.All(t => t.IsEnabled == (AutomationProperties.GetName(t) is "Enable broken.dll" or "Enable other.dll" or "Enable easy_start.dll")),
                 "Unexpected switch availability: " + string.Join(",",toggles.Select(t => AutomationProperties.GetName(t) + "=" + t.IsEnabled)));
             Check(toggles.Single(t => AutomationProperties.GetName(t) == "Enable broken.dll").IsChecked == true,"Broken DLL was not shown enabled");
@@ -608,63 +627,70 @@ internal static class DllModsTests
 
     internal enum ExportPlacement { Text, Data, Headers }
 
-    private static void CheckDescriptorVersions(string fixtures)
+    private static void CheckStaticDescriptors(string fixtures)
     {
         const int descriptor = 0x300, entry = 0x400;
         DllInspection Read(byte[] image) => DllInspector.InspectComponent(Write(fixtures, "version-fixture.dll", image));
 
-        byte[] DescriptorImage(int major, int minor, int patch, bool jump = false)
-        {
-            var image = ComponentImageFixture();
-            const ulong imageBase = 0x180000000;
-            const int rdata = 0x200, rdataRva = 0x1000, textRva = 0x2000;
-            const int id = 0x368, compatibleGame = 0x378, compatibleGames = 0x2F8;
-            void Pointer(int offset, ulong value) => BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(offset, 8), value);
-            ulong DataAddress(int offset) => imageBase + (uint)(rdataRva + offset - rdata);
-            Pointer(0x58 + 24, imageBase); // ImageBase in the PE32+ optional header.
-            Write32(image, descriptor, 2);
-            Write32(image, descriptor + 4, 104);
-            Pointer(descriptor + 8, DataAddress(id));
-            Write32(image, descriptor + 16, major);
-            Write32(image, descriptor + 20, minor);
-            Write32(image, descriptor + 24, patch);
-            Write32(image, descriptor + 28, 1);
-            Pointer(descriptor + 48, imageBase + textRva + 0x60);
-            image[entry + 0x60] = 0xC3;
-            Pointer(descriptor + 88, DataAddress(compatibleGames));
-            Pointer(compatibleGames, DataAddress(compatibleGame));
-            Write32(image, descriptor + 96, 1);
-            Encoding.Unicode.GetBytes("fixture\0").CopyTo(image, id);
-            Encoding.Unicode.GetBytes(new string('a', 64) + "\0").CopyTo(image, compatibleGame);
-
-            int getter = entry;
-            if (jump)
-            {
-                getter += 0x20;
-                image[entry] = 0xE9;
-                Write32(image, entry + 1, getter - entry - 5);
-            }
-            byte[] returnDescriptor = [0x48, 0x8D, 0x05, 0, 0, 0, 0, 0xC3];
-            returnDescriptor.CopyTo(image, getter);
-            Write32(image, getter + 3, rdataRva + descriptor - rdata - (textRva + getter - entry + 7));
-            return image;
-        }
-
-        Check(Read(DescriptorImage(7, 12, 34)).Version == "7.12.34", "Direct component descriptor version was not read.");
-        Check(Read(DescriptorImage(12, 0, 567, jump: true)).Version == "12.0.567", "Jumped component descriptor version was not read on refresh.");
-        var shortDescriptor = DescriptorImage(7, 12, 34);
+        Check(Read(DescriptorImageFixture("easy_start", 7, 12, 34)) is { ComponentId: "easy_start", Version: "7.12.34" },
+            "Direct component descriptor identity and version were not read.");
+        Check(Read(DescriptorImageFixture("core", 12, 0, 567, jump: true)) is { ComponentId: "core", Version: "12.0.567" },
+            "Jumped component descriptor identity and version were not read.");
+        var shortDescriptor = DescriptorImageFixture("fixture", 7, 12, 34);
         Write32(shortDescriptor, descriptor + 4, 16);
-        Check(Read(shortDescriptor).Version == null, "Short descriptor supplied a version.");
-        var unknownAbi = DescriptorImage(7, 12, 34);
+        Check(Read(shortDescriptor) is { Version: null, ComponentId: null }, "Short descriptor supplied metadata.");
+        var unknownAbi = DescriptorImageFixture("fixture", 7, 12, 34);
         Write32(unknownAbi, descriptor, 99);
-        Check(Read(unknownAbi).Version == null, "Unknown descriptor ABI supplied a version.");
-        var badId = DescriptorImage(7, 12, 34);
+        Check(Read(unknownAbi) is { Version: null, ComponentId: null }, "Unknown descriptor ABI supplied metadata.");
+        var badId = DescriptorImageFixture("fixture", 7, 12, 34);
         BinaryPrimitives.WriteUInt64LittleEndian(badId.AsSpan(descriptor + 8, 8), ulong.MaxValue);
-        Check(Read(badId).Version == null, "Out-of-image component id supplied a version.");
-        var dynamicGetter = DescriptorImage(7, 12, 34);
+        Check(Read(badId) is { Version: null, ComponentId: null }, "Out-of-image component ID supplied metadata.");
+        Check(Read(DescriptorImageFixture("invalid.id")) is { ComponentId: null }, "Invalid registry section ID was discovered.");
+        Check(Read(PeImage(new() { Export = "LibraryFunction" })) is { Valid: false, ComponentId: null },
+            "A native dependency without Describe was admitted as a component.");
+        var dynamicGetter = DescriptorImageFixture("fixture", 7, 12, 34);
         dynamicGetter[entry] = 0xC3;
         var unrecognized = Read(dynamicGetter);
-        Check(unrecognized.Valid && unrecognized.Version == null, "An unknown getter should remain an admitted export with an unknown version.");
+        Check(unrecognized is { Valid: true, Version: null, ComponentId: null }, "An unknown getter should remain an admitted export with unknown metadata.");
+    }
+
+    internal static byte[] DescriptorImageFixture(string componentId, int major = 0, int minor = 1, int patch = 0, bool jump = false)
+    {
+        var image = ComponentImageFixture();
+        const ulong imageBase = 0x180000000;
+        const int rdata = 0x200, rdataRva = 0x1000, textRva = 0x2000;
+        const int descriptor = 0x300, entry = 0x400, id = 0x2A0, compatibleGames = 0x2F8, compatibleGame = 0x378;
+        byte[] idBytes = Encoding.Unicode.GetBytes(componentId + "\0");
+        if (idBytes.Length > compatibleGames - id) throw new ArgumentOutOfRangeException(nameof(componentId));
+        void Pointer(int offset, ulong value) => BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(offset, 8), value);
+        ulong DataAddress(int offset) => imageBase + (uint)(rdataRva + offset - rdata);
+        Pointer(0x58 + 24, imageBase); // ImageBase in the PE32+ optional header.
+        Write32(image, descriptor, 2);
+        Write32(image, descriptor + 4, 104);
+        Pointer(descriptor + 8, DataAddress(id));
+        Write32(image, descriptor + 16, major);
+        Write32(image, descriptor + 20, minor);
+        Write32(image, descriptor + 24, patch);
+        Write32(image, descriptor + 28, 1);
+        Pointer(descriptor + 48, imageBase + textRva + 0x60);
+        image[entry + 0x60] = 0xC3;
+        Pointer(descriptor + 88, DataAddress(compatibleGames));
+        Pointer(compatibleGames, DataAddress(compatibleGame));
+        Write32(image, descriptor + 96, 1);
+        idBytes.CopyTo(image, id);
+        Encoding.Unicode.GetBytes(new string('a', 64) + "\0").CopyTo(image, compatibleGame);
+
+        int getter = entry;
+        if (jump)
+        {
+            getter += 0x20;
+            image[entry] = 0xE9;
+            Write32(image, entry + 1, getter - entry - 5);
+        }
+        byte[] returnDescriptor = [0x48, 0x8D, 0x05, 0, 0, 0, 0, 0xC3];
+        returnDescriptor.CopyTo(image, getter);
+        Write32(image, getter + 3, rdataRva + descriptor - rdata - (textRva + getter - entry + 7));
+        return image;
     }
 
     internal sealed record PeOptions

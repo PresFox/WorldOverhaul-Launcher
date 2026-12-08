@@ -52,6 +52,7 @@ internal sealed partial class InjectorConfiguration
     public string FilePath { get; }
     public InjectorSettings Settings { get; private set; }
     private string original;
+    internal string SavedText => original;
     private readonly bool bom;
     private InjectorConfiguration(string path, string text, bool bom, InjectorSettings settings) { FilePath = path; original = text; this.bom = bom; Settings = settings; }
     // Parse and conflict checks work on BOM-free text, so the marker the reader

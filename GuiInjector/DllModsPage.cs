@@ -15,14 +15,12 @@ public sealed partial class MainWindow
     private void DllMods()
     {
         var snapshot = ThirdPartyDlls.Read(RuntimeRoot,injectorConfig.Settings);
-        page.Children.Add(Text(injectorConfig.Settings.IsDev
-            ? "New DLLs go into the directory registered for Core. Changes take effect the next time the game starts."
-            : "New DLLs go into bin. Changes take effect the next time the game starts.",true));
+        page.Children.Add(Text("Add DLL copies your selected component into bin and enables it for the next game launch.",true));
         var add = StyleLauncherAction(AsyncButton("Add DLL…",AddDllMod), "launcherSave");
         add.IsEnabled = !busy;
         Avalonia.Automation.AutomationProperties.SetName(add,"Add DLL");
         page.Children.Add(add);
-        page.Children.Add(Text("The launcher inspects the selected file without loading it: it must be a 64-bit Windows component DLL that exports WorldOverhaulComponentDescribe. The filename must match the component ID declared by its author. Dependencies, descriptor ID, ABI compatibility and runtime behaviour are not verified.",true));
+        page.Children.Add(Text("Choose a 64-bit Windows DLL that exports WorldOverhaulComponentDescribe. The launcher reads the component ID from the file when available, or derives it from the filename. The Loader checks compatibility at startup.",true));
         if (snapshot.Warning is { } warning) page.Children.Add(Text(warning,true));
         if (snapshot.Entries.Count == 0)
         {
@@ -109,7 +107,7 @@ public sealed partial class MainWindow
                 return;
             }
             var entry = await Task.Run(() => ThirdPartyDlls.Import(root,settings,path));
-            SetStatus(entry.FileName + " registered as component " + entry.Id + ", disabled, for the next game launch.");
+            SetStatus(entry.FileName + " enabled as component " + entry.Id + " for the next game launch.");
         }
         catch (Exception ex) { log.WriteException("HANDLED DLL import failed",ex); DisplayStatus(ex.Message); }
         finally

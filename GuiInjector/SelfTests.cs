@@ -57,6 +57,7 @@ internal static class SelfTests
             WorkshopTests.Run(root);
             ComponentSwitchTests.Run(root);
             DllModsTests.Run(root);
+            PackageRegistryScanTests.Run(root);
             InjectorConfigurationTests.Run(root);
             InjectorVersionTests.Run(root).GetAwaiter().GetResult();
             InjectorPackageTests.Run(root).GetAwaiter().GetResult();

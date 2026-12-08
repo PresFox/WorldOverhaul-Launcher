@@ -5,9 +5,9 @@ namespace WorldOverhaul.Injector;
 
 internal static class RequiredRuntime
 {
-    internal static void Validate(string root)
+    internal static void Validate(string root, string? registry = null)
     {
-        var entries = ExperimentalPackages.Validate(ExperimentalPackages.ReadText(root));
+        var entries = ExperimentalPackages.Validate(registry ?? ExperimentalPackages.ReadText(root));
         foreach (var entry in entries.Where(component => component.Enabled))
             GameLaunch.VerifyPe64(Configuration.Within(root, entry.Binary));
         // The built-in Loader filter owns the Workshop policy. Its INI is still

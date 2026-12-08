@@ -84,15 +84,15 @@ internal static class ComponentPreparationTests
             File.ReadAllText(Path.Combine(controlRoot,"config/gui/local.ini")) == "unlisted GUI" &&
             File.ReadAllText(Path.Combine(controlRoot,"config/definitions/edited.ini")) == "user definition",
             "Managed config updates failed or overwrote unrelated/copy-only definitions.");
-        foreach (string action in new[]{"update","copy-only","remove"})
-            PackagePaths.Destination("configuration.ini",action);
+        PackagePaths.Destination("configuration.ini");
         Console.WriteLine("PASS: explicit config file/directory updates during normal preparation; copy-only edits/unlisted files retained; root configuration.ini permitted.");
         Reject(() => ComponentInstaller.Inspect(runtime,packages.Concat(packages)));
         foreach (string destination in new[]{"../escape","C:/escape","config/../escape","bin/CON.dll","bin/x:ads","cache","CACHE/test"})
             Reject(() => ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[new("update",destination,"payload/core.dll",Hash("release 2"),null)]))]));
-        foreach(string action in new[]{"copy-only","update","remove"})foreach(string cachePath in new[]{"cache","Cache/nested/file"})Reject(()=>PackagePaths.Destination(cachePath,action));
+        foreach(string protectedPath in new[]{"cache","Cache/nested/file","wo_packages.ini","WO_PACKAGES.INI/nested"})
+            Reject(()=>PackagePaths.Destination(protectedPath));
         Write(package,"payload/empty.ini","# test settings\n");
-        foreach(string path in new[]{"config/launcher/settings.ini","navigation.ini","configuration.ini","wo_packages.ini",".metadata","src/test","logs/test","state/x.state","bin/workshopManager.dll"}) {
+        foreach(string path in new[]{"config/launcher/settings.ini","navigation.ini","configuration.ini",".metadata","src/test","logs/test","state/x.state","bin/workshopManager.dll"}) {
             var inside=ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[new("update",path,"payload/empty.ini",Hash("# test settings\n"),null)]))]);
             inside.Apply(_=>{},CancellationToken.None);inside.Verify();
             var remove=ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[new("remove",path,null,null,null)]))]);

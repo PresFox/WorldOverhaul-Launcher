@@ -26,6 +26,7 @@ internal static class Program
                 InjectorPackageTests.Run(output).GetAwaiter().GetResult();
                 WorkshopTests.Run(output);
                 ComponentPreparationTests.Run(output);
+                PackageRegistryScanTests.Run(output);
                 DllModsTests.Run(output);
                 BugReportTests.Run(output).GetAwaiter().GetResult();
                 Console.WriteLine("PASS: launcher settings, migration, dependent writers and package contracts. No Steam/game calls.");

@@ -38,7 +38,9 @@ def relative(value):
 
 def destination(value, operation):
     relative(value)
-    require(value.split('/')[0].lower() != 'cache', 'Manifest cannot manage cache')
+    root = value.split('/')[0].lower()
+    require(root != 'cache', 'Manifest cannot manage cache')
+    require(root != 'wo_packages.ini', 'The launcher manages wo_packages.ini locally')
 
 
 def no_links(path):

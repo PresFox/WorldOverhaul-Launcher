@@ -36,7 +36,11 @@ release catalogue. Assign a new version when the payload changes.
 
 Destinations are relative to **WorldOverhaul/**. Core supplies
 `WorldOverhaulLoader.dll` at that root and its registered component DLL under
-`bin/` or `bin-exp/`. The launcher owns the root `configuration.ini`.
+`bin/`. The launcher creates `wo_packages.ini` after Workshop preparation by
+scanning the installed DLLs directly in `bin/`. Package recipes must omit
+the registry. Older manifest operations naming that file are ignored.
+Newly discovered components start enabled. Later scans preserve the player's
+enabled, delay and load-order choices for each surviving component.
 Paths use `/` and cannot traverse links or parents. Launcher, source, cache, logs
 and generated state paths are excluded. Component configuration accepts explicit `copy-only`
 or `update` operations; removal of config paths remains prohibited.

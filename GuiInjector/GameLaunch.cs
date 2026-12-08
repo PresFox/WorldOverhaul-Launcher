@@ -22,13 +22,17 @@ internal static class GameLaunch
     public static string Hash(string path) { using var file = File.OpenRead(path); return Convert.ToHexString(SHA256.HashData(file)); }
     public static void Validate(string gameRoot)
     {
+        ValidateGameFiles(gameRoot);
+        RequiredRuntime.Validate(Configuration.Within(gameRoot,"WorldOverhaul"));
+    }
+
+    internal static void ValidateGameFiles(string gameRoot)
+    {
         string game = Configuration.Within(gameRoot, "SOVIET64.exe"), loader = Configuration.Within(gameRoot, "WorldOverhaul/WorldOverhaulLoader.dll");
         VerifyPe64(game); VerifyPe64(loader);
         string gameHash = Hash(game);
         SessionLog.Current?.Write($"Game validation: path={game}; sha256={gameHash}; expectedSha256={SupportedGameHash}; loader={loader}; loaderSha256={Hash(loader)}");
         if (gameHash != SupportedGameHash) throw new IOException("This game build has not been validated for this launcher.");
-        string runtime = Configuration.Within(gameRoot,"WorldOverhaul");
-        RequiredRuntime.Validate(runtime);
     }
 
     internal static void EnsureNotRunning(string gameRoot)
