@@ -11,6 +11,7 @@ namespace WorldOverhaul.Injector;
 internal static class DefinitionEditorHeader
 {
     internal const double PageInset = 12, ContentSpacing = 8, SelectorButtonHeight = 34;
+    const double TabHeight = 48, TabFontSize = 15;
     static readonly IBrush Selected = Brush.Parse("#454C3C"), Hover = Brush.Parse("#EEE4CD"),
         Idle = Brush.Parse("#DFD8C6"), Accent = Brush.Parse("#B49A58"), Edge = Brush.Parse("#B4AD96"),
         Ink = Brush.Parse("#353D30");
@@ -23,14 +24,14 @@ internal static class DefinitionEditorHeader
         return tabs;
     }
 
-    internal static TabItem Tab(string title, string? name = null, Control? caption = null)
+    internal static TabItem Tab(string title, string? name = null, Control? caption = null, bool shareButtonWidth = false)
     {
         var tab = new TabItem { Header = caption ?? (object)title, Name = name,
-            FontSize = 15, FontWeight = FontWeight.SemiBold, Height = 48, Margin = new(0, 0, 6, 0) };
+            FontSize = TabFontSize, FontWeight = FontWeight.SemiBold, Height = TabHeight, Margin = new(0, 0, 6, 0) };
         AutomationProperties.SetName(tab, title);
         tab.Template = new FuncControlTemplate<TabItem>((control, _) =>
         {
-            var label = new ContentPresenter { Content = control.Header, FontSize = 15, FontWeight = FontWeight.SemiBold,
+            var label = new ContentPresenter { Content = control.Header, FontSize = TabFontSize, FontWeight = FontWeight.SemiBold,
                 VerticalContentAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Center };
             var border = new Border { Padding = new(14, 7), CornerRadius = new(4), BorderThickness = new(2), Child = label };
             void Refresh()
@@ -47,29 +48,40 @@ internal static class DefinitionEditorHeader
             border.AttachedToVisualTree += (_, _) => { control.PropertyChanged += Changed; Refresh(); };
             border.DetachedFromVisualTree += (_, _) => control.PropertyChanged -= Changed;
             Refresh();
-            return border;
+            return shareButtonWidth ? SharedButtonCell(border) : border;
         });
         return tab;
     }
 
-    internal static StackPanel Actions(Button cancel, Button save)
+    internal static StackPanel Actions(Button cancel, Button save, bool alignWithTabs = false)
     {
         foreach (var button in new[] { cancel, save })
         {
             button.Classes.Set("editorAction", true);
-            button.FontSize = 14;
+            button.FontSize = alignWithTabs ? TabFontSize : 14;
             button.FontWeight = FontWeight.SemiBold;
             button.MinWidth = 112;
-            button.Height = 42;
+            button.Height = alignWithTabs ? TabHeight : 42;
             button.Padding = new(10, 4);
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             button.VerticalContentAlignment = VerticalAlignment.Center;
+            if (alignWithTabs) button.HorizontalAlignment = HorizontalAlignment.Stretch;
         }
         cancel.Classes.Set("roadCancelAction", true);
         save.Classes.Set("saveAction", true);
         save.Classes.Set("roadSaveAction", true);
-        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center,
-            Children = { cancel, save } };
+        // The tab strip reserves a small gap below its faces. Align with their top edge.
+        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
+            VerticalAlignment = alignWithTabs ? VerticalAlignment.Top : VerticalAlignment.Center,
+            Children = { alignWithTabs ? SharedButtonCell(cancel) : cancel, alignWithTabs ? SharedButtonCell(save) : save } };
+    }
+
+    static Grid SharedButtonCell(Control face)
+    {
+        var cell = new Grid();
+        cell.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "CatalogueHeaderButton" });
+        cell.Children.Add(face);
+        return cell;
     }
 
     internal sealed class Bar : Grid

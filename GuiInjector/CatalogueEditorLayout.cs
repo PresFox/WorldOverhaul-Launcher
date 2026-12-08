@@ -28,13 +28,15 @@ internal sealed class CatalogueEditorLayout : Grid
         RowDefinitions = new RowDefinitions("Auto,*,Auto");
         RowSpacing = DefinitionEditorHeader.ContentSpacing;
 
-        appearanceTab = DefinitionEditorHeader.Tab("Appearance", "CatalogueAppearanceTab", CatalogueIssueIcon.Caption("Appearance", appearanceIssue));
-        detailsTab = DefinitionEditorHeader.Tab("Details", "CatalogueDetailsTab", CatalogueIssueIcon.Caption("Details", detailsIssue));
+        Grid.SetIsSharedSizeScope(this, true);
+        appearanceTab = DefinitionEditorHeader.Tab("Appearance", "CatalogueAppearanceTab", CatalogueIssueIcon.Caption("Appearance", appearanceIssue), shareButtonWidth: true);
+        detailsTab = DefinitionEditorHeader.Tab("Details", "CatalogueDetailsTab", CatalogueIssueIcon.Caption("Details", detailsIssue), shareButtonWidth: true);
         var tabs = DefinitionEditorHeader.TabStrip("CatalogueTabs", appearanceTab, detailsTab);
         appearanceSelector = eraSelector;
         save.Content = "Save";
         cancel.IsCancel = true;
-        Children.Add(new DefinitionEditorHeader.Bar(tabs, eraSelector, DefinitionEditorHeader.Actions(cancel, save), allowWrap: true));
+        var actions = DefinitionEditorHeader.Actions(cancel, save, alignWithTabs: true);
+        Children.Add(new DefinitionEditorHeader.Bar(tabs, eraSelector, actions, allowWrap: true));
 
         appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,*"), ColumnSpacing = 12 };
         var materials = new StackPanel { Spacing = 10, Children = { assets } };

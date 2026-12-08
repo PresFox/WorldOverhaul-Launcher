@@ -6285,4 +6285,4 @@ The surface phase cards and price table fill the same width. Price era sits imme
 
 ## Shared editor header (8 December 2026)
 
-The road and catalogue editors use the same header grid, tab strip and action buttons. The page inset is 12 DIPs, the tabs are 48 DIPs high, and Save and Cancel are 42 DIPs high with a 112-DIP minimum width. Catalogue era and season selectors wrap onto a separate row when space is tight. UI checks cover surface, light and inline electricity headers, including narrowing and widening a light editor.
+The road and catalogue editors share a header grid and a 12-DIP page inset. In asset editors, Appearance, Details, Cancel and Save align along both edges at 48 DIPs high. Their widths grow together to accommodate the longest caption or validation badge, with a 112-DIP minimum. The road editor retains its 42-DIP action buttons. Catalogue era and season selectors wrap onto a separate row when space is tight. UI checks cover surface, light and inline electricity headers, including narrowing and widening a light editor.

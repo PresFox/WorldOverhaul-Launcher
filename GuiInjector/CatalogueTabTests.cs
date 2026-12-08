@@ -37,39 +37,49 @@ internal static class CatalogueTabTests
         }
     }
 
-    // Measured in the road editor client at 100% scaling. The tab strip includes
-    // 2 DIPs below its 48-DIP faces; its 42-DIP actions are centred alongside it.
+    // The catalogue uses the road editor's client insets. All four faces align,
+    // with 2 DIPs below the 48-DIP tabs inside the strip.
     internal static void CheckRoadHeaderGeometry(Control editor, string saveName, string cancelName,
         string? selectorName = null, bool selectorWrapped = false)
     {
         Rect Bounds(Control control) => new(control.TranslatePoint(default, editor)
             ?? throw new IOException("Detached catalogue header control: " + control.Name), control.Bounds.Size);
-        static void Near(double actual, double expected, string dimension)
+        static void Near(double actual, double expected, string dimension, double tolerance = 1)
         {
-            if (Math.Abs(actual - expected) > 1)
+            if (Math.Abs(actual - expected) > tolerance)
                 throw new IOException($"Catalogue header {dimension}: expected {expected:0.##} DIPs, got {actual:0.##}.");
+        }
+        Rect ActionFace(string name)
+        {
+            var face = Find<Border>(Find<Button>(editor, name), "ButtonFace");
+            if (!face.IsEffectivelyVisible)
+                throw new IOException($"Catalogue header action {name} has no visible face.");
+            return Bounds(face);
         }
 
         var tabs = Find<TabControl>(editor, "CatalogueTabs");
         var strip = Bounds(tabs);
         var first = Bounds(Tab(editor, 0));
         var second = Bounds(Tab(editor, 1));
-        var save = Bounds(Find<Button>(editor, saveName));
-        var cancel = Bounds(Find<Button>(editor, cancelName));
+        var save = ActionFace(saveName);
+        var cancel = ActionFace(cancelName);
         var page = Bounds(Find<Grid>(editor, tabs.SelectedIndex == 0 ? "CatalogueAppearance" : "CatalogueDetails"));
         Near(first.X, 12, "first tab left inset");
         Near(first.Y, 12, "first tab top inset");
-        Near(first.Height, 48, "first tab height");
-        Near(second.Y, first.Y, "second tab top");
-        Near(second.Height, first.Height, "second tab height");
+        Near(first.Height, 48, "first tab height", 0.01);
+        Near(second.Y, first.Y, "second tab top", 0.01);
+        Near(second.Height, first.Height, "second tab height", 0.01);
         Near(second.X - first.Right, 6, "tab spacing");
-        Near(strip.Height, 50, "tab strip height");
-        Near(cancel.Y, 16, "Cancel top inset");
-        Near(save.Y, cancel.Y, "Save top");
-        Near(cancel.Height, 42, "Cancel height");
-        Near(save.Height, 42, "Save height");
-        Near(cancel.Width, 112, "Cancel width");
-        Near(save.Width, 112, "Save width");
+        Near(strip.Height, 50, "tab strip height", 0.01);
+        Near(cancel.Y, first.Y, "Cancel face top", 0.01);
+        Near(save.Y, first.Y, "Save face top", 0.01);
+        Near(cancel.Bottom, first.Bottom, "Cancel face bottom", 0.01);
+        Near(save.Bottom, first.Bottom, "Save face bottom", 0.01);
+        if (first.Width < 112)
+            throw new IOException($"Catalogue header buttons must be at least 112 DIPs wide, got {first.Width:0.##}.");
+        Near(second.Width, first.Width, "second tab width", 0.01);
+        Near(cancel.Width, first.Width, "Cancel face width", 0.01);
+        Near(save.Width, first.Width, "Save face width", 0.01);
         Near(save.X - cancel.Right, 8, "action spacing");
         Near(editor.Bounds.Width - save.Right, 12, "Save right inset");
         double lastRowBottom = strip.Bottom;
