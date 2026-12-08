@@ -16,7 +16,7 @@ internal static class InfrastructureEditTests
         Check(ConstructionResourceEdits.Preserve(added,Sample)==added,"Layout recalculation lost resource addition");
         Check(ConstructionResourceEdits.Preserve(added,added)==added,"Resource addition duplicated");
         Reject(()=>ConstructionResourceEdits.Add(added,0,"rawgravel",1));
-        Reject(()=>ConstructionResourceEdits.Add(Sample,0,"water",1));
+        Reject(()=>ConstructionResourceEdits.Add(Sample,0,"raw gravel",1));
         Reject(()=>ConstructionResourceEdits.Add(Sample,0,"rawgravel",0));
         string file=Path.Combine(folder,"edit-fixture/electricity/definition.ini"),root=Path.Combine(folder,"edit-fixture");Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,Sample,new System.Text.UTF8Encoding(true));
         var definition=InfrastructureDefinitions.Parse(file,Sample,"electricity")!;
@@ -45,7 +45,7 @@ internal static class InfrastructureEditTests
         Check(!migrated.Contains("$BUILD_COST_MODIFY")&&migrated.Contains("$COST_BUILD_MODIFY 0.7")&&migrated.Contains("# Keep cost note"),"duplicate spelling not removed on export");
         string railFolder=Path.Combine(root,"rails/custom/rail");Directory.CreateDirectory(railFolder);
         string railPath=Path.Combine(railFolder,"rail.ini");
-        const string rail="$INTERNAL_NAME rail\n$NAME_STR \"Rail\"\n$RAIL_CLASS CONVENTIONAL\n$POWER_MODE NONE\n$SUBCATEGORY_FUEL\n$MAINTYPE 1\n$SUBTYPE 0\n$PHASE SOVIET_CONSTRUCTION_RAILWAY_LAYING\n$COST_RESOURCE steel 1\n";
+        const string rail="$INTERNAL_NAME rail\n$NAME_STR \"Rail\"\n$RAIL_CLASS CONVENTIONAL\n$POWER_MODE NONE\n$SUBCATEGORY_FUEL\n$MAINTYPE 1\n$SUBTYPE 0\n$PHASE SOVIET_CONSTRUCTION_RAILWAY_LAYING\n$COST_RESOURCE workers 1\n$COST_RESOURCE steel 1\n";
         File.WriteAllText(railPath,rail);
         string electricFolder=Path.Combine(root,"rails/custom/electric");Directory.CreateDirectory(electricFolder);
         File.WriteAllText(Path.Combine(electricFolder,"electric.ini"),rail.Replace("NONE","OVERHEAD")+"$PHASE SOVIET_CONSTRUCTION_WIRE_LAYING\n$COST_RESOURCE ecomponents 0.05\n");
@@ -65,7 +65,7 @@ internal static class InfrastructureEditTests
         var ordered=InfrastructureDefinitions.LogicalOrder(new[]{Electricity("A","HIGH_VOLTAGE","OVERHEAD",1),Electricity("B","LOW_VOLTAGE","UNDERGROUND",1),Electricity("C","LOW_VOLTAGE","OVERHEAD",20),Electricity("D","LOW_VOLTAGE","OVERHEAD",2)},"electricity");
         Check(string.Join("",ordered.Select(d=>d.Name))=="DCBA","Electricity sort lost voltage/placement/capacity grouping");
         string fenceFolder=Path.Combine(root,"fences/native/wall");Directory.CreateDirectory(fenceFolder);string fenceFile=Path.Combine(fenceFolder,"wall.ini");
-        const string fence="$INTERNAL_NAME wall\n$NAME_STR \"Wall\"\n$CATEGORY_FENCE\n$SUBCATEGORY_REGULAR\n$CENTERLINE_SAMPLE_SPACING 4\n$PLACEMENT_CLEARANCE_RADIUS 2\n$VERTICAL_OFFSET -0.05\n$MINIMUM_RADIUS 0.1\n$MAXIMUM_SELECTABLE_RADIUS 200\n$INITIAL_CURVE_RADIUS 10\n$PRIMARY_MODEL wall.nmf\n$PRIMARY_MATERIAL wall.mtl\n$PHASE SOVIET_CONSTRUCTION_PANELS_LAYING\n$AMOUNT_BASIS FENCE_MESH_QUANTITY\n$COST_RESOURCE concrete 3\n$MAINTYPE 10\n$SUBTYPE 1\n";
+        const string fence="$INTERNAL_NAME wall\n$NAME_STR \"Wall\"\n$CATEGORY_FENCE\n$SUBCATEGORY_REGULAR\n$CENTERLINE_SAMPLE_SPACING 4\n$PLACEMENT_CLEARANCE_RADIUS 2\n$VERTICAL_OFFSET -0.05\n$MINIMUM_RADIUS 0.1\n$MAXIMUM_SELECTABLE_RADIUS 200\n$INITIAL_CURVE_RADIUS 10\n$PRIMARY_MODEL wall.nmf\n$PRIMARY_MATERIAL wall.mtl\n$PHASE SOVIET_CONSTRUCTION_PANELS_LAYING\n$AMOUNT_BASIS FENCE_MESH_QUANTITY\n$COST_RESOURCE workers 1\n$COST_RESOURCE concrete 3\n$MAINTYPE 10\n$SUBTYPE 1\n";
         File.WriteAllText(fenceFile,fence);var fences=InfrastructureDefinitions.Read(root,"fences");Check(fences.Count==1&&fences[0].Info.Contains("4 m"),"Fence discovery and facts");
         var fenceDraft=new DefinitionDraft(root,"fences",fences[0]);fenceDraft.Set("CENTERLINE_SAMPLE_SPACING","3");fenceDraft.Set("VERTICAL_OFFSET","-0.1");string fenceOutput=fenceDraft.SaveReview();
         Check(File.ReadAllText(fenceFile)==fence&&File.ReadAllText(fenceOutput).Contains("$AMOUNT_BASIS FENCE_MESH_QUANTITY")&&File.ReadAllText(fenceOutput).Contains("$COST_RESOURCE concrete 3"),"Fence review changed source or recipe basis");

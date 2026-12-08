@@ -65,7 +65,15 @@ internal static class RailClassUiTests
             Check(File.ReadAllText(path)==original&&Controls<Button>().Any(b=>b.Name=="AddRailClass"),"Cancel did not preserve the catalogue and return to overview.");
             Controls<Button>().Single(b=>b.Name=="AddRailClass").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
             var newDialog=window.OwnedWindows.Single(w=>w.Name=="NewContentDialog");
-            Check(newDialog.GetVisualDescendants().OfType<RadioButton>().Any(b=>b.Name=="NewContentCopy"),"Copy option missing.");
+            var choices = newDialog.GetVisualDescendants().OfType<Button>().ToArray();
+            var blank = choices.Single(b => b.Name=="NewContentBlank");
+            var copy = choices.Single(b => b.Name=="NewContentContinue");
+            var cards = choices.Where(b => b.Name?.StartsWith("NewContentTemplate_")==true).ToArray();
+            Check(blank.IsEnabled && !copy.IsEnabled,"The chooser must allow a blank class before selecting a template.");
+            Check(cards.Select(card => card.Tag as string).ToHashSet().SetEquals(entries.Select(e => e.Id)),
+                "The copy cards must offer each rail class in the catalogue.");
+            cards.Single(card => Equals(card.Tag,entries[0].Id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(copy.IsEnabled,"Selecting a rail class must enable Copy definition.");
             newDialog.Close();Dispatcher.UIThread.RunJobs();
             window.Close();Console.WriteLine("PASS: rail-class navigation, catalogue cards, geometry numeric fields and catalogue selectors, placement modes, draft-only edits, cancel/discard preservation, blank/copy choice and overview/editor renders. No live files or Steam/game calls.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}

@@ -30,7 +30,10 @@ internal static class SelfTests
             StableBetaBranchTests.Run();
             ExperimentalInstallTests.Run();
             var menu = Configuration.ReadMenu(Configuration.DefaultMenuText);
-            Require(menu.Count == 6 + InfrastructureDefinitions.Families.Length && menu.Count(x => x.Parent == "infrastructure") == InfrastructureDefinitions.Families.Length && menu.Single(x => x.Id == "infrastructure").Parent == "root","Default hierarchy");
+            string[] rootPages = ["home", "infrastructure", "workshop", "settings", "get_help", "bugreport", "diagnostics"];
+            var expectedHierarchy = rootPages.Select(id => (id, "root"))
+                .Concat(InfrastructureDefinitions.Families.Select(f => ("infra_" + f.Id, "infrastructure")));
+            Require(expectedHierarchy.ToHashSet().SetEquals(menu.Select(page => (page.Id, page.Parent))), "Default hierarchy");
             Reject(() => Configuration.ReadMenu(Configuration.DefaultMenuText + "$PAGE home|root|Duplicate|\n"),"duplicate ID");
             Reject(() => Configuration.ReadMenu(Configuration.DefaultMenuText + "$PAGE a|b|A|\n$PAGE b|a|B|\n"),"cycle");
             Reject(() => Configuration.ReadMenu(Configuration.DefaultMenuText + "$PAGE extra|missing|Broken|\n"),"missing parent");

@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using SkiaSharp;
 using Avalonia;
@@ -130,11 +130,13 @@ internal static partial class RoadLayoutTests
         U(8,1);U(12,1);U(16,456);U(88,368);U(88+0xe8,2);U(88+0xf8,0x4013a);F(344,-width/2);F(348,0);F(352,-5);F(356,width/2);F(360,3);F(364,5);return b;
     }
     private static string Lane(double width,bool vehicle,bool pedestrian,string direction="BOTH")=>"$LANE\n$WIDTH "+RoadText.Number(width)+"\n$DIRECTION "+direction+"\n$SURFACE_TEXTURE "+(vehicle?"asphalt_lane":"sidewalk_lane")+".mtl\n$SUPPORTS "+(vehicle?"ROAD_VEHICLES ":"")+(pedestrian?"PEDESTRIANS":vehicle?"":"NONE")+"\n$CROSSING NONE\n$LANE_ADD\n";
+    private static string Divider(double width)=>Lane(width,false,false,"NONE").Replace("$LANE\n","$LANE_SPECIAL_DIVIDER\n");
     private static DefinitionDraft Draft(string runtime,string family,string lanes)
     {
         string root=Path.Combine(runtime,"config/infrastructure"),dir=Path.Combine(root,family,"custom/example");Directory.CreateDirectory(dir);
-        string text="# Keep identity\n$INTERNAL_NAME example\n$NAME_STR \"Example\"\n$CATEGORY_ROAD\n$SUBCATEGORY_REGULAR\n$ICON icon.png\n$MAX_DRIVING_SPEED 80\n$ROAD_LAYOUT_START\n"+lanes+"$ROAD_LAYOUT_END\n# Keep this mesh\n$MESH\n$MODEL barrier.nmf\n$MATERIAL barrier.mtl\n$POSITION CENTER\n$MESH_ADD\n$PHASE SOVIET_CONSTRUCTION_GRAVEL_LAYING\n$SHOW 1\n$COST_RESOURCE gravel 1\n$MAINTYPE 2\n$SUBTYPE 0\n";
-        if(family=="road_bridges"){text+="$CONVERSION_GROUP bridge\n$PRIMARY_MODEL bridge.nmf\n$SECONDARY_MODEL bridge.nmf\n$PILLAR_MODEL pillar.nmf\n$PILLAR_DISTANCE 17\n";File.WriteAllBytes(Path.Combine(dir,"bridge.nmf"),Mesh(10));File.WriteAllBytes(Path.Combine(dir,"pillar.nmf"),Mesh(3));}
+        string text="# Keep identity\n$INTERNAL_NAME example\n$NAME_STR \"Example\"\n$CATEGORY_ROAD\n$SUBCATEGORY_REGULAR\n$ICON icon.png\n$MAX_DRIVING_SPEED 80\n$ROAD_LAYOUT_START\n"+lanes+"$ROAD_LAYOUT_END\n# Keep this mesh\n$MESH\n$MODEL barrier.nmf\n$MATERIAL barrier.mtl\n$POSITION CENTER\n$MESH_ADD\n$PHASE SOVIET_CONSTRUCTION_GRAVEL_LAYING\n$SHOW 1\n$COST_RESOURCE gravel 1\n$COST_RESOURCE workers 1\n$MAINTYPE 2\n$SUBTYPE 0\n";
+        if(family=="roads")text=RoadLayoutDraft.WithAutomaticRoadClassification(text);
+        if(family=="road_bridges"){text+="$CONVERSION_GROUP bridge\n$PRIMARY_MODEL bridge.nmf\n$SECONDARY_MODEL bridge.nmf\n$PILLAR_MODEL pillar.nmf\n$PILLAR_DISTANCE 17\n$PHASE SOVIET_CONSTRUCTION_STEEL_LAYING\n$AMOUNT_BASIS BRIDGE_PILLAR_QUANTITY\n$COST_RESOURCE steel 2\n";File.WriteAllBytes(Path.Combine(dir,"bridge.nmf"),Mesh(10));File.WriteAllBytes(Path.Combine(dir,"pillar.nmf"),Mesh(3));}
         string file=Path.Combine(dir,"example.ini");File.WriteAllText(file,text);File.WriteAllBytes(Path.Combine(dir,"icon.png"),Png(SKColors.Green));
         return new(root,family,InfrastructureDefinitions.Parse(file,text,family)!);
     }
@@ -190,7 +192,7 @@ internal static partial class RoadLayoutTests
     internal static void RunLaneWidthTests(string folder)
     {
         string runtime=LaneWidthFixture(Path.Combine(folder,"road-width-minimums"));var cat=new RoadCatalogue(runtime);
-        foreach(string kind in new[]{"pedestrian","vehicle","shared","tram","footpath"}) {
+        foreach(string kind in new[]{"general","pedestrian","vehicle","shared","tram","footpath"}) {
             string family=kind=="footpath"?"footpaths":"roads";
             string block=Lane(.75,kind is "vehicle" or "shared",kind is "pedestrian" or "shared" or "footpath","A_TO_B");
             if(kind=="tram")block=block.Replace("$LANE\n","$LANE_SPECIAL_TRAM\n").Replace("$SUPPORTS NONE","$SUPPORTS TRAMS");
@@ -214,7 +216,7 @@ internal static partial class RoadLayoutTests
             Check(lane.Width==1,"exactly one metre was not accepted for "+kind);
             Check(File.ReadAllText(draft.Source.Path)==draft.Source.Original,"width validation rewrote the authored source");
         }
-        var dividerDraft=Draft(runtime,"roads",Lane(.5,false,false));var dividerModel=new RoadLayoutDraft(dividerDraft,cat);dividerDraft.Layout=dividerModel;var divider=dividerModel.Lanes[0];
+        var dividerDraft=Draft(runtime,"roads",Divider(.5));var dividerModel=new RoadLayoutDraft(dividerDraft,cat);dividerDraft.Layout=dividerModel;var divider=dividerModel.Lanes[0];
         dividerModel.Apply();dividerModel.ValidateSave();
         Check(divider.Width==.5&&!dividerDraft.Dirty,"sub-metre divider was changed or rejected");
         string direction=divider.Direction;
@@ -231,7 +233,7 @@ internal static partial class RoadLayoutTests
         string sidewalk=Lane(1.8,false,true).Replace("$CROSSING NONE","$CROSSING PEDESTRIANS");
         string vehicle=Lane(4.6,true,false,"A_TO_B");
         string reverse=Lane(4.6,true,false,"B_TO_A");
-        string divider=Lane(.5,false,false);
+        string divider=Divider(.5);
         RoadLayoutDraft Read(string lanes,string family="roads") {
             var draft=Draft(runtime,family,lanes);var model=new RoadLayoutDraft(draft,catalogue);draft.Layout=model;return model;
         }
@@ -240,7 +242,9 @@ internal static partial class RoadLayoutTests
         defaults.Apply();Check(!defaults.Draft.Dirty&&defaults.Draft.Text==defaults.Draft.Source.Original,"reading the crossing default rewrote the definition");
         string original=defaults.Draft.Source.Original;
         string saved=File.ReadAllText(defaults.Draft.SaveReview());
-        string saveBaseline=RoadLayoutDraft.WithPoleDefaults(InfrastructureEdit.WithModifier(original,InfrastructureEdit.Modifier(original)));
+        // Review the same definition without lane normalization to isolate the crossing edit from other Save defaults.
+        var baseline=new DefinitionDraft(defaults.Draft.Root,"roads",defaults.Draft.Source);
+        string saveBaseline=File.ReadAllText(baseline.SaveReview());
         Check(RoadText.Tokens(saved).Count(t=>t.Key=="CROSSING"&&t.Value=="PEDESTRIANS")==3,"explicit Save did not persist missing crossing defaults");
         Check(saved.Replace("$CROSSING PEDESTRIANS\n","")==saveBaseline.Replace("$CROSSING PEDESTRIANS\n",""),"crossing default save changed unrelated lane data");
         Check(File.ReadAllText(defaults.Draft.Source.Path)==original&&!defaults.Draft.Dirty&&defaults.Draft.Text==original,"preparing a save mutated the source or opening draft");
@@ -279,7 +283,9 @@ internal static partial class RoadLayoutTests
         Check(pathText.Contains("$FUTURE_LANE_TOKEN keep # comment\r\n")&&footpath.WithCrossingDefaults(pathText)==pathText,"footpath normalization lost an extension or changed on a second save");
         var bridge=Read(vehicle+reverse,"road_bridges");
         Check(!bridge.ShowPedestrianCrossings&&!bridge.PedestrianCrossings,"road-wide crossing option leaked into bridges");
-        Check(bridge.WithCrossingDefaults(authored)==authored,"road crossing defaults were saved into a bridge");
+        string bridgeText=bridge.WithCrossingDefaults(authored);
+        Check(bridgeText==authored.Replace("  $LANE_ADD","  $CROSSING NONE\r\n  $LANE_ADD") && bridge.WithCrossingDefaults(bridgeText)==bridgeText,
+            "bridge save must make crossing restrictions explicit and preserve unrelated tokens");
         foreach(string lanes in new[]{Lane(4.6,true,true)+Lane(4.6,true,true),sidewalk+sidewalk}) {
             var shared=Read(lanes);
             Check(shared.ShowPedestrianCrossings&&!shared.CanEditPedestrianCrossings&&shared.EffectivePedestrianCrossings,"all-shared or pedestrian road hid the crossing column or offered an impossible opt-out");
@@ -300,7 +306,7 @@ internal static partial class RoadLayoutTests
         RunCrossingSettingTests(folder);
         PropCatalogueRoundtrip(folder);
         string runtime=Fixture(Path.Combine(folder,"road-layout"));var cat=new RoadCatalogue(runtime);
-        var draft=Draft(runtime,"roads",Lane(1.8,false,true)+Lane(4.6,true,false,"A_TO_B")+Lane(4.6,true,false,"B_TO_A")+Lane(1.5,false,false));
+        var draft=Draft(runtime,"roads",Lane(1.8,false,true)+Lane(4.6,true,false,"A_TO_B")+Lane(4.6,true,false,"B_TO_A")+Divider(1.5));
         var model=new RoadLayoutDraft(draft,cat);draft.Layout=model;
         Check(!draft.Dirty&&model.Lanes.Count==4,"initial state dirty or wrong lane count");
         model.Outside="yellow";model.LaneLines="white";model.Apply();
@@ -338,9 +344,10 @@ internal static partial class RoadLayoutTests
         string exported=File.ReadAllText(saved);string icon=RoadText.Get(exported,"ICON")!;Check(File.Exists(Path.Combine(Path.GetDirectoryName(saved)!,icon)),"generated icon not saved");Check(!Directory.EnumerateFiles(Path.GetDirectoryName(saved)!,"*icon_basic*").Any(),"generated basic icon written");
         foreach(var asset in draft.LayoutAssets.Where(p=>!p.Key.EndsWith(".mtl")))Check(Directory.EnumerateFiles(Path.GetDirectoryName(saved)!).Any(p=>File.ReadAllBytes(p).SequenceEqual(asset.Value)),"review asset missing");
         var pathDraft=Draft(runtime,"footpaths",Lane(3,false,true));var path=new RoadLayoutDraft(pathDraft,cat);pathDraft.Layout=path;path.SetLight("LEFT",true);path.SetLight("RIGHT",true);path.Apply();Check(path.Lights.Count==1&&path.Lights[0].Position=="RIGHT"&&pathDraft.Text.Contains("$LIGHT_MODEL "+path.Lights[0].CatalogueId+"\n")&&!pathDraft.Text.Contains("$LAMP\n"),"footpath lighting restrictions");
-        var bridgeDraft=Draft(runtime,"road_bridges",Lane(4.6,true,false)+Lane(4.6,true,false));var bridge=new RoadLayoutDraft(bridgeDraft,cat);bridgeDraft.Layout=bridge;bridge.Outside="white";bridge.Apply();Reject(()=>bridgeDraft.Save(),"undersized bridge");
-        bridge.BridgeWidth=bridge.RequiredBridgeWidth;bridge.Apply();Check(Math.Abs(bridge.BridgeWidth-10.12)<.0001,"10 percent margin");
-        string pillar=RoadText.Get(bridgeDraft.Text,"PILLAR_MODEL")!;Check(Math.Abs(NmfDimensions.Parse(bridgeDraft.LayoutAssets[pillar]).Width-3.036)<.0001,"pillar not scaled by deck factor");Check(bridgeDraft.Get("PILLAR_DISTANCE")=="17","basic pillar setting reset");
+        var bridgeDraft=Draft(runtime,"road_bridges",Lane(4.6,true,false)+Lane(4.6,true,false));var bridge=new RoadLayoutDraft(bridgeDraft,cat);bridgeDraft.Layout=bridge;
+        bridge.Outside="white";bridge.BridgeWidth=9;bridge.Apply();Reject(bridge.ValidateSave,"undersized bridge");
+        bridge.BridgeWidth=bridge.RequiredBridgeWidth;bridge.Apply();Check(Math.Abs(bridge.BridgeWidth-9.2)<.0001,"full usable deck must fit both 4.6 metre lanes");
+        string pillar=RoadText.Get(bridgeDraft.Text,"PILLAR_MODEL")!;Check(Math.Abs(NmfDimensions.Parse(bridgeDraft.LayoutAssets[pillar]).Width-2.76)<.0001,"pillar not scaled by deck factor");Check(bridgeDraft.Get("PILLAR_DISTANCE")=="17","basic pillar setting reset");
         // This synthetic fixture tests geometry/export, not native asset admission.
         // DefinitionSaveTests covers parser-backed bridge saves with real assets.
         Check(bridge.Recipe().Any(p=>p.Basis=="BRIDGE_PILLAR_QUANTITY")&&!bridge.ShowPedestrianCrossings,"bridge basis/pedestrian toggle");bridge.ValidateSave();bridgeDraft.SaveReview();
@@ -428,7 +435,7 @@ internal static partial class RoadLayoutTests
     {
         string game=Path.Combine(output,"road-ui-"+Guid.NewGuid().ToString("N")),runtime=Fixture(game);SeedUiPoles(runtime);var cat=new RoadCatalogue(runtime);
         foreach(string family in new[]{"roads","footpaths","road_bridges"}) {
-            var draft=Draft(runtime,family,family=="footpaths"?Lane(3,false,true):Lane(1.8,false,true)+Lane(4.6,true,false,"A_TO_B")+Lane(4.6,true,false,"B_TO_A")+Lane(.8,false,false));
+            var draft=Draft(runtime,family,family=="footpaths"?Lane(3,false,true):Lane(1.8,false,true)+Lane(4.6,true,false,"A_TO_B")+Lane(4.6,true,false,"B_TO_A")+Divider(.8));
             var model=new RoadLayoutDraft(draft,cat);draft.Layout=model;
             using var editor=new RoadLayoutEditor(model,()=>{},()=>{},(_,_)=>Task.FromResult<string?>(null));
             if(model.IsGroundFootpath)editor.CaptureFootpathIcon=()=>Task.FromResult(Png(SKColors.Lime));

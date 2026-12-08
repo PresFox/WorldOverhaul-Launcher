@@ -38,7 +38,11 @@ internal static class RailClassLibraryTests
             string exported=RailClassLibrary.Export(draft,entry.Id);var edited=RailClassLibrary.Parse(exported).Single();Check(edited.Id=="TEST"&&edited.Name==draft.Name&&edited.Gauge==.76,"edit round trip");Check(exported.Contains("# retained header\r\n")&&exported.Contains("# retained note\r\n"),"comment preservation");Check(!edited.IsCustom,"native status preservation");
             Check(exported.Contains("$NAME \"Custom display name\"")&&!exported.Contains("# LAUNCHER_NAME:"),"Legacy profile did not export the supported NAME token");
             var copy=library.CopyDraft(entry);Check(copy.Id==""&&copy.IsCustom&&copy.Existing==null,"copy remains unsaved");var copied=RailClassLibrary.Parse(RailClassLibrary.Export(copy,"TEST_COPY_123"));Check(copied.Count==2&&copied[1].IsCustom&&copied[0].Block==entry.Block,"copy preserves original block");
-            var newDraft=library.NewDraft();Check(newDraft.Settings["BALLAST_MATERIAL"]=="ballast_1"&&newDraft.Block.Contains("$FUTURE_SETTING keep_me"),"new profile must inherit complete asset/template settings");
+            Check(copied[1].Settings.GetValueOrDefault("BALLAST_MATERIAL")=="ballast_1" && copied[1].Block.Contains("$FUTURE_SETTING keep_me"),
+                "copy must preserve the selected profile's assets and unknown directives");
+            var newDraft=library.NewDraft();
+            Check(newDraft.Settings.Count==0 && newDraft.Block.Length==0 && newDraft.RequiredPhases.Count==0 && newDraft.Gauge==1.435,
+                "blank rail class must start with intrinsic dimensions and no template settings or phases");
             draft.Settings["MIN_BRIDGE_HEIGHT"]="7";draft.Settings.Remove("ALLOW_SPLIT_AND_MERGE");
             var settingsExport=RailClassLibrary.Export(draft,entry.Id);Check(settingsExport.Contains("$MIN_BRIDGE_HEIGHT 7")&&!settingsExport.Contains("$ALLOW_SPLIT_AND_MERGE")&&settingsExport.Contains("$FUTURE_SETTING keep_me"),"new settings edits and unknown-token preservation");
             draft.VehicleGroup="CONVENTIONAL METRO";draft.ServiceGroup="RAIL_SERVICE MAINTENANCE";
@@ -80,8 +84,15 @@ internal static class RailClassLibraryTests
                     File.Copy(Path.Combine(runtimeRoot,metadata),target,true);
                 }
             File.WriteAllText(file,File.ReadAllText(file),new UTF8Encoding(true));
-            int originalCount=library.Load().Count;
-            var fresh=library.NewDraft();fresh.Name="Extra rail";fresh.RequiredPhases=["SOVIET_CONSTRUCTION_RAILWAY_LAYING"];library.SaveAsync(fresh).GetAwaiter().GetResult();
+            var profiles=library.Load();
+            int originalCount=profiles.Count;
+            var fresh=library.NewDraft();
+            fresh.Name="Extra rail";
+            fresh.RequiredPhases=["SOVIET_CONSTRUCTION_RAILWAY_LAYING"];
+            // Supply the class-local DDS and catalogue selections a player chooses for a blank class.
+            foreach (string key in new[]{"RAIL_TEXTURE","BALLAST_MATERIAL","RAIL_MATERIAL","SLEEPER_MODEL","SLEEPER_MATERIAL","WIRE_MATERIAL","CATANARY_SET"})
+                fresh.Settings[key]=profiles[0].Settings[key];
+            library.SaveAsync(fresh).GetAwaiter().GetResult();
             Check(System.Text.RegularExpressions.Regex.IsMatch(fresh.Id,@"^EXTRA_RAIL_\d{3}$"),"generated identity");Check(library.Load().Count==originalCount+1&&File.ReadAllBytes(file).AsSpan().StartsWith(new byte[]{239,187,191}),"atomic save or BOM preservation");
             fresh.Name="Renamed rail";library.SaveAsync(fresh).GetAwaiter().GetResult();Check(library.Load().Count==originalCount+1&&library.Load().Single(e=>e.Id==fresh.Id).Name=="Renamed rail","repeat save changed identity or duplicated entry");
             foreach(string suffix in new[]{"# authored note", "; authored note", "// authored note"}) {
