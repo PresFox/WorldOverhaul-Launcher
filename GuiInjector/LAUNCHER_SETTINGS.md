@@ -23,9 +23,9 @@ dll_allowed=0
 
 `injector_guid` stores the existing installation identity, generated only when absent. `discord_username` stores the locally supplied report name. `first_chance` is retained for compatibility, but first-chance capture remains always enabled.
 
-Feed keys are `backend_url`, `backup_backend_url`, `version_url`, `compatibility_url`, `news_url`, `updates_url`, `latest_injector_version`, and `injector_download_url`. Empty optional URLs use `key=`. Relative feed paths remain relative on disk. URLs and stored versions keep their existing validation.
+Feed keys are `backend_url`, `backup_backend_url`, `version_url` and `news_url`. Empty optional URLs use `key=`. Relative feed paths stay relative on disk. A successful catalogue refresh saves the published backup feed directory. Existing files can retain `updates_url`, `compatibility_url`, `latest_injector_version` and `injector_download_url`. The launcher ignores those historical rows.
 
-`release_branch` accepts `stable` and `beta`. The built-in backend is `https://presfox.github.io/WorldOverhaul-Launcher/`. It serves schema 5 from `version.json` and content rules from `workshop.json`. On upgrade the launcher migrates its former stock endpoint and maps a saved Experimental selection to Beta. Custom mirrors must serve the current schema.
+`release_branch` accepts `stable` and `beta`. The built-in backend is `https://presfox.github.io/WorldOverhaul-Launcher/`. Its schema 5 `version.json` supplies both component catalogues, the shared launcher package and Workshop rules. Home reads `news.json`, including release announcements. On upgrade the launcher migrates its former stock endpoint and maps a saved Experimental selection to Beta. Custom mirrors must serve the current schema.
 
 The launcher also persists its prepared branch metadata. Collection keys may repeat, with the existing compound value syntax:
 

@@ -85,19 +85,17 @@ internal static class BugReportTests
         Check(BugReportSubmission.Build(game,"reporter","Crash on launch","issue",config.Settings.InjectorGuid,[],true).Attachments.All(file => file.Name != CrashReportAttachment.FileName),
             "An existing crash.dmp produced a dump attachment without an observed crash session.");
         Check(System.Text.RegularExpressions.Regex.IsMatch(report.Code,@"^[A-Z]{2}[0-9]{2}$"),"Report code format incorrect.");
-        Check((report with { TagIds = ["1555266140698189895"] }).Code == report.Code,"Tagging changed report code.");
         const string endpoint = "https://discord.com/api/webhooks/123/fake-not-a-real-token";
         var inGameHandler = new FakeHandler();
         using (var inGameClient = new HttpClient(inGameHandler)) {
             var inGame = report with {
                 Code = "AB07", InGameSessionId = "13070", Title = "In-game road issue",
                 ReportText = "Report number: AB07\nSession ID: 13070\n@everyone\n\nRoad issue.",
-                Attachments = [report.Attachments[0] with { Name = "capture.png" }, report.Attachments[1] with { Name = "ab07_13070.zip" }],
-                TagIds = ["1555266140698189895"]
+                Attachments = [report.Attachments[0] with { Name = "capture.png" }, report.Attachments[1] with { Name = "ab07_13070.zip" }]
             };
             Check(await BugReportSubmission.Send(endpoint,inGame,CancellationToken.None,inGameClient) == "123456","In-game message confirmation lost.");
             using var payload = JsonDocument.Parse(inGameHandler.Payload);
-            Check(payload.RootElement.GetProperty("applied_tags")[0].GetString() == "1555266140698189895","In-game forum tag missing.");
+            Check(!payload.RootElement.TryGetProperty("applied_tags",out _),"In-game post sent Discord forum tags.");
             Check(payload.RootElement.GetProperty("thread_name").GetString() == "#AB07 [13070] [In-game road issue]","In-game thread title changed.");
             Check(payload.RootElement.GetProperty("content").GetString() == inGame.ReportText && !payload.RootElement.TryGetProperty("embeds",out _),"In-game post did not use report.txt as its body.");
             Check(payload.RootElement.GetProperty("allowed_mentions").GetProperty("parse").GetArrayLength() == 0,"In-game report could ping Discord.");
@@ -133,6 +131,8 @@ internal static class BugReportTests
         Check(handler.Calls == 2,"Metadata report was retried or skipped.");
         using (var doc = JsonDocument.Parse(handler.Payload)) {
             var fields = doc.RootElement.GetProperty("embeds")[0].GetProperty("fields");
+            Check(!doc.RootElement.TryGetProperty("applied_tags",out _) && fields[4].GetProperty("name").GetString() == "Categories" &&
+                fields[4].GetProperty("value").GetString() == "crash","Launcher post must show the selected categories in the report and omit Discord forum tags.");
             Check(fields[5].GetProperty("name").GetString() == "Release branch" && fields[5].GetProperty("value").GetString() == "Beta","Release branch missing from the sent report.");
             Check(fields[6].GetProperty("name").GetString() == "Installed DLL versions" && fields[6].GetProperty("value").GetString()!.Contains("WorldOverhaulLoader.dll " + installedVersion),"Installed DLL versions missing from the sent report.");
             Check(fields[7].GetProperty("name").GetString() == "Crash dump" && fields[7].GetProperty("value").GetString()!.StartsWith("No crash dump is attached"),"Crash dump disclosure missing from the sent report.");
@@ -142,7 +142,7 @@ internal static class BugReportTests
         // description plus maximum-length metadata must still fit with the reporter's
         // own text intact and the shortened diagnostics marked explicitly.
         var maximum = new BugReportPayload("user",new string('t',80),new string('d',4000),config.Settings.InjectorGuid,[],
-            new string('l',1024),null,null,new string('r',1024),new string('v',1024),new string('c',1024));
+            new string('l',1024),null,new string('r',1024),new string('v',1024),new string('c',1024));
         Check(await BugReportSubmission.Send(endpoint,maximum,CancellationToken.None,client) == "123456","Maximum-length report lost its confirmation.");
         using (var doc = JsonDocument.Parse(handler.Payload)) {
             var embed = doc.RootElement.GetProperty("embeds")[0];
@@ -260,6 +260,8 @@ internal static class BugReportTests
         handler.Code = HttpStatusCode.OK;
         Check(await BugReportSubmission.Send(webhook, report, CancellationToken.None, client) == "123456", "Launcher report confirmation lost.");
         using (var posted = JsonDocument.Parse(handler.Payload)) {
+            Check(!posted.RootElement.TryGetProperty("applied_tags", out _) &&
+                report.ReportText!.Contains("Categories: crash" + Environment.NewLine), "Launcher report lost its category text or sent Discord forum tags.");
             Check(posted.RootElement.GetProperty("thread_name").GetString() == $"#{report.Code} [13070] [crash]" &&
                 posted.RootElement.GetProperty("content").GetString() == report.ReportText![..2000] &&
                 handler.Files[archiveName].SequenceEqual(report.Attachments[1].Bytes), "Launcher post differs from its ZIP/report.txt.");

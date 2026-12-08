@@ -22,23 +22,23 @@ Component upload folders contain `workshopconfig.ini`, `previewimage.png`,
   "operations": [
     {"operation":"copy-only", "source":"payload/definitions", "destination":"config/example",
      "files":[{"path":"example.ini", "sha256":"<64 hex characters>"}]},
-    {"operation":"update", "source":"payload/core.dll", "destination":"bin/WorldOverhaul.dll",
+    {"operation":"update", "source":"payload/wo_infrastructure.dll", "destination":"bin/wo_infrastructure.dll",
      "sha256":"<64 hex characters>"},
     {"operation":"remove", "destination":"vfx/example/obsolete"}
   ]
 }
 ```
 
-IDs above are illustrative. Versions are exact, case-sensitive release identities,
-1ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ64 characters from letters, digits, dot, underscore, plus and hyphen. Do not
-republish different payload bytes under the same release version.
+The IDs above are examples. The manifest accepts version identifiers of 1 to 64 characters.
+Start with a letter or digit and use letters, digits, dots, underscores, plus signs or hyphens.
+For a published component, use the same three-part package version in the manifest and the
+release catalogue. Assign a new version when the payload changes.
 
-Destinations are relative to **WorldOverhaul/**; there is no game-root write mode.
-The installed Loader is WorldOverhaul/WorldOverhaulLoader.dll and still has to
-match the injector's development pin. Paths use `/` and
-cannot traverse links or parents. Launcher, source, cache, logs and generated
-state paths are excluded. The root configuration.ini and Loader belong to the injector
-and are not component payload. Component configuration accepts explicit `copy-only`
+Destinations are relative to **WorldOverhaul/**. Core supplies
+`WorldOverhaulLoader.dll` at that root and its registered component DLL under
+`bin/` or `bin-exp/`. The launcher owns the root `configuration.ini`.
+Paths use `/` and cannot traverse links or parents. Launcher, source, cache, logs
+and generated state paths are excluded. Component configuration accepts explicit `copy-only`
 or `update` operations; removal of config paths remains prohibited.
 
 - `copy-only`: copy missing files; retain existing files even when hashes differ.
@@ -63,11 +63,13 @@ same manifest completes preparation. There is no whole-release rollback or hot
 reload. A file lock, invalid hash, unsupported build or invalid package stops it.
 Preparation is serialized per runtime directory and can be cancelled from Home.
 
-Workshop feed schema 3 requires `version` only on `component` entries. The local
-equivalent is `required_workshop_id=123456789 COMPONENT 1.0.0` in
-`config/launcher/settings.ini`.
-Content uses `required_workshop_id=234567890 CONTENT`. An unversioned legacy
-component entry parses but blocks preparation until its version is supplied.
+The launcher reads `branches.stable.components` or `branches.beta.components`
+from `version.json`. Each published component records its Workshop ID, package
+version and the installed path, version and SHA-256 of each DLL. The shared
+`requiredWorkshopIds` array lists content items. The launcher writes selected
+requirements to `config/launcher/settings.ini`, for example
+`required_workshop_id=123456789 COMPONENT 1.0.0` and
+`required_workshop_id=234567890 CONTENT`.
 The helper waits for download callback 3406 and current installed state before
 reading an updated item. A version mismatch requests one download per preparation;
 a mismatch after that stops with an error rather than looping.
@@ -94,22 +96,23 @@ Example recipe (substitute the assigned Workshop ID and actual source paths):
   "previewImage": "release/previewimage.png",
   "operations": [
     {"operation":"copy-only", "source":"config/infrastructure", "destination":"config/infrastructure"},
-    {"operation":"update", "source":"bin/WorldOverhaul.dll", "destination":"bin/WorldOverhaul.dll"},
+    {"operation":"update", "source":"bin/wo_infrastructure.dll", "destination":"bin/wo_infrastructure.dll"},
     {"operation":"update", "source":"vfx", "destination":"vfx"}
   ]
 }
 ```
 
-From the development installation, for a recipe saved at WorldOverhaul/release/recipe.json:
+Run the helper from the workspace root with a recipe saved in the development installation.
 
 ```powershell
-python WorldOverhaul/src_launcher/GuiInjector/tools/prepare_workshop.py --recipe WorldOverhaul/release/recipe.json --input-root WorldOverhaul --output WorldOverhaul_build/Workshop/1.0.0
+python sourceCode/launcher/GuiInjector/tools/prepare_workshop.py --recipe gameDev/WorldOverhaul/release/recipe.json --input-root gameDev/WorldOverhaul --output Release/Workshop/1.0.0
 ```
 
-Output must be a new directory outside the input tree. The script does not upload
-to Steam or edit GitHub. Upload the prepared directory, confirm Steam serves it,
-then publish the printed component entry/version in workshop.json. Content mods
-do not go through this component packager.
+Choose a new output directory outside the input tree. The helper prints the
+path to the prepared `manifest.json`. Upload the complete directory to Steam
+and confirm that Steam serves this package. Then update the component in the
+selected branch of `version.json` using the confirmed Workshop ID, package
+version and DLL metadata. [Release catalogue contract](../website/README.md)
 
 This development implementation checks package consistency, the supported game
 and the installed Loader's x64 PE format. The Loader has no fixed hash pin.

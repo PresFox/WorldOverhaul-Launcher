@@ -125,7 +125,6 @@ internal static class SelfTests
             SteamFailureTests.RunUi(window);
             LauncherWorkflowTests.RunUi();
             GameSessionTests.RunUi(Path.GetDirectoryName(Path.GetFullPath(output))!);
-            ReleaseUpdateTests.RunUi(Path.GetDirectoryName(Path.GetFullPath(output))!);
             InstalledDllVersionTests.RunUi(Path.GetDirectoryName(Path.GetFullPath(output))!);
             NewsTests.RunUi(Path.GetDirectoryName(Path.GetFullPath(output))!);
             ReportScaleTests.RunUi(Path.GetDirectoryName(Path.GetFullPath(output))!);

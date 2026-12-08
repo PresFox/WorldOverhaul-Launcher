@@ -131,13 +131,6 @@ public sealed partial class MainWindow
             injectorConfig.SaveDiscordUsername(username);
             var version = await InjectorVersionFeed.Download(injectorConfig.Settings,cancel.Token);
             cancel.Token.ThrowIfCancellationRequested();
-            if (report.Categories is { Length: > 0 }) {
-                try {
-                    string url = new Uri(new Uri(injectorConfig.Settings.VersionUrl),"bug-report-tags.json").AbsoluteUri;
-                    var mapping = await BackendFeed.Download(url,"",BugCategories.Parse,cancel.Token);
-                    report = report with { TagIds = report.Categories.Where(mapping.ContainsKey).Select(c => mapping[c]).ToArray() };
-                } catch (Exception ex) when (ex is not OperationCanceledException) { log.Write("Bug forum tags unavailable; selected categories remain in report text."); }
-            }
             string messageId = await BugReportSubmission.Send(version.Bughook,report,cancel.Token);
             bugDescription = ""; bugScreenshots.Clear(); bugCategories.Clear();
             if (include && observedCrash == crashSession) observedCrash = null;

@@ -125,7 +125,7 @@ internal static class InjectorPackageTests
         string malformed = Baseline(Fixture("malformed-receipt"),current);
         string receiptDir = Path.Combine(malformed,"state","gui_injector"); Directory.CreateDirectory(receiptDir);
         File.WriteAllText(Path.Combine(receiptDir,"injector-update-receipt.json"),"{not json");
-        var feed = new InjectorVersionInfo(current,"","",LauncherPackage:new(42,upgradeVersion,digest));
+        var feed = new InjectorVersionInfo("",LauncherPackage:new(42,upgradeVersion,digest));
         Check(LauncherUpdate.Plan(settings,feed,null,fresh).Kind == InjectorUpdateKind.Unavailable,"Missing payload folder prompted.");
         Check(LauncherUpdate.Plan(settings,feed,Path.Combine(work,"absent"),fresh).Kind == InjectorUpdateKind.Unavailable,"Absent payload folder prompted.");
         Check(LauncherUpdate.Plan(settings,feed,corrupt.Folder,fresh).Kind == InjectorUpdateKind.Unavailable,"Tampered payload prompted.");

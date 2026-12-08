@@ -1,8 +1,10 @@
 ## Stable and Beta backend (8 December 2026)
 
-The private launcher repository publishes its static feeds through [GitHub Pages](https://presfox.github.io/WorldOverhaul-Launcher/version.json). The launcher reads schema 5 from a single version feed and schema 4 Workshop content rules. Both channels currently list the same five development DLLs across Core (including Loader), Infrastructure, Diagnostics and Dronecam. The catalogue records inspected versions and hashes. The Workshop packages and a compatible public installer still need publication before a new player installation can prepare either branch.
+The launcher reads its shared Workshop update, Stable and Beta component packages, required content and incompatible Workshop IDs from schema 5 `version.json`. Release announcements appear alongside other Home news in `news.json`. Both release channels list the same five development DLLs across Core (including Loader), Infrastructure, Diagnostics and Dronecam. Their versions and hashes are recorded. Both channels await Workshop publication. Launcher and in-game reports omit Discord forum tags. The launcher form keeps the player's selected categories in the report text.
 
-The public Pages files matched the repository bytes anonymously. The 14 backend tests and seven offline launcher suites passed. The RelWithDebInfo x64 reader built from the staged source with zero warnings and errors. The installed gameDev apphost refreshed the live feed. With isolated settings, it accepted both development channels and reported the pending Workshop packages for both player channels before any Steam operation.
+The previous launcher reader expects the earlier split feed. Existing installations with that reader need a separately delivered launcher update to read the consolidated catalogue.
+
+The managed launcher built for Windows x64 with zero warnings and errors. Its settings, branch and in-game report suites passed offline. A separate reader check accepted a Beta-only component with three DLLs alongside four Stable components, seven required items and an empty incompatibility list.
 
 ## Launcher Report a bug form and archive (2026-11-23)
 

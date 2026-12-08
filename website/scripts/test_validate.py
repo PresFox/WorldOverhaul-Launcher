@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from validate import validate, validate_version, validate_workshop
+from validate import validate, validate_version
 
 
 def component(item_id, *paths):
@@ -20,9 +20,10 @@ def catalogue():
     core = component('10', 'WorldOverhaulLoader.dll', 'bin-exp/wo_core.dll')
     return {
         'schemaVersion': 5,
-        'injector': {'version': '0.1.0', 'downloadUrl': 'https://example.com/launcher.msi'},
         'launcherPackage': {'workshopId': '40', 'version': '0.1.0', 'manifestSha256': 'b' * 64},
-        'releaseUrl': 'https://example.com/releases', 'backupBackendUrl': '',
+        'backupBackendUrl': '',
+        'requiredWorkshopIds': [{'type': 'content', 'id': '91'}],
+        'incompatibleWorkshopIds': ['92'],
         'branches': {
             'stable': {'components': {'core': core, 'diagnostics': component('11', 'bin/diagnostics.dll')}},
             'beta': {'components': {'core': copy.deepcopy(core), 'diagnostics': component('21', 'bin-exp/diagnostics.dll')}},
@@ -39,10 +40,11 @@ class VersionCatalogue(unittest.TestCase):
         for extra in ('loader', 'workshopManager', 'downloadUrl'):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 validate_version({**catalogue(), extra: ''})
-        feed = catalogue()
-        del feed['launcherPackage']
-        with self.assertRaises(ValueError):
-            validate_version(feed)
+        for field in ('launcherPackage', 'requiredWorkshopIds', 'incompatibleWorkshopIds'):
+            feed = catalogue()
+            del feed[field]
+            with self.subTest(missing=field), self.assertRaises(ValueError):
+                validate_version(feed)
         feed = catalogue()
         for extra in ('experimental', 'dev', 'nightly'):
             with self.subTest(branch=extra), self.assertRaises(ValueError):
@@ -173,56 +175,56 @@ class VersionCatalogue(unittest.TestCase):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 validate_version({**feed, 'launcherPackage': {**feed['launcherPackage'], field: value}})
 
-    def test_installer_urls_banner_and_bug_endpoint(self):
+    def test_catalogue_rejects_installer_metadata(self):
         feed = catalogue()
-        validate_version({**feed, 'injector': {'version': '', 'downloadUrl': ''}, 'releaseUrl': '',
-                          'launcherPackage': dict.fromkeys(feed['launcherPackage'], '')})
-        validate_version({**feed, 'injector': {'version': '1.2.3', 'downloadUrl': ''}})
-        for version, url in (('', 'https://example.com/file'), ('latest', ''), ('1.2.3.4', ''), ('1.2.3', None),
-                             ('1.2.3', 'http://example.com/file'), ('1.2.3', 'https://example.com/file#frag')):
-            with self.subTest(version=version, url=url), self.assertRaises(ValueError):
-                validate_version({**feed, 'injector': {'version': version, 'downloadUrl': url}})
+        for field, value in (('injector', {'version': '', 'downloadUrl': ''}),
+                             ('injector', {'version': '1.2.3', 'downloadUrl': 'https://example.com/launcher.msi'}),
+                             ('releaseUrl', ''), ('releaseUrl', 'https://example.com/releases')):
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, 'Invalid version.json fields'):
+                validate_version({**feed, field: value})
+
+    def test_catalogue_rejects_tag_and_announcement_fields(self):
+        release = {'component': 'dronecam', 'channel': 'beta', 'version': '1.2.3', 'releaseUrl': 'https://example.com'}
+        for field, value in (('bugReportTags', {}), ('bugReportTags', {'crash': '1'}),
+                             ('releases', []), ('releases', [release])):
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, 'Invalid version.json fields'):
+                validate_version({**catalogue(), field: value})
+
+    def test_banner_backup_and_bug_endpoint(self):
+        feed = catalogue()
         banner = {'enabled': True, 'img': 'images/banner.png', 'href': 'https://example.com/news', 'height': 160}
         validate_version({**feed, 'banner': banner, 'Bughook': 'https://discord.com/api/webhooks/example'})
         for field, value in (('img', ''), ('img', '../x.png'), ('height', True), ('href', 'http://example.com')):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 validate_version({**feed, 'banner': {**banner, field: value}})
-        for field, value in (('releaseUrl', 'http://example.com'), ('Bughook', 42),
-                             ('backupBackendUrl', 'https://example.com/?query')):
+        for field, value in (('Bughook', 42), ('backupBackendUrl', 'https://example.com/?query')):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 validate_version({**feed, field: value})
 
 
-def workshop_rules():
-    return {'schemaVersion': 4, 'requiredWorkshopIds': [{'type': 'content', 'id': '91'}],
-            'incompatibleWorkshopIds': ['92']}
-
-
 class WorkshopRules(unittest.TestCase):
-    def test_only_current_content_schema(self):
-        rules = workshop_rules()
-        validate_workshop(rules, set())
+    def test_shared_content_requirements_and_exclusions(self):
+        feed = catalogue()
         for field, value in (
-            ('schemaVersion', 3), ('schemaVersion', True),
+            ('requiredWorkshopIds', {}), ('incompatibleWorkshopIds', None),
             ('requiredWorkshopIds', [{'type': 'component', 'id': '93', 'version': '1.2.3'}]),
             ('requiredWorkshopIds', [{'id': '91'}]), ('requiredWorkshopIds', ['91']),
             ('requiredWorkshopIds', [{'id': '0', 'type': 'content'}]),
-            ('requiredWorkshopIds', rules['requiredWorkshopIds'] * 2),
+            ('requiredWorkshopIds', feed['requiredWorkshopIds'] * 2),
             ('incompatibleWorkshopIds', ['91']), ('incompatibleWorkshopIds', [92]),
             ('incompatibleWorkshopIds', ['92', '92']), ('incompatibleWorkshopIds', ['01']),
         ):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
-                validate_workshop({**rules, field: value}, set())
+                validate_version({**feed, field: value})
 
     def test_component_and_launcher_ids_are_reserved_even_for_pending_components(self):
         feed = catalogue()
         feed['branches']['beta']['components']['diagnostics']['published'] = False
-        runtime_ids = validate_version(feed)
         for item_id in ('10', '11', '21', '40'):
-            for rules in ({**workshop_rules(), 'requiredWorkshopIds': [{'type': 'content', 'id': item_id}]},
-                          {**workshop_rules(), 'incompatibleWorkshopIds': [item_id]}):
-                with self.subTest(id=item_id, rules=rules), self.assertRaises(ValueError):
-                    validate_workshop(rules, runtime_ids)
+            for field, value in (('requiredWorkshopIds', [{'type': 'content', 'id': item_id}]),
+                                 ('incompatibleWorkshopIds', [item_id])):
+                with self.subTest(id=item_id, field=field), self.assertRaises(ValueError):
+                    validate_version({**feed, field: value})
 
 
 class SiteValidation(unittest.TestCase):
@@ -230,41 +232,90 @@ class SiteValidation(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.write('version.json', catalogue())
-        self.write('workshop.json', workshop_rules())
-        self.write('news.json', {'schemaVersion': 1, 'items': []})
-        self.release = {'component': 'dronecam', 'channel': 'beta', 'version': '1.2.3',
-                        'releaseUrl': 'https://example.com/release'}
-        self.write('updates.json', {'schemaVersion': 1, 'releases': [self.release]})
+        self.announcement = {'id': 'dronecam-beta-123', 'title': 'Dronecam 1.2.3 is available in Beta',
+                             'publishedAt': '2026-12-08T12:00:00Z', 'summary': 'This update adds a camera route.',
+                             'articleUrl': 'https://example.com/news/dronecam'}
+        self.write('news.json', {'schemaVersion': 1, 'items': [self.announcement]})
+        self.feed = catalogue()
+        self.write('version.json', self.feed)
 
     def write(self, name, data):
         (self.root / name).write_text(json.dumps(data), encoding='utf-8')
 
-    def test_valid_site_and_cross_feed_ownership(self):
+    def check_news(self, items):
+        self.write('news.json', {'schemaVersion': 1, 'items': items})
+        with contextlib.redirect_stdout(io.StringIO()):
+            validate(self.root)
+
+    def test_news_item_count(self):
+        items = [{**self.announcement, 'id': str(i)} for i in range(100)]
+        self.check_news([])
+        self.check_news(items)
+        with self.assertRaisesRegex(ValueError, '100 items'):
+            self.check_news([*items, {**self.announcement, 'id': '100'}])
+
+    def test_news_text_limits_are_measured_in_utf16_units(self):
+        for field, limit in (('id', 120), ('title', 200), ('summary', 20000)):
+            boundary = 'x' * (limit - 2) + '\U0001f680'
+            with self.subTest(field=field):
+                self.check_news([{**self.announcement, field: boundary}])
+            for value in (boundary + 'x', 'embedded\0null', ' \t'):
+                with self.subTest(field=field, value_length=len(value)), self.assertRaises(ValueError):
+                    self.check_news([{**self.announcement, field: value}])
+
+    def test_news_timestamps(self):
+        for stamp in ('2024-02-29T23:59:59Z', '2026-01-01T00:00:00.1-14:00',
+                      '2026-12-31T23:59:59.1234567+14:00', '0001-01-01T00:00:00Z'):
+            with self.subTest(stamp=stamp):
+                self.check_news([{**self.announcement, 'publishedAt': stamp}])
+        for stamp in ('2026-02-29T12:00:00Z', '2026-12-08 12:00:00Z', '20261208T120000Z',
+                      '2026-12-08T12:00Z', '2026-12-08T12:00:00', '2026-12-08T12:00:00.12345678Z',
+                      '2026-12-08T12:00:00,1Z', '2026-12-08T12:00:00z', '2026-12-08T12:00:00+1460',
+                      '2026-12-08T12:00:00+12:60', '2026-12-08T12:00:00-14:01',
+                      '2026-12-08T24:00:00Z', '2016-12-31T23:59:60Z',
+                      '0001-01-01T00:00:00+00:01', '9999-12-31T23:59:59-00:01'):
+            with self.subTest(stamp=stamp), self.assertRaises(ValueError):
+                self.check_news([{**self.announcement, 'publishedAt': stamp}])
+
+    def test_news_link_boundaries(self):
+        prefix = 'https://example.com/'
+        boundary = prefix + 'a' * (2048 - len(prefix) - 2) + '\U0001f680'
+        for field in ('articleUrl', 'imageUrl'):
+            self.check_news([{**self.announcement, field: boundary}])
+            for url in (boundary + 'a', '', 'http://example.com', prefix + '#', prefix + '"',
+                        prefix + '\\path', prefix + 'a\x7fb', prefix + 'a\x80b', 'https://me@example.com'):
+                with self.subTest(field=field, url=url[:40]), self.assertRaises(ValueError):
+                    self.check_news([{**self.announcement, field: url}])
+
+    def test_valid_site_and_catalogue_ownership(self):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             validate(self.root)
-        self.assertIn('1 releases', output.getvalue())
-        self.write('workshop.json', {**workshop_rules(), 'incompatibleWorkshopIds': ['40']})
+        self.assertIn('1 news items', output.getvalue())
+        self.write('version.json', {**self.feed, 'incompatibleWorkshopIds': ['40']})
         with self.assertRaises(ValueError):
             validate(self.root)
 
     def test_single_catalogue_and_unique_keys(self):
-        (self.root / 'version.json').write_text('{"schemaVersion":5,"schemaVersion":5}', encoding='utf-8')
+        duplicates = json.dumps(self.feed).replace('"schemaVersion": 5', '"schemaVersion": 5, "schemaVersion": 5')
+        (self.root / 'version.json').write_text(duplicates, encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'Duplicate JSON property'):
             validate(self.root)
-        (self.root / 'version.json').rename(self.root / 'version-v4.json')
+        (self.root / 'version.json').unlink()
         with self.assertRaises(FileNotFoundError):
             validate(self.root)
 
-    def test_updates_list_current_packages_only_on_stable_and_beta(self):
-        for release in ({**self.release, 'channel': 'testers'}, {**self.release, 'channel': 'experimental'},
-                        {**self.release, 'component': '../invalid'}):
-            self.write('updates.json', {'schemaVersion': 1, 'releases': [release]})
-            with self.subTest(release=release), self.assertRaises(ValueError):
+    def test_standalone_feeds_are_rejected(self):
+        for name in ('workshop.json', 'updates.json', 'bug-report-tags.json', 'version-v4.json'):
+            self.write(name, {})
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'Unexpected standalone'):
                 validate(self.root)
-        self.write('updates.json', {'schemaVersion': 1, 'releases': [self.release, self.release]})
-        with self.assertRaises(ValueError):
-            validate(self.root)
+            (self.root / name).unlink()
+
+    def test_announcements_use_the_news_item_schema(self):
+        for extra in ('channel', 'component', 'version', 'releaseUrl'):
+            self.write('news.json', {'schemaVersion': 1, 'items': [{**self.announcement, extra: 'extra'}]})
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'Invalid news fields'):
+                validate(self.root)
 
 
 if __name__ == '__main__':

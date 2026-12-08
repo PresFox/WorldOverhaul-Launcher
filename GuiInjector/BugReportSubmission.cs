@@ -8,9 +8,9 @@ using System.Text.RegularExpressions;
 namespace WorldOverhaul.Injector;
 
 internal sealed record BugAttachment(string Name, byte[] Bytes, string MediaType);
-internal sealed record BugReportPayload(string Username, string Title, string Description, Guid InjectorGuid, IReadOnlyList<BugAttachment> Attachments, string LogSummary, string[]? Categories = null, string[]? TagIds = null, string? ReleaseBranch = null, string? DllVersions = null, string? CrashDump = null)
+internal sealed record BugReportPayload(string Username, string Title, string Description, Guid InjectorGuid, IReadOnlyList<BugAttachment> Attachments, string LogSummary, string[]? Categories = null, string? ReleaseBranch = null, string? DllVersions = null, string? CrashDump = null)
 {
-    // Keep the same reference when this payload is tagged or retried.
+    // Keep the same reference when retrying delivery.
     internal string Code { get; init; } = NewCode();
     internal string? InGameSessionId { get; init; }
     internal string? ReportText { get; init; }
@@ -204,7 +204,6 @@ internal static class BugReportSubmission
 
     private static string DiscordPost(BugReportPayload report)
     {
-        var applied_tags = report.TagIds ?? Array.Empty<string>();
         var allowed_mentions = new { parse = Array.Empty<string>() };
         var attachments = report.Attachments.Select((file, index) => new { id = index, filename = file.Name }).ToArray();
         if (report.InGameSessionId is { } sessionId)
@@ -213,12 +212,12 @@ internal static class BugReportSubmission
             return JsonSerializer.Serialize(new {
                 thread_name = DiscordPrefix($"#{report.Code} [{sessionId}] [{report.Title}]", 100),
                 content = DiscordPrefix(body, 2000),
-                applied_tags, allowed_mentions, attachments
+                allowed_mentions, attachments
             });
         }
         return JsonSerializer.Serialize(new {
             thread_name = string.Concat((report.DisplayTitle + " — " + report.Username).EnumerateRunes().Take(100).Select(r => r.ToString())),
-            applied_tags, allowed_mentions,
+            allowed_mentions,
             embeds = new[] { new { title = report.DisplayTitle, description = report.Description,
                 timestamp = DateTimeOffset.UtcNow.ToString("O"),
                 fields = Fields(report) } },

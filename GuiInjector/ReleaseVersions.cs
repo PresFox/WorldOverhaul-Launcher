@@ -36,9 +36,4 @@ internal static class ReleaseVersions
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return null; }
     }
 
-    internal static List<string> Newer(InjectorVersionInfo feed, string? installed)
-    {
-        if (installed == null || feed.Version.Length == 0 || Parse(feed.Version) <= Parse(installed)) return [];
-        return [$"Injector: {installed} → {feed.Version}"];
-    }
 }

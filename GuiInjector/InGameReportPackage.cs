@@ -85,7 +85,7 @@ internal static class InGameReportPackage
         token.ThrowIfCancellationRequested();
         screenshots.Add(new(archiveName, BugReportSubmission.Snapshot(archivePath, MaxUploadBytes), "application/zip"));
         return new BugReportPayload(username, request.Title, request.Description, launcherId, screenshots, archiveName,
-            Categories: categories, TagIds: categories == null ? ["1555266140698189895"] : [], ReleaseBranch: releaseBranch)
+            Categories: categories, ReleaseBranch: releaseBranch)
         {
             Code = code, InGameSessionId = request.SessionId, ReportText = reportText, LocalArchivePath = archivePath
         };

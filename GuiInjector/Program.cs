@@ -207,17 +207,15 @@ internal static class Program
             {
                 var root = InstallationPaths.ResolveDirectory(Argument(args,"--game-root") ?? throw new ArgumentException("--game-root is required"));
                 var config = InjectorConfiguration.LoadOrCreate(Path.Combine(root,"WorldOverhaul"));
+                var version = InjectorVersionFeed.Download(config.Settings,CancellationToken.None).GetAwaiter().GetResult();
+                bool updated = config.SaveVersion(version);
                 if (args.Contains("--sync-version"))
                 {
-                    bool updated = config.SaveVersion(InjectorVersionFeed.Download(config.Settings,CancellationToken.None).GetAwaiter().GetResult());
-                    Console.WriteLine($"Injector version metadata {(updated ? "updated" : "unchanged")}: {config.Settings.LatestInjectorVersion}; backup backend {config.Settings.BackupBackendUrl}.");
+                    Console.WriteLine($"Workshop release feed read. Backup feed setting {(updated ? "updated" : "unchanged")}.");
                     return 0;
                 }
-                var rules = WorkshopRulesFeed.Download(config.Settings.CompatibilityUrl,CancellationToken.None,backupUrl: config.Settings.BackupFeedUrl(config.Settings.CompatibilityUrl)).GetAwaiter().GetResult();
-                var version = InjectorVersionFeed.Download(config.Settings,CancellationToken.None).GetAwaiter().GetResult();
-                config.SaveVersion(version);config.SaveBranchRules(version,rules);
-                bool changed = true;
-                Console.WriteLine($"Workshop rules {(changed ? "updated" : "unchanged")}: {rules.Required.Count} required, {rules.Incompatible.Count} incompatible.");
+                config.SaveBranchRules(version);
+                Console.WriteLine($"Workshop rules synchronized for {config.Settings.ReleaseBranch}. {config.Settings.RequiredWorkshopIds.Count} required items, {version.WorkshopRules.Incompatible.Count} incompatible items.");
                 return 0;
             }
             catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

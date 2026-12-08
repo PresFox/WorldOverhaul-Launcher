@@ -35,11 +35,10 @@ internal static class LauncherUpdate
         // missing baseline marker or updater means this installation cannot update
         // itself through the Workshop yet and needs the installer once.
         var baseline = InjectorState.ReadBaseline(installRoot);
-        if (baseline is null || !InjectorHandoff.UpdaterPresent(installRoot))
-            return new(InjectorUpdateKind.InstallerRequired, payload, "Launcher " + payload.Manifest.Version + " needs the WorldOverhaul installer " + payload.Manifest.MinimumInstallerVersion + " once.");
-        var installer = baseline.Value;
-        if (ReleaseVersions.ParseInjector(payload.Manifest.MinimumInstallerVersion) > ReleaseVersions.ParseInjector(installer.Version))
-            return new(InjectorUpdateKind.InstallerRequired, payload, "Launcher " + payload.Manifest.Version + " needs the WorldOverhaul installer " + payload.Manifest.MinimumInstallerVersion + " once.");
+        if (baseline is null || !InjectorHandoff.UpdaterPresent(installRoot) ||
+            ReleaseVersions.ParseInjector(payload.Manifest.MinimumInstallerVersion) > ReleaseVersions.ParseInjector(baseline.Value.Version))
+            return new(InjectorUpdateKind.InstallerRequired,payload,
+                $"Reinstall the launcher using installer {payload.Manifest.MinimumInstallerVersion} or later from the official WorldOverhaul distribution, then retry the Workshop update.");
         // What the payload is compared against: the running launcher version is
         // authority (an MSI upgrade or reinstall replaces worldOverhaul.exe outside
         // the updater transaction), and the receipt supplies the installed branch

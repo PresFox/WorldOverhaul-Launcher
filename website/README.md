@@ -1,13 +1,11 @@
 # Launcher feed backend
 
-GitHub Pages serves the public launcher feeds from the private `PresFox/WorldOverhaul-Launcher` repository. The Pages workflow stages the four JSON documents and the index page from `website/site`. The source tree, build artifacts and local settings stay outside the published directory.
+GitHub Pages serves the public launcher feeds from the private `PresFox/WorldOverhaul-Launcher` repository. The Pages workflow stages the two JSON documents and the index page from `website/site`.
 
 | File | Purpose |
 | --- | --- |
-| [version.json](https://presfox.github.io/WorldOverhaul-Launcher/version.json) | Schema 5 launcher release and Stable/Beta component catalogues |
-| [workshop.json](https://presfox.github.io/WorldOverhaul-Launcher/workshop.json) | Schema 4 shared content requirements and incompatibilities |
-| [news.json](https://presfox.github.io/WorldOverhaul-Launcher/news.json) | Home news |
-| [updates.json](https://presfox.github.io/WorldOverhaul-Launcher/updates.json) | Release announcements |
+| [version.json](https://presfox.github.io/WorldOverhaul-Launcher/version.json) | Schema 5 launcher and component packages, Workshop requirements and exclusions, backend settings and optional banner |
+| [news.json](https://presfox.github.io/WorldOverhaul-Launcher/news.json) | Home news and release announcements |
 
 ## Release data
 
@@ -15,7 +13,20 @@ The two keys in `branches` are `stable` and `beta`. Each has a `components` obje
 
 A component with `published: false` describes a development snapshot. Its DLL versions and hashes are useful before its Workshop package is published. Leave unknown Workshop IDs and package versions empty. Promote a component only after the actual Workshop item, package version, manifest and binaries agree. A channel with any unpublished component is unavailable for player installation. Development mode can continue to use local components.
 
-The shared installer entry is `injector`. The shared launcher Workshop item is `launcherPackage`. An unpublished installer or launcher item has empty fields. `releaseUrl` is the public release page when available. `backupBackendUrl` is empty until a public mirror serving the same schema is available. The optional banner and bug-report endpoint remain shared across channels.
+`launcherPackage` identifies the launcher Workshop item used by both channels. Supply its `workshopId`, three-part `version` and `manifestSha256` together when the package is published. Until then, leave all three fields empty. `backupBackendUrl` is empty until a public mirror serving the same schema is available. The optional banner and bug-report endpoint apply to both channels.
+
+The shared Workshop rules are required at the top level of `version.json`.
+
+| Field | Contents |
+| --- | --- |
+| `requiredWorkshopIds` | Required content items, each with `type` set to `content` and an `id` such as `"123"`. |
+| `incompatibleWorkshopIds` | IDs of incompatible Workshop items, as decimal strings. Each ID must be unique across both content lists and distinct from every assigned runtime package ID. |
+
+## News and announcements
+
+Publish release announcements as ordinary items in `news.json`. The feed holds up to **100 items** and up to **1 MiB** of JSON. Give each item a unique `id` (up to 120 UTF-16 code units), a `title` (200) and a `summary` (20,000). A character outside Unicode’s basic multilingual plane, such as most emoji, counts as two units.
+
+Write `publishedAt` with a calendar date, uppercase `T`, hours, minutes, seconds and a time zone. Use uppercase `Z` for UTC or an offset up to ±14:00. Fractional seconds may have one to seven digits, as in `2026-12-08T14:30:00.1234567+01:00`. The optional `articleUrl` and `imageUrl` fields accept HTTPS links up to 2,048 UTF-16 code units, without credentials or fragments.
 
 ## Publishing
 

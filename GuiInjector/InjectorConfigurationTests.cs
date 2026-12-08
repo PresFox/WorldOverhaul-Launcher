@@ -47,9 +47,7 @@ internal static class InjectorConfigurationTests
             InjectorGuid = config.Settings.InjectorGuid,
             BackendUrl = "https://presfox.github.io/WorldOverhaul-Launcher/",
             VersionUrl = "https://presfox.github.io/WorldOverhaul-Launcher/version.json",
-            NewsUrl = "https://presfox.github.io/WorldOverhaul-Launcher/news.json",
-            UpdatesUrl = "https://presfox.github.io/WorldOverhaul-Launcher/updates.json",
-            CompatibilityUrl = "https://presfox.github.io/WorldOverhaul-Launcher/workshop.json"
+            NewsUrl = "https://presfox.github.io/WorldOverhaul-Launcher/news.json"
         },"Missing config defaults incorrect.");
         Check(config.FilePath == InjectorConfiguration.SettingsPath(configRoot) && File.Exists(Path.Combine(configRoot,"config","launcher","settings.ini")) && !File.Exists(Path.Combine(configRoot,"injector.ini")),"Launcher defaults must be created only under config/launcher.");
         Check(config.Settings.Language == "en" && firstLaunchText.Contains("language=en"),"Language must default to English without selecting a UI mode.");
@@ -88,12 +86,13 @@ internal static class InjectorConfigurationTests
         const string baseLine = "backend_url=https://example.com/project\n";
         foreach (string invalid in new[] { "news_url=news.json", "backend_url=relative/", "backend_url=http://example.com/", "backend_url=https://example.com/project?query", baseLine + "news_url=//other.example/news.json", baseLine + "news_url=/news.json", baseLine + "news_url=../news.json", baseLine + "news_url=%2e%2e/news.json", baseLine + "news_url=sub\\news.json", baseLine + "news_url=news.json#fragment", baseLine + baseLine })
             Reject(() => InjectorConfiguration.Parse(invalid),invalid);
-        string relativeText = "# Keep relative paths\r\nfirst_chance=0\r\nnews_url=news.json\r\nupdates_url=feeds/updates.json\r\ncompatibility_url=\"\"\r\n" + baseLine;
+        string relativeText = "# Keep relative paths\r\nfirst_chance=0\r\nnews_url=news.json\r\nversion_url=feeds/current.json\r\nupdates_url=feeds/updates.json\r\ncompatibility_url=\"\"\r\n" + baseLine;
         string relativeRoot = Path.Combine(root,"relative-backend");
         Configuration.SaveAtomic(Path.Combine(relativeRoot,"config/launcher/settings.ini"),relativeText);
         var relativeConfig = InjectorConfiguration.LoadOrCreate(relativeRoot);
         relativeText = File.ReadAllText(relativeConfig.FilePath);
-        Check(relativeConfig.Settings.NewsUrl == "https://example.com/project/news.json" && relativeConfig.Settings.UpdatesUrl == "https://example.com/project/feeds/updates.json" && relativeConfig.Settings.CompatibilityUrl == "", "Relative resolution, base order/trailing slash, or disabled feed failed.");
+        Check(relativeConfig.Settings.NewsUrl == "https://example.com/project/news.json" && relativeConfig.Settings.VersionUrl == "https://example.com/project/feeds/current.json",
+            "Relative resolution or base order/trailing slash failed.");
         relativeConfig.SaveFirstChance(true);
         Check(File.ReadAllText(relativeConfig.FilePath) == relativeText.Replace("first_chance=0","first_chance=1"),"Saving preferences expanded relative paths or changed comments.");
         Check(InjectorConfiguration.Parse(relativeText.Replace("https://example.com/project","https://other.example/backend/")).NewsUrl == "https://other.example/backend/news.json","Changing only backend did not relocate feeds.");
@@ -175,7 +174,7 @@ internal static class InjectorConfigurationTests
         Check(File.ReadAllText(path) == expected && File.ReadAllBytes(path).Take(3).SequenceEqual(new byte[]{239,187,191}),
             "Migration must change only stock values and the retired selection, retaining the BOM, formatting and cached IDs.");
         Check(migrated.Settings.ReleaseBranch == "beta" && migrated.Settings.VersionUrl == currentBase + "version.json"
-            && migrated.Settings.CompatibilityUrl == currentBase + "workshop.json" && migrated.Settings.BackupBackendUrl == "",
+            && migrated.Settings.BackupBackendUrl == "",
             "Migrated settings do not use Beta and the public feed.");
         var stamp = File.GetLastWriteTimeUtc(path);
         InjectorConfiguration.LoadOrCreate(runtime);
@@ -185,8 +184,8 @@ internal static class InjectorConfigurationTests
             Configuration.SaveAtomic(path,existingIdentity + "backend_url=" + oldBase + "\nversion_url=" + prefix
                 + "version-v4.json\ncompatibility_url=" + prefix + "compatibility.json\n");
             var pins = InjectorConfiguration.LoadOrCreate(runtime).Settings;
-            Check(pins.VersionUrl == currentBase + "version.json" && pins.CompatibilityUrl == currentBase + "workshop.json",
-                "A known public feed pin still targets a retired filename.");
+            Check(pins.VersionUrl == currentBase + "version.json" && File.ReadAllText(path).Contains("compatibility_url=" + prefix + "compatibility.json\n"),
+                "The version pin migration must preserve the inert compatibility setting.");
         }
 
         string legacyRoot = Path.Combine(root,"retired-legacy-branch");
@@ -197,7 +196,7 @@ internal static class InjectorConfigurationTests
         var converted = InjectorConfiguration.LoadOrCreate(legacyRoot).Settings;
         Check(converted.ReleaseBranch == "beta" && converted.BackendUrl == "https://mirror.example/feed/"
             && converted.BackupBackendUrl == "https://backup.example/" && converted.VersionUrl == "https://mirror.example/feed/version-v4.json"
-            && converted.CompatibilityUrl == "https://mirror.example/feed/compatibility.json" && File.ReadAllText(legacyPath) == legacy,
+            && File.ReadAllText(legacyPath) == legacy,
             "Legacy import must migrate the branch and retain custom backend settings.");
         foreach (string invalid in new[]{ "nightly", "experimental-extra", "\"experimental\"", "beta\nRELEASE_BRANCH=experimental" })
         {

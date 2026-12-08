@@ -179,14 +179,12 @@ internal sealed partial class InjectorConfiguration
         if(branch is not ("stable" or "beta"))throw new InvalidDataException("Unknown release branch.");
         SaveBranchSettings(Settings.BranchDlls,Settings.RetiredWorkshopIds,branch,Settings.InjectorWorkshopId,Settings.RetiredInjectorWorkshopIds);
     }
-    internal void SaveBranchRules(InjectorVersionInfo feed,WorkshopRules content)
+    internal void SaveBranchRules(InjectorVersionInfo feed)
     {
         var components=BranchReleases.PreparationComponents(Settings,feed);
+        var content=feed.WorkshopRules;
         var allComponents=feed.Branches!.Values.SelectMany(b=>b.Values).ToArray();
         ulong injectorId=feed.LauncherPackage?.WorkshopId??0;
-        var packageIds=allComponents.Select(c=>c.WorkshopId).Append(injectorId).Where(id=>id!=0);
-        if(packageIds.Any(id=>content.RequiredMods.ContainsKey(id)||content.Incompatible.Contains(id)))
-            throw new InvalidDataException("A Workshop package conflicts with the content or incompatibility rules.");
         var required=content.RequiredMods.ToBuilder();var versions=ImmutableDictionary.CreateBuilder<ulong,string>();
         foreach(var component in components.Values) {
             if(!component.Published) continue;

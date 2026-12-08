@@ -30,11 +30,7 @@ internal sealed record InjectorSettings
     public string BackendUrl { get; init; } = "";
     public string BackupBackendUrl { get; init; } = "";
     public string VersionUrl { get; init; } = "";
-    public string LatestInjectorVersion { get; init; } = "";
-    public string InjectorDownloadUrl { get; init; } = "";
     public string NewsUrl { get; init; } = "";
-    public string UpdatesUrl { get; init; } = "";
-    public string CompatibilityUrl { get; init; } = "";
     public ImmutableDictionary<ulong,RequiredWorkshopType> RequiredWorkshopMods { get; init; } = ImmutableDictionary<ulong,RequiredWorkshopType>.Empty;
     public ImmutableHashSet<ulong> RequiredWorkshopIds => RequiredWorkshopMods.Keys.ToImmutableHashSet();
     public ImmutableDictionary<ulong,string> ComponentVersions { get; init; } = ImmutableDictionary<ulong,string>.Empty;
@@ -92,15 +88,10 @@ internal sealed partial class InjectorConfiguration
         # Backend directory URL. Feed paths below are relative to this address.
         backend_url={PublicBackendUrl}
         version_url=version.json
-        # Refreshed from version.json. Empty download URL means no release available.
+        # Optional backup feed directory refreshed from version.json.
         backup_backend_url=
-        latest_injector_version=
-        injector_download_url=
-        # Home news feed; the updates reader is not connected yet.
+        # Home news is fetched independently of preparation.
         news_url=news.json
-        updates_url=updates.json
-        # Workshop JSON synchronises the two lists below; empty disables sync.
-        compatibility_url=workshop.json
 
         # Required Workshop mods
         # Repeat required_workshop_id with a positive decimal ID and COMPONENT or CONTENT.
@@ -114,7 +105,7 @@ internal sealed partial class InjectorConfiguration
         # No active entries means an empty list. Example:
         # incompatible_workshop_id=987654321
         # Duplicate IDs in a list are ignored. An ID cannot be in both lists.
-        # A configured Workshop feed replaces these lists on successful sync.
+        # A successful catalogue sync replaces these lists.
         # Missing required subscriptions are added through Steam automatically.
         # Incompatible-mod enforcement is not wired yet.
         """ + "\n";
@@ -270,16 +261,6 @@ internal sealed partial class InjectorConfiguration
                 }
                 if (!seen.Add(key)) throw new InvalidDataException("Duplicate " + key + ".");
                 bool Flag() => value.ToLowerInvariant() switch { "0" or "false" => false, "1" or "true" => true, _ => throw new InvalidDataException(key + " must be 0, 1, false or true.") };
-                string VersionValue()
-                {
-                    string version = value;
-                    if (version.StartsWith('"'))
-                    {
-                        if (version.Length < 2 || !version.EndsWith('"')) throw new InvalidDataException("Unclosed version quotation.");
-                        version = version[1..^1];
-                    }
-                    return version.Length == 0 ? "" : WorkshopRulesFeed.ValidateVersion(version);
-                }
                 string Url(bool allowRelative = true)
                 {
                     if (value.StartsWith('"'))
@@ -318,11 +299,9 @@ internal sealed partial class InjectorConfiguration
                     "backend_url" => settings with { BackendUrl = Url(false) },
                     "backup_backend_url" => settings with { BackupBackendUrl = Url(false) },
                     "version_url" => settings with { VersionUrl = Url() },
-                    "latest_injector_version" => settings with { LatestInjectorVersion = VersionValue() },
-                    "injector_download_url" => settings with { InjectorDownloadUrl = Url(false) },
+                    // Historical feed locations and installer cache rows remain in existing INIs.
+                    "compatibility_url" or "updates_url" or "latest_injector_version" or "injector_download_url" => settings,
                     "news_url" => settings with { NewsUrl = Url() },
-                    "updates_url" => settings with { UpdatesUrl = Url() },
-                    "compatibility_url" => settings with { CompatibilityUrl = Url() },
                     _ => throw new InvalidDataException("Unknown setting " + key + ".")
                 };
             }
@@ -349,9 +328,7 @@ internal sealed partial class InjectorConfiguration
             BackendUrl = backend?.AbsoluteUri ?? "",
             BackupBackendUrl = ValidateHttpsUrl(settings.BackupBackendUrl,directory: true),
             VersionUrl = Resolve(settings.VersionUrl,"version_url"),
-            NewsUrl = Resolve(settings.NewsUrl,"news_url"),
-            UpdatesUrl = Resolve(settings.UpdatesUrl,"updates_url"),
-            CompatibilityUrl = Resolve(settings.CompatibilityUrl,"compatibility_url")
+            NewsUrl = Resolve(settings.NewsUrl,"news_url")
         };
         return ValidateInjectorClassification(resolved);
     }
@@ -373,16 +350,11 @@ internal sealed partial class InjectorConfiguration
     public bool SaveVersion(InjectorVersionInfo info)
     {
         InjectorVersionFeed.Validate(info);
-        info = info with { BackupBackendUrl = ValidateHttpsUrl(info.BackupBackendUrl,directory: true) };
+        string backup = ValidateHttpsUrl(info.BackupBackendUrl,directory: true);
         if (!File.Exists(FilePath) || ReadText(FilePath) != original)
             throw new IOException("Injector configuration changed during version refresh. Reload it before syncing again.");
-        if (Settings.LatestInjectorVersion == info.Version && Settings.InjectorDownloadUrl == info.DownloadUrl && Settings.BackupBackendUrl == info.BackupBackendUrl) return false;
-        string text = original;
-        foreach (var (key,value) in new[] { ("latest_injector_version",info.Version), ("injector_download_url",info.DownloadUrl), ("backup_backend_url",info.BackupBackendUrl) })
-        {
-            text = ReplaceSetting(text,key,value);
-        }
-        SaveText(text);
+        if (Settings.BackupBackendUrl == backup) return false;
+        SaveText(ReplaceSetting(original,"backup_backend_url",backup));
         return true;
     }
 

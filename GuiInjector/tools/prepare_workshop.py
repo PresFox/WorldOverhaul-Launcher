@@ -166,7 +166,7 @@ def prepare(recipe_path, input_root, output, *, release_layout=False):
         if staging.exists():
             no_links(staging)
             shutil.rmtree(staging)
-    return {'id': item_id, 'type': 'component', 'version': version}
+    return output / 'manifest.json'
 
 
 if __name__ == '__main__':
@@ -175,7 +175,5 @@ if __name__ == '__main__':
     parser.add_argument('--input-root', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
-    entry = prepare(args.recipe, args.input_root, args.output)
-    print(f'Prepared {args.output}')
-    print('After uploading and confirming this Workshop release, use this required entry in workshop.json:')
-    print(json.dumps(entry))
+    manifest_path = prepare(args.recipe, args.input_root, args.output)
+    print(f'Prepared {manifest_path}')

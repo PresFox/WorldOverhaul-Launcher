@@ -17,17 +17,16 @@ public sealed partial class MainWindow
         log.Write($"Preparation: gameRoot={gameRoot}; runtimeRoot={RuntimeRoot}; forceRefreshDefinitions={overwriteCopyOnly}");
         using var lease = log.Run("preparation.lock",() => RequiredPreparation.Acquire(RuntimeRoot));
         var config = injectorConfig;
-        if(!SelfTests.SuppressRemoteFeeds && (config.Settings.VersionUrl.Length==0 || config.Settings.CompatibilityUrl.Length==0))
-            throw new IOException("Version and Workshop feed URLs are required for branch synchronization.");
+        if(!SelfTests.SuppressRemoteFeeds && config.Settings.VersionUrl.Length==0)
+            throw new IOException("The release catalogue URL is required for branch synchronization.");
         InjectorVersionInfo? branchFeed = null;
         if (!SelfTests.SuppressRemoteFeeds && config.Settings.VersionUrl.Length > 0)
         {
-            SetStatus("Refreshing injector version information…");
+            SetStatus("Refreshing the release catalogue…");
             try {
                 var version = await log.RunAsync("feed.version",() => InjectorVersionFeed.Download(config.Settings,token));
                 branchFeed = version;
                 log.Run("configuration.save-version",() => config.SaveVersion(version));
-                if (version.LauncherPackage == null && version.Version.Length != 0) _ = OfferReleaseUpdate(version,config);
             }
             catch (Exception ex) when (!token.IsCancellationRequested && ex is System.Net.Http.HttpRequestException or IOException or InvalidDataException or System.Text.Json.JsonException or OperationCanceledException)
             {
@@ -38,34 +37,18 @@ public sealed partial class MainWindow
         // Check the whole selected catalogue before initiating any Steam subscription.
         if (branchFeed != null) BranchReleases.PreparationComponents(config.Settings,branchFeed);
         // Verify/update the launcher before preparing component subscriptions or manifests.
-        if (!SelfTests.SuppressRemoteFeeds && !config.Settings.IsDev)
+        if (!SelfTests.SuppressRemoteFeeds && !config.Settings.IsDev && InjectorUpdate.Requirement(branchFeed) is { } launcherRequirement)
         {
-            if (InjectorUpdate.Requirement(branchFeed) is { } launcherRequirement)
-            {
-                string launcherSnapshot = File.ReadAllText(config.FilePath);
-                SetStatus("Checking the launcher update with Steam…");
-                var launcherInventory = await log.RunAsync("steam.prepare-launcher",() => SteamInventory.QueryIsolated(gameRoot,token,
-                    config.Settings.SteamTimeoutSeconds + config.Settings.SteamDownloadTimeoutSeconds + 10,
-                    prepare:true,report:SetStatus,launcherWorkshopId:launcherRequirement.WorkshopId));
-                if (!ReferenceEquals(config,injectorConfig) || File.ReadAllText(config.FilePath) != launcherSnapshot)
-                    throw new IOException("Injector configuration changed during launcher preparation. Resync to retry.");
-                if (!await EnsureLauncherCurrent(config,branchFeed,launcherInventory)) return;
-            }
-            else if (branchFeed is null || (branchFeed.Version.Length > 0 && ReleaseVersions.Parse(branchFeed.Version) > ReleaseVersions.Parse(InjectorBuild.Display)))
-            {
-                SetStatus("Update the launcher using the latest installer before updating mods or playing.");
-                return;
-            }
+            string launcherSnapshot = File.ReadAllText(config.FilePath);
+            SetStatus("Checking the launcher update with Steam…");
+            var launcherInventory = await log.RunAsync("steam.prepare-launcher",() => SteamInventory.QueryIsolated(gameRoot,token,
+                config.Settings.SteamTimeoutSeconds + config.Settings.SteamDownloadTimeoutSeconds + 10,
+                prepare:true,report:SetStatus,launcherWorkshopId:launcherRequirement.WorkshopId));
+            if (!ReferenceEquals(config,injectorConfig) || File.ReadAllText(config.FilePath) != launcherSnapshot)
+                throw new IOException("Injector configuration changed during launcher preparation. Resync to retry.");
+            if (!await EnsureLauncherCurrent(config,branchFeed,launcherInventory)) return;
         }
-        if (config.Settings.CompatibilityUrl.Length > 0)
-        {
-            SetStatus("Refreshing Workshop requirements…");
-            // Failure preserves the INI but cannot establish that its release versions are current.
-            var rules = await log.RunAsync("feed.workshop-rules",() => WorkshopRulesFeed.Download(config.Settings.CompatibilityUrl,token,backupUrl: config.Settings.BackupFeedUrl(config.Settings.CompatibilityUrl)));
-            if(branchFeed == null && !SelfTests.SuppressRemoteFeeds)throw new IOException("A version feed is required to prepare branch packages.");
-            if(branchFeed != null)log.Run("configuration.save-branch-rules",() => config.SaveBranchRules(branchFeed,rules));
-            else log.Run("configuration.save-workshop-rules",() => config.SaveWorkshopRules(rules));
-        }
+        if (branchFeed != null) log.Run("configuration.save-branch-rules",() => config.SaveBranchRules(branchFeed));
         string snapshot = File.ReadAllText(config.FilePath);
         var settings = config.Settings;
         log.Write($"Preparation configuration: path={config.FilePath}; requiredItems={settings.RequiredWorkshopIds.Count}; subscriptionTimeoutSeconds={settings.SteamTimeoutSeconds}; downloadTimeoutSeconds={settings.SteamDownloadTimeoutSeconds}");
@@ -120,7 +103,7 @@ public sealed partial class MainWindow
         string? payloadFolder = requirement is null ? null : inventory.Items.SingleOrDefault(x => x.Id == requirement.WorkshopId)?.Folder;
         await Task.Run(() => InjectorHandoff.RefreshUpdater(RuntimeRoot,payloadFolder,token),token);
         var plan = await Task.Run(() => LauncherUpdate.Plan(config.Settings,feed,payloadFolder,RuntimeRoot),token);
-        await OfferLauncherUpdate(plan,feed?.ReleaseUrl ?? "");
+        await OfferLauncherUpdate(plan);
         return plan.Kind == InjectorUpdateKind.None;
     }
 }

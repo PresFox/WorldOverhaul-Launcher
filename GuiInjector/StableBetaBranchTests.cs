@@ -17,8 +17,8 @@ internal static class StableBetaBranchTests
             var content = new WorkshopRules(
                 ImmutableDictionary<ulong, RequiredWorkshopType>.Empty.Add(500, RequiredWorkshopType.Content),
                 ImmutableHashSet<ulong>.Empty);
-            var published = StableBetaFeedTests.Release();
-            var drafts = StableBetaFeedTests.Release(withDrafts: true);
+            var published = StableBetaFeedTests.Release() with { WorkshopRules = content };
+            var drafts = StableBetaFeedTests.Release(withDrafts: true) with { WorkshopRules = content };
             string registry = Path.Combine(root, "wo_packages.ini");
             File.WriteAllText(registry, "[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n" +
                 "[component.local]\nbinary=bin/local.dll\nenabled=1\n");
@@ -27,7 +27,7 @@ internal static class StableBetaBranchTests
             foreach (string branch in new[] { "stable", "beta" })
             {
                 config.SelectBranch(branch);
-                config.SaveBranchRules(published, content);
+                config.SaveBranchRules(published);
                 config = InjectorConfiguration.LoadOrCreate(root);
                 var settings = config.Settings;
                 Check(settings.ReleaseBranch == branch && settings.RequiredWorkshopIds.SetEquals(new ulong[] { 101, 102, 103, 104, 500 }),
@@ -40,7 +40,7 @@ internal static class StableBetaBranchTests
                 byte[] before = File.ReadAllBytes(config.FilePath);
                 try
                 {
-                    config.SaveBranchRules(drafts, content);
+                    config.SaveBranchRules(drafts);
                     throw new Exception("Player preparation accepted an unpublished package on " + branch);
                 }
                 catch (InvalidDataException) { }
@@ -52,7 +52,7 @@ internal static class StableBetaBranchTests
             // Development refresh must avoid scheduling its removal as well as a fresh subscription.
             File.WriteAllText(config.FilePath, File.ReadAllText(config.FilePath).Replace("is_dev=0", "is_dev=1"));
             config = InjectorConfiguration.LoadOrCreate(root);
-            config.SaveBranchRules(drafts, content);
+            config.SaveBranchRules(drafts);
             config = InjectorConfiguration.LoadOrCreate(root);
             var dev = config.Settings;
             Check(dev.IsDev && dev.RequiredWorkshopMods.TryGetValue(500, out var itemType) && itemType == RequiredWorkshopType.Content,
@@ -68,11 +68,12 @@ internal static class StableBetaBranchTests
             var other = otherBranch["branches"]!["stable"]!["components"]!["diagnostics"]!;
             other["workshopId"] = "999";
             other["published"] = false;
-            var conflict = InjectorVersionFeed.Parse(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(otherBranch));
+            otherBranch["requiredWorkshopIds"] = System.Text.Json.JsonSerializer.SerializeToNode(new[]{new { id="999",type="content" }});
             byte[] saved = File.ReadAllBytes(config.FilePath);
             try
             {
-                config.SaveBranchRules(conflict,content with { RequiredMods = content.RequiredMods.Add(999,RequiredWorkshopType.Content) });
+                var conflict = InjectorVersionFeed.Parse(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(otherBranch));
+                config.SaveBranchRules(conflict);
                 throw new Exception("Development sync accepted another channel's unpublished package as required content.");
             }
             catch (InvalidDataException) { }

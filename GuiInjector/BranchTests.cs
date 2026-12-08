@@ -48,10 +48,10 @@ internal static class BranchTests
             var json = JsonSerializer.SerializeToUtf8Bytes(new
             {
                 schemaVersion = 5,
-                injector = new {version="0.1.8",downloadUrl="https://example.com/setup.msi"},
                 launcherPackage = new {workshopId="7",version="0.1.8",manifestSha256=hash},
-                releaseUrl = "https://example.com/release",
                 backupBackendUrl = "https://example.com/site/",
+                requiredWorkshopIds = new[]{new { id="10",type="content" }},
+                incompatibleWorkshopIds = new[]{"20"},
                 branches = new {stable=Branch("2"),beta=Branch("4")}
             });
             var feed = InjectorVersionFeed.Parse(json);
@@ -63,20 +63,18 @@ internal static class BranchTests
             Reject(()=>InjectorVersionFeed.Parse(Encoding.UTF8.GetBytes(oldLayout.ToJsonString())));
             foreach (int previous in new[]{1,2,3,4})
                 Reject(()=>InjectorVersionFeed.Parse(Encoding.UTF8.GetBytes(published.Replace("\"schemaVersion\":5",$"\"schemaVersion\":{previous}"))));
-            const string contentJson="""{"schemaVersion":4,"requiredWorkshopIds":[{"id":"10","type":"content"}],"incompatibleWorkshopIds":["20"]}""";
-            var content=WorkshopRulesFeed.Parse(Encoding.UTF8.GetBytes(contentJson));
-            Reject(()=>WorkshopRulesFeed.Parse(Encoding.UTF8.GetBytes(contentJson.Replace("\"10\"","10"))));
-            Reject(()=>WorkshopRulesFeed.Parse(Encoding.UTF8.GetBytes(contentJson.Replace("content","component"))));
+            Reject(()=>InjectorVersionFeed.Parse(Encoding.UTF8.GetBytes(published.Replace("\"10\"","10"))));
+            Reject(()=>InjectorVersionFeed.Parse(Encoding.UTF8.GetBytes(published.Replace("\"content\"","\"component\""))));
             string runtime = Path.Combine(root,"game/WorldOverhaul");
             var config = InjectorConfiguration.LoadOrCreate(runtime);
             Check(config.Settings.ReleaseBranch=="stable","default branch");
-            config.SaveBranchRules(feed,content);
+            config.SaveBranchRules(feed);
             Check(config.Settings.RequiredWorkshopIds.SetEquals(new ulong[]{1,2,10}) && config.Settings.BranchDlls.Length==3,
                 "Stable preparation must merge its two component packages and required content.");
             Check(config.Settings.InjectorWorkshopId==7 && !config.Settings.ComponentVersions.ContainsKey(7),
                 "The shared launcher package must have a separate Workshop requirement.");
             config.SelectBranch("beta");
-            config.SaveBranchRules(feed,content);
+            config.SaveBranchRules(feed);
             config = InjectorConfiguration.LoadOrCreate(runtime);
             Check(config.Settings.ReleaseBranch=="beta" && config.Settings.RetiredWorkshopIds.SetEquals(new ulong[]{2})
                 && config.Settings.RequiredWorkshopIds.SetEquals(new ulong[]{1,4,10}),"Switching to Beta must retire only the replaced package.");
@@ -85,7 +83,7 @@ internal static class BranchTests
             string branchSettings=File.ReadAllText(config.FilePath);
             Check(config.FilePath==InjectorConfiguration.SettingsPath(runtime) && branchSettings.Contains("release_branch=beta") && branchSettings.Contains("branch_dll=") && !branchSettings.Split('\n').Any(line=>line.TrimStart().StartsWith('$')),"Branch settings have an unexpected location or format.");
             config.SelectBranch("stable");
-            config.SaveBranchRules(feed,content);
+            config.SaveBranchRules(feed);
             Check(config.Settings.RetiredWorkshopIds.SetEquals(new ulong[]{4}),"Returning to Stable must cancel retirement of its package.");
             config.ClearRetired();
             Check(config.Settings.RetiredWorkshopIds.Count==0 && config.Settings.InjectorWorkshopId==7,"Clearing retirement lost the launcher selection.");

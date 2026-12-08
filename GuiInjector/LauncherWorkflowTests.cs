@@ -112,13 +112,13 @@ internal static class LauncherWorkflowTests
             string manifestDigest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(updateWork,"manifest.json"))));
             var updatePayload = InjectorPackage.Read(updateWork,new InjectorRequirement(42,"stable","0.1.9",manifestDigest));
             var gateConfig = (InjectorConfiguration)typeof(MainWindow).GetField("injectorConfig",flags)!.GetValue(window)!;
-            var gateFeed = new InjectorVersionInfo("0.1.9","","",LauncherPackage:new(42,"0.1.9",manifestDigest));
+            var gateFeed = new InjectorVersionInfo("",LauncherPackage:new(42,"0.1.9",manifestDigest));
             var blockedGate = (Task<bool>)Call("EnsureLauncherCurrent",gateConfig,gateFeed,new SteamResult(SteamInventory.AppId,"fake",[]))!;
             var gateWait = System.Diagnostics.Stopwatch.StartNew();
             while (!blockedGate.IsCompleted && gateWait.Elapsed.TotalSeconds < 5) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(1); }
             Check(blockedGate.IsCompleted,"Launcher readiness check timed out.");
             Check(!blockedGate.GetAwaiter().GetResult(),"Missing launcher payload allowed component preparation.");
-            var offerReady = (Task)Call("OfferLauncherUpdate",new LauncherUpdatePlan(InjectorUpdateKind.Upgrade,updatePayload,"Launcher update 0.1.8 to 0.1.9 is ready."),"")!;
+            var offerReady = (Task)Call("OfferLauncherUpdate",new LauncherUpdatePlan(InjectorUpdateKind.Upgrade,updatePayload,"Launcher update 0.1.8 to 0.1.9 is ready."))!;
             Dispatcher.UIThread.RunJobs();
             var updateDialog = window.OwnedWindows.Single(x => x.Name == "LauncherUpdateDialog");
             Check(!offerReady.IsCompleted,"Verified launcher payload did not prompt for the update.");
@@ -131,16 +131,14 @@ internal static class LauncherWorkflowTests
             bool guarded = ((Task<bool>)Call("ConfirmLauncherUpdateCanClose")!).GetAwaiter().GetResult();
             Check(!guarded && !(bool)typeof(MainWindow).GetField("launcherUpdateApplied",flags)!.GetValue(window)!,"Close guard applied the launcher update while a definition save was in flight.");
             Set("savingDefinition",false);
-            Check(((Task<bool>)Call("ConfirmLauncherUpdateCanClose")!).GetAwaiter().GetResult(),"Close guard blocked an otherwise idle launcher.");            ((Task)Call("OfferLauncherUpdate",new LauncherUpdatePlan(InjectorUpdateKind.None,null,"Launcher 0.1.8 is current."),"")!).GetAwaiter().GetResult();
+            Check(((Task<bool>)Call("ConfirmLauncherUpdateCanClose")!).GetAwaiter().GetResult(),"Close guard blocked an otherwise idle launcher.");
+            ((Task)Call("OfferLauncherUpdate",new LauncherUpdatePlan(InjectorUpdateKind.None,null,"Launcher 0.1.8 is current."))!).GetAwaiter().GetResult();
             Check(!window.OwnedWindows.Any(x => x.Name == "LauncherUpdateDialog"),"Current launcher prompted for an update.");
-            ((Task)Call("OfferLauncherUpdate",new LauncherUpdatePlan(InjectorUpdateKind.InstallerRequired,updatePayload,"Installer 0.1.9 required."),"")!).GetAwaiter().GetResult();
-            Check(!window.OwnedWindows.Any(x => x.Name == "LauncherInstallerDialog"),"Installer prompt shown without a releases page.");
-            Uri? opened = null;
-            var installerShown = (Task)Call("ShowInstallerRequired","0.1.9","https://example.com/releases",(Func<Uri,Task>)(uri => { opened = uri; return Task.CompletedTask; }))!;
+            const string reinstall = "Reinstall the launcher from the official WorldOverhaul distribution.";
+            ((Task)Call("OfferLauncherUpdate",new LauncherUpdatePlan(InjectorUpdateKind.InstallerRequired,updatePayload,reinstall))!).GetAwaiter().GetResult();
             Dispatcher.UIThread.RunJobs();
-            window.OwnedWindows.Single(x => x.Name == "LauncherInstallerDialog").GetVisualDescendants().OfType<Button>().Single(x => x.Content as string == "Yes").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Dispatcher.UIThread.RunJobs(); installerShown.GetAwaiter().GetResult();
-            Check(opened?.AbsoluteUri == "https://example.com/releases","Installer prompt did not open the releases page.");
+            var status = (TextBlock)typeof(MainWindow).GetField("status",flags)!.GetValue(window)!;
+            Check(status.Text == reinstall && window.OwnedWindows.Count == 0,"Reinstall guidance must be visible in the launcher.");
             Console.WriteLine("PASS: compact Settings, reset cancellation, removed Components, prepared launch reuse, normal exit restores Play and invalid readiness stays disabled. No Steam/game calls.");
         } finally { window.Close(); }
     }

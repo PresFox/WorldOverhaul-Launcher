@@ -1,12 +1,16 @@
 using System.Net.Http;
 using System.Text.Json;
+using System.Collections.Immutable;
 
 namespace WorldOverhaul.Injector;
 
 internal sealed record InjectorBanner(bool Enabled, string Img, string Href, int Height);
-internal sealed record InjectorVersionInfo(string Version, string DownloadUrl, string BackupBackendUrl, InjectorBanner? Banner = null,
-    string Bughook = "", string ReleaseUrl = "", Dictionary<string,Dictionary<string,BranchComponent>>? Branches = null,
-    BranchInjector? LauncherPackage = null);
+internal sealed record InjectorVersionInfo(string BackupBackendUrl, InjectorBanner? Banner = null,
+    string Bughook = "", Dictionary<string,Dictionary<string,BranchComponent>>? Branches = null,
+    BranchInjector? LauncherPackage = null)
+{
+    internal WorkshopRules WorkshopRules { get; init; } = new(ImmutableDictionary<ulong,RequiredWorkshopType>.Empty,ImmutableHashSet<ulong>.Empty);
+}
 
 internal static class InjectorVersionFeed
 {
@@ -15,12 +19,12 @@ internal static class InjectorVersionFeed
 
     internal static void Validate(InjectorVersionInfo info)
     {
-        if (info.Version.Length > 0) ReleaseVersions.ValidateInjectorVersion(info.Version);
-        else if (info.DownloadUrl.Length != 0) throw new InvalidDataException("A launcher download requires an installer version.");
-        InjectorConfiguration.ValidateHttpsUrl(info.DownloadUrl);
         InjectorConfiguration.ValidateHttpsUrl(info.BackupBackendUrl,directory:true);
         InjectorConfiguration.ValidateHttpsUrl(info.Bughook);
-        InjectorConfiguration.ValidateHttpsUrl(info.ReleaseUrl);
+        var ids = info.Branches?.Values.SelectMany(b => b.Values).Select(p => p.WorkshopId) ?? Enumerable.Empty<ulong>();
+        if (ids.Append(info.LauncherPackage?.WorkshopId ?? 0).Any(id => id != 0 &&
+            (info.WorkshopRules.RequiredMods.ContainsKey(id) || info.WorkshopRules.Incompatible.Contains(id))))
+            throw new InvalidDataException("A Workshop package conflicts with the content or incompatibility rules.");
         if (info.Banner is { } banner)
         {
             if (banner.Height is < 0 or > 800) throw new InvalidDataException("Banner height must be between 0 and 800.");
@@ -49,15 +53,14 @@ internal static class InjectorVersionFeed
             || schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int version) || version != 5)
             throw new InvalidDataException("The version feed must use schema 5.");
 
-        var fields = new List<string> { "schemaVersion","injector","launcherPackage","branches","releaseUrl","backupBackendUrl" };
+        var fields = new List<string> { "schemaVersion","launcherPackage","branches","backupBackendUrl",
+            "requiredWorkshopIds","incompatibleWorkshopIds" };
         bool hasBanner = root.TryGetProperty("banner",out var banner);
         bool hasHook = root.TryGetProperty("Bughook",out _);
         if (hasBanner) fields.Add("banner");
         if (hasHook) fields.Add("Bughook");
         ComponentManifest.Fields(root,fields.ToArray());
 
-        var injector = root.GetProperty("injector");
-        ComponentManifest.Fields(injector,"version","downloadUrl");
         var launcher = BranchReleases.Injector(root.GetProperty("launcherPackage"));
         var components = BranchReleases.Parse(root.GetProperty("branches"),launcher);
         InjectorBanner? parsedBanner = null;
@@ -70,9 +73,10 @@ internal static class InjectorVersionFeed
                 throw new InvalidDataException("Invalid banner enabled or height value.");
             parsedBanner = new(banner.GetProperty("enabled").GetBoolean(),ComponentManifest.Text(banner,"img"),ComponentManifest.Text(banner,"href"),height);
         }
-        var info = new InjectorVersionInfo(ComponentManifest.Text(injector,"version"),ComponentManifest.Text(injector,"downloadUrl"),
-            InjectorConfiguration.ValidateHttpsUrl(ComponentManifest.Text(root,"backupBackendUrl"),directory:true),parsedBanner,
-            hasHook ? ComponentManifest.Text(root,"Bughook") : "", ComponentManifest.Text(root,"releaseUrl"),components,launcher);
+        var info = new InjectorVersionInfo(InjectorConfiguration.ValidateHttpsUrl(ComponentManifest.Text(root,"backupBackendUrl"),directory:true),
+            parsedBanner,hasHook ? ComponentManifest.Text(root,"Bughook") : "",components,launcher) {
+            WorkshopRules = WorkshopRulesFeed.Parse(root)
+        };
         Validate(info);
         return info;
     }

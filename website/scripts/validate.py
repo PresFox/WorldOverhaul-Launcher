@@ -1,11 +1,14 @@
 """Validate public feed contracts using only the Python standard library."""
 import json
-from datetime import datetime
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
-from release_catalog import component_name, launcher_version, require, validate_runtime_packages, workshop_id
+from release_catalog import require, validate_runtime_packages, workshop_id
 
 ROOT = Path(__file__).resolve().parents[1] / "site"
+NEWS_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+                            r"(?:\.[0-9]{1,7})?(Z|[+-][0-9]{2}:[0-5][0-9])")
 
 
 def unique_keys(pairs):
@@ -42,19 +45,41 @@ def https(value):
             and not any(c.isspace() for c in value), "Expected a public HTTPS URL without credentials")
 
 
-def validate_workshop(rules, runtime_ids):
-    require(type(rules) is dict and set(rules) == {'schemaVersion', 'requiredWorkshopIds', 'incompatibleWorkshopIds'}
-            and type(rules['schemaVersion']) is int and rules['schemaVersion'] == 4, 'Expected Workshop schema 4')
-    require(type(rules['requiredWorkshopIds']) is list and type(rules['incompatibleWorkshopIds']) is list,
+def news_text(value, key, limit):
+    text(value, key)
+    # System.String.Length counts UTF-16 code units, including two for supplementary characters.
+    require("\0" not in value and len(value.encode("utf-16-le")) <= 2 * limit, f"Invalid news {key}")
+
+
+def news_date(value):
+    match = NEWS_TIMESTAMP.fullmatch(value)
+    require(match, "News date must be an ISO timestamp with timezone")
+    # The UTC offset has whole minutes. Fractional seconds do not change range validation.
+    zone = match.group(1).replace("Z", "+00:00")
+    try:
+        date = datetime.fromisoformat(value[:19] + zone)
+        require(abs(date.utcoffset()) <= timedelta(hours=14), "News timezone offset exceeds 14 hours")
+        date.astimezone(timezone.utc)
+    except (ValueError, OverflowError) as error:
+        raise ValueError("Invalid news date or UTC offset") from error
+
+
+def news_url(value, key):
+    news_text(value, key, 2048)
+    require(not any(ord(c) < 32 or 127 <= ord(c) <= 159 or c in '\\"#' for c in value), f"Invalid news {key}")
+    https(value)
+
+
+def validate_workshop(required_items, incompatible, runtime_ids):
+    require(type(required_items) is list and type(incompatible) is list,
             "Workshop requirements and exclusions must be arrays")
     required = set()
-    for item in rules["requiredWorkshopIds"]:
+    for item in required_items:
         require(type(item) is dict and set(item) == {'id', 'type'} and item['type'] == 'content',
                 "Workshop requirements must be content items with an ID")
         workshop_id(item["id"])
         require(item["id"] not in required, "Duplicate required Workshop ID")
         required.add(item["id"])
-    incompatible = rules["incompatibleWorkshopIds"]
     for value in incompatible:
         workshop_id(value)
     require(len(incompatible) == len(set(incompatible)), "Duplicate incompatible Workshop ID")
@@ -64,13 +89,8 @@ def validate_workshop(rules, runtime_ids):
 
 
 def feed_urls(data):
-    urls = [(key, data.get(key, "")) for key in ("backupBackendUrl", "Bughook")]
-    injector = data['injector']
-    require(type(injector) is dict and set(injector) == {"version", "downloadUrl"}, "Invalid installer release fields")
-    launcher_version(injector["version"], allow_unassigned=injector["downloadUrl"] == "")
-    urls.append(("installer downloadUrl", injector["downloadUrl"]))
-    urls.append(("releaseUrl", data["releaseUrl"]))
-    for key, value in urls:
+    for key in ("backupBackendUrl", "Bughook"):
+        value = data.get(key, "")
         require(type(value) is str, f"{key} must be a string")
         if not value:
             continue
@@ -108,47 +128,38 @@ def validate_version(data):
     require(type(data) is dict and type(data.get("schemaVersion")) is int and data["schemaVersion"] == 5,
             "Expected version.json schema 5")
     require(set(data) - {"banner", "Bughook"} ==
-            {"schemaVersion", "injector", "launcherPackage", "branches", "releaseUrl", "backupBackendUrl"},
+            {"schemaVersion", "launcherPackage", "branches", "backupBackendUrl", "requiredWorkshopIds",
+             "incompatibleWorkshopIds"},
             "Invalid version.json fields")
     feed_urls(data)
     feed_banner(data)
-    return validate_runtime_packages(data["branches"], data["launcherPackage"])
+    runtime_ids = validate_runtime_packages(data["branches"], data["launcherPackage"])
+    validate_workshop(data["requiredWorkshopIds"], data["incompatibleWorkshopIds"], runtime_ids)
+    return runtime_ids
 
 
 def validate(root=ROOT):
+    extra_feeds = sorted(path.name for path in root.glob("*.json") if path.name not in {"version.json", "news.json"})
+    require(not extra_feeds, f"Unexpected standalone JSON feeds: {', '.join(extra_feeds)}")
     news = read("news.json", ["items"], root=root)
+    require(len(news["items"]) <= 100, "news.json may contain at most 100 items")
     ids = set()
     for item in news["items"]:
         require(type(item) is dict and {"id", "title", "publishedAt", "summary"} <= set(item)
                 and set(item) <= {"id", "title", "publishedAt", "summary", "articleUrl", "imageUrl"}, "Invalid news fields")
-        for key in ["id", "title", "publishedAt", "summary"]:
-            text(item[key], key)
+        for key, limit in (("id", 120), ("title", 200), ("publishedAt", 64), ("summary", 20000)):
+            news_text(item[key], key, limit)
         require(item["id"] not in ids, "Duplicate news ID")
         ids.add(item["id"])
-        require(datetime.fromisoformat(item["publishedAt"].replace("Z", "+00:00")).tzinfo is not None,
-                "News publication date must include timezone")
+        news_date(item["publishedAt"])
         for key in ["articleUrl", "imageUrl"]:
             if key in item:
-                https(item[key])
-
-    updates = read("updates.json", ["releases"], root=root)
-    channels = set()
-    for item in updates["releases"]:
-        require(type(item) is dict and set(item) == {"component", "channel", "version", "releaseUrl"}, "Invalid release fields")
-        component_name(item["component"])
-        require(item["channel"] in ("stable", "beta"), "Unknown release channel")
-        text(item["version"], "version")
-        https(item["releaseUrl"])
-        key = (item["component"], item["channel"])
-        require(key not in channels, "Only one current release per component/channel")
-        channels.add(key)
+                news_url(item[key], key)
 
     feed = read_feed(root / "version.json", "Version feed")
-    runtime_ids = validate_version(feed)
-    rules = read_feed(root / 'workshop.json', 'Workshop feed')
-    validate_workshop(rules, runtime_ids)
-    print(f"Valid: {len(news['items'])} news items, {len(updates['releases'])} releases, "
-          f"{len(rules['requiredWorkshopIds'])} required and {len(rules['incompatibleWorkshopIds'])} incompatible mods")
+    validate_version(feed)
+    print(f"Valid: {len(news['items'])} news items, "
+          f"{len(feed['requiredWorkshopIds'])} required and {len(feed['incompatibleWorkshopIds'])} incompatible mods")
 
 
 if __name__ == "__main__":

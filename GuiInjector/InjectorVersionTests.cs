@@ -40,22 +40,24 @@ internal static class InjectorVersionTests
     {
         InstalledDllVersionTests.Run(root);
         var document = StableBetaFeedTests.Document();
+        document["requiredWorkshopIds"] = JsonNode.Parse("""[{"id":"301","type":"content"}]""");
+        document["incompatibleWorkshopIds"] = JsonNode.Parse("""["302"]""");
         var info = Parse(document);
-        Check(info.Version == "1.2.3" && info.DownloadUrl == "" && info.LauncherPackage?.WorkshopId == 201
+        Check(info.LauncherPackage is { WorkshopId: 201, Version: "1.2.3" }
             && info.Branches!.Keys.ToHashSet().SetEquals(new[]{"stable","beta"}), "Shared launcher or branch catalogues were lost.");
-        Check(ReleaseVersions.Newer(info,"1.2.2.0").Count == 1 && ReleaseVersions.Newer(info,"1.2.3.0").Count == 0
-            && ReleaseVersions.Newer(info,"2.0.0").Count == 0 && ReleaseVersions.Newer(info,null).Count == 0,
-            "The installer update must compare the published version with a known installed version.");
         Check(ReleaseVersions.Parse("0.10.0") > ReleaseVersions.Parse("0.9.0"),"Versions compared lexically.");
         Check(ReleaseVersions.ReadFile(Path.Combine(root,"missing.dll")) is null,"Missing file has a fabricated version.");
 
         var unpublished = document.DeepClone().AsObject();
-        unpublished["injector"]!["version"] = "";
-        unpublished["releaseUrl"] = "";
         foreach (string field in new[]{ "workshopId","version","manifestSha256" }) unpublished["launcherPackage"]![field] = "";
         var empty = Parse(unpublished);
-        Check(empty.Version == "" && empty.LauncherPackage is null && ReleaseVersions.Newer(empty,"1.0.0").Count == 0,
-            "An unpublished launcher was advertised as an available update.");
+        Check(empty.LauncherPackage is null,"An unpublished launcher was advertised as an available update.");
+        foreach (string field in new[]{ "injector","releaseUrl","version","downloadUrl" })
+        {
+            var invalid = document.DeepClone().AsObject();
+            invalid[field] = field == "injector" ? JsonSerializer.SerializeToNode(new { version="1.2.3", downloadUrl="" }) : JsonValue.Create("");
+            Reject(invalid.ToJsonString(),"retired installer field " + field);
+        }
 
         Check(info.Banner is null && info.Bughook == "", "Optional banner and report destination should default to empty.");
         var optional = document.DeepClone().AsObject();
@@ -87,7 +89,8 @@ internal static class InjectorVersionTests
         foreach (string invalid in new[]{ "", "null", "{}", json.Replace("\"schemaVersion\":5","\"schemaVersion\":\"5\""),
             json.Replace("\"schemaVersion\":5","\"schemaVersion\":5,\"schemaVersion\":5") }) Reject(invalid,"document/schema");
 
-        var config = InjectorConfiguration.LoadOrCreate(Path.Combine(root,"version-feed"));
+        string runtime = Path.Combine(root,"version-feed");
+        var config = InjectorConfiguration.LoadOrCreate(runtime);
         Check(config.Settings.VersionUrl == PublicVersionUrl,"Fresh launcher did not select the public version.json.");
         await CheckFetch(config.Settings,_ => Json(json), [PublicVersionUrl]);
         await CheckFetch(config.Settings,_ => new(HttpStatusCode.NotFound), [PublicVersionUrl],typeof(HttpRequestException));
@@ -99,15 +102,21 @@ internal static class InjectorVersionTests
         string custom = "https://other.example/feeds/current.json";
         await CheckFetch(config.Settings with { VersionUrl=custom },_ => Json(json),[custom]);
 
-        // Saving validated release metadata may update only the feed-owned cache rows.
+        // A refresh changes only the backup setting and preserves installed files'
+        // old cache rows verbatim. Fresh installations have no such rows.
+        string initial = File.ReadAllText(config.FilePath);
+        Check(!new[]{ "latest_injector_version=","injector_download_url=","compatibility_url=","updates_url=" }.Any(initial.Contains),
+            "Fresh settings seeded retired feed or installer metadata.");
+        File.AppendAllText(config.FilePath,"; archive\nLATEST_INJECTOR_VERSION = \"0.3.7\"\ninjector_download_url=https://archives.example/installer.msi\n"
+            + "compatibility_url=https://archives.example/rules.json\nupdates_url=https://archives.example/updates.json\n");
+        config = InjectorConfiguration.LoadOrCreate(runtime);
         string before = File.ReadAllText(config.FilePath);
         document["backupBackendUrl"] = Backup;
         var withBackup = Parse(document);
         Check(config.SaveVersion(withBackup),"Released metadata was not saved.");
-        string expected = before.Replace("backup_backend_url=","backup_backend_url=" + Backup)
-            .Replace("latest_injector_version=","latest_injector_version=" + info.Version);
+        string expected = before.Replace("backup_backend_url=","backup_backend_url=" + Backup);
         string saved = File.ReadAllText(config.FilePath);
-        Check(saved == expected && config.Settings.BackupFeedUrl(config.Settings.CompatibilityUrl) == Backup + "workshop.json"
+        Check(saved == expected && config.Settings.BackupFeedUrl(config.Settings.NewsUrl) == Backup + "news.json"
             && config.Settings.BackupFeedUrl(custom) is null,"Saving a release changed personal settings or remapped an external feed.");
         var stamp = File.GetLastWriteTimeUtc(config.FilePath);
         Check(!config.SaveVersion(withBackup) && File.GetLastWriteTimeUtc(config.FilePath) == stamp,"Unchanged metadata rewrote settings.");
@@ -116,14 +125,6 @@ internal static class InjectorVersionTests
         await CheckFetch(config.Settings,_ => new(HttpStatusCode.NotFound),[PublicVersionUrl,Backup + "version.json"],typeof(HttpRequestException));
         await CheckFetch(config.Settings with { VersionUrl=custom },_ => new(HttpStatusCode.NotFound),[custom],typeof(HttpRequestException));
         await CheckFetch(config.Settings,_ => Json(json),[],typeof(OperationCanceledException),new CancellationToken(true));
-        using (var handler = new Handler(url => url == Backup + "workshop.json"
-            ? Json("""{"schemaVersion":4,"requiredWorkshopIds":[],"incompatibleWorkshopIds":[]}""") : new(HttpStatusCode.ServiceUnavailable)))
-        using (var client = new HttpClient(handler))
-        {
-            string workshop = config.Settings.CompatibilityUrl;
-            var rules = await WorkshopRulesFeed.Download(workshop,CancellationToken.None,client,config.Settings.BackupFeedUrl(workshop));
-            Check(rules.Required.Count == 0 && handler.Requests.SequenceEqual(new[]{workshop,Backup + "workshop.json"}),"Workshop backup failed.");
-        }
         Check(File.ReadAllText(config.FilePath) == saved,"A failed or cancelled feed read changed saved metadata.");
         File.AppendAllText(config.FilePath,"# External edit\n");
         bool conflict = false;
@@ -161,7 +162,9 @@ internal static class InjectorVersionTests
         try
         {
             var release = await InjectorVersionFeed.Download(settings,token,client);
-            Check(expectedFailure == null && release.LauncherPackage?.WorkshopId == 201,"Unexpected feed result.");
+            Check(expectedFailure == null && release.LauncherPackage?.WorkshopId == 201
+                && release.WorkshopRules.Required.SetEquals(new ulong[]{301}) && release.WorkshopRules.Incompatible.SetEquals(new ulong[]{302}),
+                "The catalogue request did not return the launcher package and Workshop rules.");
         }
         catch (Exception ex) when (expectedFailure?.IsInstanceOfType(ex) == true) { }
         Check(handler.Requests.SequenceEqual(expectedUrls),"Unexpected feed request sequence: " + string.Join(", ",handler.Requests));

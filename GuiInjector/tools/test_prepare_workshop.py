@@ -29,11 +29,21 @@ class Packaging(unittest.TestCase):
         return prepare(self.recipe_path, self.source, self.output)
 
     def test_package_and_hashes(self):
-        self.assertEqual(self.run_recipe(), {'id': '42', 'type': 'component', 'version': '1.0.0'})
-        manifest = json.loads((self.output / 'manifest.json').read_text())
-        self.assertEqual(manifest['operations'][0]['files'][0]['sha256'], digest(self.source / 'config/example/definition.ini'))
-        self.assertEqual(manifest['operations'][1]['sha256'], digest(self.output / 'payload/0001'))
-        self.assertEqual((self.source / 'config/example/definition.ini').read_text(), 'editable')
+        manifest_path = self.run_recipe()
+        self.assertEqual(manifest_path, self.output / 'manifest.json')
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        self.assertEqual((manifest['schemaVersion'], manifest['workshopId'], manifest['version']), (1, '42', '1.0.0'))
+        definitions, binary, removal = manifest['operations']
+        entry, = definitions['files']
+        packaged_definition = self.output / definitions['source'] / entry['path']
+        self.assertEqual(packaged_definition.read_text(), 'editable')
+        self.assertEqual(entry['sha256'], digest(packaged_definition))
+        packaged_binary = self.output / binary['source']
+        self.assertEqual(packaged_binary.read_bytes(), (self.source / 'core.dll').read_bytes())
+        self.assertEqual(binary['sha256'], digest(packaged_binary))
+        self.assertEqual(removal, self.recipe['operations'][2])
+        for packaged, original in [('workshopconfig.ini', 'workshopconfig.ini'), ('previewimage.png', 'preview.png')]:
+            self.assertEqual((self.output / packaged).read_bytes(), (self.source / original).read_bytes())
         with self.assertRaises(ValueError):
             self.run_recipe()
         self.assertTrue((self.output / 'manifest.json').exists())

@@ -36,16 +36,13 @@ internal sealed partial class InjectorConfiguration
         // Change just the value on recognized stock rows. Keep relative paths,
         // custom mirrors and previous component IDs until Beta preparation.
         text = Regex.Replace(text,
-            @"^(?<prefix>[^\S\r\n]*(?<key>release_branch|backend_url|backup_backend_url|version_url|news_url|updates_url|compatibility_url)[^\S\r\n]*=[^\S\r\n]*)(?<value>\S+)(?=[^\S\r\n]*\r?$)",
+            @"^(?<prefix>[^\S\r\n]*(?<key>release_branch|backend_url|backup_backend_url|version_url|news_url)[^\S\r\n]*=[^\S\r\n]*)(?<value>\S+)(?=[^\S\r\n]*\r?$)",
             MigrateStockSetting, RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         var settings = Parse(text);
         // A stock installation may have pinned one of the former public filenames.
         // A relative filename on somebody else's backend belongs to that backend.
-        if (settings.BackendUrl == PublicBackendUrl)
-        {
-            if (settings.VersionUrl == PublicBackendUrl + "version-v4.json") text = ReplaceSetting(text,"version_url","version.json");
-            if (settings.CompatibilityUrl == PublicBackendUrl + "compatibility.json") text = ReplaceSetting(text,"compatibility_url","workshop.json");
-        }
+        if (settings.BackendUrl == PublicBackendUrl && settings.VersionUrl == PublicBackendUrl + "version-v4.json")
+            text = ReplaceSetting(text,"version_url","version.json");
         if (settings.InjectorGuid == Guid.Empty) text = ReplaceSetting(text,"injector_guid",Guid.NewGuid().ToString("D"));
         if (!HasSetting(text,"language")) text = ReplaceSetting(text,"language","en");
         return text;
@@ -69,8 +66,6 @@ internal sealed partial class InjectorConfiguration
             ("backup_backend_url",oldBackup or oldBackup + "/") => "",
             ("version_url",oldBase + "/version.json" or oldBase + "/version-v4.json") => PublicBackendUrl + "version.json",
             ("news_url",oldBase + "/news.json") => PublicBackendUrl + "news.json",
-            ("updates_url",oldBase + "/updates.json") => PublicBackendUrl + "updates.json",
-            ("compatibility_url",oldBase + "/workshop.json" or oldBase + "/compatibility.json") => PublicBackendUrl + "workshop.json",
             _ => null
         };
         if (replacement is null) return row.Value;

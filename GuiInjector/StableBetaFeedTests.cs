@@ -25,10 +25,10 @@ internal static class StableBetaFeedTests
         return JsonSerializer.SerializeToNode(new
         {
             schemaVersion = 5,
-            injector = new { version = "1.2.3", downloadUrl = "" },
             launcherPackage = new { workshopId = "201", version = "1.2.3", manifestSha256 = Hash },
             backupBackendUrl = "",
-            releaseUrl = "https://example.org/release",
+            requiredWorkshopIds = Array.Empty<object>(),
+            incompatibleWorkshopIds = Array.Empty<string>(),
             branches = new
             {
                 stable = new { components },
@@ -93,6 +93,7 @@ internal static class StableBetaFeedTests
         betaDlls.Add(loader);
         betaCore["published"] = true;
         var feed = Parse(reordered);
+        Check(feed.WorkshopRules.Required.Count == 0 && feed.WorkshopRules.Incompatible.Count == 0, "empty Workshop rules");
         foreach (var packages in feed.Branches!.Values)
         {
             Check(packages.Count == 4 && packages["core"].WorkshopId == 101, "shared component identity");
@@ -106,6 +107,12 @@ internal static class StableBetaFeedTests
 
         Reject("a third branch", doc => doc["branches"]!["experimental"] = new JsonObject());
         Reject("an obsolete schema", doc => doc["schemaVersion"] = 4);
+        foreach (string field in new[]{ "requiredWorkshopIds","incompatibleWorkshopIds" })
+            Reject("missing " + field, doc => doc.Remove(field));
+        Reject("a component also required as content", doc => doc["requiredWorkshopIds"] = JsonNode.Parse("""[{"id":"101","type":"content"}]"""));
+        Reject("an incompatible launcher package", doc => doc["incompatibleWorkshopIds"] = JsonNode.Parse("""["201"]"""));
+        Reject("a separate releases list", doc => doc["releases"] = new JsonArray());
+        Reject("a bug report tag map", doc => doc["bugReportTags"] = new JsonObject());
         Reject("a branch launcher package", doc => doc["branches"]!["beta"]!["injector"] = doc["launcherPackage"]!.DeepClone());
         Reject("a shared ID assigned to another component", doc =>
         {
