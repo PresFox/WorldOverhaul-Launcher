@@ -4,9 +4,11 @@ using System.Text;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -82,8 +84,20 @@ internal static class LauncherWorkflowTests
 
         window.Navigate("settings"); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
         var home = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "Navigation_home");
+        var share = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "Navigation_share_content");
+        var back = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SettingsBack");
         var mode = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "LauncherModeChoice");
         var footerPlay = window.GetVisualDescendants().OfType<Button>().Single(b => b.Content is "▶  PLAY");
+        var status = window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "PreparationStatus");
+        static double VisibleOpacity(Visual visual) => visual.GetVisualAncestors().Aggregate(visual.Opacity,(opacity,parent) => opacity * parent.Opacity);
+        static Border Face(Button button) => button.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "ButtonFace");
+        static bool HasColor(IBrush? brush,string color) => brush is ISolidColorBrush solid && solid.Color == Color.Parse(color);
+        var backPresenter = back.GetVisualDescendants().OfType<ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
+        var originalBackForeground = backPresenter.Foreground;
+        var originalShareFace = Face(share).Background;
+        var actions = new[]{home,share,back,footerPlay};
+        var originalOpacities = actions.Select(VisibleOpacity).ToArray();
+        double statusOpacity = VisibleOpacity(status);
         bool playWasEnabled = footerPlay.IsEffectivelyEnabled;
         Check(home.Focus(),"Could not focus sidebar button before preparation.");
         var finish = new TaskCompletionSource();
@@ -92,6 +106,14 @@ internal static class LauncherWorkflowTests
         {
             Check(!locked.IsCompleted && !home.IsEffectivelyEnabled && !mode.IsEffectivelyEnabled && !footerPlay.IsEffectivelyEnabled,
                 "Preparation left the sidebar, Settings or footer enabled.");
+            foreach (var button in actions)
+                Check(Math.Abs(button.Opacity - 0.70) < 0.001,$"Preparation did not dim the whole {button.Name ?? button.Content?.ToString()} button.");
+            Check(HasColor(Face(home).Background,"#454947") && HasColor(Face(share).Background,"#454947"),
+                "The sidebar template still draws an active or locally coloured button face during preparation.");
+            var homeLabel = home.GetVisualDescendants().OfType<ContentPresenter>().Single(p => p.Name == "PART_ContentPresenter");
+            Check(HasColor(homeLabel.Foreground,"#EEF0EA"),"The disabled Home label lost contrast against the sidebar.");
+            Check(HasColor(backPresenter.Foreground,"#635949"),"The Settings action presenter still draws an active label during preparation.");
+            Check(VisibleOpacity(status) == statusOpacity,"Preparation dimmed its status text.");
             Check(!mode.Focus(),"A disabled setting took keyboard focus during preparation.");
             window.KeyPressQwerty(PhysicalKey.Enter,RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.Enter,RawInputModifiers.None);
@@ -104,7 +126,7 @@ internal static class LauncherWorkflowTests
             Dispatcher.UIThread.RunJobs();
             var prompt = window.OwnedWindows.Single(w => w.Name == "LauncherUpdateDialog");
             var postpone = prompt.GetVisualDescendants().OfType<Button>().Single(b => b.Content is "Not now");
-            Check(postpone.IsEffectivelyEnabled,"Preparation also disabled its update dialog.");
+            Check(postpone.IsEffectivelyEnabled && VisibleOpacity(postpone) == 1,"Preparation disabled or dimmed its update dialog.");
             Click(prompt,postpone);
             Check(decision.IsCompletedSuccessfully && !decision.Result && !home.IsEffectivelyEnabled,
                 "The update prompt must accept a decision and leave the main window locked.");
@@ -112,6 +134,9 @@ internal static class LauncherWorkflowTests
         finally { finish.SetResult(); Dispatcher.UIThread.RunJobs(); }
         Check(locked.IsCompletedSuccessfully && home.IsEffectivelyEnabled && mode.IsEffectivelyEnabled && footerPlay.IsEffectivelyEnabled == playWasEnabled,
             "Preparation completion did not restore the controls' existing enabled states.");
+        Check(actions.Select(VisibleOpacity).SequenceEqual(originalOpacities) && !share.IsEffectivelyEnabled &&
+            Equals(Face(share).Background,originalShareFace) && Equals(backPresenter.Foreground,originalBackForeground),
+            "Unlocking did not restore ordinary button styling, including the locally coloured unavailable action.");
         var canceled = window.WithPreparationInputLocked(() => Task.FromCanceled(new CancellationToken(true)));
         Check(canceled.IsCanceled && home.IsEffectivelyEnabled,"Programmatic cancellation left the main window locked.");
         Click(window,home);

@@ -86,7 +86,7 @@ public sealed partial class MainWindow : Window
         }
         log.Run("configuration.load",LoadInjectorConfiguration); log.Run("navigation.load",LoadMenu);
         try { inventory = WorkshopCatalogue.ReadCache(RuntimeRoot); } catch (Exception ex) { log.WriteException("HANDLED Workshop cache unavailable; continuing without cached inventory",ex); }
-        var shell = new Grid { ColumnDefinitions = new("Auto,*") };shell.ColumnDefinitions[0].MinWidth=200;
+        var shell = new Grid { Name = "LauncherShell", ColumnDefinitions = new("Auto,*") };shell.ColumnDefinitions[0].MinWidth=200;
         var sidebar = new Grid { RowDefinitions = new("Auto,*"), Margin = new(14,12,14,10) };
         using (var logoStream = AssetLoader.Open(new Uri("avares://WorldOverhaul.Injector/assets/worldoverhaullogo.png")))
             sidebarLogo = new Bitmap(logoStream);

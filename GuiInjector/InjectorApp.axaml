@@ -232,6 +232,22 @@
     <Style Selector="Button.editorAction.infrastructureOverviewAction:focus-visible /template/ Border#ButtonFace">
       <Setter Property="BorderBrush" Value="#285B78"/><Setter Property="BoxShadow" Value="0 0 0 2 #285B78"/>
     </Style>
+    <!-- Dim the whole button, including icons and locally coloured labels, while the launcher prepares. -->
+    <Style Selector="Grid#LauncherShell[IsEnabled=False] :is(Button)">
+      <Setter Property="Opacity" Value="0.70"/>
+      <Setter Property="Cursor" Value="Arrow"/>
+    </Style>
+    <Style Selector="Grid#LauncherShell[IsEnabled=False] Button.nav /template/ Border#ButtonFace">
+      <Setter Property="Background" Value="#454947"/>
+      <Setter Property="BorderBrush" Value="#717672"/>
+    </Style>
+    <Style Selector="Grid#LauncherShell[IsEnabled=False] Button.nav /template/ Border#ButtonShell">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/>
+    </Style>
+    <Style Selector="Grid#LauncherShell[IsEnabled=False] Button.nav /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="#EEF0EA"/>
+    </Style>
     <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="#706855"/><Setter Property="FontSize" Value="12"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
     <Style Selector="TextBlock.heading"><Setter Property="FontSize" Value="26"/><Setter Property="Margin" Value="0,0,0,18"/></Style>
     <Style Selector="Border.panel"><Setter Property="Background" Value="#F8F3E8"/><Setter Property="BorderBrush" Value="#CEC4AD"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="20"/><Setter Property="Margin" Value="0,0,0,16"/></Style>

@@ -1,5 +1,7 @@
 ## Game compatibility and preparation controls (8 December 2026)
 
+During preparation, buttons across the launcher dim and the sidebar uses flat charcoal buttons with light labels. The progress message and any update prompt keep full contrast. An isolated Release build and the packaged branch UI check passed. Headless Home and Settings renders verified the change on both pages.
+
 Preparation checks the selected game executable before saving a branch selection, refreshing Workshop, or updating any packages. An unsupported build leaves Play disabled and displays “Uncompatible game version” with the supported version. The launcher disables its main controls during preparation. Required modal decisions remain available. Preparation also removes incompatible optional Workshop selections and keeps the player's other subscriptions and settings.
 
 The isolated Windows x64 Release build passed with zero warnings and errors. The packaged launcher passed the branch and launcher settings suites, including the incompatible whitelist, input lock, usable update prompt and rejected branch switch. A direct Steam preparation command rejected an unsupported executable before creating settings. The version check accepted a copy of the `gameDev` 1.2.0.9 executable. Verification used temporary installations and offline fixtures.
