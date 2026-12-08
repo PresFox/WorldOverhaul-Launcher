@@ -17,14 +17,9 @@ public sealed partial class MainWindow
             string branch=branches[choice.SelectedIndex];
             if(branch==injectorConfig.Settings.ReleaseBranch)return;
             if(busy||monitoringGame){choice.SelectedIndex=Array.IndexOf(branches,injectorConfig.Settings.ReleaseBranch);return;}
-            await RunOperation(async ()=> {
-                GameLaunch.EnsureNotRunning(gameRoot);
-                injectorConfig.SelectBranch(branch);InvalidatePreparation();
-                BuildNavigation();
-                await PrepareInstallation();
-            });
+            await RunOperation(() => PrepareInstallation(overwriteCopyOnly: false, selectedBranch: branch));
             choice.SelectedIndex=Array.IndexOf(branches,injectorConfig.Settings.ReleaseBranch);
-            if(currentPage=="settings") Navigate("settings");
+            if(currentPage=="settings" && installationReady) Navigate("settings");
         };
     }
 }

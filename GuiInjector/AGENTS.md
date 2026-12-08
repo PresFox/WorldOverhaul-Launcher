@@ -173,13 +173,15 @@ workarounds to make injection succeed.
   unsubscribe. Preparation synchronizes required CONTENT
   into the component INI's separate $REQUIRED_CONTENT_ID list, never the optional
   $WORKSHOP_ID whitelist. Remove current required IDs left in that whitelist by
-  the old injector, preserving unrelated selections. Replace/clear the required
+  the old injector. Preparation also removes previously selected optional IDs that
+  the validated catalogue now marks incompatible and logs those removals. Other
+  optional selections and Steam subscriptions are preserved. Replace/clear the required
   list from the successfully validated requirements, preserving
   $LOAD_WORKSHOP_WIP (absent means 0). COMPONENT IDs are not automatically admitted.
   Required content displays a label, not a toggle or optional-whitelist count.
   The Workshop filter is built into WorldOverhaulLoader and is not a launcher
   component. Policy stays config/workshopmanager/workshop_manager.ini; preparation
-  enforces $ENABLED 1 and preserves optional selections and WIP state, but never
+  enforces $ENABLED 1 and preserves compatible optional selections and WIP state, but never
   rewrites configuration.ini or reinserts the retired standalone
   bin/workshopManager.dll registration. Cached metadata naming that reserved
   path (a stale [component.workshopmanager] section, a branch_dll entry, or an
@@ -447,7 +449,7 @@ workarounds to make injection succeed.
   preparation, changed installation/reloaded configuration and crashes invalidate it.
   Settings exposes WIP/editor-building toggles, Check and repair installation,
   confirmed Reset definitions to defaults, and a collapsed installation editor.
-  Cancellation is visible in the status area only during preparation. Technical
+  Sidebar, page and footer controls are disabled during preparation. Technical
   paths and configuration reload belong in Diagnostics.
   Settings also shows installed DLL file versions: root Loader plus distinct
   binary mappings in Loader package/component sections, including disabled

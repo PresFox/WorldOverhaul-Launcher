@@ -31,7 +31,6 @@ public sealed partial class MainWindow : Window
     private readonly Button resync = new() { Name="Resync", Content="Resync", Classes={ "launcherAction", "launcherOperation" }, Margin=new(10,0), VerticalAlignment=VerticalAlignment.Center };
     private ComboBox? releaseBranchChoice;
     private readonly Button play = new() { Content = "▶  PLAY", Classes = { "launcherAction", "play" }, MinWidth = 168 };
-    private readonly Button cancelPreparation = new() { Content = "Cancel preparation", Classes = { "launcherAction" }, IsVisible = false };
     private readonly Dictionary<string, Button> navButtons = [];
     private List<MenuEntry> menu = [];
     private readonly Dictionary<string,bool> menuOpenStates = new(StringComparer.Ordinal);
@@ -87,12 +86,6 @@ public sealed partial class MainWindow : Window
         }
         log.Run("configuration.load",LoadInjectorConfiguration); log.Run("navigation.load",LoadMenu);
         try { inventory = WorkshopCatalogue.ReadCache(RuntimeRoot); } catch (Exception ex) { log.WriteException("HANDLED Workshop cache unavailable; continuing without cached inventory",ex); }
-        try
-        {
-            if(!launcherOnly)InjectorHandoff.RefreshUpdater(RuntimeRoot,inventory?.Items.SingleOrDefault(x => x.Id == injectorConfig.Settings.InjectorWorkshopId)?.Folder,lifetime.Token);
-        }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException)
-        { log.WriteException("Updater startup refresh failed; will retry with current Steam inventory",ex); }
         var shell = new Grid { ColumnDefinitions = new("Auto,*") };shell.ColumnDefinitions[0].MinWidth=200;
         var sidebar = new Grid { RowDefinitions = new("Auto,*"), Margin = new(14,12,14,10) };
         using (var logoStream = AssetLoader.Open(new Uri("avares://WorldOverhaul.Injector/assets/worldoverhaullogo.png")))
@@ -107,8 +100,10 @@ public sealed partial class MainWindow : Window
         main.Children.Add(pageScroll = new ScrollViewer { Name = "PageScroll", ClipToBounds = true,
             Content = new Border { Padding = new(28,24,28,40), Child = new StackPanel { Children = { pageFeedback, page } } },
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
-        var launch = new Grid { ColumnDefinitions = new("*,Auto,Auto,Auto"), Margin = new(28,7) };
-        var launchInfo = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center }; launchInfo.Children.Add(status); launchInfo.Children.Add(selection); cancelPreparation.Click += (_,_) => operationCancellation?.Cancel(); launch.Children.Add(launchInfo); cancelPreparation.VerticalAlignment = VerticalAlignment.Center; cancelPreparation.Margin = new(10,0); Grid.SetColumn(cancelPreparation,1); launch.Children.Add(cancelPreparation); Grid.SetColumn(resync,2); launch.Children.Add(resync); Grid.SetColumn(play,3); launch.Children.Add(play);
+        var launch = new Grid { ColumnDefinitions = new("*,Auto,Auto"), Margin = new(28,7) };
+        var launchInfo = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        launchInfo.Children.Add(status); launchInfo.Children.Add(selection); launch.Children.Add(launchInfo);
+        Grid.SetColumn(resync,1); launch.Children.Add(resync); Grid.SetColumn(play,2); launch.Children.Add(play);
         resync.Click += async (_,_) => await SyncWorkshopRules();
         play.Click += async (_,_) => await PlayPreparedGame();
         var launchBorder = new Border { Name = "PreparationFooter", ClipToBounds = true, Background = Brush.Parse("#F8F3E8"), BorderBrush = Brush.Parse("#CEC4AD"), BorderThickness = new(0,1,0,0), Child = launch }; Grid.SetRow(launchBorder,1); main.Children.Add(launchBorder);
@@ -130,6 +125,7 @@ public sealed partial class MainWindow : Window
                 await PlayPreparedGame();
         };
         Closing += async (_,e) => {
+            if (!shell.IsEnabled) { e.Cancel = true; SetStatus("Wait for preparation to finish before closing."); return; }
             if (buildingEditor is { } editor && !editor.IsClosed && !buildingEditorCloseConfirmed) {
                 e.Cancel = true;
                 // A clean editor closes synchronously, so the second Close() is posted rather than
@@ -182,6 +178,21 @@ public sealed partial class MainWindow : Window
         }
     }
     private void UpdateSelection() { selection.Text = Path.GetFileName(gameRoot) + " · Selected game installation"; selection.SetValue(ToolTip.TipProperty, gameRoot); }
+    internal async Task WithPreparationInputLocked(Func<Task> prepare)
+    {
+        // The shell owns sidebar, page and footer input. Each modal has its
+        // own root and can still accept the decision preparation is awaiting.
+        var shell = (Control)Content!;
+        bool wasEnabled = shell.IsEnabled;
+        shell.IsEnabled = false;
+        try
+        {
+            FocusManager?.ClearFocus();
+            await prepare();
+        }
+        finally { shell.IsEnabled = wasEnabled; }
+    }
+
     private async Task RunOperation(Func<Task> operation, [System.Runtime.CompilerServices.CallerMemberName] string action = "")
     {
         if (busy) { log.Write($"HANDLED Operation ignored while busy: action={action}; page={currentPage}"); return; }
@@ -205,7 +216,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) { InvalidatePreparation(); log.WriteException($"ERROR Operation failed: action={action}; page={currentPage}; Play disabled; retry available", ex); DisplayStatus(ex.Message); statusbar.Text = "OPERATION FAILED · SEE DIAGNOSTICS · RETRY PREPARATION"; }
         finally
         {
-            operationCancellation = null; cancelPreparation.IsVisible = false; busy = false; UpdatePlay();
+            operationCancellation = null; busy = false; UpdatePlay();
             if (currentPage == ThirdPartyDlls.PageId && !closeAfterError && !pendingUpdateRestart)
             {
                 string? feedback = pageFeedback.IsVisible ? pageFeedback.Text : null;

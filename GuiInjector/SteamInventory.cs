@@ -44,6 +44,7 @@ internal static partial class SteamInventory
 
     public static SteamResult EnsureRequired(string gameRoot, bool prepare = false, bool retire = false, ulong launcherWorkshopId = 0)
     {
+        GameLaunch.ValidateGameVersion(gameRoot);
         var config = InjectorConfiguration.LoadOrCreate(Path.Combine(gameRoot,"WorldOverhaul"));
         return QueryCore(gameRoot, launcherWorkshopId != 0 ? LauncherOnlySettings(config.Settings,launcherWorkshopId) : config.Settings,prepare,retire);
     }

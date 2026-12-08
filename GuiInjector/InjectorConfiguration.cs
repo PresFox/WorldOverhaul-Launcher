@@ -108,7 +108,7 @@ internal sealed partial class InjectorConfiguration
         # Duplicate IDs in a list are ignored. An ID cannot be in both lists.
         # A successful catalogue sync replaces these lists.
         # Missing required subscriptions are added through Steam automatically.
-        # Incompatible-mod enforcement is not wired yet.
+        # Preparation removes incompatible items from the optional Workshop whitelist.
         """ + "\n";
 
     internal static string FileInRuntimeRoot(string runtimeRoot, string filename)

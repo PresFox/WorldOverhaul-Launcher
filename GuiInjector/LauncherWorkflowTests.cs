@@ -2,7 +2,10 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -62,6 +65,60 @@ internal static class LauncherWorkflowTests
         Console.WriteLine("PASS: 60-second queued/stalled downloads, byte progress resets, unknown/regressing samples and retryable failure.");
     }
 
+    internal static void CheckPreparationInputLock(MainWindow window)
+    {
+        var route = typeof(MainWindow).GetField("currentPage",BindingFlags.Instance | BindingFlags.NonPublic)!;
+        string originalPage = (string)route.GetValue(window)!;
+        static void Click(Window host, Button button)
+        {
+            host.UpdateLayout();
+            var point = button.TranslatePoint(new Point(button.Bounds.Width / 2,button.Bounds.Height / 2),host)
+                ?? throw new Exception("Test button is detached: " + button.Name);
+            host.MouseMove(point,RawInputModifiers.None);
+            host.MouseDown(point,MouseButton.Left,RawInputModifiers.None);
+            host.MouseUp(point,MouseButton.Left,RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        window.Navigate("settings"); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+        var home = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "Navigation_home");
+        var mode = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "LauncherModeChoice");
+        var footerPlay = window.GetVisualDescendants().OfType<Button>().Single(b => b.Content is "▶  PLAY");
+        bool playWasEnabled = footerPlay.IsEffectivelyEnabled;
+        Check(home.Focus(),"Could not focus sidebar button before preparation.");
+        var finish = new TaskCompletionSource();
+        Task locked = window.WithPreparationInputLocked(() => finish.Task);
+        try
+        {
+            Check(!locked.IsCompleted && !home.IsEffectivelyEnabled && !mode.IsEffectivelyEnabled && !footerPlay.IsEffectivelyEnabled,
+                "Preparation left the sidebar, Settings or footer enabled.");
+            Check(!mode.Focus(),"A disabled setting took keyboard focus during preparation.");
+            window.KeyPressQwerty(PhysicalKey.Enter,RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Enter,RawInputModifiers.None);
+            Click(window,home);
+            Check((string?)route.GetValue(window) == "settings","Keyboard or pointer input navigated during preparation.");
+            window.Close();
+            Check(window.IsVisible,"A window close request interrupted preparation.");
+
+            var decision = window.ConfirmLauncherUpdate(new(InjectorUpdateKind.Upgrade,null,"Test launcher update"));
+            Dispatcher.UIThread.RunJobs();
+            var prompt = window.OwnedWindows.Single(w => w.Name == "LauncherUpdateDialog");
+            var postpone = prompt.GetVisualDescendants().OfType<Button>().Single(b => b.Content is "Not now");
+            Check(postpone.IsEffectivelyEnabled,"Preparation also disabled its update dialog.");
+            Click(prompt,postpone);
+            Check(decision.IsCompletedSuccessfully && !decision.Result && !home.IsEffectivelyEnabled,
+                "The update prompt must accept a decision and leave the main window locked.");
+        }
+        finally { finish.SetResult(); Dispatcher.UIThread.RunJobs(); }
+        Check(locked.IsCompletedSuccessfully && home.IsEffectivelyEnabled && mode.IsEffectivelyEnabled && footerPlay.IsEffectivelyEnabled == playWasEnabled,
+            "Preparation completion did not restore the controls' existing enabled states.");
+        var canceled = window.WithPreparationInputLocked(() => Task.FromCanceled(new CancellationToken(true)));
+        Check(canceled.IsCanceled && home.IsEffectivelyEnabled,"Programmatic cancellation left the main window locked.");
+        Click(window,home);
+        Check((string?)route.GetValue(window) == "home","Sidebar click failed after preparation unlocked.");
+        window.Navigate(originalPage); Dispatcher.UIThread.RunJobs();
+    }
+
     internal static void RunUi()
     {
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -75,7 +132,8 @@ internal static class LauncherWorkflowTests
             Check(!Buttons().Any(x => x.Content as string is "Components" or "Easy Start"),"Removed navigation visible.");
             window.Navigate("settings"); Dispatcher.UIThread.RunJobs();
             Check(!Buttons().Any(x => x.Content as string is "Validate installation" or "Sync Workshop rules" or "Reload navigation catalogue" or "Reload launcher configuration"),"Redundant Settings controls remain.");
-            Check(!Buttons().Single(x => x.Content as string == "Cancel preparation").IsVisible,"Idle preparation cancellation visible.");
+            Check(!Buttons().Any(x => x.Content is "Cancel preparation"),"The main window still contains a redundant preparation cancellation button.");
+            CheckPreparationInputLock(window);
             Check(!Buttons().Single(x => x.Content as string == "Use this installation").IsEffectivelyVisible,"Installation editor not collapsed.");
             Buttons().Single(x => x.Content as string == "Change installation…").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();

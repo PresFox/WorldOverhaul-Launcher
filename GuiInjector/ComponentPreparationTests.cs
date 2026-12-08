@@ -155,11 +155,16 @@ internal static class ComponentPreparationTests
             Check(!SteamInventory.Current(state),"Noncurrent Steam state was ready.");
             Reject(() => RequiredPreparation.Packages(settings,inventory with { Items = [inventory.Items[0],inventory.Items[1] with { State = state }] }));
         }
-        Write(runtime,"config/workshopmanager/workshop_manager.ini","$ENABLED 0\n$MODE WHITELIST\n$LOAD_WORKSHOP_WIP 1\n$WORKSHOP_ID 43\n$WORKSHOP_ID 99\n");
+        Write(runtime,"config/workshopmanager/workshop_manager.ini","$ENABLED 0\n$MODE WHITELIST\n$LOAD_WORKSHOP_WIP 1\n$WORKSHOP_ID 43\n$WORKSHOP_ID 98\n$WORKSHOP_ID 99\n");
         RequiredPreparation.SyncRequiredContent(runtime,settings);
         var whitelist = Configuration.ReadWorkshop(File.ReadAllText(Path.Combine(runtime,"config/workshopmanager/workshop_manager.ini")));
-        Check(!whitelist.Enabled && whitelist.LoadWorkshopWip && whitelist.Ids.SequenceEqual(new ulong[]{99}) && whitelist.RequiredContentIds.SetEquals(new ulong[]{43}),"Required content was not separated from optional IDs or changed WIP/native gates.");
+        Check(!whitelist.Enabled && whitelist.LoadWorkshopWip && whitelist.Ids.SequenceEqual(new ulong[]{98,99}) && whitelist.RequiredContentIds.SetEquals(new ulong[]{43}),"Required content was not separated from optional IDs or changed WIP/native gates.");
         string policyPath = Path.Combine(runtime,"config/workshopmanager/workshop_manager.ini");
+        settings = settings with { IncompatibleWorkshopIds = ImmutableHashSet.Create(98UL) };
+        RequiredPreparation.SyncRequiredContent(runtime,settings);
+        var reconciled = Configuration.ReadWorkshop(File.ReadAllText(policyPath));
+        Check(reconciled.Ids.SequenceEqual(new ulong[]{99}) && reconciled.RequiredContentIds.SetEquals(new ulong[]{43}) &&
+            reconciled.LoadWorkshopWip && !reconciled.Enabled,"A new incompatibility left a previously selected item enabled or changed unrelated Workshop policy.");
         var policyTime = File.GetLastWriteTimeUtc(policyPath);
         RequiredPreparation.SyncRequiredContent(runtime,settings);
         Check(File.GetLastWriteTimeUtc(policyPath) == policyTime,"Unchanged required policy was rewritten.");

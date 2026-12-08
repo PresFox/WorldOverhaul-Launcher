@@ -6,17 +6,30 @@ public sealed partial class MainWindow
     private void InvalidatePreparation() { installationReady = false; UpdatePlay(); }
     private Task SyncWorkshopRules() => SelfTests.SuppressRemoteFeeds ? Task.CompletedTask : RunOperation(PrepareInstallation);
     private Task PrepareInstallation() => PrepareInstallation(overwriteCopyOnly: false);
-    private Task PrepareInstallation(bool overwriteCopyOnly) => log.RunAsync("preparation",() => PrepareInstallationCore(overwriteCopyOnly));
-    private async Task PrepareInstallationCore(bool overwriteCopyOnly)
+    private Task PrepareInstallation(bool overwriteCopyOnly, string? selectedBranch = null, bool refreshWorkshop = false) =>
+        WithPreparationInputLocked(() => log.RunAsync("preparation",() => PrepareInstallationCore(overwriteCopyOnly, selectedBranch, refreshWorkshop)));
+    private async Task PrepareInstallationCore(bool overwriteCopyOnly, string? selectedBranch, bool refreshWorkshop)
     {
         InvalidatePreparation();
         launcherPromptShown = false;
-        GameLaunch.EnsureNotRunning(gameRoot);
-        cancelPreparation.IsVisible = true;
         var token = operationCancellation?.Token ?? lifetime.Token;
+        SetStatus("Checking game version…");
+        await log.RunAsync("installation.check-game-version",() => Task.Run(() => GameLaunch.ValidateGameVersion(gameRoot), token));
+        token.ThrowIfCancellationRequested();
+        GameLaunch.EnsureNotRunning(gameRoot);
         log.Write($"Preparation: gameRoot={gameRoot}; runtimeRoot={RuntimeRoot}; forceRefreshDefinitions={overwriteCopyOnly}");
         using var lease = log.Run("preparation.lock",() => RequiredPreparation.Acquire(RuntimeRoot));
         var config = injectorConfig;
+        if (selectedBranch != null)
+        {
+            config.SelectBranch(selectedBranch);
+            BuildNavigation();
+        }
+        if (refreshWorkshop)
+        {
+            await ReadWorkshopInventory(token);
+            if (SelfTests.SuppressRemoteFeeds) return;
+        }
         if(!SelfTests.SuppressRemoteFeeds && config.Settings.VersionUrl.Length==0)
             throw new IOException("The release catalogue URL is required for branch synchronization.");
         InjectorVersionInfo? branchFeed = null;
@@ -171,10 +184,12 @@ internal static class RequiredPreparation
         string? original = File.Exists(path) ? File.ReadAllText(path) : null;
         var existing = Configuration.ReadWorkshop(original ?? "");
         var ids = existing.Ids.ToHashSet();
-        // Remove only current requirements from the optional list, including entries
-        // inserted by the older injector. Unrelated user selections remain intact.
-        bool changed = ids.RemoveWhere(id => required.Contains(id)) > 0;
-        if (original != null && !changed && existing.RequiredContentIds.SetEquals(required)) return;
+        var removedIncompatible = ids.Where(settings.IncompatibleWorkshopIds.Contains).Order().ToArray();
+        ids.ExceptWith(required);
+        ids.ExceptWith(removedIncompatible);
+        if (original != null && ids.Count == existing.Ids.Count && existing.RequiredContentIds.SetEquals(required)) return;
         Configuration.SaveAtomic(path,WorkshopCatalogue.SerializeWhitelist(existing.Enabled,ids,existing.LoadWorkshopWip,required),original);
+        if (removedIncompatible.Length > 0)
+            SessionLog.Current?.Write("Removed incompatible Workshop IDs from the optional whitelist: " + string.Join(", ",removedIncompatible));
     }
 }

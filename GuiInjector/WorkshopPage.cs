@@ -51,20 +51,16 @@ public sealed partial class MainWindow
     }
     private void DisposeWorkshopPreviews() { previewCancellation?.Cancel(); previewCancellation?.Dispose(); previewCancellation = null; foreach (var bitmap in workshopPreviews) bitmap.Dispose(); workshopPreviews.Clear(); }
 
-    private async Task RefreshWorkshop()
+    private Task RefreshWorkshop() => RunOperation(() => PrepareInstallation(overwriteCopyOnly: false, refreshWorkshop: true));
+
+    private async Task ReadWorkshopInventory(CancellationToken token)
     {
-        await RunOperation(async () =>
-        {
-            SetStatus("Reading Steam subscriptions and local Workshop metadata…");
-            string selectedRoot = gameRoot, selectedRuntime = RuntimeRoot;
-            var result = await SteamInventory.QueryIsolated(selectedRoot,lifetime.Token,injectorConfig.Settings.SteamTimeoutSeconds);
-            await Task.Run(() => WorkshopCatalogue.Cache(selectedRuntime,result));
-            if (gameRoot != selectedRoot) return;
-            inventory = result; workshopRefreshed = true;
-            SetStatus($"Steam connected · {result.Items.Count} subscribed items. Names and categories read from local files.");
-            if (!SelfTests.SuppressRemoteFeeds) await PrepareInstallation();
-            if (currentPage is "workshop" or "components") Navigate(currentPage);
-        });
+        SetStatus("Reading Steam subscriptions and local Workshop metadata…");
+        var result = await SteamInventory.QueryIsolated(gameRoot, token, injectorConfig.Settings.SteamTimeoutSeconds);
+        await Task.Run(() => WorkshopCatalogue.Cache(RuntimeRoot,result), token);
+        inventory = result; workshopRefreshed = true;
+        if (currentPage is "workshop" or "components") Navigate(currentPage);
+        SetStatus($"Steam connected · {result.Items.Count} subscribed items. Names and categories read from local files.");
     }
 
     private void Workshop()

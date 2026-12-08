@@ -1,3 +1,9 @@
+## Game compatibility and preparation controls (8 December 2026)
+
+Preparation checks the selected game executable before saving a branch selection, refreshing Workshop, or updating any packages. An unsupported build leaves Play disabled and displays “Uncompatible game version” with the supported version. The launcher disables its main controls during preparation. Required modal decisions remain available. Preparation also removes incompatible optional Workshop selections and keeps the player's other subscriptions and settings.
+
+The isolated Windows x64 Release build passed with zero warnings and errors. The packaged launcher passed the branch and launcher settings suites, including the incompatible whitelist, input lock, usable update prompt and rejected branch switch. A direct Steam preparation command rejected an unsupported executable before creating settings. The version check accepted a copy of the `gameDev` 1.2.0.9 executable. Verification used temporary installations and offline fixtures.
+
 ## Component buttons follow the selected release catalogue (8 December 2026)
 
 The left sidebar reads the selected branch's component IDs from the latest validated `version.json` for the current installation and feed. Buttons show Enabled or Disabled from the installed registration and DLL. A catalogued component with a missing DLL opens an explanatory page. The final Components button, Third-party DLLs, lists the other component IDs in `wo_packages.ini`. Its subtitle counts registrations with an enabled flag, including missing binaries. Browsing is always available. Import and toggle actions require the DLL-support setting.

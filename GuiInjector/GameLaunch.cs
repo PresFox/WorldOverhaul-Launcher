@@ -26,13 +26,22 @@ internal static class GameLaunch
         RequiredRuntime.Validate(Configuration.Within(gameRoot,"WorldOverhaul"));
     }
 
+    internal static void ValidateGameVersion(string gameRoot)
+    {
+        string game = Configuration.Within(gameRoot, "SOVIET64.exe");
+        string gameHash = Hash(game);
+        SessionLog.Current?.Write($"Game validation: path={game}; sha256={gameHash}; expectedSha256={SupportedGameHash}");
+        if (gameHash != SupportedGameHash)
+            throw new InvalidDataException("Uncompatible game version. This launcher supports Workers & Resources: Soviet Republic 1.2.0.9.");
+        VerifyPe64(game);
+    }
+
     internal static void ValidateGameFiles(string gameRoot)
     {
-        string game = Configuration.Within(gameRoot, "SOVIET64.exe"), loader = Configuration.Within(gameRoot, "WorldOverhaul/WorldOverhaulLoader.dll");
-        VerifyPe64(game); VerifyPe64(loader);
-        string gameHash = Hash(game);
-        SessionLog.Current?.Write($"Game validation: path={game}; sha256={gameHash}; expectedSha256={SupportedGameHash}; loader={loader}; loaderSha256={Hash(loader)}");
-        if (gameHash != SupportedGameHash) throw new IOException("This game build has not been validated for this launcher.");
+        ValidateGameVersion(gameRoot);
+        string loader = Configuration.Within(gameRoot, "WorldOverhaul/WorldOverhaulLoader.dll");
+        VerifyPe64(loader);
+        SessionLog.Current?.Write($"Loader validation: path={loader}; sha256={Hash(loader)}");
     }
 
     internal static void EnsureNotRunning(string gameRoot)

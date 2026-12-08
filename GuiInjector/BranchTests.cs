@@ -118,7 +118,28 @@ internal static class BranchTests
             var resync=window.GetVisualDescendants().OfType<Button>().Single(c=>c.Name=="Resync");
             Check(!resync.IsEffectivelyVisible,"Home footer appeared on Settings");
             window.Navigate("home");Dispatcher.UIThread.RunJobs();
-            Check(resync.IsEffectivelyVisible&&resync.IsEnabled,"Home Resync not available");window.Close();
+            Check(resync.IsEffectivelyVisible&&resync.IsEnabled,"Home Resync not available");
+            LauncherWorkflowTests.CheckPreparationInputLock(window);
+            window.Navigate("settings"); Dispatcher.UIThread.RunJobs();
+            // An unsupported executable must be rejected before the new branch is saved or Steam is contacted.
+            File.Copy(dllFile,Path.Combine(root,"game","SOVIET64.exe"));
+            string settingsBefore=File.ReadAllText(config.FilePath);
+            selector=window.GetVisualDescendants().OfType<ComboBox>().Single(c=>c.Name=="ReleaseBranch");
+            selector.SelectedIndex=1;
+            using (var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            {
+                while (!resync.IsEnabled) { deadline.Token.ThrowIfCancellationRequested(); Dispatcher.UIThread.RunJobs(); Thread.Sleep(5); }
+            }
+            Dispatcher.UIThread.RunJobs();
+            var feedback=window.GetVisualDescendants().OfType<TextBlock>().Single(c=>c.Name=="PageActionFeedback");
+            Check(feedback.IsEffectivelyVisible && feedback.Text?.StartsWith("Uncompatible game version",StringComparison.Ordinal)==true,
+                "The incompatible game version was not shown on Settings.");
+            Check(selector.SelectedIndex==0 && File.ReadAllText(config.FilePath)==settingsBefore,"Unsupported game changed branch settings.");
+            Check(!SessionLog.Current!.Text.Contains("stage=steam.") && !SessionLog.Current.Text.Contains("stage=preparation.lock"),
+                "An unsupported game reached preparation or Steam.");
+            Check(!window.GetVisualDescendants().OfType<Button>().Single(b=>b.Content is "▶  PLAY").IsEnabled,"Unsupported game enabled Play.");
+            window.Close();
+            Console.WriteLine("PASS: Incompatible game build stops preparation before branch changes, Steam or Play and shows the reason on Settings.");
             Console.WriteLine("PASS: Stable and Beta settings selector and Home Resync.");
             return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
