@@ -236,8 +236,9 @@ internal static class SurfaceEditorUiTests
         double Left(Control control) => control.TranslatePoint(default, editor)!.Value.X;
         var settings = Named<Slider>(editor, "SurfaceDiffuseStrength").GetVisualAncestors().OfType<CatalogueMaterialSliders>().Single();
         Check(choose.All(button => Math.Abs(Left(button) - Left(choose[0])) < 1 &&
-            button.Bounds.Height >= 38 && button.Classes.Contains("configurationAction")),
-            "texture actions should align in one column and use the light blue action style");
+            button.Bounds.Height >= 44 && button is WorldOverhaul.BuildingEditor.Ui.EditorPrimaryButton &&
+            button.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == Avalonia.Media.Color.Parse("#0078D4")),
+            "texture actions should align in one column and use the road viewer's blue editor button");
         var sliders = settings.GetVisualDescendants().OfType<Slider>().ToArray();
         Check(sliders.Length == 5 && sliders.All(slider => slider.IsEffectivelyVisible &&
             Left(slider) + slider.Bounds.Width <= Left(viewport) && Math.Abs(Left(slider) - Left(sliders[0])) < 1),

@@ -7,6 +7,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using System.Globalization;
+using WorldOverhaul.BuildingEditor.Ui;
 using SurfaceField = WorldOverhaul.Injector.SurfaceLibrary.Field;
 
 namespace WorldOverhaul.Injector;
@@ -556,17 +557,16 @@ internal sealed class SurfaceEditorDialog : CatalogueEditorWindow
             FontSize = 12, Foreground = Brush.Parse("#615D50") });
         var filename = new TextBlock { Name = "Surface" + map + "Filename", VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis };
-        var choose = new Button { Name = "BrowseSurface" + map, Classes = { "editorAction", "configurationAction" },
-            FontSize = 14, MinHeight = 38, MinWidth = 124, Padding = new(10,6),
-            HorizontalContentAlignment = HorizontalAlignment.Center };
+        var choose = new EditorPrimaryButton("Change texture") { Name = "BrowseSurface" + map };
         choose.Click += async (_, _) => await Browse(path);
         void Update()
         {
             bool empty = string.IsNullOrWhiteSpace(path.Text);
             filename.Text = empty ? "No texture selected" : Path.GetFileName(path.Text);
             ToolTip.SetTip(filename, empty ? null : path.Text);
-            choose.Content = empty ? "Choose texture" : "Change texture";
-            AutomationProperties.SetName(choose, choose.Content + " for " + map.ToString().ToLowerInvariant());
+            string action = empty ? "Choose texture" : "Change texture";
+            choose.Caption = action;
+            AutomationProperties.SetName(choose, action + " for " + map.ToString().ToLowerInvariant());
         }
         Update();
         path.TextChanged += (_, _) => Update();

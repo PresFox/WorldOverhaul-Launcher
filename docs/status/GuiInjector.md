@@ -6274,3 +6274,5 @@ The managed launcher was built against the installed 0.3.7 editor assembly. In g
 The left column contains the three surface texture files and all five material sliders in bordered tables. The viewer stays in the upper-right quarter, with space below for catalogue-specific controls. Existing surface Blueprint fields and files are preserved as legacy data and are optional for editing or copying.
 
 A Brick editor capture with its native road preview verified the layout at 1200 × 900. The installed gameDev launcher passed the surface editor UI suite, including texture button alignment and slider placement. Isolated suites also exercised surface save and copy, electricity controls and the nine assembly catalogues.
+
+The three surface texture pickers use the same blue button control as the road viewport’s First person editor. Native Brick and road editor captures verified the face, emblem and label colours. The road button interior matched the previous reference pixel for pixel. The gameDev surface UI suite passed with the two updated managed assemblies.

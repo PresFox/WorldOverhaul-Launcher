@@ -9,6 +9,7 @@ using Avalonia.Platform;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.Styling;
+using WorldOverhaul.BuildingEditor.Ui;
 
 namespace WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
@@ -686,8 +687,6 @@ public sealed partial class NativeViewerViewport : NativeControlHost
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
             var reset = OverlayButton("ResetView", "↺ Reset view");
             var modeButtons = new Dictionary<NativeViewerCameraMode, Button>();
-            var editorCaption = new TextBlock { Text = "First person editor", Foreground = Brushes.White,
-                FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
             bool changingCamera = false;
             void RefreshCameraButtons() {
                 reset.IsEnabled = !changingCamera && interactionEnabled;
@@ -702,7 +701,7 @@ public sealed partial class NativeViewerViewport : NativeControlHost
                     else if (pair.Key == NativeViewerCameraMode.FirstPersonEditor) {
                         bool editing = CameraMode == NativeViewerCameraMode.FirstPersonEditor;
                         pair.Value.Classes.Set("editing", editing);
-                        editorCaption.Text = editing ? "Exit editor" : "First person editor";
+                        ((EditorPrimaryButton)pair.Value).Caption = editing ? "Exit editor" : "First person editor";
                         ToolTip.SetTip(pair.Value,!editing&&!FirstPersonEditorAvailable?"Add a lane and wait for the bridge preview to load before entering the editor.":FirstPersonEditorTip);
                         ToolTip.SetShowOnDisabled(pair.Value,true);
                     }
@@ -725,7 +724,8 @@ public sealed partial class NativeViewerViewport : NativeControlHost
                 FirstPersonEditorControl ? (NativeViewerCameraMode.FirstPersonEditor, "First person editor", FirstPersonEditorTip) :
                     (NativeViewerCameraMode.Ground, "Ground view", "Ground view — WASD walks while the pointer is over the scene; the lower control strip pauses mouse look. Esc or Exit view returns to Orbit. The cursor stays free.") }) {
                 bool editorAction = item.Item1 == NativeViewerCameraMode.FirstPersonEditor;
-                var button = editorAction ? CreateEditorActionButton(editorCaption) : OverlayButton("Camera" + item.Item1, item.Item2);
+                var button = editorAction ? new EditorPrimaryButton(item.Item2) { Name = "EditorActionOverlay", MinWidth = 220 }
+                    : OverlayButton("Camera" + item.Item1, item.Item2);
                 ToolTip.SetTip(button, item.Item3);
                 modeButtons.Add(item.Item1, button);
                 button.Click += async (_, _) => {
@@ -749,48 +749,6 @@ public sealed partial class NativeViewerViewport : NativeControlHost
             AddGroup("ResetOverlay", row);
         }
         return panel;
-    }
-
-    static Button CreateEditorActionButton(TextBlock caption)
-    {
-        var button = new Button {
-            Name = "EditorActionOverlay", Classes = { "viewer-editor-action" },
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10,
-                Children = {
-                    new TextBlock { Text = "☭", FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 36,
-                        Foreground = Brush.Parse("#FFD65C"), VerticalAlignment = VerticalAlignment.Center },
-                    caption
-                } },
-            MinHeight = 44, MinWidth = 220, Padding = new Thickness(16, 7),
-            CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1),
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            Cursor = new Cursor(StandardCursorType.Hand)
-        };
-        foreach (var editing in new[] { false, true }) {
-            string background = editing ? "#B83232" : "#0078D4";
-            string border = editing ? "#F07B7B" : "#66B9F6";
-            Selector ActionSelector(Selector? s) {
-                var selector = s.OfType<Button>().Class("viewer-editor-action");
-                return editing ? selector.Class("editing") : selector;
-            }
-            button.Styles.Add(new Style(ActionSelector) {
-                Setters = { new Setter(TemplatedControl.BackgroundProperty, Brush.Parse(background)),
-                    new Setter(TemplatedControl.BorderBrushProperty, Brush.Parse(border)),
-                    new Setter(TemplatedControl.ForegroundProperty, Brushes.White) }
-            });
-            foreach (var (state, color) in new[] {
-                (":pointerover", editing ? "#D84040" : "#168DE8"),
-                (":pressed", editing ? "#912626" : "#005A9E") })
-                button.Styles.Add(new Style(s => ActionSelector(s).Class(state).Template()
-                    .OfType<Avalonia.Controls.Presenters.ContentPresenter>().Name("PART_ContentPresenter")) {
-                    Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, Brush.Parse(color)),
-                        new Setter(Avalonia.Controls.Presenters.ContentPresenter.BorderBrushProperty, Brush.Parse(border)) }
-                });
-        }
-        button.Styles.Add(new Style(s => s.OfType<Button>().Class("viewer-editor-action").Class(":disabled")) {
-            Setters = { new Setter(OpacityProperty, .55) }
-        });
-        return button;
     }
 
     static LinearGradientBrush GlassBrush(bool selected) => new() {
