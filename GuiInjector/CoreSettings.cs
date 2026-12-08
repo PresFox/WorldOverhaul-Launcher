@@ -31,17 +31,12 @@ internal static class CoreCatalogueValidation
             return lines.Skip(1).Select(line=>{var parts=line.Split('|');if(parts.Length!=(lines[0]=="CORE_CATALOGUE_V2"?6:5))throw new IOException("Invalid Core catalogue row.");return new CoreCatalogueItem(parts[0],parts[1],parts[2],parts[3]=="1",parts[4].Split(',',StringSplitOptions.RemoveEmptyEntries),parts.Length==6?parts[5]:"core");}).ToArray();
         }finally {foreach(string file in Directory.EnumerateFiles(temp))File.Delete(file);Directory.Delete(temp);}
     }
-    private static bool HasInfrastructureRegistration(string configRoot)
+    internal static bool HasInfrastructureRegistration(string configRoot)
     {
         string runtime=Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(configRoot))??throw new IOException("Missing runtime root.");
-        string injector=InjectorConfiguration.SettingsPath(runtime);
-        bool experimental=File.Exists(injector)&&InjectorConfiguration.Parse(Read(runtime,InjectorConfiguration.SettingsRelativePath)).ReleaseBranch=="experimental";
-        string relative=experimental?ExperimentalPackages.FileName:"configuration.ini";
-        if(!File.Exists(Configuration.Within(runtime,relative)))return false;
-        string text=Read(runtime,relative);
-        if(experimental)return ExperimentalPackages.Parse(text).Any(e=>e.Id.Equals("infrastructure",StringComparison.OrdinalIgnoreCase)&&e.Enabled);
-        if(!Regex.IsMatch(text,@"(?im)^\s*\[component\.infrastructure\]\s*$"))return false;
-        return ComponentSwitches.Read(text,new ComponentBinding(0,["infrastructure"],""),relative)["infrastructure"].Enabled;
+        if (!File.Exists(Configuration.Within(runtime, ExperimentalPackages.FileName))) return false;
+        return ExperimentalPackages.Parse(ExperimentalPackages.ReadText(runtime))
+            .Any(entry => entry.Id.Equals("infrastructure", StringComparison.OrdinalIgnoreCase) && entry.Enabled);
     }
     internal static string SkillName(string value)
     {

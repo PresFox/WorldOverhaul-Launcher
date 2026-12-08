@@ -57,12 +57,13 @@ internal sealed partial class InjectorConfiguration
     public InjectorSettings Settings { get; private set; }
     private string original;
     private readonly bool bom;
-    private InjectorConfiguration(string path, string text, bool bom) { FilePath = path; original = text; this.bom = bom; Settings = Parse(text); }
+    private InjectorConfiguration(string path, string text, bool bom, InjectorSettings settings) { FilePath = path; original = text; this.bom = bom; Settings = settings; }
     // Parse and conflict checks work on BOM-free text, so the marker the reader
     // stripped is re-applied on every write. A generated file has no BOM and
     // stays BOM-free; an edited file keeps the BOM its editor wrote.
     private string Encode(string text) => bom ? "\uFEFF" + text : text;
-    public const string DefaultText = """
+    internal const string PublicBackendUrl = "https://presfox.github.io/WorldOverhaul-Launcher/";
+    public const string DefaultText = $"""
         # WorldOverhaul launcher settings. UTF-8; key=value; full-line # or ; comments.
         # Edit this file, then use Settings > Reload launcher configuration.
         # Only affects the launcher; game/component enable flags are separate.
@@ -89,7 +90,7 @@ internal sealed partial class InjectorConfiguration
         steam_download_timeout_seconds=1800
 
         # Backend directory URL. Feed paths below are relative to this address.
-        backend_url=https://presfox.github.io/world-overhaul-backend/
+        backend_url={PublicBackendUrl}
         version_url=version.json
         # Refreshed from version.json. Empty download URL means no release available.
         backup_backend_url=
@@ -173,9 +174,9 @@ internal sealed partial class InjectorConfiguration
                 finally { if (File.Exists(temp)) File.Delete(temp); }
             }
             var (loaded,loadedBom) = ReadTextWithBom(path);
-            var config = new InjectorConfiguration(path,loaded,loadedBom);
-            string updated = BackfillSettings(config.original);
-            if (updated != config.original)
+            string updated = BackfillSettings(loaded);
+            var config = new InjectorConfiguration(path,loaded,loadedBom,Parse(updated));
+            if (updated != loaded)
             {
                 config.SaveText(updated);
             }
@@ -309,7 +310,7 @@ internal sealed partial class InjectorConfiguration
                     "ui_mode" => settings with { UiMode = ParseUiMode(value) },
                     "language" => settings with { Language = ValidateLanguage(value) },
                     "discord_username" => settings with { DiscordUsername = ValidateDiscordUsername(value.Length >= 2 && value.StartsWith('"') && value.EndsWith('"') ? value[1..^1] : value) },
-                    "release_branch" => settings with { ReleaseBranch = value is "stable" or "beta" or "experimental" ? value : throw new InvalidDataException("Release branch must be stable, beta or experimental.") },
+                    "release_branch" => settings with { ReleaseBranch = value is "stable" or "beta" ? value : throw new InvalidDataException("Release branch must be stable or beta.") },
                     "injector_workshop_id" => settings with { InjectorWorkshopId = BranchReleases.Id(value) },
                     "steam_auto_refresh" => settings with { SteamAutoRefresh = Flag() },
                     "steam_timeout_seconds" => settings with { SteamTimeoutSeconds = int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out int timeout) && timeout is >= 5 and <= 120 ? timeout : throw new InvalidDataException("Steam timeout must be 5 through 120 seconds.") },

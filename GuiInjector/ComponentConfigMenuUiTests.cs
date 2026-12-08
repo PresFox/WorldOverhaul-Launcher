@@ -23,7 +23,7 @@ internal static class ComponentConfigMenuUiTests
                 string path = Path.Combine(runtime, relative); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, text, encoding ?? new UTF8Encoding(false)); return path;
             }
-            string injector = Write("config/launcher/settings.ini", "release_branch=experimental\nis_dev=1\nui_mode=content_editor\nlanguage=en\n");
+            string injector = Write("config/launcher/settings.ini", "release_branch=beta\nis_dev=1\nui_mode=content_editor\nlanguage=en\n");
             Write("navigation.ini", "$PAGE home|root|Home|\n$PAGE workshop|root|Workshop|\n$PAGE settings|root|Settings|\n" +
                 "$PAGE screenshots|root|Screenshots|\n$PAGE diagnostics|root|Diagnostics|\n$PAGE bugreport|root|Bug report|\n$PAGE extra|root|Extra|\n");
             string registry = Write("wo_packages.ini", "[component.easy_start]\nbinary=bin-exp/wo_easystart.dll\nenabled=0\n[component.bad]\nbinary=bin-exp/bad.dll\nenabled=1\n[component.diagnostics]\nbinary=bin-exp/wo_diagnostics.dll\nenabled=1\n[component.dronecam]\nbinary=bin-exp/wo_dronecam.dll\nenabled=1\n[component.infrastructure]\nbinary=bin-exp/wo_infrastructure.dll\nenabled=1\n[component.core]\nbinary=bin-exp/wo_core.dll\nenabled=1\n");
@@ -119,14 +119,15 @@ internal static class ComponentConfigMenuUiTests
             Open(); Find<TextBox>("ModConfig_name").Text = "Carla"; Dispatcher.UIThread.RunJobs(); window.Close(); Dispatcher.UIThread.RunJobs();
             byte[] savedOnClose = [..new UTF8Encoding(true).GetPreamble(), ..Encoding.UTF8.GetBytes(original.Replace("Alice", "Carla"))];
             Check(!window.IsVisible && File.ReadAllBytes(settings).SequenceEqual(savedOnClose), "Close did not flush valid settings.");
-            File.WriteAllText(injector, File.ReadAllText(injector).Replace("release_branch=experimental", "release_branch=stable"));
+            File.WriteAllText(injector, File.ReadAllText(injector).Replace("release_branch=beta", "release_branch=stable").Replace("is_dev=1", "is_dev=0"));
             var stable = new MainWindow(game, launcherOnly: true); stable.Show(); Dispatcher.UIThread.RunJobs();
             Check(ComponentRoutes(stable).SequenceEqual(expectedRoutes[..^1]), "Stable did not retain the physical DLL inventory and its ordering.");
             stable.Navigate("mod_config_easy_start"); Dispatcher.UIThread.RunJobs();
-            Check(stable.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Name == "ComponentConfigUnavailable") && !stable.GetVisualDescendants().OfType<Control>().Any(x => x.Name is "ModConfig_name" or "ComponentConfigMenuError"), "Stable exposed descriptor editing or treated the informational page as an error.");
+            Check(stable.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "ModConfig_name").Text == "Carla",
+                "Stable did not reopen the saved component settings after switching from Beta.");
             Check(File.ReadAllBytes(settings).SequenceEqual(savedOnClose), "Stable branch navigation changed component settings.");
             stable.Close();
-            string result = $"PASS: {checks} component menu UI assertions, physical inventory/order, launcher Settings, fallback pages, Back/close autosave, discard, conflicts and Stable descriptor isolation.";
+            string result = $"PASS: {checks} component menu UI assertions, physical inventory/order, launcher Settings, fallback pages, Back/close autosave, discard, conflicts and editing on both branches.";
             File.WriteAllText(Path.Combine(output, "results.txt"), result); Console.WriteLine(result); return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }

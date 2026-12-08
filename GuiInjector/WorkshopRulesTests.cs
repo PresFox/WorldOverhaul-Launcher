@@ -21,7 +21,7 @@ internal static class WorkshopRulesTests
         if (doc.RootElement.ValueKind == JsonValueKind.Array)
             required = JsonSerializer.Serialize(doc.RootElement.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String
                 ? (object)new { id = e.GetString(), type = "content" } : e));
-        return Encoding.UTF8.GetBytes("{\"schemaVersion\":3,\"requiredWorkshopIds\":" + required + ",\"incompatibleWorkshopIds\":" + incompatible + "}");
+        return Encoding.UTF8.GetBytes("{\"schemaVersion\":4,\"requiredWorkshopIds\":" + required + ",\"incompatibleWorkshopIds\":" + incompatible + "}");
     }
     private sealed class Handler(Func<HttpResponseMessage> response) : HttpMessageHandler
     {
@@ -44,7 +44,15 @@ internal static class WorkshopRulesTests
         Check(preservedComments.All(line => saved.Contains(line,StringComparison.Ordinal)) && saved.Contains("steam_auto_refresh=1") && config.Settings.RequiredWorkshopIds.SetEquals(new ulong[]{42,43}),"Sync lost comments/settings or failed to update memory.");
         var time = File.GetLastWriteTimeUtc(config.FilePath);
         Check(!config.SaveWorkshopRules(WorkshopRulesFeed.Parse(Json("[\"43\",\"42\"]","[\"99\"]"))) && File.GetLastWriteTimeUtc(config.FilePath) == time && File.ReadAllText(config.FilePath) == saved,"Equivalent lists rewrote the config.");
-        var typed = WorkshopRulesFeed.Parse(Json("[{\"id\":\"42\",\"type\":\"component\",\"version\":\"1.0.0\"},{\"id\":\"43\",\"type\":\"content\"}]","[\"99\"]"));
+        // Combined local requirements are built from the two validated feeds.
+        // Only version.json supplies the component type and package version.
+        var typed = first with {
+            RequiredMods = first.RequiredMods.SetItem(42,RequiredWorkshopType.Component),
+            ComponentVersions = first.ComponentVersions.Add(42,"1.0.0")
+        };
+        const string retired = """{"schemaVersion":3,"requiredWorkshopIds":[{"id":"42","type":"component","version":"1.0.0"}],"incompatibleWorkshopIds":[]}""";
+        Reject(() => WorkshopRulesFeed.Parse(Encoding.UTF8.GetBytes(retired)));
+        Reject(() => WorkshopRulesFeed.Parse(Encoding.UTF8.GetBytes(retired.Replace("\"schemaVersion\":3","\"schemaVersion\":4"))));
         Check(config.SaveWorkshopRules(typed),"Type-only change was ignored.");
         Check(File.ReadAllText(config.FilePath).Contains("required_workshop_id=42 COMPONENT") && InjectorConfiguration.LoadOrCreate(configRoot).Settings.RequiredWorkshopMods[42] == RequiredWorkshopType.Component,"Required type lost on INI round trip.");
         Check(!config.SaveWorkshopRules(typed),"Equal typed rules rewrote configuration.");

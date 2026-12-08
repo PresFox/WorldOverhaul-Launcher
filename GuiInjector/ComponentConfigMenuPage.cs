@@ -17,7 +17,7 @@ public sealed partial class MainWindow
         installedComponents.Clear();
         componentMenuIds.Clear();
         var inventory = InstalledComponents.Read(RuntimeRoot);
-        var snapshot = ComponentConfigMenus.Read(RuntimeRoot, injectorConfig.Settings.ReleaseBranch);
+        var snapshot = ComponentConfigMenus.Read(RuntimeRoot);
         string warning = string.Join(Environment.NewLine, new[] { inventory.Warning, snapshot.Warning }.Where(w => w != null));
         if (warning.Length != 0) log.Write("Components: " + warning);
         foreach (var entry in inventory.Entries) {
@@ -67,19 +67,17 @@ public sealed partial class MainWindow
         page.Children.Add(SettingsBackButton(returnPage));
         if (!hasMenu && installed != null) {
             page.Children.Add(new TextBlock { Text = installed.Label, Classes = { "heading" } });
-            if (InstalledComponents.KnownKind(componentId) == "dronecam" && branch.Equals("experimental", StringComparison.OrdinalIgnoreCase)) {
+            if (InstalledComponents.KnownKind(componentId) == "dronecam") {
                 OptionalComponentSwitch(componentId, installed.Label);
                 return;
             }
             page.Children.Add(new TextBlock { Name = "ComponentConfigUnavailable", TextWrapping = TextWrapping.Wrap,
-                Text = branch.Equals("experimental", StringComparison.OrdinalIgnoreCase)
-                    ? "No settings are available for this component yet."
-                    : "This component is installed in bin-exp. Its configuration page is available on the Experimental branch when supplied by the component." });
+                Text = "No settings are available for this component yet." });
             if (installed.Enabled == false) page.Children.Add(Text("This component is disabled.", true));
             return;
         }
         try {
-            var session = ComponentConfigMenus.Open(runtime, branch, componentId);
+            var session = ComponentConfigMenus.Open(runtime, componentId);
             if (!session.Document.Descriptor.Items.Any(item => item.Kind == "HEADER"))
                 page.Children.Add(new TextBlock { Text = session.Entry.Label, Classes = { "heading" } });
             page.Children.Add(Text("Changes save automatically and apply on the next game launch.", true));
@@ -115,7 +113,7 @@ public sealed partial class MainWindow
         Avalonia.Automation.AutomationProperties.SetName(toggle,"Enable "+label);
         page.Children.Add(Panel(toggle));page.Children.Add(message);
         try {
-            var session=ComponentSwitches.OpenExperimental(runtime,branch,componentId);
+            var session=ComponentSwitches.OpenOptional(runtime,componentId);
             toggle.IsChecked=session.Enabled;toggle.IsEnabled=!busy;
             bool reverting=false;
             toggle.IsCheckedChanged+=(_,_)=>{

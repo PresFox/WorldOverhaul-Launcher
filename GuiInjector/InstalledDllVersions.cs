@@ -12,53 +12,22 @@ internal sealed record InstalledDllVersion(string RelativePath, string? Version,
 
 internal static class InstalledDllVersions
 {
-    // List physical runtime DLLs once, including disabled components. Logical
-    // components in a package share its DLL; unrelated/retired binaries do not.
-    internal static (List<InstalledDllVersion> Files, string? Warning) Read(string root, string branch = "stable")
+    // Include the Loader and every registered component, even when disabled or missing.
+    internal static (List<InstalledDllVersion> Files, string? Warning) Read(string root)
     {
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var files = new List<InstalledDllVersion>();
-        void Add(string relative, bool experimentalComponent = false)
+        void Add(string relative, bool component = false)
         {
             string path = Configuration.Within(root, relative.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar));
-            if (!paths.Add(path)) return;
-            string? version = experimentalComponent ? DllInspector.ReadComponentVersion(path) : ReleaseVersions.ReadFile(path);
+            string? version = component ? DllInspector.ReadComponentVersion(path) : ReleaseVersions.ReadFile(path);
             files.Add(new(Path.GetRelativePath(root,path), version, File.Exists(path)));
         }
         Add("WorldOverhaulLoader.dll");
         string? warning = null;
         try
         {
-            if (branch.Equals("experimental",StringComparison.OrdinalIgnoreCase))
-            {
-                foreach(var entry in ExperimentalPackages.Parse(File.ReadAllText(Configuration.Within(root,ExperimentalPackages.FileName))))Add(entry.Binary, experimentalComponent: true);
-                return (files,null);
-            }
-            bool binarySection = false;
-            foreach (string raw in ComponentSwitches.ReadFile(root).TrimStart('\uFEFF').Split('\n'))
-            {
-                string line = raw.Trim();
-                if (line.Length == 0 || line.StartsWith('#')) continue;
-                if (line.StartsWith('['))
-                {
-                    if (!line.EndsWith(']')) throw new InvalidDataException("Malformed Loader section.");
-                    string section = line[1..^1].Trim();
-                    // The reserved retired Workshop Manager section is ignored so a
-                    // stale registration cannot report a missing reserved binary.
-                    binarySection = (section.StartsWith("package.",StringComparison.OrdinalIgnoreCase)
-                        || section.StartsWith("component.",StringComparison.OrdinalIgnoreCase))
-                        && !section.Equals("component.workshopmanager",StringComparison.OrdinalIgnoreCase);
-                    continue;
-                }
-                if (!binarySection) continue;
-                var pair = line.Split('=',2);
-                if (pair.Length != 2 || !pair[0].Trim().Equals("binary",StringComparison.OrdinalIgnoreCase)) continue;
-                string relative = pair[1].Trim();
-                if (PackagePaths.IsRetiredWorkshopManager(relative)) continue;
-                if (!Path.GetExtension(relative).Equals(".dll",StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("A configured binary is not a DLL.");
-                Add(relative);
-            }
+            foreach (var entry in ExperimentalPackages.Parse(ExperimentalPackages.ReadText(root)))
+                Add(entry.Binary, component: true);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
@@ -67,7 +36,7 @@ internal static class InstalledDllVersions
         return (files,warning);
     }
 
-    internal static Control View(string root, string branch = "stable")
+    internal static Control View(string root)
     {
         var body = new StackPanel { Spacing = 8 };
         var heading = new Grid { ColumnDefinitions = new("*,Auto") };
@@ -80,7 +49,7 @@ internal static class InstalledDllVersions
         void Update()
         {
             rows.Children.Clear();
-            var snapshot = Read(root,branch);
+            var snapshot = Read(root);
             foreach (var file in snapshot.Files)
             {
                 var row = new Grid { ColumnDefinitions = new("*,Auto") };

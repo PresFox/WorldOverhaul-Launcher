@@ -20,7 +20,7 @@ internal static class GameLaunch
         if (reader.ReadUInt32() != 0x4550 || reader.ReadUInt16() != 0x8664) throw new InvalidDataException("Expected a Windows x64 image: " + path);
     }
     public static string Hash(string path) { using var file = File.OpenRead(path); return Convert.ToHexString(SHA256.HashData(file)); }
-    public static void Validate(string gameRoot, string branch = "stable")
+    public static void Validate(string gameRoot)
     {
         string game = Configuration.Within(gameRoot, "SOVIET64.exe"), loader = Configuration.Within(gameRoot, "WorldOverhaul/WorldOverhaulLoader.dll");
         VerifyPe64(game); VerifyPe64(loader);
@@ -28,13 +28,7 @@ internal static class GameLaunch
         SessionLog.Current?.Write($"Game validation: path={game}; sha256={gameHash}; expectedSha256={SupportedGameHash}; loader={loader}; loaderSha256={Hash(loader)}");
         if (gameHash != SupportedGameHash) throw new IOException("This game build has not been validated for this launcher.");
         string runtime = Configuration.Within(gameRoot,"WorldOverhaul");
-        RequiredRuntime.Validate(runtime,branch);
-        if (branch.Equals("experimental",StringComparison.OrdinalIgnoreCase))
-        {
-            foreach (var entry in ExperimentalPackages.Parse(File.ReadAllText(Configuration.Within(runtime,ExperimentalPackages.FileName))).Where(x=>x.Enabled))
-                VerifyPe64(Configuration.Within(runtime,entry.Binary));
-        }
-        else VerifyPe64(Configuration.Within(runtime,"bin/WorldOverhaul.dll"));
+        RequiredRuntime.Validate(runtime);
     }
 
     internal static void EnsureNotRunning(string gameRoot)
@@ -70,13 +64,13 @@ internal static class GameLaunch
         return start;
     }
 
-    public static async Task<int> Start(string gameRoot, Action<string> report, Action<Task<GameExit>> observe, CancellationToken monitorCancellation, Action<int>? prepareReports = null, bool development = false, string branch = "stable", IReadOnlyList<string>? debuggerStartup = null)
+    public static async Task<int> Start(string gameRoot, Action<string> report, Action<Task<GameExit>> observe, CancellationToken monitorCancellation, Action<int>? prepareReports = null, bool development = false, IReadOnlyList<string>? debuggerStartup = null)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) throw new PlatformNotSupportedException("Use the Windows x64 build in Windows or the game's Wine/Proton environment.");
         EnsureNotRunning(gameRoot);
         DevelopmentDebugger? debugger = null;
         report("Validating game and installed Loader…");
-        await Task.Run(() => Validate(gameRoot,branch));
+        await Task.Run(() => Validate(gameRoot));
         string game = Configuration.Within(gameRoot, "SOVIET64.exe"), loader = Configuration.Within(gameRoot, "WorldOverhaul/WorldOverhaulLoader.dll");
         EnsureNotRunning(gameRoot);
         // Hold both files while checking them and loading the installed Loader.

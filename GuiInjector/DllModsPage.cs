@@ -14,9 +14,10 @@ public sealed partial class MainWindow
 
     private void DllMods()
     {
-        if (!injectorConfig.Settings.ReleaseBranch.Equals("experimental",StringComparison.OrdinalIgnoreCase) || !injectorConfig.Settings.DllAllowed) throw new InvalidDataException("Third-party DLL mods require Experimental and DLL mod support enabled in Settings.");
         var snapshot = ThirdPartyDlls.Read(RuntimeRoot,injectorConfig.Settings);
-        page.Children.Add(Text("Registered DLLs are copied into bin-exp and started by the Loader on the next game launch. Changing a loaded DLL needs a game restart.",true));
+        page.Children.Add(Text(injectorConfig.Settings.IsDev
+            ? "New DLLs go into the directory registered for Core. Changes take effect the next time the game starts."
+            : "New DLLs go into bin. Changes take effect the next time the game starts.",true));
         var add = StyleLauncherAction(AsyncButton("Add DLL…",AddDllMod), "launcherSave");
         add.IsEnabled = !busy;
         Avalonia.Automation.AutomationProperties.SetName(add,"Add DLL");
@@ -82,7 +83,7 @@ public sealed partial class MainWindow
 
     private async Task AddDllMod()
     {
-        if (!injectorConfig.Settings.ReleaseBranch.Equals("experimental",StringComparison.OrdinalIgnoreCase) || !injectorConfig.Settings.DllAllowed) { SetStatus("Third-party DLL mods require Experimental and DLL mod support enabled in Settings."); return; }
+        if (!injectorConfig.Settings.DllAllowed) { SetStatus("Third-party DLL mods require DLL mod support enabled in Settings."); return; }
         if (busy || monitoringGame) { SetStatus("Wait for the current operation before adding a DLL."); return; }
         if (Interlocked.Exchange(ref dllModOperation,1) == 1) { SetStatus("An earlier DLL change is still finishing."); return; }
         // The installation and its settings are captured on the UI thread: the
@@ -100,7 +101,7 @@ public sealed partial class MainWindow
             if (files.Count == 0) return;
             string? path = files[0].TryGetLocalPath();
             if (path == null) throw new IOException("Select a local DLL file.");
-            if (!settings.DllAllowed) { SetStatus("Third-party DLL mods are no longer enabled; nothing was imported."); return; }
+            if (!injectorConfig.Settings.DllAllowed) { SetStatus("Third-party DLL mods are no longer enabled; nothing was imported."); return; }
             if (busy || monitoringGame) { SetStatus("Preparation started while the file picker was open; nothing was imported."); return; }
             if (!DllImportTargetStable(injectorConfig,RuntimeRoot,captured,root))
             {

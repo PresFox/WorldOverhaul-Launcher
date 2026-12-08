@@ -36,20 +36,9 @@ internal static class ReleaseVersions
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return null; }
     }
 
-    // Only the injector and the Loader are shipped/self-updated files. A legacy
-    // feed's workshopManager record is still parsed for compatibility, but the
-    // standalone DLL is retired and no longer compared or reported here.
-    internal static List<string> Newer(InjectorVersionInfo feed, string? injector, string? loader)
+    internal static List<string> Newer(InjectorVersionInfo feed, string? installed)
     {
-        var updates = new List<string>();
-        void Check(string label,string? installed,string published) {
-            // A missing/unversioned file is an installation issue, not evidence of an older release.
-            if (installed is null) return;
-            try { if (Parse(published) > Parse(installed)) updates.Add($"{label}: {installed} → {published}"); }
-            catch (InvalidDataException) { /* Legacy non-numeric versions cannot be ordered. */ }
-        }
-        Check("Injector",injector,feed.Version);
-        if (feed.Loader is { } l) Check("Loader",loader,l.Version);
-        return updates;
+        if (installed == null || feed.Version.Length == 0 || Parse(feed.Version) <= Parse(installed)) return [];
+        return [$"Injector: {installed} → {feed.Version}"];
     }
 }

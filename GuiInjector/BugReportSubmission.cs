@@ -128,7 +128,7 @@ internal static class BugReportSubmission
     {
         "stable" => "Stable",
         "beta" => "Beta",
-        "experimental" => "Experimental",
+        "experimental" => "Experimental", // Older reports can record the retired branch.
         null or "" => "Unavailable: no release branch is recorded in config/launcher/settings.ini",
         _ => "Unavailable: config/launcher/settings.ini records an unrecognized release branch"
     };
@@ -137,9 +137,7 @@ internal static class BugReportSubmission
     {
         try {
             string root=Configuration.Within(gameRoot,"WorldOverhaul");
-            string ini=InjectorConfiguration.SettingsPath(root);
-            string branch=File.Exists(ini)?InjectorConfiguration.Parse(File.ReadAllText(ini)).ReleaseBranch:"stable";
-            var snapshot = InstalledDllVersions.Read(root,branch);
+            var snapshot = InstalledDllVersions.Read(root);
             return DllVersionSummary(snapshot.Files,snapshot.Warning);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { return "Unavailable: " + ex.Message; }

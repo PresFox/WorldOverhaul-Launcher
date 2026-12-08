@@ -112,7 +112,7 @@ internal static class LauncherWorkflowTests
             string manifestDigest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(updateWork,"manifest.json"))));
             var updatePayload = InjectorPackage.Read(updateWork,new InjectorRequirement(42,"stable","0.1.9",manifestDigest));
             var gateConfig = (InjectorConfiguration)typeof(MainWindow).GetField("injectorConfig",flags)!.GetValue(window)!;
-            var gateFeed = new InjectorVersionInfo("0.1.9","","",BranchInjectors:new Dictionary<string,BranchInjector?> { {"stable",new(42,"0.1.9",manifestDigest)} });
+            var gateFeed = new InjectorVersionInfo("0.1.9","","",LauncherPackage:new(42,"0.1.9",manifestDigest));
             var blockedGate = (Task<bool>)Call("EnsureLauncherCurrent",gateConfig,gateFeed,new SteamResult(SteamInventory.AppId,"fake",[]))!;
             var gateWait = System.Diagnostics.Stopwatch.StartNew();
             while (!blockedGate.IsCompleted && gateWait.Elapsed.TotalSeconds < 5) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(1); }

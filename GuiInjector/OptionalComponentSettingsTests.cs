@@ -11,9 +11,9 @@ namespace WorldOverhaul.Injector;
 internal static class OptionalComponentSettingsTests
 {
     private const string Registry = "# Preserve registry comments and layout\r\n[loader]\r\ndebugMode=1\r\n\r\n"
-        + "[component.core]\r\nbinary=bin-exp/wo_core.dll\r\nloadOrder=0\r\nenabled=1\r\n\r\n"
-        + "[component.dronecam]\r\nbinary=bin-exp/wo_dronecam.dll\r\ndelay=3\r\nloadOrder=60\r\n  enabled = 1\r\n\r\n"
-        + "[component.diagnostics]\r\nbinary=bin-exp/wo_diagnostics.dll\r\nloadOrder=30\r\nenabled=0\r\n";
+        + "[component.core]\r\nbinary=bin/wo_core.dll\r\nloadOrder=0\r\nenabled=1\r\n\r\n"
+        + "[component.dronecam]\r\nbinary=bin/wo_dronecam.dll\r\ndelay=3\r\nloadOrder=60\r\n  enabled = 1\r\n\r\n"
+        + "[component.diagnostics]\r\nbinary=bin/wo_diagnostics.dll\r\nloadOrder=30\r\nenabled=0\r\n";
     private const string DiagnosticsSettings = "# Preserve diagnostics comments\r\nagent=off\r\nperformance_display = off # keep inline note\r\nperformance_log=on\r\nunrelated=keep\r\n";
 
     internal static int Run(string[] args)
@@ -48,7 +48,7 @@ internal static class OptionalComponentSettingsTests
                 string root = Path.Combine(fixture, name, "WorldOverhaul");
                 Write(root, "wo_packages.ini", Registry, bom: true);
                 foreach (string component in new[] { "core", "dronecam", "diagnostics" })
-                    Write(root, "bin-exp/wo_" + component + ".dll", "inert fixture, never loaded or executed");
+                    Write(root, "bin/wo_" + component + ".dll", "inert fixture, never loaded or executed");
                 return root;
             }
             static byte[] WithBom(string text) => [..new UTF8Encoding(true).GetPreamble(), ..Encoding.UTF8.GetBytes(text)];
@@ -57,11 +57,11 @@ internal static class OptionalComponentSettingsTests
             string registryPath = Path.Combine(runtime, "wo_packages.ini");
             byte[] original = File.ReadAllBytes(registryPath);
             byte[] disabled = WithBom(Registry.Replace("  enabled = 1", "  enabled = 0"));
-            var session = ComponentSwitches.OpenExperimental(runtime, "EXPERIMENTAL", "Dronecam");
+            var session = ComponentSwitches.OpenOptional(runtime, "Dronecam");
             Check(session.Enabled && File.ReadAllBytes(registryPath).SequenceEqual(original), "Opening the switch changed the registry or read the wrong enabled state.");
             session.Save(false);
             Check(!session.Enabled && File.ReadAllBytes(registryPath).SequenceEqual(disabled), "Disabling lost BOM, comments, layout or unrelated flags.");
-            Check(!ComponentSwitches.OpenExperimental(runtime, "experimental", "dronecam").Enabled, "Disabled state did not reopen.");
+            Check(!ComponentSwitches.OpenOptional(runtime, "dronecam").Enabled, "Disabled state did not reopen.");
             session.Save(false);
             Check(File.ReadAllBytes(registryPath).SequenceEqual(disabled), "Repeated disabled save changed the registry.");
             session.Save(true);
@@ -72,22 +72,21 @@ internal static class OptionalComponentSettingsTests
             byte[] external = File.ReadAllBytes(registryPath);
             Reject(() => session.Save(false), "stale registry snapshot");
             Check(session.Enabled && File.ReadAllBytes(registryPath).SequenceEqual(external), "Conflict changed enabled state or overwrote external content.");
-            Reject(() => ComponentSwitches.OpenExperimental(runtime, "experimental", "core"), "switching required Core");
-            Reject(() => ComponentSwitches.OpenExperimental(runtime, "stable", "dronecam"), "switching on Stable");
+            Reject(() => ComponentSwitches.OpenOptional(runtime, "core"), "switching required Core");
             string missing = Runtime("missing-binary");
-            var beforeRemoval = ComponentSwitches.OpenExperimental(missing, "experimental", "dronecam");
-            File.Delete(Path.Combine(missing, "bin-exp", "wo_dronecam.dll"));
-            Reject(() => ComponentSwitches.OpenExperimental(missing, "experimental", "dronecam"), "opening with missing DLL");
+            var beforeRemoval = ComponentSwitches.OpenOptional(missing, "dronecam");
+            File.Delete(Path.Combine(missing, "bin", "wo_dronecam.dll"));
+            Reject(() => ComponentSwitches.OpenOptional(missing, "dronecam"), "opening with missing DLL");
             Reject(() => beforeRemoval.Save(false), "saving after DLL removal");
             Check(File.ReadAllBytes(Path.Combine(missing, "wo_packages.ini")).SequenceEqual(original), "Missing-DLL rejection changed the registry.");
 
             runtime = Runtime("ui");
             registryPath = Path.Combine(runtime, "wo_packages.ini");
-            Write(runtime, "config/launcher/settings.ini", "release_branch=experimental\nis_dev=1\nui_mode=content_editor\nlanguage=en\ndll_allowed=0\n");
+            Write(runtime, "config/launcher/settings.ini", "release_branch=stable\nui_mode=content_editor\nlanguage=en\ndll_allowed=0\n");
             string diagnosticsPath = Write(runtime, "config/diagnostics/settings.ini", DiagnosticsSettings, bom: true);
-            File.WriteAllBytes(Path.Combine(runtime, "bin-exp", "diagnostics.menu"), descriptor);
+            File.WriteAllBytes(Path.Combine(runtime, "bin", "diagnostics.menu"), descriptor);
             byte[] diagnosticsBefore = File.ReadAllBytes(diagnosticsPath);
-            var diagnostics = ComponentConfigMenus.Open(runtime, "experimental", "diagnostics");
+            var diagnostics = ComponentConfigMenus.Open(runtime, "diagnostics");
             Check(diagnostics.Document.Descriptor.Fields.Select(field => field.Key).Order(StringComparer.Ordinal)
                 .SequenceEqual(new[] { "agent", "performance_display", "performance_log" }), "Authored Diagnostics menu has unexpected setting keys.");
             Check(diagnostics.Document.Descriptor.Items.Where(item => item.Kind == "SECTION").Select(item => item.Text)

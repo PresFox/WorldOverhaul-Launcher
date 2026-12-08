@@ -1,7 +1,3 @@
-using Avalonia.Controls;
-using Avalonia.Threading;
-using Avalonia.VisualTree;
-
 namespace WorldOverhaul.Injector;
 
 internal static class ComponentSwitchTests
@@ -19,28 +15,44 @@ internal static class ComponentSwitchTests
         Check(restored == original,"Restore changed disabled members, Core, Easy Start, external components or formatting.");
         const string policy = "# user selection\r\n$ENABLED 0\r\n$MODE WHITELIST\r\n$LOAD_WORKSHOP_WIP 1\r\n$REQUIRED_CONTENT_ID 42\r\n$WORKSHOP_ID 43\r\n";
         Check(RequiredRuntime.EnablePolicy(policy) == policy.Replace("$ENABLED 0","$ENABLED 1"),"Mandatory policy changed user choices.");
-        // The standalone Workshop Manager is retired: the Loader owns the built-in
-        // filter, so the launcher validates Core only, accepts a stale
-        // [component.workshopmanager] section without rewriting it, and never
-        // reinserts the registration or requires bin/workshopManager.dll.
-        const string coreOnly = "# Keep this comment\r\n[loader]\r\ndebugMode=1\r\n[package.world_overhaul]\r\nbinary=bin/WorldOverhaul.dll\r\n[component.core]\r\npackage=world_overhaul\r\nenabled = 1\r\n";
-        RequiredRuntime.ValidateConfiguration(coreOnly);
-        RequiredRuntime.ValidateConfiguration(original);
         string runtime = Path.Combine(root,"prepared-runtime");
         Directory.CreateDirectory(Path.Combine(runtime,"config","workshopmanager"));
+        Directory.CreateDirectory(Path.Combine(runtime,"bin"));
+        Directory.CreateDirectory(Path.Combine(runtime,"bin-exp"));
         File.WriteAllText(Path.Combine(runtime,"configuration.ini"),original);
-        File.WriteAllText(Path.Combine(runtime,"config","workshopmanager","workshop_manager.ini"),policy);
+        string policyPath = Path.Combine(runtime,"config","workshopmanager","workshop_manager.ini");
+        File.WriteAllText(policyPath,policy);
         RequiredRuntime.PreparePolicy(runtime);
-        Check(File.ReadAllText(Path.Combine(runtime,"configuration.ini")) == original,"Preparation rewrote configuration.ini or reinserted the retired Workshop Manager registration.");
-        RequiredRuntime.Validate(runtime);
-        File.WriteAllText(Path.Combine(runtime,"configuration.ini"),coreOnly);
-        RequiredRuntime.Validate(runtime);
-        Check(File.ReadAllText(Path.Combine(runtime,"config","workshopmanager","workshop_manager.ini")) == policy.Replace("$ENABLED 0","$ENABLED 1"),"Preparation did not enable the built-in filter policy.");
-        foreach (string invalidRequired in new[] { coreOnly.Replace("enabled = 1","enabled = 0"),coreOnly.Replace("package=world_overhaul","binary=bin/other.dll"),coreOnly.Replace("[component.core]","[component.missing]") })
+        Check(File.ReadAllText(Path.Combine(runtime,"configuration.ini")) == original,"Preparation rewrote the legacy Loader configuration.");
+        Check(File.ReadAllText(policyPath) == policy.Replace("$ENABLED 0","$ENABLED 1"),"Preparation did not enable the built-in filter policy.");
+
+        const string core = "[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n";
+        const string optional = "[component.optional]\nbinary=bin-exp/local.dll\nenabled=0\n";
+        string registry = Path.Combine(runtime,ExperimentalPackages.FileName);
+        string local = Path.Combine(runtime,"bin-exp","local.dll");
+        byte[] image = DllModsTests.ComponentImageFixture();
+        File.WriteAllBytes(Path.Combine(runtime,"bin","wo_core.dll"),image);
+        File.WriteAllText(registry,core + optional);
+        RequiredRuntime.Validate(runtime); // A disabled DLL can be absent.
+        void MustReject(string message)
         {
-            bool rejected = false; try { RequiredRuntime.ValidateConfiguration(invalidRequired); } catch (InvalidDataException) { rejected = true; }
-            Check(rejected,"Required Core configuration bypassed.");
+            try { RequiredRuntime.Validate(runtime); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException) { return; }
+            throw new Exception(message);
         }
+        foreach (string invalidCore in new[] { core.Replace("enabled=1","enabled=0"),core.Replace("[component.core]","[component.other]") })
+        {
+            File.WriteAllText(registry,invalidCore);
+            MustReject("A valid legacy registration masked a missing or disabled modular Core.");
+        }
+        File.WriteAllText(registry,core + optional.Replace("enabled=0","enabled=1"));
+        MustReject("An enabled registration with a missing DLL passed validation.");
+        File.WriteAllText(local,"invalid PE");
+        MustReject("An enabled registration with an invalid DLL passed validation.");
+        File.WriteAllBytes(local,image);
+        RequiredRuntime.Validate(runtime);
+        File.WriteAllText(policyPath,policy);
+        MustReject("Disabled Workshop filtering passed validation.");
         foreach (string invalid in new[] { original.Replace("enabled = 1","enabled = true"),original + "[component.gui]\r\nenabled=1\r\n",original.Replace("[component.gui]","[component.missing]") })
         {
             bool rejected = false; try { ComponentSwitches.Read(invalid,binding); } catch (InvalidDataException) { rejected = true; }

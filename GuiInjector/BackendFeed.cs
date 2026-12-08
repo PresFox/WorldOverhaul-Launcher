@@ -10,10 +10,6 @@ internal static class BackendFeed
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = Timeout.InfiniteTimeSpan };
 
-    // A missing optional feed is not a broken feed: callers that probe a newer
-    // schema need to distinguish "not published yet" from "published and wrong".
-    internal sealed class NotFound(string address) : HttpRequestException($"Feed not found: {address}",null,HttpStatusCode.NotFound);
-
     internal static async Task<T> Download<T>(string url, string? backupUrl, Func<byte[],T> parse, CancellationToken token, HttpClient? client = null)
     {
         try { return parse(await Read(url,token,client)); }
@@ -23,18 +19,6 @@ internal static class BackendFeed
             SessionLog.Current?.Write("Primary backend feed unavailable or invalid; trying configured backup: " + backupUrl);
             return parse(await Read(backupUrl,token,client));
         }
-    }
-
-    // Returns null only when the primary and its backup both answer HTTP 404.
-    // Any other failure, and any published-but-invalid document, is reported to
-    // the caller so a newer feed schema cannot silently degrade to an older one.
-    internal static async Task<byte[]?> TryDownload(string url,string? backupUrl,CancellationToken token,HttpClient? client = null)
-    {
-        try { return await Read(url,token,client); }
-        catch (NotFound) { }
-        if (string.IsNullOrEmpty(backupUrl) || backupUrl == url) return null;
-        try { return await Read(backupUrl,token,client); }
-        catch (NotFound) { return null; }
     }
 
     internal static Task<byte[]> DownloadImage(string address,CancellationToken token) =>
@@ -50,7 +34,6 @@ internal static class BackendFeed
         request.Headers.Accept.ParseAdd(accept);
         request.Headers.UserAgent.ParseAdd("WorldOverhaul-Injector/" + InjectorBuild.Display);
         using var response = await (client ?? Client).SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
-        if (response.StatusCode == HttpStatusCode.NotFound) throw new NotFound(validated);
         response.EnsureSuccessStatusCode();
         if (response.StatusCode != HttpStatusCode.OK) throw new HttpRequestException("Backend feeds require a complete HTTP 200 response.");
         if (response.Content.Headers.ContentLength > MaxBytes) throw new InvalidDataException("Backend feed exceeds 1 MiB.");

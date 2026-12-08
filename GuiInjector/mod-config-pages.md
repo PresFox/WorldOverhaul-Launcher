@@ -1,12 +1,12 @@
 # Third-party configuration pages
 
-The experimental launcher discovers configuration pages from `WorldOverhaul/bin-exp/<component-id>.menu`. The file contains the descriptor itself, using the format below. No `config=` registration key is needed or supported.
+On Stable and Beta, the launcher reads `<component-id>.menu` beside the DLL registered in `wo_packages.ini`. Both `WorldOverhaul/bin` and `WorldOverhaul/bin-exp` support these files.
 
 ## Launcher connection
 
-For an existing `[component.easy_start]` registration, install `bin-exp/easy_start.menu`. The filename uses the **registered component ID**, even if the binary is named `wo_easystart.dll`. The host resolves `$FILE "settings.ini"` to `WorldOverhaul/config/easy_start/settings.ini`.
+For an existing `[component.easy_start]` registration with `binary=bin/wo_easystart.dll`, install `bin/easy_start.menu`. A registration pointing to `bin-exp/wo_easystart.dll` uses `bin-exp/easy_start.menu`. The filename uses the **registered component ID**. The host resolves `$FILE "settings.ini"` to `WorldOverhaul/config/easy_start/settings.ini`.
 
-The launcher scans the physical DLLs in `bin-exp` for the **Components** buttons, with Core, Infrastructure, Dronecam, Diagnostics and Easy Start first. Other components can use their first `$HEADER` as their label. Registered `.menu` pages are editable on Experimental. Disabled components remain configurable without being enabled. Unregistered `.menu` files are ignored; registrations without a physical DLL do not produce a button. Existing Core and Infrastructure pages remain, with a Component settings action if they also supply a menu.
+The launcher scans top-level DLLs in `bin` and `bin-exp` for the **Components** buttons, with Core, Infrastructure, Dronecam, Diagnostics and Easy Start first. When a DLL exists in both folders, its registered path determines the active copy. Other components can use their first `$HEADER` as their label. Registered `.menu` pages are editable on Experimental. Disabled components remain configurable. A registration produces a button when its DLL exists at the registered path. Core and Infrastructure have a Component settings action if they supply a menu.
 
 The launcher discovers menus when it builds navigation. After adding or removing a `.menu` file, restart the launcher to see the change under **Components**. A broken descriptor reports its error on that component's page. Opening a component page leaves configuration and registrations untouched.
 

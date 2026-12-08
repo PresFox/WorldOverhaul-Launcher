@@ -125,8 +125,7 @@ internal static class InjectorPackageTests
         string malformed = Baseline(Fixture("malformed-receipt"),current);
         string receiptDir = Path.Combine(malformed,"state","gui_injector"); Directory.CreateDirectory(receiptDir);
         File.WriteAllText(Path.Combine(receiptDir,"injector-update-receipt.json"),"{not json");
-        var feed = new InjectorVersionInfo(current,"","",BranchInjectors:new Dictionary<string,BranchInjector?>{
-            {"stable",new(42,upgradeVersion,digest)},{"beta",null}});
+        var feed = new InjectorVersionInfo(current,"","",LauncherPackage:new(42,upgradeVersion,digest));
         Check(LauncherUpdate.Plan(settings,feed,null,fresh).Kind == InjectorUpdateKind.Unavailable,"Missing payload folder prompted.");
         Check(LauncherUpdate.Plan(settings,feed,Path.Combine(work,"absent"),fresh).Kind == InjectorUpdateKind.Unavailable,"Absent payload folder prompted.");
         Check(LauncherUpdate.Plan(settings,feed,corrupt.Folder,fresh).Kind == InjectorUpdateKind.Unavailable,"Tampered payload prompted.");
@@ -141,9 +140,10 @@ internal static class InjectorPackageTests
         // update itself through the Workshop yet and needs the installer once.
         Check(LauncherUpdate.Plan(settings,feed,folder,Fixture("no-marker")).Kind == InjectorUpdateKind.InstallerRequired,"Missing baseline marker did not require the installer.");
         Check(LauncherUpdate.Plan(settings,feed,folder,Baseline(Fixture("no-updater",false),current)).Kind == InjectorUpdateKind.InstallerRequired,"Missing updater did not require the installer.");
-        var rollback = LauncherUpdate.Plan(settings,feed with { BranchInjectors = new Dictionary<string,BranchInjector?>{ {"stable",new(42,lowerVersion,older.Digest)} } },older.Folder,fresh);
+        var rollbackFeed = feed with { LauncherPackage = new(42,lowerVersion,older.Digest) };
+        var rollback = LauncherUpdate.Plan(settings,rollbackFeed,older.Folder,fresh);
         Check(rollback.Kind == InjectorUpdateKind.Downgrade,"Branch rollback not allowed.");
-        var installer = LauncherUpdate.Plan(settings,feed with { BranchInjectors = new Dictionary<string,BranchInjector?>{ {"stable",new(42,higherVersion,newer.Digest)} } },newer.Folder,fresh);
+        var installer = LauncherUpdate.Plan(settings,feed with { LauncherPackage = new(42,higherVersion,newer.Digest) },newer.Folder,fresh);
         Check(installer.Kind == InjectorUpdateKind.InstallerRequired,"Newer installer baseline not required.");
         // The known initial baseline: a fresh installer ships this version on
         // stable with no receipt and no digest, so the equal-version stable
@@ -161,27 +161,24 @@ internal static class InjectorPackageTests
         InstallCopies(same.Folder,fresh);
         InstallCopies(same.Folder,installedCurrent);
         InstallCopies(same.Folder,malformed);
-        var sameVersionFeed = feed with { BranchInjectors = new Dictionary<string,BranchInjector?>{ {"stable",new(42,current,same.Digest)} } };
+        var sameVersionFeed = feed with { LauncherPackage = new(42,current,same.Digest) };
         Check(LauncherUpdate.Plan(settings,sameVersionFeed,same.Folder,fresh).Kind == InjectorUpdateKind.None,"Initial stable baseline prompted for its own version.");
         // A republished payload for the same branch and version carries a new
         // authenticated digest: the receipt records the applied digest, so the
         // change is still offered until it is applied, and a decline or restart
         // does not advance the receipt.
-        var republishedFeed = feed with { BranchInjectors = new Dictionary<string,BranchInjector?>{ {"stable",new(42,current,republished.Digest)} } };
+        var republishedFeed = feed with { LauncherPackage = new(42,current,republished.Digest) };
         Check(LauncherUpdate.Plan(settings,republishedFeed,republished.Folder,installedCurrent).Kind == InjectorUpdateKind.Upgrade,"Republished same-version manifest was ignored.");
         Check(LauncherUpdate.Plan(settings,republishedFeed,republished.Folder,installedCurrent).Kind == InjectorUpdateKind.Upgrade,"Declined republished manifest stopped prompting.");
         Check(LauncherUpdate.Plan(settings,sameVersionFeed,same.Folder,installedCurrent).Kind == InjectorUpdateKind.None,"Applied same-version digest prompted again.");
         // Missing or malformed durable state falls back to the known stable
         // baseline instead of guessing a branch or advancing the receipt.
         Check(LauncherUpdate.Plan(settings,sameVersionFeed,same.Folder,malformed).Kind == InjectorUpdateKind.None,"Malformed receipt did not fall back to the baseline.");
-        Check(LauncherUpdate.Plan(settings,feed with { BranchInjectors = new Dictionary<string,BranchInjector?>{ {"stable",new(42,lowerVersion,older.Digest)} } },older.Folder,malformed).Kind == InjectorUpdateKind.Downgrade,"Malformed receipt blocked a legitimate rollback.");
-        // Runtime branches share one launcher channel. Selecting beta or
-        // experimental must not offer that branch's old launcher payload.
-        var universal = sameVersionFeed with { BranchInjectors = new Dictionary<string,BranchInjector?> { {"stable",new(42,current,same.Digest)},{"beta",new(43,lowerVersion,older.Digest)} } };
-        foreach(string runtimeBranch in new[]{"stable","beta","experimental"}) {
+        Check(LauncherUpdate.Plan(settings,rollbackFeed,older.Folder,malformed).Kind == InjectorUpdateKind.Downgrade,"Malformed receipt blocked a legitimate rollback.");
+        Check(InjectorUpdate.Requirement(sameVersionFeed)?.WorkshopId==42,"Shared launcher package lost its Workshop ID.");
+        foreach(string runtimeBranch in new[]{"stable","beta"}) {
             var selected=settings with { ReleaseBranch=runtimeBranch };
-            Check(InjectorUpdate.Requirement(selected,universal)?.WorkshopId==42,"Runtime branch selected another launcher package.");
-            Check(LauncherUpdate.Plan(selected,universal,same.Folder,installedCurrent).Kind==InjectorUpdateKind.None,"Runtime branch switch triggered a launcher change.");
+            Check(LauncherUpdate.Plan(selected,sameVersionFeed,same.Folder,installedCurrent).Kind==InjectorUpdateKind.None,"Runtime branch switch triggered a launcher change.");
             Check(LauncherUpdate.Plan(selected,feed,folder,installedCurrent).Kind==InjectorUpdateKind.Upgrade,"Universal launcher upgrade was skipped on a runtime branch.");
         }
 
@@ -192,14 +189,13 @@ internal static class InjectorPackageTests
         // launcher is discarded instead of suppressing the selected branch.
         var staleNewerInstaller = Baseline(Fixture("stale-receipt-newer-installer"),lowerVersion);
         Receipt(staleNewerInstaller,"stable",lowerVersion,older.Digest);
-        var staleRollbackFeed = feed with { BranchInjectors = new Dictionary<string,BranchInjector?>{ {"stable",new(42,lowerVersion,older.Digest)} } };
-        var staleRollback = LauncherUpdate.Plan(settings,staleRollbackFeed,older.Folder,staleNewerInstaller);
+        var staleRollback = LauncherUpdate.Plan(settings,rollbackFeed,older.Folder,staleNewerInstaller);
         Check(staleRollback.Kind == InjectorUpdateKind.Downgrade,$"Stale receipt {lowerVersion} suppressed the rollback to the running launcher {current}: {staleRollback.Kind}");
         // The baseline marker is only the dependency floor: a running launcher
         // newer than the baseline marker, with no receipt at all, must still offer
         // the selected branch instead of treating the baseline as current.
         var missingReceiptNewerApp = Baseline(Fixture("missing-receipt-newer-app"),lowerVersion);
-        var missingRollback = LauncherUpdate.Plan(settings,staleRollbackFeed,older.Folder,missingReceiptNewerApp);
+        var missingRollback = LauncherUpdate.Plan(settings,rollbackFeed,older.Folder,missingReceiptNewerApp);
         Check(missingRollback.Kind == InjectorUpdateKind.Downgrade,$"A missing receipt with a running launcher newer than the baseline suppressed the rollback: {missingRollback.Kind}");
         // Equal version with a different published digest stays pending until the
         // receipt records the applied digest for the running version, and only a

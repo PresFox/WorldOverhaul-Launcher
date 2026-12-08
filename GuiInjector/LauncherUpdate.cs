@@ -13,7 +13,7 @@ internal static class LauncherUpdate
     internal static LauncherUpdatePlan Plan(InjectorSettings settings, InjectorVersionInfo? feed, string? payloadFolder, string installRoot, Action<string>? report = null)
     {
         if (settings.IsDev) return new(InjectorUpdateKind.None, null, "Development mode preserves the locally built launcher.");
-        var requirement = InjectorUpdate.Requirement(settings, feed);
+        var requirement = InjectorUpdate.Requirement(feed);
         if (requirement is null) return new(InjectorUpdateKind.None, null, "No launcher payload is published.");
         if (string.IsNullOrEmpty(payloadFolder) || !Directory.Exists(payloadFolder))
             return new(InjectorUpdateKind.Unavailable, null, $"Launcher payload {requirement.WorkshopId} is not downloaded yet.");

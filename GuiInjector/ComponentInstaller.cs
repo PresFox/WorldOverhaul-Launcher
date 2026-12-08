@@ -15,7 +15,7 @@ internal sealed class ComponentInstaller
     private readonly List<BranchDll> expectedDlls = [];
     private ComponentInstaller(string root) { this.root = root; }
 
-    public static ComponentInstaller Inspect(string runtimeRoot,IEnumerable<ComponentPackage> packages,IEnumerable<BranchDll>? branchDlls = null,bool experimental = false)
+    public static ComponentInstaller Inspect(string runtimeRoot,IEnumerable<ComponentPackage> packages,IEnumerable<BranchDll>? branchDlls = null,bool mergeRegistry = false)
     {
         var plan = new ComponentInstaller(Path.GetFullPath(runtimeRoot));
         var destinations = new List<string>();
@@ -24,10 +24,9 @@ internal sealed class ComponentInstaller
         foreach (var package in packageList)
         foreach (var op in package.Manifest.Operations)
         {
-            if(experimental && !replacesRegistry && op.Destination.Equals(ExperimentalPackages.FileName,StringComparison.OrdinalIgnoreCase) && op.Operation is ("copy-only" or "update") && op.Files==null)
+            if(mergeRegistry && !replacesRegistry && op.Destination.Equals(ExperimentalPackages.FileName,StringComparison.OrdinalIgnoreCase) && op.Operation is ("copy-only" or "update") && op.Files==null)
             {
-                if(!experimental||plan.registry!=null||op.Operation is not("copy-only" or "update")||op.Files!=null)
-                    throw new InvalidDataException("Experimental packages require exactly one single-file wo_packages.ini payload.");
+                if(plan.registry!=null) throw new InvalidDataException("Multiple packages supplied wo_packages.ini.");
                 plan.registry=new(op.Operation,PackagePaths.Resolve(package.Folder,op.Source!),ExperimentalPackages.FileName,op.Sha256!);
                 continue;
             }
@@ -115,7 +114,7 @@ internal sealed class ComponentInstaller
             if(registry is {} supplied)
             {
                 string temp=Configuration.Within(staging,"registry");File.Copy(supplied.Source,temp);
-                if(Hash(temp)!=supplied.Sha256)throw new InvalidDataException("Experimental registry payload hash mismatch.");
+                if(Hash(temp)!=supplied.Sha256)throw new InvalidDataException("Package registry payload hash mismatch.");
                 incomingRegistry=File.ReadAllText(temp,new System.Text.UTF8Encoding(false,true));
                 ExperimentalPackages.ValidateSupplied(incomingRegistry,expectedDlls);
                 registryOriginal=File.Exists(registryPath)?File.ReadAllText(registryPath):null;
@@ -149,7 +148,7 @@ internal sealed class ComponentInstaller
             {
                 if(registry==null)return;
                 if((File.Exists(registryPath)?File.ReadAllText(registryPath):null)!=registryOriginal || (File.Exists(baselinePath)?File.ReadAllText(baselinePath):null)!=baselineOriginal)
-                    throw new IOException("Experimental registrations changed during preparation. Resync to retry.");
+                    throw new IOException("Component registrations changed during preparation. Resync to retry.");
             }
             CheckRegistrySnapshot();
             // Replacement payloads have all been staged and verified before resetting directories.
@@ -193,7 +192,7 @@ internal sealed class ComponentInstaller
                     else Configuration.SaveAtomic(registryPath,registryOriginal,mergedRegistry);
                     throw;
                 }
-                report("Updated Experimental package registrations; user registrations preserved.");
+                report("Updated package registrations and preserved user registrations.");
             }
             Verify(overwriteCopyOnly);
         }
@@ -205,7 +204,7 @@ internal sealed class ComponentInstaller
         if(registry!=null)
         {
             string path=Configuration.Within(root,ExperimentalPackages.FileName);
-            if(registryExpected==null||!File.Exists(path)||File.ReadAllText(path)!=registryExpected)throw new IOException("Experimental package registry is not ready.");
+            if(registryExpected==null||!File.Exists(path)||File.ReadAllText(path)!=registryExpected)throw new IOException("The package registry is not ready.");
             ExperimentalPackages.Validate(registryExpected);
         }
         foreach (var directory in directories) if (!Directory.Exists(PackagePaths.Resolve(root,directory))) throw new IOException("Missing installed directory: " + directory);

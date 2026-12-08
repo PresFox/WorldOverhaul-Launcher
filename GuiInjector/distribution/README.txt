@@ -28,10 +28,9 @@ Launcher settings use key=value and include language=en for future translations.
 On first launch, old injector.ini settings are converted only if the new file is
 absent; the old file is retained untouched.
 Core, Infrastructure, content editors and Screenshots are available in navigation.
-Experimental downloads its matching Loader, bin-exp DLLs and wo_packages.ini
-from experimental.json when selected. Do not reuse Stable component mappings
-in that registry. The launcher update channel is shared by all branches.
-Third-party DLL support is available only on Experimental and remains opt-in. Discord username is
+Stable and Beta use the same launcher. Each channel reads its component packages
+from version.json. The installed wo_packages.ini supplies exact DLL paths in bin
+or bin-exp. Third-party DLL support is opt-in on both channels. The Discord name is
 requested locally; screenshots are stored in WorldOverhaul/screenshots.
 Missing launcher identity and runtime directories are created on first
 launch/preparation. Cached Steam inventory, logs and Easy Start are not bundled.

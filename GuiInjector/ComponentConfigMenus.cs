@@ -24,9 +24,8 @@ internal static class ComponentConfigMenus
 {
     internal const int MaximumDescriptorBytes = 256 * 1024;
 
-    internal static ComponentConfigMenuSnapshot Read(string runtimeRoot, string releaseBranch)
+    internal static ComponentConfigMenuSnapshot Read(string runtimeRoot)
     {
-        if (!Experimental(releaseBranch)) return new([], null);
         try
         {
             string root = Path.GetFullPath(runtimeRoot);
@@ -35,10 +34,10 @@ internal static class ComponentConfigMenus
             var entries = new List<ComponentConfigMenuEntry>();
             foreach (var component in Registrations(root).OrderBy(x => x.LoadOrder).ThenBy(x => x.Id, StringComparer.OrdinalIgnoreCase))
             {
-                string descriptorPath = Path.Combine(root, "bin-exp", component.Id + ".menu");
+                string descriptorPath = RelativeDescriptor(component);
                 try
                 {
-                    descriptorPath = DescriptorPath(root, component.Id);
+                    descriptorPath = Configuration.Within(root, descriptorPath);
                     if (!File.Exists(descriptorPath)) continue;
                     RequireBinary(root, component);
                     var descriptor = Parse(ReadBytes(descriptorPath, MaximumDescriptorBytes), descriptorPath);
@@ -60,14 +59,14 @@ internal static class ComponentConfigMenus
         }
     }
 
-    internal static ComponentConfigMenuSession Open(string runtimeRoot, string releaseBranch, string componentId)
+    internal static ComponentConfigMenuSession Open(string runtimeRoot, string componentId)
     {
-        if (!Experimental(releaseBranch)) throw new InvalidDataException("Component menu pages are available on the Experimental branch.");
         if (!ComponentSwitches.ValidId(componentId)) throw new InvalidDataException("Invalid component ID: " + componentId);
         string root = Path.GetFullPath(runtimeRoot);
         var component = Find(root, componentId);
         RequireBinary(root, component);
-        string path = DescriptorPath(root, component.Id);
+        string relative = RelativeDescriptor(component);
+        string path = Configuration.Within(root, relative);
         byte[] bytes = ReadBytes(path, MaximumDescriptorBytes);
         var descriptor = Parse(bytes, path);
         string configRoot = Configuration.Within(root, "config/" + component.Id);
@@ -84,7 +83,7 @@ internal static class ComponentConfigMenus
             if (Find(root, component.Id) != component)
                 throw new IOException("This component registration changed. Reopen its settings page before saving.");
             RequireBinary(root, component);
-            if (!ReadBytes(DescriptorPath(root, component.Id), MaximumDescriptorBytes).SequenceEqual(bytes))
+            if (!ReadBytes(Configuration.Within(root, relative), MaximumDescriptorBytes).SequenceEqual(bytes))
                 throw new IOException("This component menu changed. Reopen its settings page before saving.");
             Configuration.Within(root, "config/" + component.Id + "/" + descriptor.File);
         }
@@ -92,14 +91,11 @@ internal static class ComponentConfigMenus
         return new(Entry(component, path, descriptor), document, Validate);
     }
 
-    private static bool Experimental(string branch) => branch.Equals("experimental", StringComparison.OrdinalIgnoreCase);
     private static bool Expected(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
-    private static string DescriptorPath(string root, string id) => Configuration.Within(root, "bin-exp/" + id + ".menu");
-    private static IReadOnlyList<ExperimentalPackageEntry> Registrations(string root)
-    {
-        string path = Configuration.Within(root, ExperimentalPackages.FileName);
-        return ExperimentalPackages.Parse(Text(ReadBytes(path, 1024 * 1024)));
-    }
+    private static string RelativeDescriptor(ExperimentalPackageEntry component) =>
+        Path.Combine(Path.GetDirectoryName(component.Binary)!, component.Id + ".menu");
+    private static IReadOnlyList<ExperimentalPackageEntry> Registrations(string root) =>
+        ExperimentalPackages.Parse(ExperimentalPackages.ReadText(root));
     private static ExperimentalPackageEntry Find(string root, string id)
         => Registrations(root).SingleOrDefault(x => x.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidDataException("This component is no longer registered: " + id);

@@ -55,6 +55,28 @@ internal static class InstalledComponentsTests
             Check(mapped.Entries.Count == 2 && mapped.Entries[0] is { Id: "Dronecam", RelativeBinary: "bin-exp/custom_camera.dll", Enabled: false }, "Registered identity did not win case-insensitive deduplication.");
             Check(mapped.Entries[1] is { Id: "creator_tools", Label: "Creator Tools" }, "Custom registry identity was not used.");
 
+            string mixed = Path.Combine(parent, "mixed-folders");
+            foreach (string file in new[] { "bin/wo_core.dll", "bin-exp/wo_core.dll", "bin/shared.dll", "bin-exp/shared.dll",
+                "bin-exp/stale.dll", "bin/weather.dll", "bin/WorldOverhaul.dll", "bin/workshopManager.dll" })
+                Write(mixed, file);
+            Write(mixed, "wo_packages.ini", "[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n" +
+                "[component.first]\nbinary=bin/shared.dll\nenabled=0\n[component.second]\nbinary=bin-exp/shared.dll\nenabled=1\n" +
+                "[component.missing]\nbinary=bin/stale.dll\nenabled=1\n");
+            var both = InstalledComponents.Read(mixed);
+            Check(both.Warning == null && both.Entries.Select(x => x.Id).SequenceEqual(new[] { "core", "first", "second", "weather" }),
+                "Mixed folders introduced a duplicate, a missing registration or a classic package.");
+            Check(both.Entries[0] is { RelativeBinary: "bin/wo_core.dll", Enabled: true } &&
+                both.Entries[1] is { RelativeBinary: "bin/shared.dll", Enabled: false } &&
+                both.Entries[2] is { RelativeBinary: "bin-exp/shared.dll", Enabled: true },
+                "Registration did not bind the exact folder and filename.");
+
+            string oneFolder = Path.Combine(parent, "one-readable-folder");
+            Write(oneFolder, "bin-exp", "regular file");
+            Write(oneFolder, "bin/wo_core.dll");
+            var partial = InstalledComponents.Read(oneFolder);
+            Check(partial.Warning?.Contains("bin-exp") == true && partial.Entries.Single().Id == "core",
+                "An invalid bin-exp folder hid the valid bin folder.");
+
             string unregistered = Path.Combine(parent, "no-registry");
             Write(unregistered, "bin-exp/wo_easystart.dll");
             before = Files(unregistered);

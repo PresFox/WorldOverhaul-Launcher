@@ -25,10 +25,10 @@ internal static class SelfTests
         {
             InstallationPathsTests.Run();
             RailClassLibraryTests.Run();
-            ExperimentalFeedTests.Run();
+            StableBetaFeedTests.Run();
             ExperimentalPackagesTests.Run();
-        ExperimentalBranchTests.Run();
-        ExperimentalInstallTests.Run();
+            StableBetaBranchTests.Run();
+            ExperimentalInstallTests.Run();
             var menu = Configuration.ReadMenu(Configuration.DefaultMenuText);
             Require(menu.Count == 6 + InfrastructureDefinitions.Families.Length && menu.Count(x => x.Parent == "infrastructure") == InfrastructureDefinitions.Families.Length && menu.Single(x => x.Id == "infrastructure").Parent == "root","Default hierarchy");
             Reject(() => Configuration.ReadMenu(Configuration.DefaultMenuText + "$PAGE home|root|Duplicate|\n"),"duplicate ID");

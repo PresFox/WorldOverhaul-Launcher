@@ -1130,12 +1130,6 @@ Conservative prose candidate: verify its UI reachability when wiring localizatio
     <comment>English source. Preparation only; current UI is not bound to this resource.
 Sources: BranchSettingsPage.cs:13</comment>
   </data>
-  <data name="BranchSettingsPage.Text.Experimental" xml:space="preserve">
-    <value>Experimental</value>
-    <comment>English source. Preparation only; current UI is not bound to this resource.
-Sources: BranchSettingsPage.cs:11
-Conservative prose candidate: verify its UI reachability when wiring localization.</comment>
-  </data>
   <data name="BranchSettingsPage.Text.ReleaseBranch" xml:space="preserve">
     <value>Release branch</value>
     <comment>English source. Preparation only; current UI is not bound to this resource.

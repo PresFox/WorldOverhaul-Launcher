@@ -1,3 +1,9 @@
+## Stable and Beta backend (8 December 2026)
+
+The private launcher repository publishes its static feeds through [GitHub Pages](https://presfox.github.io/WorldOverhaul-Launcher/version.json). The launcher reads schema 5 from a single version feed and schema 4 Workshop content rules. Both channels currently list the same five development DLLs across Core (including Loader), Infrastructure, Diagnostics and Dronecam. The catalogue records inspected versions and hashes. The Workshop packages and a compatible public installer still need publication before a new player installation can prepare either branch.
+
+The public Pages files matched the repository bytes anonymously. The 14 backend tests and seven offline launcher suites passed. The RelWithDebInfo x64 reader built from the staged source with zero warnings and errors. The installed gameDev apphost refreshed the live feed. With isolated settings, it accepted both development channels and reported the pending Workshop packages for both player channels before any Steam operation.
+
 ## Launcher Report a bug form and archive (2026-11-23)
 
 The form uses the same ZIP and Discord post format as the pipe. Its larger primary Submit button sits at the bottom right. With logs enabled, the launcher snapshots the current `logs/world_overhaul_loader.txt` for the severity and last-10,000 JSONL files. It includes available launcher and error logs, the game-root HTML log, and recent `crash_*.txt`, `crash.txt` and `crash.dmp` files inside the ZIP. Crash selection uses the latest game session and a 24-hour recency limit. A standalone recent dump can be included. The form also supports a report without screenshots or logs.

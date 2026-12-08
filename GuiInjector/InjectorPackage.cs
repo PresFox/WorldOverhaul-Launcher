@@ -154,21 +154,11 @@ internal enum InjectorUpdateKind { None, Upgrade, Downgrade, InstallerRequired, 
 
 internal static class InjectorUpdate
 {
-    internal static InjectorRequirement? Requirement(InjectorSettings settings,InjectorVersionInfo? feed)
+    internal static InjectorRequirement? Requirement(InjectorVersionInfo? feed)
     {
-        // One launcher channel serves every runtime branch. Keep reading the stable
-        // slot as a compatibility adapter for the unchanged v4 feed/updater.
-        const string launcherBranch = "stable";
-        var injector = feed?.BranchInjectors?.GetValueOrDefault(launcherBranch);
-        return injector is null ? null : new(injector.WorkshopId,launcherBranch,injector.Version,injector.ManifestSha256);
+        var injector = feed?.LauncherPackage;
+        return injector is null ? null : new(injector.WorkshopId,"stable",injector.Version,injector.ManifestSha256);
     }
-
-    // A schema 4 feed publishes a launcher payload per branch, and the Workshop
-    // branch prompt describes exactly that change. The legacy top-level release
-    // prompt would duplicate it (and can disagree about stable vs beta), so it is
-    // kept only for a feed with no branch injector at all.
-    internal static bool LegacyReleasePrompt(InjectorSettings settings,InjectorVersionInfo feed)
-        => Requirement(settings,feed) is null;
 
     // The comparison is anchored to the updater's receipt, never to the running
     // process: a declined prompt, a restart or a rolled-back update leaves the

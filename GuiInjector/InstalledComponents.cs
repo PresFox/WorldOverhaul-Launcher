@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 
 namespace WorldOverhaul.Injector;
 
@@ -15,60 +14,58 @@ internal static class InstalledComponents
     {
         var entries = new List<InstalledComponentEntry>();
         var warnings = new List<string>();
-        var registrations = new Dictionary<string, ExperimentalPackageEntry>(StringComparer.OrdinalIgnoreCase);
         try
         {
             string root = Path.GetFullPath(runtimeRoot);
-            // Checking a child also checks bin-exp itself for a directory link.
-            string directory = Path.GetDirectoryName(Configuration.Within(root, "bin-exp/.inventory"))!;
+            IReadOnlyList<ExperimentalPackageEntry> registrations = [];
             try
             {
-                if ((File.GetAttributes(directory) & FileAttributes.Directory) == 0)
-                    throw new IOException("bin-exp is not a directory.");
+                registrations = ExperimentalPackages.Parse(ExperimentalPackages.ReadText(root));
             }
-            catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException)
-            {
-                return new([], null);
-            }
-
-            try
-            {
-                string path = Configuration.Within(root, ExperimentalPackages.FileName);
-                try
-                {
-                    if (new FileInfo(path).Length > 1024 * 1024)
-                        throw new InvalidDataException("wo_packages.ini exceeds the 1 MiB limit.");
-                    foreach (var registration in ExperimentalPackages.Parse(File.ReadAllText(path, new UTF8Encoding(false, true))))
-                        registrations.Add(Path.GetFileName(registration.Binary.Replace('\\', '/')), registration);
-                }
-                catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException) { }
-            }
+            catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException) { }
             catch (Exception ex) when (Expected(ex))
             {
-                registrations.Clear();
                 warnings.Add("Could not read component registrations: " + ex.Message);
             }
 
-            foreach (string path in Directory.EnumerateFileSystemEntries(directory))
+            var byPath = registrations.ToDictionary(x => x.Binary, StringComparer.OrdinalIgnoreCase);
+            var registeredIds = registrations.Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var registeredNames = registrations.Select(x => Path.GetFileName(x.Binary)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (string folder in new[] { "bin-exp", "bin" })
             {
-                if (!Path.GetExtension(path).Equals(".dll", StringComparison.OrdinalIgnoreCase)) continue;
-                string filename = Path.GetFileName(path);
                 try
                 {
-                    var attributes = File.GetAttributes(path);
-                    if ((attributes & FileAttributes.Directory) != 0) continue;
-                    string relative = "bin-exp/" + filename;
-                    Configuration.Within(root, relative);
-                    // Also reject dangling links, for which File.Exists is false.
-                    if ((attributes & FileAttributes.ReparsePoint) != 0)
-                        throw new IOException("Linked files are not supported.");
-                    registrations.TryGetValue(filename, out var registration);
-                    string id = registration?.Id ?? InferredId(filename);
-                    entries.Add(new(id, Label(id), relative, registration?.Enabled));
+                    string directory = Path.GetDirectoryName(Configuration.Within(root, folder + "/.inventory"))!;
+                    if ((File.GetAttributes(directory) & FileAttributes.Directory) == 0)
+                        throw new IOException(folder + " is not a directory.");
+                    foreach (string path in Directory.EnumerateFileSystemEntries(directory))
+                    {
+                        if (!Path.GetExtension(path).Equals(".dll", StringComparison.OrdinalIgnoreCase)) continue;
+                        string filename = Path.GetFileName(path);
+                        string relative = folder + "/" + filename;
+                        byPath.TryGetValue(relative, out var registration);
+                        string id = registration?.Id ?? InferredId(filename);
+                        if (registration == null && (registeredNames.Contains(filename) || registeredIds.Contains(id) ||
+                            IsClassicPackage(relative))) continue;
+                        try
+                        {
+                            var attributes = File.GetAttributes(path);
+                            if ((attributes & FileAttributes.Directory) != 0) continue;
+                            Configuration.Within(root, relative);
+                            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                                throw new IOException("Linked files are not supported.");
+                            entries.Add(new(id, Label(id), relative, registration?.Enabled));
+                        }
+                        catch (Exception ex) when (Expected(ex))
+                        {
+                            warnings.Add("Could not inspect " + relative + ": " + ex.Message);
+                        }
+                    }
                 }
+                catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException) { }
                 catch (Exception ex) when (Expected(ex))
                 {
-                    warnings.Add("Could not inspect " + filename + ": " + ex.Message);
+                    warnings.Add("Could not scan " + folder + ": " + ex.Message);
                 }
             }
         }
@@ -77,10 +74,8 @@ internal static class InstalledComponents
             warnings.Add("Could not scan installed components: " + ex.Message);
         }
 
-        // Prefer an explicitly registered binary if an inferred filename shares
-        // its identity. Stable ordering also makes filesystem order irrelevant.
-        var unique = entries.OrderByDescending(x => x.Enabled.HasValue)
-            .ThenBy(x => x.RelativeBinary, StringComparer.OrdinalIgnoreCase)
+        // Where two unregistered files infer the same identity, choose consistently.
+        var unique = entries.OrderBy(x => x.RelativeBinary, StringComparer.OrdinalIgnoreCase)
             .DistinctBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
             .OrderBy(x => Priority(x.Id))
             .ThenBy(x => x.Label, StringComparer.OrdinalIgnoreCase)
@@ -88,6 +83,11 @@ internal static class InstalledComponents
             .ToArray();
         return new(unique, warnings.Count == 0 ? null : string.Join("\n", warnings.Distinct()));
     }
+
+    private static bool IsClassicPackage(string relative) =>
+        relative.Equals("bin/WorldOverhaul.dll", StringComparison.OrdinalIgnoreCase) ||
+        relative.Equals("bin/WorldOverhaulLoader.dll", StringComparison.OrdinalIgnoreCase) ||
+        PackagePaths.IsRetiredWorkshopManager(relative);
 
     internal static string? KnownKind(string id) => id.Replace("_", "").Replace("-", "").ToLowerInvariant() switch
     {

@@ -63,12 +63,12 @@ internal static class BugReportTests
         using (var oversized = File.Create(invalid)) oversized.SetLength(BugReportSubmission.MaxFileBytes + 1);
         Reject(() => BugReportSubmission.Screenshot(invalid,0));
         // The selected branch and the installed component versions come from this
-        // installation's files (launcher settings, configuration.ini, DLL resources),
+        // installation's files (launcher settings, wo_packages.ini, DLL resources),
         // never from the version feed.
         Directory.CreateDirectory(Path.Combine(runtime,"bin"));
         File.Copy(typeof(InstalledDllVersions).Assembly.Location,Path.Combine(runtime,"WorldOverhaulLoader.dll"),true);
         File.Copy(typeof(InstalledDllVersions).Assembly.Location,Path.Combine(runtime,"bin/package.dll"),true);
-        File.WriteAllText(Path.Combine(runtime,"configuration.ini"),"\uFEFF[package.test]\nbinary=bin/package.dll\n[component.disabled]\nenabled=0\nbinary=bin/missing.dll\n",new UTF8Encoding(false));
+        File.WriteAllText(Path.Combine(runtime,ExperimentalPackages.FileName),"\uFEFF[component.core]\nbinary=bin/package.dll\nenabled=1\n[component.disabled]\nenabled=0\nbinary=bin/missing.dll\n",new UTF8Encoding(false));
         string installedVersion = System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(InstalledDllVersions).Assembly.Location).FileVersion!;
         var metadata = BugReportSubmission.Build(game,"reporter","Crash on launch","issue",config.Settings.InjectorGuid,[],false,releaseBranch:"beta");
         string package = Path.Combine("bin","package.dll"), missingDll = Path.Combine("bin","missing.dll");

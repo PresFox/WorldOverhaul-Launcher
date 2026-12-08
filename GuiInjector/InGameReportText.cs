@@ -48,8 +48,7 @@ internal static class InGameReportText
         try
         {
             string root = Configuration.Within(gameRoot, "WorldOverhaul");
-            string ini = Configuration.Within(root, ExperimentalPackages.FileName);
-            var enabled = ExperimentalPackages.Parse(File.ReadAllText(ini)).Where(entry => entry.Enabled).ToList();
+            var enabled = ExperimentalPackages.Parse(ExperimentalPackages.ReadText(root)).Where(entry => entry.Enabled).ToList();
             if (enabled.Count == 0) text.AppendLine("None enabled");
             foreach (var entry in enabled)
             {

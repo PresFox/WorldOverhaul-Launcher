@@ -33,10 +33,48 @@ internal sealed partial class InjectorConfiguration
 
     private static string BackfillSettings(string text)
     {
+        // Change just the value on recognized stock rows. Keep relative paths,
+        // custom mirrors and previous component IDs until Beta preparation.
+        text = Regex.Replace(text,
+            @"^(?<prefix>[^\S\r\n]*(?<key>release_branch|backend_url|backup_backend_url|version_url|news_url|updates_url|compatibility_url)[^\S\r\n]*=[^\S\r\n]*)(?<value>\S+)(?=[^\S\r\n]*\r?$)",
+            MigrateStockSetting, RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         var settings = Parse(text);
+        // A stock installation may have pinned one of the former public filenames.
+        // A relative filename on somebody else's backend belongs to that backend.
+        if (settings.BackendUrl == PublicBackendUrl)
+        {
+            if (settings.VersionUrl == PublicBackendUrl + "version-v4.json") text = ReplaceSetting(text,"version_url","version.json");
+            if (settings.CompatibilityUrl == PublicBackendUrl + "compatibility.json") text = ReplaceSetting(text,"compatibility_url","workshop.json");
+        }
         if (settings.InjectorGuid == Guid.Empty) text = ReplaceSetting(text,"injector_guid",Guid.NewGuid().ToString("D"));
         if (!HasSetting(text,"language")) text = ReplaceSetting(text,"language","en");
         return text;
+    }
+
+    private static string MigrateStockSetting(Match row)
+    {
+        string key = row.Groups["key"].Value.ToLowerInvariant();
+        string value = row.Groups["value"].Value;
+        if (key == "release_branch")
+            return value.Equals("experimental",StringComparison.OrdinalIgnoreCase) ? row.Groups["prefix"].Value + "beta" : row.Value;
+
+        bool quoted = value.Length >= 2 && value[0] == '"' && value[^1] == '"';
+        string url = quoted ? value[1..^1] : value;
+        const string oldBase = "https://presfox.github.io/world-overhaul-backend";
+        const string oldBackup = "https://raw.githubusercontent.com/PresFox/world-overhaul-backend/main/site";
+        if (!Uri.TryCreate(url,UriKind.Absolute,out var uri) || !uri.IsWellFormedOriginalString()) return row.Value;
+        string? replacement = (key,uri.AbsoluteUri) switch
+        {
+            ("backend_url",oldBase or oldBase + "/") => PublicBackendUrl,
+            ("backup_backend_url",oldBackup or oldBackup + "/") => "",
+            ("version_url",oldBase + "/version.json" or oldBase + "/version-v4.json") => PublicBackendUrl + "version.json",
+            ("news_url",oldBase + "/news.json") => PublicBackendUrl + "news.json",
+            ("updates_url",oldBase + "/updates.json") => PublicBackendUrl + "updates.json",
+            ("compatibility_url",oldBase + "/workshop.json" or oldBase + "/compatibility.json") => PublicBackendUrl + "workshop.json",
+            _ => null
+        };
+        if (replacement is null) return row.Value;
+        return row.Groups["prefix"].Value + (quoted ? "\"" + replacement + "\"" : replacement);
     }
 
     private static (string Text,bool Bom) InitialSettings(string runtimeRoot)

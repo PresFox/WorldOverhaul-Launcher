@@ -211,7 +211,6 @@
   "BranchReleases.cs\n(text.Length==0||text.EndsWith('\\n')?\"\":nl)+\"release_branch=\"+branch+nl": "BranchReleases.Text.ReleaseBranch",
   "BranchSettingsPage.cs\n\"Beta\"": "BranchSettingsPage.Text.Beta",
   "BranchSettingsPage.cs\n\"Development mode preserves your locally built DLLs.\"": "BranchSettingsPage.Text.DevelopmentModePreservesYourLocallyBuiltDLLs",
-  "BranchSettingsPage.cs\n\"Experimental\"": "BranchSettingsPage.Text.Experimental",
   "BranchSettingsPage.cs\n\"Release branch\"": "BranchSettingsPage.Text.ReleaseBranch",
   "BranchSettingsPage.cs\n\"Stable\"": "BranchSettingsPage.Text.Stable",
   "BranchSettingsPage.cs\n\"Switching prepares the selected branch. Your edited definitions are preserved.\"": "BranchSettingsPage.Text.SwitchingPreparesTheSelectedBranchYourEditedDefinitionsAre",

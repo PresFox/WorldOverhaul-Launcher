@@ -65,23 +65,21 @@ internal static class ComponentSwitches
 
     // Optional bundled components use the same Loader flag as third-party DLLs,
     // but must not require third-party DLL support or weaken its protected-ID gate.
-    internal static ExperimentalComponentSwitch OpenExperimental(string root,string branch,string id)
+    internal static OptionalComponentSwitch OpenOptional(string root,string id)
     {
-        if (!branch.Equals("experimental",StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Component switches are available on the Experimental branch.");
         if (!id.Equals("dronecam",StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("This component cannot be switched here.");
-        return new ExperimentalComponentSwitch(root,id);
+        return new OptionalComponentSwitch(root,id);
     }
 
-    internal sealed class ExperimentalComponentSwitch
+    internal sealed class OptionalComponentSwitch
     {
         private readonly string root, id, path;
         private byte[] baseline;
         private string original;
         private readonly bool bom;
         internal bool Enabled { get; private set; }
-        internal ExperimentalComponentSwitch(string runtimeRoot,string componentId)
+        internal OptionalComponentSwitch(string runtimeRoot,string componentId)
         {
             root=Path.GetFullPath(runtimeRoot);id=componentId;
             path=Configuration.Within(root,ExperimentalPackages.FileName);

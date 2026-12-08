@@ -45,11 +45,11 @@ internal static class InjectorConfigurationTests
         Check(File.Exists(config.FilePath) && config.Settings == new InjectorSettings
         {
             InjectorGuid = config.Settings.InjectorGuid,
-            BackendUrl = "https://presfox.github.io/world-overhaul-backend/",
-            VersionUrl = "https://presfox.github.io/world-overhaul-backend/version.json",
-            NewsUrl = "https://presfox.github.io/world-overhaul-backend/news.json",
-            UpdatesUrl = "https://presfox.github.io/world-overhaul-backend/updates.json",
-            CompatibilityUrl = "https://presfox.github.io/world-overhaul-backend/workshop.json"
+            BackendUrl = "https://presfox.github.io/WorldOverhaul-Launcher/",
+            VersionUrl = "https://presfox.github.io/WorldOverhaul-Launcher/version.json",
+            NewsUrl = "https://presfox.github.io/WorldOverhaul-Launcher/news.json",
+            UpdatesUrl = "https://presfox.github.io/WorldOverhaul-Launcher/updates.json",
+            CompatibilityUrl = "https://presfox.github.io/WorldOverhaul-Launcher/workshop.json"
         },"Missing config defaults incorrect.");
         Check(config.FilePath == InjectorConfiguration.SettingsPath(configRoot) && File.Exists(Path.Combine(configRoot,"config","launcher","settings.ini")) && !File.Exists(Path.Combine(configRoot,"injector.ini")),"Launcher defaults must be created only under config/launcher.");
         Check(config.Settings.Language == "en" && firstLaunchText.Contains("language=en"),"Language must default to English without selecting a UI mode.");
@@ -145,9 +145,67 @@ internal static class InjectorConfigurationTests
         Reject(() => InjectorConfiguration.LoadOrCreate(configRoot),"invalid stored identity");
         Check(File.ReadAllText(config.FilePath) == "injector_guid=invalid\n","Invalid stored identity silently regenerated.");
         CheckLanguagePersistence(root);
+        CheckBackendAndBranchMigration(root);
         Console.WriteLine("PASS: first-launch GUID, stable reload/save, older INI backfill, separate installations, concurrent initialization and invalid/duplicate identity rejection.");
         Console.WriteLine("PASS: required/incompatible Workshop lists, empty defaults, repeat entries, strict IDs, contradictory-list rejection and persistence.");
         Console.WriteLine("PASS: launcher key=value settings, new config/launcher location, one-time token migration, language persistence, exact edit preservation and external-change protection.");
+    }
+
+    private static void CheckBackendAndBranchMigration(string root)
+    {
+        const string oldBase = "https://presfox.github.io/world-overhaul-backend/";
+        const string oldBackup = "https://raw.githubusercontent.com/PresFox/world-overhaul-backend/main/site/";
+        const string currentBase = "https://presfox.github.io/WorldOverhaul-Launcher/";
+        const string existingIdentity = "language=en\r\ninjector_guid=5930557c-322f-481d-b1d6-f9c612299c80\r\n";
+        string runtime = Path.Combine(root,"retired-backend");
+        string path = InjectorConfiguration.SettingsPath(runtime);
+        string original = existingIdentity + "# previous feed " + oldBase + "\r\n"
+            + "  BACKEND_URL = \"" + oldBase + "\" \r\nbackup_backend_url=\"" + oldBackup + "\"\r\n"
+            + "version_url=" + oldBase + "version.json\r\ncompatibility_url=workshop.json\r\n"
+            + "news_url=" + oldBase + "custom-news.json\r\nupdates_url=https://custom.example/updates.json\r\n"
+            + "injector_download_url=https://github.com/PresFox/world-overhaul-backend/releases/download/old/installer.msi\r\n"
+            + " Release_Branch = Experimental\r\nrequired_workshop_id=42 COMPONENT 1.0.0\r\n"
+            + "branch_dll=42 bin-exp/wo_core.dll 1.0.0 " + new string('A',64) + "\r\n"
+            + "injector_workshop_id=43\r\nretired_workshop_id=44\r\nretired_injector_workshop_id=45\r\n";
+        Configuration.SaveAtomic(path,"\uFEFF" + original);
+        var migrated = InjectorConfiguration.LoadOrCreate(runtime);
+        string expected = original.Replace("\"" + oldBase + "\"","\"" + currentBase + "\"")
+            .Replace(oldBackup,"").Replace(oldBase + "version.json",currentBase + "version.json")
+            .Replace("= Experimental","= beta");
+        Check(File.ReadAllText(path) == expected && File.ReadAllBytes(path).Take(3).SequenceEqual(new byte[]{239,187,191}),
+            "Migration must change only stock values and the retired selection, retaining the BOM, formatting and cached IDs.");
+        Check(migrated.Settings.ReleaseBranch == "beta" && migrated.Settings.VersionUrl == currentBase + "version.json"
+            && migrated.Settings.CompatibilityUrl == currentBase + "workshop.json" && migrated.Settings.BackupBackendUrl == "",
+            "Migrated settings do not use Beta and the public feed.");
+        var stamp = File.GetLastWriteTimeUtc(path);
+        InjectorConfiguration.LoadOrCreate(runtime);
+        Check(File.GetLastWriteTimeUtc(path) == stamp,"An already migrated settings file was rewritten.");
+        foreach (string prefix in new[]{ "",oldBase })
+        {
+            Configuration.SaveAtomic(path,existingIdentity + "backend_url=" + oldBase + "\nversion_url=" + prefix
+                + "version-v4.json\ncompatibility_url=" + prefix + "compatibility.json\n");
+            var pins = InjectorConfiguration.LoadOrCreate(runtime).Settings;
+            Check(pins.VersionUrl == currentBase + "version.json" && pins.CompatibilityUrl == currentBase + "workshop.json",
+                "A known public feed pin still targets a retired filename.");
+        }
+
+        string legacyRoot = Path.Combine(root,"retired-legacy-branch");
+        string legacyPath = Configuration.Within(legacyRoot,"injector.ini");
+        const string legacy = "$RELEASE_BRANCH experimental\n$BACKEND_URL https://mirror.example/feed/\n$BACKUP_BACKEND_URL https://backup.example/\n"
+            + "$VERSION_URL version-v4.json\n$COMPATIBILITY_URL compatibility.json\n";
+        Configuration.SaveAtomic(legacyPath,legacy);
+        var converted = InjectorConfiguration.LoadOrCreate(legacyRoot).Settings;
+        Check(converted.ReleaseBranch == "beta" && converted.BackendUrl == "https://mirror.example/feed/"
+            && converted.BackupBackendUrl == "https://backup.example/" && converted.VersionUrl == "https://mirror.example/feed/version-v4.json"
+            && converted.CompatibilityUrl == "https://mirror.example/feed/compatibility.json" && File.ReadAllText(legacyPath) == legacy,
+            "Legacy import must migrate the branch and retain custom backend settings.");
+        foreach (string invalid in new[]{ "nightly", "experimental-extra", "\"experimental\"", "beta\nRELEASE_BRANCH=experimental" })
+        {
+            string text = existingIdentity + "release_branch=" + invalid + "\n";
+            Configuration.SaveAtomic(path,text);
+            Reject(() => InjectorConfiguration.LoadOrCreate(runtime),"invalid or duplicate migrated branch");
+            Check(File.ReadAllText(path) == text,"Failed migration modified the original settings.");
+        }
     }
 
     private static void CheckLanguagePersistence(string root)

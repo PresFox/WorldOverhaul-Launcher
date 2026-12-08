@@ -148,7 +148,7 @@ public sealed partial class MainWindow : Window
         // branch/package settings intact, but use the current debugger opt-in.
         var launchSettings = InjectorConfiguration.Parse(File.ReadAllText(injectorConfig.FilePath));
         RoadMarkingLibrary.GenerateProfiles(RuntimeRoot);
-        return GameLaunch.Start(gameRoot, SetStatus,ObserveGame,lifetime.Token,StartInGameReports,launchSettings.LaunchDebug,injectorConfig.Settings.ReleaseBranch,launchSettings.DebuggerStartup);
+        return GameLaunch.Start(gameRoot, SetStatus,ObserveGame,lifetime.Token,StartInGameReports,launchSettings.LaunchDebug,launchSettings.DebuggerStartup);
     }));
 
     private async Task StartPreparedGame(Func<Task<int>> start)
@@ -244,7 +244,7 @@ public sealed partial class MainWindow : Window
     // present but navigation.ini has no entry for it.
     private void ApplyDllModsGate()
     {
-        if (injectorConfig.Settings.DllAllowed && injectorConfig.Settings.ReleaseBranch == "experimental")
+        if (injectorConfig.Settings.DllAllowed)
         {
             if (menu.Any(x => x.Id == ThirdPartyDlls.PageId)) return;
             int index = menu.FindIndex(x => x.Id == "settings");
@@ -521,10 +521,10 @@ public sealed partial class MainWindow : Window
         page.Children.Add(SettingsBackButton("home"));
         LauncherModeSetting();
         BranchSetting();
-        if(injectorConfig.Settings.ReleaseBranch=="experimental") Guard(DllSupportSetting);
+        Guard(DllSupportSetting);
         Guard(WorkshopWipSetting);
         Guard(EditorBuildingsSetting);
-        page.Children.Add(InstalledDllVersions.View(RuntimeRoot,injectorConfig.Settings.ReleaseBranch));
+        page.Children.Add(InstalledDllVersions.View(RuntimeRoot));
         page.Children.Add(StyleLauncherAction(AsyncButton("Check and repair installation",SyncWorkshopRules), "launcherOperation"));
         page.Children.Add(Text("Checks required downloads and repairs installed files. Preserves your customizable definitions.",true));
         page.Children.Add(StyleLauncherAction(AsyncButton("Reset definitions to defaults",ConfirmResetDefinitions), "launcherDanger"));

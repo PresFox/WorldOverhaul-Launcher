@@ -17,9 +17,7 @@ public sealed partial class MainWindow
             while (busy) await Task.Delay(50,token);
             token.ThrowIfCancellationRequested();
             if (source.Settings.IsDev || updatePromptShown || !ReferenceEquals(source,injectorConfig) || feed.ReleaseUrl.Length == 0) return;
-            var updates = ReleaseVersions.Newer(feed,
-                typeof(MainWindow).Assembly.GetName().Version?.ToString(),
-                ReleaseVersions.ReadFile(Path.Combine(RuntimeRoot,"WorldOverhaulLoader.dll")));
+            var updates = ReleaseVersions.Newer(feed,typeof(MainWindow).Assembly.GetName().Version?.ToString());
             if (updates.Count == 0) return;
             updatePromptShown = true;
             await ShowReleaseUpdate(updates,feed.ReleaseUrl);

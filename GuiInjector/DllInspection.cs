@@ -27,10 +27,10 @@ internal static class DllInspector
     private const string DescribeExport = "WorldOverhaulComponentDescribe";
     internal const string NativeStatus = "Native x64 component DLL";
 
-    internal static DllInspection InspectExperimental(string path) => Inspect(path, DescribeExport);
+    internal static DllInspection InspectComponent(string path) => Inspect(path, DescribeExport);
 
     internal static string? ReadComponentVersion(string path) =>
-        ReleaseVersions.ReadFile(path) ?? InspectExperimental(path).Version;
+        ReleaseVersions.ReadFile(path) ?? InspectComponent(path).Version;
 
     internal static DllInspection Inspect(string path, string requiredExport = InitializeExport)
     {

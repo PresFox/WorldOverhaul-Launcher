@@ -29,9 +29,18 @@ internal static class CoreGeneralSettingsTests
                 string path=Path.Combine(runtime,relative);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path,text,new UTF8Encoding(bom));return path;
             }
-            Write(InjectorConfiguration.SettingsRelativePath,"language=en\nui_mode=player\nis_dev=1\nrelease_branch=experimental\n");
-            Write("bin-exp/wo_core.dll","inert test fixture, never loaded");
-            Write("wo_packages.ini","[component.core]\nbinary=bin-exp/wo_core.dll\nenabled=1\n");
+            Write(InjectorConfiguration.SettingsRelativePath,"language=en\nui_mode=player\nis_dev=1\nrelease_branch=stable\n");
+            Write("bin/wo_core.dll","inert test fixture, never loaded");
+            const string corePackage = "[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n";
+            const string infrastructurePackage = "[component.infrastructure]\nbinary=bin/wo_infrastructure.dll\nenabled=";
+            string configRoot = Path.Combine(runtime, "config");
+            Write("configuration.ini", "[component.infrastructure]\npackage=world_overhaul\nenabled=1\n");
+            Write("wo_packages.ini", corePackage + infrastructurePackage + "0\n");
+            if (CoreCatalogueValidation.HasInfrastructureRegistration(configRoot))
+                throw new Exception("Core used the stale Infrastructure registration from configuration.ini.");
+            Write("wo_packages.ini", corePackage + infrastructurePackage + "1\n");
+            if (!CoreCatalogueValidation.HasInfrastructureRegistration(configRoot))
+                throw new Exception("Core missed the enabled Infrastructure package on Stable.");
             string newline=authored.Contains("\r\n")?"\r\n":"\n";
             string original=authored+(authored.EndsWith('\n')?"":newline)+"# Preserve future and Cyrillic text: Привет"+newline+"futureCoreOption=keep"+newline;
             original=CurrentSettingsText.Set(original,"enhancedVisuals","0");

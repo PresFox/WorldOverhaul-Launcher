@@ -49,11 +49,12 @@ internal static class ThirdPartyDlls
     private static readonly HashSet<string> ProtectedIds = new(StringComparer.OrdinalIgnoreCase)
         { "loader","core","workshopmanager","world_overhaul","worldoverhaul" };
     private static readonly HashSet<string> ProtectedFileNames = new(StringComparer.OrdinalIgnoreCase)
-        { "core.dll","WorldOverhaulLoader.dll","WorldOverhaul.dll","workshopManager.dll","easy_start.dll","WorldOverhaul.Injector.dll" };
+        { "core.dll","wo_core.dll","WorldOverhaulLoader.dll","WorldOverhaul.dll","workshopManager.dll","easy_start.dll","WorldOverhaul.Injector.dll" };
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
         { "CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9" };
-    private static readonly string[] LoaderBinaries = ["worldoverhaulloader.dll","bin-exp/worldoverhaulloader.dll"];
-    private static readonly string[] ReservedBinaries = ["bin-exp/core.dll","bin-exp/worldoverhaul.dll","bin-exp/workshopmanager.dll"];
+    private const string LoaderFileName = "WorldOverhaulLoader.dll";
+    private static readonly HashSet<string> ReservedBinaries = new(StringComparer.OrdinalIgnoreCase)
+        { "core.dll","wo_core.dll","WorldOverhaul.dll","workshopManager.dll" };
 
     internal static (List<DllModEntry> Entries, string? Warning) Read(string runtimeRoot, InjectorSettings settings)
     {
@@ -79,7 +80,7 @@ internal static class ThirdPartyDlls
             try
             {
                 absolute = Configuration.Within(runtimeRoot,component.Binary);
-                inspection = DllInspector.InspectExperimental(absolute);
+                inspection = DllInspector.InspectComponent(absolute);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -112,7 +113,17 @@ internal static class ThirdPartyDlls
         var registry = RequireValid(Load(runtimeRoot));
         if (registry.Components.Any(c => c.Id.Equals(id,StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException($"Component ID '{id}' is already registered in wo_packages.ini. Rename the DLL or remove the existing section first.");
-        string relative = "bin-exp/" + fileName;
+        if (registry.ManagedIds.Contains(id))
+            throw new InvalidDataException($"Component ID '{id}' belongs to an installed package.");
+        string directoryName = "bin";
+        if (settings.IsDev)
+        {
+            // Developer builds may use an isolated binary directory. The validated
+            // Core registration identifies which directory the installation uses.
+            string coreBinary = FindComponent(registry,"core").Binary!;
+            directoryName = coreBinary.Split('/')[0];
+        }
+        string relative = directoryName + "/" + fileName;
         if (registry.Binaries.TryGetValue(relative,out var owner))
             throw new InvalidDataException($"{relative} is already registered to {owner}. Rename the DLL.");
         if (ManagedOwner(relative,settings,registry.PackageBinaries) is { } managedOwner)
@@ -139,7 +150,7 @@ internal static class ThirdPartyDlls
             // Inspect the staged bytes that will be installed, so a change to
             // the selected file after inspection cannot install different bytes.
             CopyBounded(sourcePath,staging);
-            inspection = DllInspector.InspectExperimental(staging);
+            inspection = DllInspector.InspectComponent(staging);
             if (!inspection.Valid) throw new InvalidDataException($"Rejected {fileName}: {inspection.Status}.");
             string newline = registry.Text.Contains("\r\n") ? "\r\n" : "\n";
             string section = (registry.Text.Length == 0 || registry.Text.EndsWith('\n') ? "" : newline)
@@ -176,7 +187,7 @@ internal static class ThirdPartyDlls
             // Enabling always revalidates the installed file instead of trusting
             // an earlier listing.
             string target = Configuration.Within(runtimeRoot,component.Binary);
-            var inspection = DllInspector.InspectExperimental(target);
+            var inspection = DllInspector.InspectComponent(target);
             if (!inspection.Valid) throw new InvalidDataException($"{Path.GetFileName(component.Binary)} was not enabled: {inspection.Status}.");
         }
         string updated = RewriteEnabled(registry.Text,component.Id,enabled);
@@ -246,7 +257,6 @@ internal static class ThirdPartyDlls
 
     private static void RequireAllowed(InjectorSettings settings)
     {
-        if (!settings.ReleaseBranch.Equals("experimental",StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Third-party DLL mods are available only on Experimental.");
         if (!settings.DllAllowed) throw new InvalidDataException("Third-party DLL mods require DLL mod support enabled in Settings.");
     }
 
@@ -275,8 +285,9 @@ internal static class ThirdPartyDlls
     private static string? ManagedOwner(string binary, InjectorSettings settings, HashSet<string> packageBinaries)
     {
         string normalized = NormalizePath(binary);
-        if (LoaderBinaries.Contains(normalized,StringComparer.OrdinalIgnoreCase)) return "the WorldOverhaul Loader";
-        if (ReservedBinaries.Contains(normalized,StringComparer.OrdinalIgnoreCase)) return "a reserved WorldOverhaul runtime binary";
+        string fileName = Path.GetFileName(normalized);
+        if (fileName.Equals(LoaderFileName,StringComparison.OrdinalIgnoreCase)) return "the WorldOverhaul Loader";
+        if (ReservedBinaries.Contains(fileName)) return "a reserved WorldOverhaul runtime binary";
         if (settings.BranchDlls.Any(dll => NormalizePath(dll.Path).Equals(normalized,StringComparison.OrdinalIgnoreCase))) return "a feed-managed branch DLL";
         if (packageBinaries.Contains(binary)) return "a registered Loader package";
         return null;
@@ -396,7 +407,7 @@ internal static class ThirdPartyDlls
                 if (binary != null && package != null) error = $"[component.{span.Id}] sets both binary and package";
                 else if (binary == null && package == null) error = $"[component.{span.Id}] sets neither binary nor package";
                 if (binary != null && !IsCanonicalBinary(binary,out string? binaryError)) error ??= $"[component.{span.Id}] {binaryError}";
-                if (binary != null && LoaderBinaries.Contains(NormalizePath(binary),StringComparer.OrdinalIgnoreCase))
+                if (binary != null && Path.GetFileName(binary).Equals(LoaderFileName,StringComparison.OrdinalIgnoreCase))
                     error ??= $"[component.{span.Id}] maps the WorldOverhaul Loader binary";
                 if (package != null && !ComponentSwitches.ValidId(package)) error ??= $"[component.{span.Id}] has an invalid package ID";
                 switch (keys.GetValueOrDefault("enabled"))
@@ -459,8 +470,7 @@ internal static class ThirdPartyDlls
         return keys;
     }
 
-    // Canonical third-party mappings are forward-slash paths under bin-exp/ with no
-    // empty, dot or parent segments: exactly what the launcher writes itself.
+    // The Loader accepts standalone DLLs directly in either component directory.
     private static bool IsCanonicalBinary(string value, out string? error)
     {
         error = null;
@@ -469,8 +479,8 @@ internal static class ThirdPartyDlls
         if (value.Contains('\\')) { error = "binary path must use forward slashes"; return false; }
         if (value.Any(c => char.IsControl(c) || "<>:\"|?*".Contains(c))) { error = "binary path contains unsupported characters"; return false; }
         var parts = value.Split('/');
-        if (parts.Length < 2 || !parts[0].Equals("bin-exp",StringComparison.OrdinalIgnoreCase)) { error = "binary path must stay under bin-exp/"; return false; }
-        if (parts.Skip(1).Any(part => part.Length == 0 || part is "." or ".." || part.EndsWith('.') || part.EndsWith(' ')))
+        if (parts.Length != 2 || !ExperimentalPackages.IsBinaryDirectory(parts[0])) { error = "binary path must be directly in bin/ or bin-exp/"; return false; }
+        if (parts[1].Length == 0 || parts[1] is "." or ".." || parts[1].EndsWith('.') || parts[1].EndsWith(' '))
         {
             error = "binary path has an invalid segment";
             return false;

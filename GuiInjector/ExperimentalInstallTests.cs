@@ -23,17 +23,17 @@ internal static class ExperimentalInstallTests
                 if(includeRegistry)operations.Add(new("copy-only",ExperimentalPackages.FileName,"registry.ini",badHash?new string('0',64):GameLaunch.Hash(Path.Combine(payload,"registry.ini")),null));
                 return (new(payload,new ComponentManifest(123,"1.0.0",operations)),new[]{new BranchDll(123,binary,"1.0.0",GameLaunch.Hash(Path.Combine(payload,"core.dll")))});
             }
-            ComponentInstaller Plan((ComponentPackage Package,BranchDll[] Dlls) p)=>ComponentInstaller.Inspect(root,new[]{p.Package},p.Dlls,experimental:true);
+            ComponentInstaller Plan((ComponentPackage Package,BranchDll[] Dlls) p)=>ComponentInstaller.Inspect(root,new[]{p.Package},p.Dlls,mergeRegistry:true);
             string initial="[component.core]\nbinary=bin-exp/core.dll\nenabled=1\n";
             var first=Package("bin-exp/core.dll",initial);Plan(first).Apply(_=>{},CancellationToken.None);
             Check(File.ReadAllText(registry)==initial,"Initial registry missing");
             Check(File.ReadAllText(Path.Combine(root,ExperimentalPackages.BaselinePath))==initial,"Registry ownership baseline missing");
             string user="[component.user_mod]\nbinary=bin-exp/user.dll\nenabled=0\ndelay=13\nloadOrder=42\n";
             File.AppendAllText(registry,user);
-            string changed="[component.core]\nbinary=bin-exp/wo_core.dll\nenabled=1\n";
-            var refresh=Package("bin-exp/wo_core.dll",changed);Plan(refresh).Apply(_=>{},CancellationToken.None);
+            string changed="[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n";
+            var refresh=Package("bin/wo_core.dll",changed);Plan(refresh).Apply(_=>{},CancellationToken.None);
             Check(File.ReadAllText(registry).Contains(user),"Refresh discarded third-party registration");
-            Check(ExperimentalPackages.Parse(File.ReadAllText(registry)).Single(e=>e.Id=="core").Binary=="bin-exp/wo_core.dll","Managed mapping not updated");
+            Check(ExperimentalPackages.Parse(File.ReadAllText(registry)).Single(e=>e.Id=="core").Binary=="bin/wo_core.dll","Managed mapping not updated across component directories");
             Plan(refresh).Apply(_=>{},CancellationToken.None,overwriteCopyOnly:true);
             Check(File.ReadAllText(registry).Contains(user),"Forced refresh discarded third-party registration");
             Check(File.ReadAllText(classic)=="classic configuration must remain unchanged","Experimental touched classic registry");

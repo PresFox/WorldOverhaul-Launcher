@@ -25,6 +25,8 @@ dll_allowed=0
 
 Feed keys are `backend_url`, `backup_backend_url`, `version_url`, `compatibility_url`, `news_url`, `updates_url`, `latest_injector_version`, and `injector_download_url`. Empty optional URLs use `key=`. Relative feed paths remain relative on disk. URLs and stored versions keep their existing validation.
 
+`release_branch` accepts `stable` and `beta`. The built-in backend is `https://presfox.github.io/WorldOverhaul-Launcher/`. It serves schema 5 from `version.json` and content rules from `workshop.json`. On upgrade the launcher migrates its former stock endpoint and maps a saved Experimental selection to Beta. Custom mirrors must serve the current schema.
+
 The launcher also persists its prepared branch metadata. Collection keys may repeat, with the existing compound value syntax:
 
 ```ini

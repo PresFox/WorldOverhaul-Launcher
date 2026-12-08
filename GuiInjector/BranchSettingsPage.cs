@@ -7,8 +7,8 @@ public sealed partial class MainWindow
     private void BranchSetting()
     {
         page.Children.Add(Text("Release branch"));
-        string[] branches=["stable","beta","experimental"];
-        var choice=new ComboBox {Name="ReleaseBranch",ItemsSource=new[]{"Stable","Beta","Experimental"},SelectedIndex=Array.IndexOf(branches,injectorConfig.Settings.ReleaseBranch),MinWidth=200,IsEnabled=!busy&&!monitoringGame};
+        string[] branches=["stable","beta"];
+        var choice=new ComboBox {Name="ReleaseBranch",ItemsSource=new[]{"Stable","Beta"},SelectedIndex=Array.IndexOf(branches,injectorConfig.Settings.ReleaseBranch),MinWidth=200,IsEnabled=!busy&&!monitoringGame};
         releaseBranchChoice=choice;page.Children.Add(choice);
         if (!injectorConfig.Settings.IsDev)
             page.Children.Add(Text("Switching prepares the selected branch. Your edited definitions are preserved.",true));

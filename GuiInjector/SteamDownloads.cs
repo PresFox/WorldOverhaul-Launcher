@@ -142,7 +142,7 @@ internal static partial class SteamInventory
             if (!needsDownload)
             {
                 var feed = InjectorVersionFeed.Download(settings,CancellationToken.None).GetAwaiter().GetResult();
-                var requirement = InjectorUpdate.Requirement(settings,feed);
+                var requirement = InjectorUpdate.Requirement(feed);
                 if (requirement == null || requirement.WorkshopId != injectorId)
                     throw new IOException("Launcher feed changed during preparation. Resync to retry.");
                 try { InjectorPackage.Verify(InjectorPackage.Read(folder(injectorId),requirement)); }

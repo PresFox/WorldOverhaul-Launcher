@@ -27,7 +27,7 @@ public sealed partial class MainWindow
                 var version = await log.RunAsync("feed.version",() => InjectorVersionFeed.Download(config.Settings,token));
                 branchFeed = version;
                 log.Run("configuration.save-version",() => config.SaveVersion(version));
-                if (InjectorUpdate.LegacyReleasePrompt(config.Settings,version)) _ = OfferReleaseUpdate(version,config);
+                if (version.LauncherPackage == null && version.Version.Length != 0) _ = OfferReleaseUpdate(version,config);
             }
             catch (Exception ex) when (!token.IsCancellationRequested && ex is System.Net.Http.HttpRequestException or IOException or InvalidDataException or System.Text.Json.JsonException or OperationCanceledException)
             {
@@ -35,10 +35,12 @@ public sealed partial class MainWindow
                 throw new IOException("Cannot verify the selected branch. Resync when the version feed is available.",ex);
             }
         }
-        // Verify/update the launcher before even preparing component subscriptions or manifests.
+        // Check the whole selected catalogue before initiating any Steam subscription.
+        if (branchFeed != null) BranchReleases.PreparationComponents(config.Settings,branchFeed);
+        // Verify/update the launcher before preparing component subscriptions or manifests.
         if (!SelfTests.SuppressRemoteFeeds && !config.Settings.IsDev)
         {
-            if (InjectorUpdate.Requirement(config.Settings,branchFeed) is { } launcherRequirement)
+            if (InjectorUpdate.Requirement(branchFeed) is { } launcherRequirement)
             {
                 string launcherSnapshot = File.ReadAllText(config.FilePath);
                 SetStatus("Checking the launcher update with Steam…");
@@ -49,18 +51,11 @@ public sealed partial class MainWindow
                     throw new IOException("Injector configuration changed during launcher preparation. Resync to retry.");
                 if (!await EnsureLauncherCurrent(config,branchFeed,launcherInventory)) return;
             }
-            else if (branchFeed is null || ReleaseVersions.Parse(branchFeed.Version) > ReleaseVersions.Parse(InjectorBuild.Display))
+            else if (branchFeed is null || (branchFeed.Version.Length > 0 && ReleaseVersions.Parse(branchFeed.Version) > ReleaseVersions.Parse(InjectorBuild.Display)))
             {
                 SetStatus("Update the launcher using the latest installer before updating mods or playing.");
                 return;
             }
-        }
-        if(config.Settings.ReleaseBranch=="experimental")
-        {
-            if(branchFeed is null)throw new IOException("The launcher version feed must be verified before preparing Experimental.");
-            SetStatus("Refreshing Experimental packages…");
-            var experimental=await log.RunAsync("feed.experimental",()=>ExperimentalFeed.Download(config.Settings,token));
-            branchFeed=ExperimentalFeed.WithComponents(branchFeed,experimental);
         }
         if (config.Settings.CompatibilityUrl.Length > 0)
         {
@@ -88,7 +83,7 @@ public sealed partial class MainWindow
         await Task.Run(() =>
         {
             var packages = log.Run("packages.validate-manifests",() => RequiredPreparation.Packages(settings,result));
-            var installer = log.Run("packages.inspect-installation",() => ComponentInstaller.Inspect(RuntimeRoot,packages,settings.BranchDlls,experimental:settings.ReleaseBranch=="experimental"&&!settings.IsDev));
+            var installer = log.Run("packages.inspect-installation",() => ComponentInstaller.Inspect(RuntimeRoot,packages,settings.BranchDlls,mergeRegistry:!settings.IsDev));
             if (packages.Count > 0) GameLaunch.EnsureNotRunning(gameRoot);
             if (overwriteCopyOnly && !settings.IsDev) SetStatus("Force refresh: restoring all manifest files, including locally edited copy-only definitions…");
             log.Run("packages.apply-and-verify",() => installer.Apply(SetStatus,token,overwriteCopyOnly));
@@ -100,7 +95,7 @@ public sealed partial class MainWindow
             GameLaunch.EnsureNotRunning(gameRoot);
             log.Run("loader.prepare-policy",() => RequiredRuntime.PreparePolicy(RuntimeRoot));
             log.Run("catalogue.generate-marking-profiles",() => RoadMarkingLibrary.GenerateProfiles(RuntimeRoot));
-            log.Run("installation.validate",() => GameLaunch.Validate(gameRoot,settings.ReleaseBranch));
+            log.Run("installation.validate",() => GameLaunch.Validate(gameRoot));
         },token);
         CheckConfiguration();
         token.ThrowIfCancellationRequested();
@@ -121,7 +116,7 @@ public sealed partial class MainWindow
     private async Task<bool> EnsureLauncherCurrent(InjectorConfiguration config,InjectorVersionInfo? feed,SteamResult inventory)
     {
         var token = operationCancellation?.Token ?? lifetime.Token;
-        var requirement = InjectorUpdate.Requirement(config.Settings,feed);
+        var requirement = InjectorUpdate.Requirement(feed);
         string? payloadFolder = requirement is null ? null : inventory.Items.SingleOrDefault(x => x.Id == requirement.WorkshopId)?.Folder;
         await Task.Run(() => InjectorHandoff.RefreshUpdater(RuntimeRoot,payloadFolder,token),token);
         var plan = await Task.Run(() => LauncherUpdate.Plan(config.Settings,feed,payloadFolder,RuntimeRoot),token);

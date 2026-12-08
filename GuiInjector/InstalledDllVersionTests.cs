@@ -11,43 +11,42 @@ internal static class InstalledDllVersionTests
     internal static void Run(string root)
     {
         string folder = Path.Combine(root,"dll-versions");
-        Directory.CreateDirectory(Path.Combine(folder,"bin/tools"));
+        Directory.CreateDirectory(Path.Combine(folder,"bin"));
+        Directory.CreateDirectory(Path.Combine(folder,"bin-exp"));
         string versioned = typeof(InstalledDllVersions).Assembly.Location;
         string expected = System.Diagnostics.FileVersionInfo.GetVersionInfo(versioned).FileVersion!;
         File.Copy(versioned,Path.Combine(folder,"WorldOverhaulLoader.dll"),true);
-        File.Copy(versioned,Path.Combine(folder,"bin/package.dll"),true);
-        File.WriteAllText(Path.Combine(folder,"bin/tools/unversioned.dll"),"No version resource");
-        File.Copy(versioned,Path.Combine(folder,"bin/retired.dll"),true);
-        // A stale registration for the retired standalone Workshop Manager must
-        // not add a phantom "missing file" row: both a reserved [package.*] mapping
-        // and the legacy [component.workshopmanager] section are ignored.
-        const string config = "\uFEFF[loader]\n# binary=bin/ignored.dll\n[package.shared]\nbinary=bin/package.dll\n[package.stale]\nbinary=bin/workshopManager.dll\n[component.one]\npackage=shared\n[component.two]\nbinary=bin/./package.dll\n[component.disabled]\nenabled=0\nbinary=bin/tools/unversioned.dll\n[component.workshopmanager]\nbinary=bin/workshopManager.dll\n[component.missing]\nbinary=bin/missing.dll\n";
-        File.WriteAllText(Path.Combine(folder,"configuration.ini"),config);
-        byte[] configBytes = File.ReadAllBytes(Path.Combine(folder,"configuration.ini"));
+        File.Copy(versioned,Path.Combine(folder,"bin/wo_core.dll"),true);
+        File.WriteAllText(Path.Combine(folder,"bin-exp/unversioned.dll"),"No version resource");
+        // A leftover classic package is irrelevant to the installed modular DLL list.
+        File.WriteAllText(Path.Combine(folder,"configuration.ini"),"[package.shared]\nbinary=bin/retired.dll\n");
+        string registry = Path.Combine(folder,ExperimentalPackages.FileName);
+        const string config = "[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n"
+            + "[component.disabled]\nbinary=bin-exp/unversioned.dll\nenabled=0\n"
+            + "[component.workshopmanager]\nbinary=bin/workshopManager.dll\n"
+            + "[component.missing]\nbinary=bin/missing.dll\nenabled=1\n";
+        File.WriteAllText(registry,config);
+        byte[] configBytes = File.ReadAllBytes(registry);
         var snapshot = InstalledDllVersions.Read(folder);
         Check(snapshot.Warning is null && snapshot.Files.Count == 4,"DLL listing lost configured files, included retired files, or duplicated packages.");
         Check(!snapshot.Files.Any(f=>f.RelativePath.Contains("workshopManager",StringComparison.OrdinalIgnoreCase)),"Retired standalone Workshop Manager registration added a phantom row.");
         Check(snapshot.Files[0].Version == expected && snapshot.Files[1].Version == expected,"DLL versions were not read from file resources.");
         Check(snapshot.Files[2].DisplayVersion == "No version information" && snapshot.Files[3].DisplayVersion == "Missing file","Missing/unversioned DLLs have fabricated versions.");
-        File.WriteAllText(Path.Combine(folder,"bin/package.dll"),"No version resource");
+        File.WriteAllText(Path.Combine(folder,"bin/wo_core.dll"),"No version resource");
         Check(InstalledDllVersions.Read(folder).Files[1].Version is null,"Re-reading DLL versions retained stale metadata.");
-        Check(File.ReadAllBytes(Path.Combine(folder,"configuration.ini")).SequenceEqual(configBytes),"Read-only listing changed configuration.");
+        Check(File.ReadAllBytes(registry).SequenceEqual(configBytes),"Read-only listing changed configuration.");
         string other = Path.Combine(root,"other-dll-installation"); Directory.CreateDirectory(other);
         var missing = InstalledDllVersions.Read(other);
         Check(missing.Files.Count == 1 && !missing.Files[0].Exists && missing.Warning != null,"Another installation reused DLLs or hid missing configuration.");
-        File.AppendAllText(Path.Combine(folder,"configuration.ini"),"[component.escape]\nbinary=../../outside.dll\n");
+        File.AppendAllText(registry,"[component.escape]\nbinary=../../outside.dll\n");
         Check(InstalledDllVersions.Read(folder).Warning != null,"Invalid configured path not reported.");
-        File.WriteAllText(Path.Combine(folder,"wo_packages.ini"),"[component.core]\nbinary=bin-exp/wo_core.dll\nenabled=1\n[component.optional]\nbinary=bin-exp/optional.dll\nenabled=0\n");
-        var experimental=InstalledDllVersions.Read(folder,"experimental");
-        Check(experimental.Warning is null && experimental.Files.Count==3 && experimental.Files.Any(f=>f.RelativePath.EndsWith("optional.dll")),"Experimental version list must use package registry including disabled DLLs");
-        RequiredRuntime.Validate(folder,"experimental"); // No classic package or policy required.
-        Console.WriteLine("PASS: DLL file metadata, package deduplication, disabled components, missing/unversioned files, ignored retired Workshop Manager registration, refresh, selected installation and read-only configuration.");
+        Console.WriteLine("PASS: DLL file metadata, modular registry discovery, disabled components, missing/unversioned files, ignored retired Workshop Manager registration, refresh, selected installation and read-only configuration.");
     }
 
     internal static void RunUi(string root)
     {
         string folder = Path.Combine(root,"dll-versions-ui"); Directory.CreateDirectory(Path.Combine(folder,"bin"));
-        File.WriteAllText(Path.Combine(folder,"configuration.ini"),"[package.test]\nbinary=bin/test.dll\n");
+        File.WriteAllText(Path.Combine(folder,ExperimentalPackages.FileName),"[component.core]\nbinary=bin/test.dll\nenabled=1\n");
         string path = Path.Combine(folder,"bin/test.dll");
         File.Copy(typeof(InstalledDllVersions).Assembly.Location,path,true);
         var window = new Window { Content = InstalledDllVersions.View(folder) };

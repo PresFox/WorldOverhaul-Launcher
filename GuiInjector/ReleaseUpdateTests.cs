@@ -18,7 +18,7 @@ internal static class ReleaseUpdateTests
         const string url = "https://github.com/PresFox/world-overhaul-backend/releases";
         try {
             foreach (string choice in new[] { "No", "Yes" }) {
-                var task = window.ShowReleaseUpdate(["Injector: 0.1.0 → 0.1.1", "Loader: 0.1.0 → 0.1.2", "Workshop Manager: 0.1.0 → 0.2.0"],url,Open);
+                var task = window.ShowReleaseUpdate(["Injector: 0.1.0 → 0.1.1"],url,Open);
                 Dispatcher.UIThread.RunJobs();
                 var dialog = window.OwnedWindows.Single();
                 if (dialog.Name != "ReleaseUpdateDialog" || task.IsCompleted) throw new Exception("Update modal not awaited.");
