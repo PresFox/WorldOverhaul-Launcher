@@ -106,6 +106,7 @@ internal static class TreeContentEditorTests
                 Find<TextBlock>(nativeEditor,"TreeAsset_material").IsEffectivelyVisible,"single-material tree exposes only Grow");
             seasonal.IsChecked=true;Pump();
             Check(!nativeEditor.IsDirty && nativeDraft.Assets.ContainsKey("material_winter"),"reenabling seasons retains authored data");
+            CheckFallTextureEdit(nativeEditor, nativeWindow, nativeDraft, Path.Combine(fixture,"imports","leaves.dds"));
             CatalogueTabTests.Details(nativeEditor);
             Click(Find<Button>(nativeEditor,"SaveTreeContent"));
             Check(copied!=null&&!copied.IsNative&&copied.Id!=native.Id&&nativeConfirms==0,"native copy saves a fresh identity without shared warning");
@@ -140,6 +141,37 @@ internal static class TreeContentEditorTests
         finally{launcher.Close();Pump();}
         File.WriteAllText(Path.Combine(output,"passed.txt"),"Tree rendering validation, UI fields, draft preview binding, shared save and reopen passed.");
     }
+
+    static void CheckFallTextureEdit(TreeContentEditor editor, Window owner, TreeContentDraft draft, string bump)
+    {
+        var before = new Dictionary<string,string>(draft.Assets);
+        Click(Find<ToggleButton>(editor, "CatalogueSeasonFall"));
+        var action = Find<Button>(editor, "EditCatalogueTexture");
+        Check(action.IsEffectivelyEnabled && action.GetVisualAncestors().Contains(Find<Border>(editor, "TreeMaterialSettings")),
+            "the selected season has an Edit texture action in Material settings");
+        Click(action);
+        var dialog = owner.OwnedWindows.OfType<CatalogueModelImportDialog>().Single();
+        var pickBump = Find<Button>(dialog, "ImportBumpFile");
+        CatalogueTitleBarTests.WaitFor(() => pickBump.IsEnabled, "the current tree material");
+        Check(Equals(Find<ComboBox>(dialog, "ImportSubmaterial").SelectedItem, "leaves") &&
+            Find<TextBlock>(dialog, "ImportDiffuseMap").Text == "leaves_fall.dds" &&
+            !dialog.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "ImportSpecularFile" && b.IsEffectivelyVisible),
+            "Fall must open its own diffuse and bump bindings");
+        dialog.PickFile = _ => Task.FromResult<string?>(bump);
+        Click(pickBump);
+        CatalogueTitleBarTests.WaitFor(() => Find<TextBlock>(dialog, "ImportBumpMap").Text == Path.GetFileName(bump), "the new tree bump map");
+        Click(Find<Button>(dialog, "SaveModelImport"));
+        CatalogueTitleBarTests.WaitFor(() => draft.Assets["material_fall"] != before["material_fall"], "the edited Fall material");
+        string material = draft.Assets["material_fall"];
+        var blocks = CatalogueMaterialBlocks.Read(TreeContentLibrary.ActiveMaterial(draft, material));
+        var textures = CatalogueMaterialTuning.TextureLine.Matches(blocks["leaves"]).ToDictionary(
+            m => m.Groups["slot"].Value, m => m.Groups["file"].Value);
+        Check(textures.Count == 2 && textures["0"] == "leaves_fall.dds" &&
+            File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(material)!, textures["1"])).SequenceEqual(File.ReadAllBytes(bump)) &&
+            before.Where(pair => pair.Key != "material_fall").All(pair => draft.Assets[pair.Key] == pair.Value),
+            "the tree draft must retain the new slot 1 DDS and isolate the edit to Fall");
+    }
+
     static void CheckNewTreeCompletion(TreeContentLibrary library)
     {
         static CatalogueIssueIcon Badge(Control editor,string label)=>editor.GetVisualDescendants().OfType<CatalogueIssueIcon>()
@@ -156,6 +188,10 @@ internal static class TreeContentEditorTests
                 Find<Expander>(editor,"TreeCataloguePreviews").IsExpanded=true;Pump();
                 var save=Find<Button>(editor,"SaveTreeContent");
                 var capture=Find<Button>(editor,"GenerateTreePreview");
+                var editTexture=Find<Button>(editor,"EditCatalogueTexture");
+                Check(!editTexture.IsEnabled && ToolTip.GetShowOnDisabled(editTexture) &&
+                    AutomationProperties.GetHelpText(editTexture)?.Contains("model")==true,
+                    "texture editing explains that a blank tree needs a model");
                 Check(ToolTip.GetShowOnDisabled(capture) && AutomationProperties.GetHelpText(capture)?.Contains("model")==true &&
                     Equals(ToolTip.GetTip(capture),AutomationProperties.GetHelpText(capture)),
                     "the disabled capture button explains the missing model on hover and to assistive technology");
@@ -185,6 +221,13 @@ internal static class TreeContentEditorTests
                 picker.SelectedItem="bark";Pump();
                 Check(editor.GetVisualDescendants().OfType<TextBlock>().Any(label=>label.Text=="Bump"&&label.IsEffectivelyVisible),
                     "the selected tree submaterial shows its slot 1 bump map");
+                Click(Find<Button>(editor,"EditCatalogueTexture"));
+                var textureDialog=window.OwnedWindows.OfType<CatalogueModelImportDialog>().Single();
+                CatalogueTitleBarTests.WaitFor(()=>Equals(Find<ComboBox>(textureDialog,"ImportSubmaterial").SelectedItem,"bark"),
+                    "the selected bark submaterial");
+                Check(Find<ComboBox>(textureDialog,"ImportSubmaterial").Items.Count==2,"tree texture editing stops at the first END");
+                Click(Find<Button>(textureDialog,"CancelModelImport"));
+                Check(grow.Assets["material"]==twoMaterials,"cancelling texture editing must retain the source material");
                 Find<Expander>(editor,"TreeCataloguePreviews").IsExpanded=true;Pump();
                 var save=Find<Button>(editor,"SaveTreeContent");CatalogueTabTests.Details(editor);
                 Check(!save.IsEnabled,"nameless Grow-only tree cannot save");
@@ -198,6 +241,9 @@ internal static class TreeContentEditorTests
                 Check(Badge(editor,"Fall season").IsEffectivelyVisible&&Badge(editor,"Winter season").IsEffectivelyVisible&&
                     !Badge(editor,"Grow season").IsVisible,"missing enabled seasons are marked independently");
                 Click(Find<ToggleButton>(editor,"CatalogueSeasonFall"));
+                var editTexture=Find<Button>(editor,"EditCatalogueTexture");
+                Check(!editTexture.IsEnabled && AutomationProperties.GetHelpText(editTexture)?.Contains("Fall")==true,
+                    "texture editing identifies the missing material for the selected season");
                 Check(AutomationProperties.GetHelpText(Find<Button>(editor,"GenerateTreePreview"))?.Contains("Fall")==true,
                     "capture help names the missing material for the selected season");
                 Check(Badge(editor,"Fall material").IsEffectivelyVisible,"selecting a marked season exposes its missing material");

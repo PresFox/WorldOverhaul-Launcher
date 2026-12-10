@@ -20,7 +20,7 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
     readonly Image preview=new(){MaxHeight=80,MaxWidth=120,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left};
     readonly Dictionary<string,TextBlock> assetLabels=new();
     readonly TextBlock modelSize=Label(""), modelTriangles=Label("");
-    readonly Button changeModel;
+    readonly Button changeModel,editTexture;
     readonly ComboBox submaterial=new(){Name="TreeSubmaterial",MinWidth=148,MinHeight=28,FontSize=13,Padding=new(7,2)};
     readonly ContentControl textureFiles=new(){HorizontalContentAlignment=HorizontalAlignment.Stretch};
     Dictionary<string,string> submaterials=new();
@@ -86,13 +86,14 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
             caption=completion?.Field(item.Label+" material",caption,()=>assetIssues.GetValueOrDefault(item.Key))??caption;
             return files.AddRow(caption,Filename(item.Key));
         });
-        var seasonal=new CheckBox{Name="TreeSeasonal",Content="Seasonal materials",IsChecked=draft.Seasonal};
+        var seasonal=new CheckBox{Name="TreeSeasonal",Content="Seasonal materials",IsChecked=draft.Seasonal,Margin=new(12,2)};
+        editTexture=CatalogueAppearanceTable.ActionButton("EditCatalogueTexture","Edit texture",()=>_ = EditTexture());
         AutomationProperties.SetName(submaterial,"Submaterial");
         var picker=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8,Margin=new(12,6),
             Children={new TextBlock{Text="Submaterial",FontSize=13,VerticalAlignment=VerticalAlignment.Center},submaterial}};
         submaterial.SelectionChanged+=(_,_)=>ShowTextureFiles();
         var materials=CatalogueAppearanceTable.ScrollableSection("Material settings",
-            new StackPanel{Children={files,picker,textureFiles}},seasonal);
+            new StackPanel{Children={seasonal,files,picker,textureFiles}},editTexture);
         materials.Name="TreeMaterialSettings";
         void SelectSeason(string role)
         {
@@ -248,6 +249,7 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
     }
     void ShowTextureFiles()
     {
+        RefreshTextureAction();
         if(submaterial.SelectedItem is not string name||!submaterials.TryGetValue(name,out var body)){
             textureFiles.Content=new TextBlock{Text="Assign this season’s material in the model importer to see its textures.",TextWrapping=TextWrapping.Wrap,Margin=new(12,2,12,8)};
             return;
@@ -304,6 +306,39 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
             notifications.Success("Model ready. Save the catalogue entry to keep it.");
         }catch(Exception e){RefreshAssetIssues();notifications.Error(e.Message);}
     }
+    void RefreshTextureAction()
+    {
+        string? reason = busy ? "A tree save is in progress." : capturing ? "Wait for the tree preview to finish."
+            : !draft.Assets.ContainsKey("model") ? "Choose a tree model first."
+            : !draft.Assets.ContainsKey(selectedRole) ? "Choose the " + TreeSeasons.First(s => s.Key == selectedRole).Label + " material first."
+            : submaterial.SelectedItem is not string block || !submaterials.ContainsKey(block) ? "Choose a submaterial first." : null;
+        editTexture.IsEnabled = reason == null;
+        CatalogueModelHelp.DisabledReason(editTexture, reason);
+    }
+
+    async Task EditTexture()
+    {
+        if (disposed || !editTexture.IsEffectivelyEnabled || TopLevel.GetTopLevel(this) is not Window owner ||
+            submaterial.SelectedItem is not string block) return;
+        string role = selectedRole;
+        ModelImportFiles? result = null;
+        try
+        {
+            result = await CatalogueModelImportDialog.EditTextureAsync(owner, Path.GetDirectoryName(library.RuntimeRoot)!,
+                draft.Assets["model"], draft.Assets[role], block, treeMaterial: true);
+            if (disposed || result == null) return;
+            library.ImportSeasonMaterial(draft, role, result.MaterialPath ?? throw new InvalidDataException("A tree material is required."));
+            modelImports.Add(result);
+            result = null;
+            ShowFilename(role);
+            ShowSeasonMaterial();
+            RefreshAssetIssues();
+            RefreshNativePreview();
+            notifications.Success("Material updated. Save the tree to keep it.");
+        }
+        catch (Exception ex) { if (!disposed) notifications.Error(ex.Message); }
+        finally { result?.Dispose(); }
+    }
     async Task ChoosePreview(string key)
     {
         var top=TopLevel.GetTopLevel(this);if(top==null||busy||disposed)return;
@@ -328,6 +363,7 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
     }
     void RefreshCompletion()
     {
+        RefreshTextureAction();
         completion?.Refresh();
         string? validation=completion?.FirstIssue??renderingIssue;
         notifications.SetValidationWarning(validation);

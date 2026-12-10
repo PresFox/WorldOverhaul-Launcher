@@ -127,6 +127,19 @@ internal static partial class RoadContentUiTests
         choices.SelectedItem = Lens;
         Pump();
         CheckLightMaps(editor, blocks[Lens]);
+        var edit = Find<Button>(editor, "EditCatalogueTexture");
+        Check(edit.IsEffectivelyEnabled && edit.Classes.Contains("catalogueEditAction"), "the selected material has a blue Edit texture action");
+        string model = draft.ModelPath, material = draft.MaterialPath;
+        var before = draft.ActiveData.DeepClone();
+        Click(edit);
+        var dialog = editor.OwnedWindows.OfType<CatalogueModelImportDialog>().Single();
+        Wait(() => Find<Button>(dialog, "SaveModelImport").IsEffectivelyEnabled);
+        Check((string?)Find<ComboBox>(dialog, "ImportSubmaterial").SelectedItem == Lens,
+            "editing the selected glass opens that submaterial");
+        Click(Find<Button>(dialog, "SaveModelImport"));
+        Wait(() => !dialog.IsVisible);
+        Check(draft.ModelPath == model && draft.MaterialPath == material &&
+            System.Text.Json.Nodes.JsonNode.DeepEquals(before, draft.ActiveData), "an unchanged texture edit rewrote the light draft");
         Check(!Find<Slider>(editor, "CatalogueBumpStrength").IsEffectivelyEnabled,
             "normal strength is disabled when the selected MTL block has no normal map");
         var diffuse = Find<Slider>(editor,"CatalogueDiffuseStrength");

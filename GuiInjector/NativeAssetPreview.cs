@@ -15,7 +15,8 @@ internal sealed record NativeAssetModel(string Id, string Model, string Material
     IReadOnlyDictionary<string, CatalogueNormalAdjustment>? NormalMaps = null);
 internal sealed record NativeAssetSurface(NativeViewerSurfaceLayer Layer, string? MaterialText = null);
 internal sealed record NativeRoadSurfaceMaterial(string Path, string MaterialText, CatalogueNormalAdjustment? Normal = null);
-internal sealed record NativeJunctionPreview(string Era, JsonObject Appearance, IReadOnlyDictionary<string,string> Emissives);
+internal sealed record NativeJunctionPreview(string Era, JsonObject Appearance, IReadOnlyDictionary<string,string> Emissives,
+    IReadOnlyDictionary<string,string>? Markings = null);
 internal sealed record NativeAssetScene(IReadOnlyList<NativeAssetModel> Models,
     IReadOnlyList<NativeAssetSurface>? Surfaces = null, IReadOnlyList<NativeViewerPrimitive>? Markers = null,
     IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null, bool BridgeWater = false,
@@ -28,10 +29,12 @@ internal sealed class NativeAssetPreview : Border, IDisposable
     readonly DockPanel panel = new();
     readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(200) };
     readonly NativeAssetPreviewFiles files;
-    readonly Func<NativeAssetScene, bool, Task>? testTransport;
+    readonly Func<NativeAssetScene, bool, NativeViewerJunctionSignal?, Task>? testTransport;
+    readonly Func<NativeViewerJunctionSignal?, Task>? testSignalTransport;
     NativeAssetScene? requested;
     (JsonObject Data, IReadOnlyDictionary<string,string> Assets)? requestedTree;
     NativeViewerClient? owned;
+    NativeViewerJunctionSignal? requestedSignal, appliedSignal;
     long revision, rendered = -1;
     long renderedSceneRevision;
     long frameRequest, framed;
@@ -64,6 +67,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
             EraControl = eraControl, ResetViewControl = true, Season = NativeViewerSeason.Spring };
         Viewport.Ready += client => {
             owned = client; loaded = false; bridgeWater = false; rendered = -1; renderedSceneRevision = 0;
+            appliedSignal = null;
             if (!busy) pending = FlushAsync();
         };
         Viewport.InitializationFailed += Fail;
@@ -83,15 +87,41 @@ internal sealed class NativeAssetPreview : Border, IDisposable
             Markers = scene.Markers?.ToArray(), Lights = scene.Lights?.ToArray(),
             Junction = scene.Junction is {} junction ? junction with {
                 Appearance = (JsonObject)junction.Appearance.DeepClone(),
-                Emissives = new Dictionary<string,string>(junction.Emissives)
+                Emissives = new Dictionary<string,string>(junction.Emissives),
+                Markings = junction.Markings == null ? null : new Dictionary<string,string>(junction.Markings, StringComparer.OrdinalIgnoreCase)
             } : null };
         requestedTree = null;
         if (!preserveView) ++frameRequest;
         ++revision; debounce.Stop(); debounce.Start();
     }
 
-    internal NativeAssetPreview(Func<NativeAssetScene,bool,Task> transport) : this(Path.GetTempPath(), true) { testTransport = transport; }
+    internal NativeAssetPreview(Func<NativeAssetScene,bool,Task> transport) : this((scene, preserve, _) => transport(scene, preserve)) { }
+    internal NativeAssetPreview(Func<NativeAssetScene,bool,NativeViewerJunctionSignal?,Task> transport,
+        Func<NativeViewerJunctionSignal?,Task>? signalTransport = null) : this(Path.GetTempPath(), true)
+    {
+        testTransport = transport;
+        testSignalTransport = signalTransport;
+    }
     internal Task FlushPendingAsync() { debounce.Stop(); if (!busy) pending = FlushAsync(); return pending; }
+
+    internal void SetJunctionSignalPhase(string element, string family, string phase) =>
+        QueueJunctionSignal(new(element, family, phase));
+
+    internal void ClearJunctionSignalPhase() => QueueJunctionSignal(null);
+
+    void QueueJunctionSignal(NativeViewerJunctionSignal? signal)
+    {
+        if (disposed || requestedSignal == signal) return;
+        requestedSignal = signal;
+        if (!busy && rendered == revision && requested?.Junction != null) pending = FlushAsync();
+    }
+
+    NativeViewerJunctionSignal? SignalFor(NativeAssetScene? scene)
+    {
+        if (scene?.Junction is not {} junction) return null;
+        return requestedSignal?.Element == "pedestrian_crossing" && junction.Appearance["pedestrian_crossing"] is not JsonObject
+            ? null : requestedSignal;
+    }
 
     internal async Task FocusJunctionElementAsync(string element)
     {
@@ -142,11 +172,36 @@ internal sealed class NativeAssetPreview : Border, IDisposable
         if (busy || disposed) return;
         busy = true;
         try {
-            while (!disposed && (requested != null || requestedTree != null) && rendered != revision) {
+            while (!disposed && (requested != null || requestedTree != null)) {
                 var client = owned;
                 if (testTransport == null && (client == null || client != Viewport?.Client)) return;
                 long current = revision;
                 var next = requested; var tree = requestedTree;
+                var signal = SignalFor(next);
+                if (rendered == current) {
+                    // Coalesce lamp clicks with each other and with scene loads. The fast
+                    // update targets the frame currently owned by this connection.
+                    if (next?.Junction == null || signal == appliedSignal) break;
+                    try {
+                        if (testTransport != null) {
+                            if (testSignalTransport != null) await testSignalTransport(signal);
+                        } else {
+                            if (renderedSceneRevision <= 0) break;
+                            var reply = await client!.SetJunctionSignalPhaseAsync(renderedSceneRevision, signal);
+                            if (!reply.GetProperty("applied").GetBoolean()) {
+                                if (client != owned || current != revision || signal != SignalFor(requested)) continue;
+                                break;
+                            }
+                        }
+                        if (client == owned) appliedSignal = signal;
+                    } catch (Exception error) {
+                        if (disposed) return;
+                        if (client != owned || current != revision || signal != SignalFor(requested)) continue;
+                        Fail(error);
+                        break;
+                    }
+                    continue;
+                }
                 long frame = frameRequest;
                 bool preserve = loaded && frame == framed;
                 bool previousWater = bridgeWater;
@@ -159,7 +214,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                 try {
                     // Preparation runs outside the UI thread. Each revision has unique immutable paths,
                     // including textures: C3D caches resources by filename.
-                    if (testTransport != null) await testTransport(next!, preserve);
+                    if (testTransport != null) await testTransport(next!, preserve, signal);
                     else if (tree is {} species) {
                         string catalogue = await Task.Run(() => files.StageTree(species.Data, species.Assets));
                         if (disposed) return;
@@ -173,7 +228,9 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                         if (current != revision) continue;
                         await SelectTerrain(next!.BridgeWater);
                         if (staged.JunctionCatalogue is {} catalogue) {
-                            var reply = await client!.SetJunctionPreviewAsync(catalogue, next.Junction!.Era, preserve);
+                            if (client != owned || current != revision) continue;
+                            signal = SignalFor(next);
+                            var reply = await client!.SetJunctionPreviewAsync(catalogue, next.Junction!.Era, preserve, signal, default);
                             renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
                         } else if (staged.RoadSurfaceMaterial is {} material) {
                             var reply = await client!.SetRoadSurfacePreviewAsync(material, preserve);
@@ -185,6 +242,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                         }
                     }
                     if (client != owned) continue;
+                    appliedSignal = signal;
                     loaded = true;
                     framed = frame;
                     if (current == revision) { rendered = current; Error = null; status.IsVisible = false; }

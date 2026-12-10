@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rendering/junction_signal_visuals.h"
+#include "junction_signal_preview.h"
 #include "builder/roads/road_geometry_probe.h"
 #include "registry/assets/catalogue_asset_registry.h"
 #include <filesystem>
@@ -37,6 +38,7 @@ struct RoadJunctionControlGlow {
     wo_infrastructure::builder::segment_ownership::ManagedFloat3 position,forward;
     float size{};
     float strength{1};
+    std::optional<JunctionSignalLens> preview_lens;
 };
 struct RoadJunctionControls {
     std::vector<RoadJunctionControlModel> models;

@@ -190,6 +190,8 @@ internal static partial class RoadContentUiTests
         Check(noMaterial.IsEffectivelyVisible&&!noMaterial.IsEffectivelyEnabled&&noMaterial.Items.Count==0&&
             !empty.GetVisualDescendants().OfType<Slider>().Any(s=>s.Name=="CatalogueDiffuseStrength"&&s.IsEffectivelyVisible),
             "a blank light shows an empty, disabled submaterial selector");
+        var emptyEdit = Find<Button>(empty, "EditCatalogueTexture");
+        Check(emptyEdit.IsEffectivelyVisible && !emptyEdit.IsEffectivelyEnabled, "a blank light shows the disabled texture action");
         Check(new[]{"Old","Mid","Late"}.All(e=>EraMissing(empty,e)),"blank light marks every missing era");
         CatalogueTabTests.CheckRoadHeaderGeometry(empty,"CatalogueNext","CancelRoadContent","CatalogueEraSelector");
         Check(!empty.GetVisualDescendants().OfType<CheckBox>().Any(c=>c.Name=="CatalogueUseMid"&&c.IsEffectivelyVisible),"Mid itself cannot inherit Mid");
@@ -210,7 +212,7 @@ internal static partial class RoadContentUiTests
         Select(editor,"Old");
         CatalogueTabTests.CheckRoadHeaderGeometry(editor,"CatalogueNext","CancelRoadContent","CatalogueEraSelector");
         SetUseMid(editor,true);
-        foreach(string action in new[]{"ChooseContentmodel","AddViewerLamp"}){
+        foreach(string action in new[]{"ChooseContentmodel","AddViewerLamp","EditCatalogueTexture"}){
             var inherited=Find<Button>(editor,action);
             Check(!inherited.IsEffectivelyEnabled&&ToolTip.GetShowOnDisabled(inherited)&&
                 AutomationProperties.GetHelpText(inherited)?.Contains("Use Mid appearance")==true,

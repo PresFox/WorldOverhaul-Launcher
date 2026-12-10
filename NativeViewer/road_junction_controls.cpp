@@ -40,14 +40,12 @@ Point world_rotation(Point authored,float yaw) {
         return {std::atan2(y.z,z.z)/radians,pitch/radians,std::atan2(x.y,x.x)/radians};
     return {0,pitch/radians,std::atan2(-y.x,y.y)/radians};
 }
-bool red_phase(std::wstring_view value) {
+std::optional<JunctionSignalPhase> lens_phase(std::wstring_view value) {
     const auto key=reg::NormalizeCatalogueKey(value);
-    return key==L"red"||key==L"wait";
-}
-bool phase(std::wstring_view value,unsigned index) {
-    const auto key=reg::NormalizeCatalogueKey(value);
-    return index==0?red_phase(key):index==1?(key==L"amber"||key==L"orange"||key==L"pause"):
-        (key==L"green"||key==L"go");
+    if(key==L"red"||key==L"wait")return JunctionSignalPhase::Wait;
+    if(key==L"amber"||key==L"orange"||key==L"pause")return JunctionSignalPhase::Pause;
+    if(key==L"green"||key==L"go")return JunctionSignalPhase::Go;
+    return std::nullopt;
 }
 Point from(const reg::Float3& p) {return {p.x,p.y,p.z};}
 Point light_origin(const reg::JunctionTrafficLight& light,Point bounds_center,bool mirrored) {
@@ -106,7 +104,7 @@ RoadJunctionControls prepare_road_junction_controls(std::span<const managed::Man
             throw std::runtime_error("Selected junction priority assemblies are incomplete.");
         render::junction_priority_visuals::Assets assets;
         assets.priorityMesh=selected->priorityMain->sign;assets.giveWayMesh=selected->priorityGiveway->sign;
-        if(const auto* material=registry.FindRoadMarking(L"intersection_shark_teeth",0))assets.sharkTeethMaterial=material->material;
+        assets.sharkTeethMaterial=selected->junctionMarkings.giveWay;
         render::junction_priority_visuals::Output priority;
         if(!render::junction_priority_visuals::Build(segments,priority_network,markings,assets,priority,&network))
             throw std::runtime_error("Production junction priority placement failed.");
@@ -143,12 +141,13 @@ RoadJunctionControls prepare_road_junction_controls(std::span<const managed::Man
         const auto fallback=std::find_if(light.lights.begin(),light.lights.end(),
             [](const auto& point){return point.emissive!=nullptr;});
         if(fallback==light.lights.end())throw std::runtime_error("Junction has no emissive signal lamps.");
-        for(unsigned index=0;index<3;++index) {
+        constexpr std::array phases{JunctionSignalPhase::Wait,JunctionSignalPhase::Pause,JunctionSignalPhase::Go};
+        for(unsigned index=0;index<phases.size();++index) {
             auto found=std::find_if(light.lights.begin(),light.lights.end(),[&](const auto& point) {
-                return phase(point.light,index)&&(point.face.empty()||reg::NormalizeCatalogueKey(point.face)==L"front");
+                return lens_phase(point.light)==phases[index]&&(point.face.empty()||reg::NormalizeCatalogueKey(point.face)==L"front");
             });
             if(found==light.lights.end())found=std::find_if(light.lights.begin(),light.lights.end(),
-                [&](const auto& point){return phase(point.light,index);});
+                [&](const auto& point){return lens_phase(point.light)==phases[index];});
             if(found==light.lights.end()||!found->emissive)found=fallback;
             auto offset=from(found->offset);if(head_source.mirror_x)offset.x=-offset.x;
             // Production Build takes offsets from the bounds centre.
@@ -170,15 +169,20 @@ RoadJunctionControls prepare_road_junction_controls(std::span<const managed::Man
             output.models.push_back({id,signal.mesh,signal.part,signal.position,{0,yaw/radians,0},signal.scale,
                 element,signal.mesh==assets.head});
             if(signal.group&&signal.glow>0) {
-                const unsigned active_phase=signal.segment==preview_main_road_id?2u:0u;
+                const auto active_phase=signal.segment==preview_main_road_id?JunctionSignalPhase::Go:JunctionSignalPhase::Wait;
                 unsigned lens_index{};
                 for(const auto& point:light.lights) {
-                    if(!phase(point.light,active_phase)||!point.emissive)continue;
+                    const auto phase=lens_phase(point.light);
+                    if(!phase||!point.emissive||(!catalogue_overview&&phase!=active_phase))continue;
                     auto offset=from(point.offset);if(head_source.mirror_x)offset.x=-offset.x;
                     auto forward=rotate_xyz({0,0,1},from(point.rotationDegrees));
                     if(head_source.mirror_x)forward.x=-forward.x;
-                    output.glows.push_back({id+(active_phase==2u?"_green_":"_red_")+std::to_string(lens_index++),point.emissive,
-                        add(signal.position,rotate_yaw(add(origin,offset),yaw)),rotate_yaw(forward,yaw),signal.glow});
+                    const auto color=*phase==JunctionSignalPhase::Go?"_green_":*phase==JunctionSignalPhase::Pause?"_amber_":"_red_";
+                    RoadJunctionControlGlow glow{id+color+std::to_string(lens_index++),point.emissive,
+                        add(signal.position,rotate_yaw(add(origin,offset),yaw)),rotate_yaw(forward,yaw),signal.glow};
+                    if(catalogue_overview)glow.preview_lens=JunctionSignalLens{
+                        {JunctionSignalElement::TrafficLight,JunctionSignalFamily::Vehicle,*phase},*phase==active_phase};
+                    output.glows.push_back(std::move(glow));
                 }
             }
         }
@@ -234,14 +238,18 @@ RoadJunctionControls prepare_road_pedestrian_signals(const reg::JunctionPedestri
             if(group.glow<=0)continue;
             for(const auto index:group.lights) {
                 const auto& lens=crossing.lights.at(index);
-                if(!phase(lens.light,g<2?0u:2u))continue;
+                const auto phase=lens_phase(lens.light);
+                if(!phase||!lens.emissive)continue;
                 auto offset=from(lens.offset);
                 auto forward=rotate_xyz({0,0,1},from(lens.rotationDegrees));
                 if(head_source.mirror_x){offset.x=-offset.x;forward.x=-forward.x;}
                 const float size=group.lensSize.value_or(group.glow);
-                output.glows.push_back({id+"_lens_"+std::to_string(g),lens.emissive,
+                const auto family=g<2?JunctionSignalFamily::Vehicle:JunctionSignalFamily::Pedestrian;
+                const auto active_phase=g<2?JunctionSignalPhase::Wait:JunctionSignalPhase::Go;
+                output.glows.push_back({id+"_lens_"+std::to_string(index),lens.emissive,
                     add(base,rotate_yaw(add(origin,offset),yaw)),rotate_yaw(forward,yaw),size,
-                    group.lensSize?group.glow:1.f});
+                    group.lensSize?group.glow:1.f,
+                    JunctionSignalLens{{JunctionSignalElement::PedestrianCrossing,family,*phase},*phase==active_phase}});
             }
         }
     }

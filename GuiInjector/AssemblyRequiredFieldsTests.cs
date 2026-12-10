@@ -35,6 +35,9 @@ internal static class AssemblyRequiredFieldsTests
             var secondary = parts.Single(p => p.ModelKey == "secondary");
             table.Select(secondary.Label); Pump();
             Check(table.SelectedKey == secondary.Label, "The selected model row must track the active part");
+            var editTexture = Find<Button>(editor, "EditCatalogueTexture");
+            Check(editTexture.IsEffectivelyVisible && editTexture.IsEffectivelyEnabled,
+                "A complete editable model must offer Edit texture independently of model replacement");
             CheckMaterialTarget(editor, draft, "old", secondary);
             table.Select(missing.Label); Pump();
             Check(Marked(editor, "Part") && Marked(editor, "Model") && !Marked(editor, "Material"),
@@ -43,6 +46,7 @@ internal static class AssemblyRequiredFieldsTests
             choice.IsChecked = true; Click(editor, "CatalogueUseMid");
             Check(draft.UsesMid("old") && save.IsEnabled && !Marked(editor, "Part") &&
                 !Find<Button>(editor, "ChooseAssemblyModel").IsEffectivelyEnabled &&
+                !editTexture.IsEffectivelyEnabled &&
                 !editor.GetVisualDescendants().OfType<Button>().Any(b => b.Name == "ChooseAssemblyMaterial"),
                 "An explicit Mid choice must display its completed read-only appearance");
             foreach (string id in new[] { "ChooseAssemblyModel", "GenerateAssemblyPreview" })
@@ -93,8 +97,8 @@ internal static class AssemblyRequiredFieldsTests
                 left.Parent == appearanceGrid && Grid.GetColumn(left) == 0 && Grid.GetRow(chooser) == 0 &&
                 rows.GetVisualAncestors().OfType<ScrollViewer>().Any(scroll => scroll.Parent == left && Grid.GetRow(scroll) == 1) &&
                 settings.Parent == appearanceGrid && Grid.GetRow(settings) == 1 && Grid.GetColumn(settings) == 1 &&
-                element.ItemCount == 4 && element.SelectedIndex == 0,
-                "The four-element selector belongs above Models on the left, with settings in the lower right");
+                element.ItemCount == 5 && element.SelectedIndex == 0,
+                "The five-element selector belongs above Models on the left, with settings in the lower right");
             Check(Find<Button>(signals, "CatalogueNext").IsEffectivelyVisible &&
                 !signals.GetVisualDescendants().OfType<Control>().Any(c => c.Name is "IncludeJunctionCrossing" or
                 "ChooseAssemblyMaterial" or "GenerateAssemblyPreview" or "ImportFormatHelp"),
@@ -129,8 +133,9 @@ internal static class AssemblyRequiredFieldsTests
             element.SelectedIndex = 0; element.SelectedIndex = 3; Pump();
             Check(ReferenceEquals(junction.Appearance("mid")["pedestrian_crossing"], crossing) &&
                 !junction.Appearance("old").ContainsKey("pedestrian_crossing") &&
-                Find<TabControl>(signals, "JunctionPhaseTabs").IsEffectivelyVisible &&
-                signals.GetVisualDescendants().OfType<ComboBox>().Count(control => control.Name == "JunctionGroup" && control.IsEffectivelyVisible) == 4 &&
+                Find<RadioButton>(signals, "JunctionPhaseWait").IsChecked == true &&
+                Find<RadioButton>(signals, "JunctionPedestrianPhaseWait").IsEffectivelyVisible &&
+                signals.GetVisualDescendants().OfType<ComboBox>().Count(control => control.Name == "JunctionGroup" && control.IsEffectivelyVisible) == 2 &&
                 Equals(Find<Button>(signals, "ChooseAssemblyModel").Content, "Change pedestrian crossing signal model"),
                 "Importing the first crossing model should expose its own signal controls only in the edited era");
             junction.Appearance("mid").Remove("pedestrian_crossing");
@@ -139,12 +144,12 @@ internal static class AssemblyRequiredFieldsTests
             Pump();
             Check(Marked(signals, "Emissive texture") && Marked(signals, "Lamp"),
                 "A missing signal texture must be identified at the phase's DDS field and in the head's lamp status");
-            var glow = Find<TextBox>(signals, "Junction_glow");
-            string originalGlow = glow.Text!;
-            glow.Text = "-1"; Pump();
-            Check(Marked(signals, "Signal glow"), "An invalid signal strength must be marked at its own field");
-            glow.Text = originalGlow; Pump();
-            Check(!Marked(signals, "Signal glow"), "A valid signal strength must clear its mark");
+            var glow = Find<Slider>(signals, "Junction_glow");
+            double originalGlow = glow.Value;
+            glow.Value = 2; Pump();
+            Check(glow.Minimum == 0 && (double?)junction.Appearance("mid")["glow"] == 2 && !Marked(signals, "Signal glow"),
+                "The head glow slider must update the signal strength within its valid range");
+            glow.Value = originalGlow; Pump();
             signals.Close(false); Pump();
 
             var connections = new AssemblyCatalogue(runtimeRoot, "factory_connections");

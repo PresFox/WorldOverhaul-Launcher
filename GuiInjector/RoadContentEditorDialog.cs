@@ -72,7 +72,8 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
         if(draft.Existing==null||draft.Data.ContainsKey("category"))details.Children.Add(Field("Category",category));
         details.Children.Add(Mark("Construction",construction,()=>RoadContentRequirements.Recipe(draft.Active)));
         if(lights)details.Children.Add(Label(RequiresSharedSaveConfirmation?"Saving updates this light and all definitions using it after confirmation.":"Save creates a new light in your catalogue."));
-        materialControls=new CatalogueModelMaterialControls(draft,RefreshModel,CreateMaterialSource());
+        materialControls=new CatalogueModelMaterialControls(draft,RefreshModel,CreateMaterialSource(),
+            editTexture:block => _ = EditTexture(block),textureEditIssue:TextureEditIssue);
         assets.Children.Add(CreateModelPane(lights));
         assets.Children.Add(CatalogueModelHelp.FormatGuide());
         if(draft.Kind==RoadContentKind.Barriers)barrierPreview=new CatalogueBarrierPreview(viewer);
@@ -236,6 +237,31 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
         }
         catch(Exception ex){if(!closed)notifications.Error(ex.Message);}
         finally{imported?.Dispose();}
+    }
+
+    private string? TextureEditIssue() => draft.UsingMid ? InheritedAppearanceHelp :
+        !File.Exists(draft.ModelPath) ? "Choose a model to edit its textures." : null;
+
+    private async Task EditTexture(string block)
+    {
+        if (closed || busy || TextureEditIssue() != null) return;
+        var appearance = draft.Active;
+        string role = appearance.MaterialRole, previous = appearance.MaterialPath;
+        ModelImportFiles? files = null;
+        try
+        {
+            files = await CatalogueModelImportDialog.EditTextureAsync(this, Path.GetDirectoryName(runtime)!,
+                appearance.ModelPath, previous, block);
+            if (closed || files == null || !ReferenceEquals(appearance, draft.Active) ||
+                role != appearance.MaterialRole || previous != appearance.MaterialPath || draft.UsingMid) return;
+            library.ApplyTextureEdit(draft, files.MaterialPath ?? throw new InvalidDataException("Choose a material for the model."));
+            modelImports.Add(files);
+            files = null;
+            RefreshModel();
+            if (modelPreviewIssue == null) notifications.Success("Texture updated. Save the catalogue entry to keep it.");
+        }
+        catch (Exception ex) { if (!closed) notifications.Error(ex.Message); }
+        finally { files?.Dispose(); }
     }
 
     private static string AssetPath(TextBox box)=>box.Tag as string??"";

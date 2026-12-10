@@ -12,6 +12,7 @@ internal class CatalogueAppearanceTable : Border
 {
     static readonly IBrush Edge = Brush.Parse("#C3BAA5"), Divider = Brush.Parse("#D9D1BF"),
         Header = Brush.Parse("#DFD8C6"), Paper = Brush.Parse("#FCF9F1");
+    const double ActionHeight = 38, HeaderActionMargin = 3;
     readonly Grid grid;
 
     internal CatalogueAppearanceTable(string? title, string columns, params string[] headings)
@@ -32,10 +33,11 @@ internal class CatalogueAppearanceTable : Border
     {
         var section = new Border();
         StyleSection(section, title);
-        var header = new Grid { ColumnDefinitions = new("*,Auto"), Children = { Heading(title) } };
+        var header = new Grid { ColumnDefinitions = new("*,Auto"), MinHeight = ActionHeight + 2 * HeaderActionMargin,
+            Children = { Heading(title) } };
         if (action != null)
         {
-            action.Margin = new(0, 3, 10, 3);
+            action.Margin = new(0, HeaderActionMargin, 10, HeaderActionMargin);
             action.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(action, 1);
             header.Children.Add(action);
@@ -85,7 +87,7 @@ internal class CatalogueAppearanceTable : Border
     internal static Button ActionButton(string name, string text, Action? clicked = null, string role = "catalogueEditAction")
     {
         var button = new Button { Name = name, Content = text, Classes = { "editorAction", role },
-            FontSize = 14, MinHeight = 38, MinWidth = 124, Padding = new(10, 6),
+            FontSize = 14, MinHeight = ActionHeight, MinWidth = 124, Padding = new(10, 6),
             HorizontalContentAlignment = HorizontalAlignment.Center };
         if (clicked != null) button.Click += (_, _) => clicked();
         return button;

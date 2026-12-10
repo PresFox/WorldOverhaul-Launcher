@@ -1107,6 +1107,49 @@ struct CatalogueRegistryBuilder
              RequiredString(metadata, L"light_material"), Mirror(metadata));
         AuxiliaryResources(build, metadata, directory, L"pedestrian_crossing");
     }
+    // Match the native catalogue contract: malformed rows reject the era;
+    // unknown or missing markings leave only that marking unpainted.
+    void MarkingResources(EraBuild &build, const fs::path &directory, const Json &metadata)
+    {
+        if (metadata.kind != Json::Kind::Array)
+            throw std::runtime_error("markings must be a list");
+        std::set<std::wstring> names;
+        for (const auto &entry : metadata.array)
+        {
+            if (entry.kind != Json::Kind::Object)
+                throw std::runtime_error("a markings entry must be an object");
+            const auto *name = entry.Find(L"name");
+            const auto *texture = entry.Find(L"texture");
+            if (!name || name->kind != Json::Kind::String || name->text.empty() ||
+                !texture || texture->kind != Json::Kind::String || texture->text.empty())
+                throw std::runtime_error("a markings entry requires a name and a texture");
+            if (!names.insert(name->text).second)
+                throw std::runtime_error("markings repeats a name: " + Encode(name->text));
+            if (Lower(fs::path(texture->text).extension().wstring()) != L".dds")
+                throw std::runtime_error("a marking texture must be a DDS file: " + Encode(texture->text));
+            const fs::path relative(texture->text);
+            if (relative.is_absolute() || relative.has_root_name())
+                throw std::runtime_error("a marking texture must be relative to the asset directory");
+            const auto base = fs::weakly_canonical(directory);
+            const auto path = fs::weakly_canonical(base / relative);
+            if (!Within(base, path))
+                throw std::runtime_error("a marking texture escapes the asset directory: " + Encode(texture->text));
+            if (name->text != JunctionMarkingCrossing && name->text != JunctionMarkingStopLine &&
+                name->text != JunctionMarkingGiveWay)
+            {
+                Issue(path, L"junction marking " + name->text + L" is not a known marking; it is not used",
+                      RegistryIssueSeverity::Warning);
+                continue;
+            }
+            if (!fs::is_regular_file(path))
+            {
+                Issue(path, L"junction marking " + name->text + L" texture missing; that marking is not painted",
+                      RegistryIssueSeverity::Warning);
+                continue;
+            }
+            Surface(build, directory, Join(L"markings", name->text), texture->text, false);
+        }
+    }
     void JunctionResources(EraBuild &build, CatalogueAssetEra &era,
                            const CatalogueAssetRecord &record, const Json &metadata)
     {
@@ -1136,9 +1179,11 @@ struct CatalogueRegistryBuilder
                  RequiredString(*component, L"material"), Mirror(*component));
             AuxiliaryResources(build, *component, directory, name);
         }
-        if (stagedJunctionCatalogue.empty()) return;
-        if (const auto *crossing = metadata.Find(L"pedestrian_crossing"))
-            CrossingResources(build, era, directory, *crossing);
+        if (!stagedJunctionCatalogue.empty())
+            if (const auto *crossing = metadata.Find(L"pedestrian_crossing"))
+                CrossingResources(build, era, directory, *crossing);
+        if (const auto *markings = metadata.Find(L"markings"))
+            MarkingResources(build, directory, *markings);
     }
     static bool NeedsMeshBounds(const CatalogueAssetRecord &record, const Json &metadata,
                                 std::wstring_view role)
@@ -1507,6 +1552,12 @@ struct CatalogueRegistryBuilder
             traffic.light = resultEra.meshes.at(L"light");
             for (std::size_t index = 0; index < traffic.lights.size(); ++index)
                 traffic.lights[index].emissive = resultEra.textures.at(L"lights/" + std::to_wstring(index) + L"/emissive");
+            const auto marking = [&](const wchar_t *name) -> C3D_MATERIAL * {
+                const auto found = resultEra.materials.find(Join(L"markings", name));
+                return found == resultEra.materials.end() ? nullptr : found->second;
+            };
+            resultEra.junctionMarkings = {marking(JunctionMarkingCrossing), marking(JunctionMarkingStopLine),
+                                          marking(JunctionMarkingGiveWay)};
         }
         const auto bindSign = [&](auto &sign, const wchar_t *prefix) {
             if (!sign) return;

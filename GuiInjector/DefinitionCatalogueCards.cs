@@ -133,7 +133,7 @@ public sealed partial class MainWindow
         return new StackPanel { Spacing = 2, Children = { frame, text } };
     }
 
-    private static Bitmap CatalogueReadThumbnail(string path)
+    internal static Bitmap CatalogueReadThumbnail(string path)
     {
         const int maxSide = 4096, thumbSide = 160;
         using var file = File.OpenRead(path);

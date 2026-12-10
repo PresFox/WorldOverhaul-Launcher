@@ -70,6 +70,7 @@ internal sealed class RoadContentDraft
     }
     internal string CatalogueMaterialPath="";
     internal string? ImportedModelMaterial;
+    internal readonly HashSet<string> EditedMaterials = new(StringComparer.OrdinalIgnoreCase);
     internal bool MaterialImported,SharedMaterial,SharedModel;
     internal HashSet<string> SharedSeasonalPaths=new(StringComparer.OrdinalIgnoreCase);
     internal Dictionary<string,byte[]> OriginalFiles=new(StringComparer.OrdinalIgnoreCase);
@@ -237,7 +238,8 @@ internal sealed partial class RoadContentLibrary
     {
         draft=draft.Active;
         bool imported=draft.MaterialImported||draft.CatalogueMaterialPath.Length==0||!draft.MaterialPath.Equals(draft.CatalogueMaterialPath,StringComparison.OrdinalIgnoreCase);
-        return imported?ReadMaterial(draft.MaterialPath):ReadAuthoredMaterial(draft.MaterialPath);
+        return imported && !draft.EditedMaterials.Contains(draft.MaterialPath)
+            ? ReadMaterial(draft.MaterialPath) : ReadAuthoredMaterial(draft.MaterialPath);
     }
     internal string MaterialText(RoadContentDraft draft) => CatalogueMaterialBlocks.ApplyColours(
         OriginalMaterialText(draft), CatalogueMaterialTuning.Records(draft.Active.Data,draft.Active.MaterialRole));
@@ -249,9 +251,24 @@ internal sealed partial class RoadContentLibrary
         return settings == null ? null : CatalogueMaterialTuning.NormalMaps(settings,OriginalMaterialText(appearance),
             appearance.MaterialPath,appearance.AssetSource?.Folder,media);
     }
-    internal void ValidateMaterial(string path)
+    internal void ApplyTextureEdit(RoadContentDraft draft, string path)
     {
-        string material=ReadMaterial(path);
+        if (draft.UsingMid) throw new InvalidOperationException("Select the editable appearance before changing a texture.");
+        var appearance = draft.Active;
+        ValidateMaterial(path, preserveSlots:true);
+        string previous = appearance.MaterialPath;
+        CatalogueMaterialTuning.RetainForTextureEdit(appearance.Data, appearance.MaterialRole, previous, path, media);
+        if (previous == appearance.ImportedModelMaterial) appearance.ImportedModelMaterial = path;
+        appearance.MaterialPath = path;
+        appearance.MaterialImported = true;
+        appearance.EditedMaterials.Add(path);
+        if (appearance.SeasonalMaterials.Count > 0) appearance.SelectSeason(appearance.SelectedSeason);
+    }
+
+    internal void ValidateMaterial(string path, bool preserveSlots = false)
+    {
+        string material=preserveSlots?ReadAuthoredMaterial(path):ReadMaterial(path);
+        if (preserveSlots) _ = NormalizeMaterial(material);
         foreach(Match match in CatalogueMaterialTuning.TextureLine.Matches(material)){
             string file=CatalogueMaterialTuning.TexturePath(match,path,media);
             RequireExtension(file,".dds");var bytes=ReadBytes(file,64*1024*1024);
@@ -441,7 +458,8 @@ internal sealed partial class RoadContentLibrary
         void Material(string path,string target,string text,bool retainedSource,string texturePrefix,string role){
             RequireExtension(path,".mtl");RequireExtension(target,".mtl");
             var settings=CatalogueMaterialTuning.Records(data,role);
-            bool tuningChanged=TuningChanged(role);
+            bool textureEdited=draft.EditedMaterials.Contains(path);
+            bool tuningChanged=TuningChanged(role)||textureEdited;
             string originalText=text;
             if(tuningChanged)text=CatalogueMaterialBlocks.ApplyColours(text,settings);
             _=NormalizeMaterial(text);
@@ -459,7 +477,7 @@ internal sealed partial class RoadContentLibrary
                 ModelTextureImport.ValidateDds(bytes,texture,checkAspect:false);
                 bool retained=retainedSource&&sameDirectory&&token.Contains("MTL");
                 string local=retained?Path.GetRelativePath(assetSource!.Folder,texture).Replace('\\','/'):Sibling(texturePrefix+"texture_"+textureIndex+".dds");
-                if(path==draft.ImportedModelMaterial)
+                if(path==draft.ImportedModelMaterial||textureEdited)
                     local=Sibling("map_"+Convert.ToHexString(SHA256.HashData(bytes))[..20].ToLowerInvariant()+".dds");
                 if(slot=="2"&&tuningChanged&&CatalogueMaterialTuning.PackNormal(settings?[submaterial] as JsonObject,assetSource?.Folder,texture,AddAsset) is {} derived){
                     bytes=derived;
@@ -489,7 +507,8 @@ internal sealed partial class RoadContentLibrary
                 bool shared=draft.SharedSeasonalPaths.Contains(relative)||draft.SeasonalMaterials.Values.Count(s=>s.OriginalPath.Equals(state.OriginalPath,StringComparison.OrdinalIgnoreCase))>1;
                 if(!retained||shared&&TuningChanged(season))relative=IndependentAsset(season+"_material",".mtl");
                 if(pairedMaterial!=null&&state.Path==draft.ImportedModelMaterial)relative=pairedMaterial;
-                string text=retained?Encoding.UTF8.GetString(ReadBytes(state.Path,2*1024*1024)):ReadMaterial(state.Path);
+                string text=retained||draft.EditedMaterials.Contains(state.Path)
+                    ?ReadAuthoredMaterial(state.Path):ReadMaterial(state.Path);
                 Material(state.Path,relative,text,retained,Path.GetFileNameWithoutExtension(relative)+"_",season);
                 variants[season]=relative;
             }

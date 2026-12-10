@@ -112,5 +112,57 @@ internal static class NativeAssetPreviewTests
         preview.ShowScene(Scene("switch"),preserveView:false);preview.ShowScene(Scene("switch-edited"));
         preview.FlushPendingAsync().GetAwaiter().GetResult();
         Require(calls[^1].Id=="switch-edited"&&!calls[^1].Preserve,"reframe survives debounce of same selection edits");
+        JunctionSignalQueueTests();
+    }
+
+    static void JunctionSignalQueueTests()
+    {
+        var loading = new TaskCompletionSource();
+        var applying = new TaskCompletionSource();
+        var scenes = new List<(string Era, bool Preserve, NativeViewerJunctionSignal? Signal)>();
+        var signals = new List<NativeViewerJunctionSignal?>();
+        using var preview = new NativeAssetPreview((scene, preserve, signal) => {
+            scenes.Add((scene.Junction!.Era, preserve, signal));
+            return scenes.Count == 1 ? loading.Task : Task.CompletedTask;
+        }, signal => {
+            signals.Add(signal);
+            return signal?.Phase == "pause" ? applying.Task : Task.CompletedTask;
+        });
+        NativeAssetScene Scene(string era, bool crossing = true)
+        {
+            var appearance = new JsonObject();
+            if (crossing) appearance["pedestrian_crossing"] = new JsonObject();
+            return new([], Junction: new(era, appearance, new Dictionary<string, string>()));
+        }
+
+        preview.SetJunctionSignalPhase("traffic_light", "vehicle", "wait");
+        preview.ShowScene(Scene("mid"));
+        Task first = preview.FlushPendingAsync();
+        Require(scenes.Single().Signal?.Phase == "wait", "initial junction load carries the selected phase");
+        preview.SetJunctionSignalPhase("traffic_light", "vehicle", "pause");
+        preview.SetJunctionSignalPhase("traffic_light", "vehicle", "go");
+        loading.SetResult();
+        Dispatcher.UIThread.RunJobs();
+        Require(first.IsCompletedSuccessfully && signals.Single()?.Phase == "go" && scenes.Count == 1,
+            "phase clicks during a junction load apply only the latest phase without reframing");
+
+        preview.SetJunctionSignalPhase("traffic_light", "vehicle", "pause");
+        preview.ShowScene(Scene("late"));
+        preview.ClearJunctionSignalPhase();
+        preview.SetJunctionSignalPhase("pedestrian_crossing", "pedestrian", "go");
+        Task second = preview.FlushPendingAsync();
+        applying.SetResult();
+        Dispatcher.UIThread.RunJobs();
+        Require(second.IsCompletedSuccessfully && scenes[^1] == ("late", true, new NativeViewerJunctionSignal("pedestrian_crossing", "pedestrian", "go")) && signals.Count == 2,
+            "latest phase survives a queued era change during an in-flight fast update");
+
+        preview.ShowScene(Scene("old", crossing: false));
+        preview.FlushPendingAsync().GetAwaiter().GetResult();
+        Require(scenes[^1].Signal == null, "a crossing phase does not go to an appearance without its crossing");
+        preview.ShowScene(Scene("late"));
+        preview.FlushPendingAsync().GetAwaiter().GetResult();
+        preview.ClearJunctionSignalPhase();
+        preview.FlushPendingAsync().GetAwaiter().GetResult();
+        Require(signals.Count == 3 && signals[^1] == null, "non-head selection clears the loaded phase without rebuilding");
     }
 }

@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using static WorldOverhaul.Injector.CatalogueEditorFields;
 
@@ -15,23 +16,27 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
 {
     readonly Window owner;
     readonly Func<string, string> importTexture;
+    readonly Func<string,string>? resolveTexture;
     readonly Action changed;
     readonly Func<string,bool>? assetExists;
     readonly CatalogueCompletion? headChecks;
+    CatalogueCompletion? phaseChecks;
     internal Func<Task<string?>>? PickEmissiveFile { get; init; }
     readonly TextBlock error = new() { IsVisible = false, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#9C352A") };
 
     internal JunctionSignalsEditor(Window owner, JsonObject appearance, AssemblyPart? part, Func<string, string> importTexture,
-        Action changed, Func<string,bool>? assetExists = null)
+        Action changed, Func<string,bool>? assetExists = null, Action<string,string>? previewPhase = null,
+        Func<string,string>? resolveTexture = null)
     {
         this.owner = owner;
         this.importTexture = importTexture;
+        this.resolveTexture = resolveTexture;
         this.assetExists = assetExists;
         if (assetExists != null) headChecks = new();
-        this.changed = () => { headChecks?.Refresh(); changed(); };
+        this.changed = () => { headChecks?.Refresh(); phaseChecks?.Refresh(); changed(); };
         Spacing = 4;
         if (part?.ModelKey == "light_model")
-            EditHead(part.MaterialOwner, !ReferenceEquals(part.MaterialOwner, appearance));
+            EditHead(part.MaterialOwner, !ReferenceEquals(part.MaterialOwner, appearance), previewPhase);
         else if (part?.ModelKey == "model")
         {
             Children.Add(Coordinates(part.MaterialOwner, "rotation", "Sign rotation (degrees)"));
@@ -40,34 +45,158 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
         headChecks?.Refresh();
     }
 
-    void EditHead(JsonObject head, bool crossing)
+    void EditHead(JsonObject head, bool crossing, Action<string,string>? previewPhase)
     {
-        var tabs = DefinitionEditorHeader.TabStrip("JunctionPhaseTabs", Phases.Select(phase =>
+        var editor = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        var lampAction = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Left };
+        var sections = new StackPanel { Spacing = 4 };
+        var families = new WrapPanel();
+        sections.Children.Add(families);
+        string groupName = "JunctionPhase" + Guid.NewGuid().ToString("N");
+        void SelectPhase(string phase, bool pedestrian)
         {
-            string caption = DefinitionDraft.Label(phase);
-            var tab = DefinitionEditorHeader.Tab(phase == "pause" ? "Pause (optional)" : caption, "JunctionPhase" + caption);
-            tab.Height = 36;
-            tab.Content = PhasePanel(head, phase, crossing);
-            return tab;
-        }).ToArray());
-        Children.Add(headChecks?.Field("Lamp", tabs,
-            () => Issue(() => ValidateHead(head, assetExists!, crossing))) ?? (Control)tabs);
-        Children.Add(Scalar(head, "glow", "Signal glow", headChecks));
+            phaseChecks = assetExists != null ? new() : null;
+            var (panel, add) = PhasePanel(head, phase, crossing, pedestrian);
+            editor.Content = panel;
+            lampAction.Content = add;
+            phaseChecks?.Refresh();
+            previewPhase?.Invoke(pedestrian ? "pedestrian" : "vehicle", phase);
+        }
+        RadioButton? initial = null;
+        void AddFamily(bool pedestrian)
+        {
+            string family = pedestrian ? "Pedestrian" : "Vehicle";
+            var phases = new StackPanel { Name = "Junction" + family + "Phases", Orientation = Orientation.Horizontal, Spacing = 8 };
+            var badge = RoadAccessIcons.Badge(pedestrian ? "Pedestrians" : "Vehicles", 27);
+            badge.VerticalAlignment = VerticalAlignment.Center;
+            ToolTip.SetTip(badge, family + " signal phases");
+            AutomationProperties.SetName(badge, family + " signals");
+            phases.Children.Add(badge);
+            foreach (string phase in Phases.Where(phase => !pedestrian || phase != "pause"))
+            {
+                string caption = DefinitionDraft.Label(phase);
+                var button = new RadioButton
+                {
+                    Name = (pedestrian ? "JunctionPedestrianPhase" : "JunctionPhase") + caption,
+                    GroupName = groupName, Content = phase == "pause" ? "Pause (optional)" : caption,
+                    FontSize = 13, MinHeight = 28, Padding = new(3, 0), VerticalAlignment = VerticalAlignment.Center
+                };
+                AutomationProperties.SetName(button, family + " " + button.Content);
+                button.IsCheckedChanged += (_, _) => { if (button.IsChecked == true) SelectPhase(phase, pedestrian); };
+                initial ??= button;
+                phases.Children.Add(button);
+            }
+            families.Children.Add(new Border
+            {
+                Background = Brush.Parse("#EDE7D8"), BorderBrush = Brush.Parse("#C3BAA5"),
+                BorderThickness = new(1), CornerRadius = new(4), Padding = new(6, 2), Margin = new(0, 0, 6, 2), Child = phases
+            });
+        }
+        AddFamily(false);
+        if (crossing) AddFamily(true);
+        sections.Children.Add(editor);
+        Children.Add(headChecks?.Field("Lamp", sections,
+            () => Issue(() => ValidateHead(head, assetExists!, crossing))) ?? sections);
+        Children.Add(SignalGlow(head));
+        Children.Add(lampAction);
         if (crossing && head["lamp_groups"] is JsonObject groups)
             Children.Add(GroupLighting(groups));
+        initial!.IsChecked = true;
     }
 
-    Control PhasePanel(JsonObject head, string phase, bool crossing)
+    Control SignalGlow(JsonObject head)
+    {
+        const string label = "Signal glow";
+        bool valid = double.TryParse(NumericDisplay(head["glow"]), NumberStyles.Float, CultureInfo.CurrentCulture, out double authored)
+            && head["glow"]?.GetValueKind() == System.Text.Json.JsonValueKind.Number
+            && double.IsFinite(authored) && authored >= 0 && authored <= float.MaxValue;
+        var slider = new Slider
+        {
+            Name = "Junction_glow", Minimum = 0, Maximum = valid ? Math.Max(4, authored) : 4, Value = valid ? authored : 0,
+            SmallChange = .01, LargeChange = .25, Width = 160
+        };
+        AutomationProperties.SetName(slider, label);
+        bool updating = false;
+        var value = Input("JunctionGlowValue", NumericDisplay(head["glow"]), text =>
+        {
+            if (updating || NumericDisplay(head["glow"]) == text) return;
+            updating = true;
+            head["glow"] = NumericText(text);
+            if (double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out double exact) &&
+                exact >= 0 && exact <= float.MaxValue)
+            {
+                slider.Maximum = Math.Max(4, exact);
+                slider.Value = exact;
+            }
+            updating = false;
+            changed();
+        });
+        value.Width = 52;
+        value.Height = value.MinHeight = 26;
+        value.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetName(value, "Signal glow value");
+        slider.PropertyChanged += (_, e) =>
+        {
+            if (updating || e.Property != Slider.ValueProperty) return;
+            double glow = Math.Round(slider.Value, 3);
+            head["glow"] = glow;
+            value.Text = glow.ToString("G", CultureInfo.CurrentCulture);
+            changed();
+        };
+        if (head["lamp_groups"] is JsonObject groups && groups.Any(pair => pair.Value is JsonObject group && group.ContainsKey("glow")))
+            ToolTip.SetTip(slider, "Groups with their own glow use the value in Signal group lighting.");
+        var compactSlider = new Viewbox { Width = 120, Stretch = Stretch.Uniform, Child = slider };
+        var adjustment = new Grid { ColumnDefinitions = new("Auto,Auto"), ColumnSpacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Left, Children = { compactSlider, value } };
+        Grid.SetColumn(value, 1);
+        var field = CompactField(label, adjustment);
+        return headChecks?.Field(label, field, () => Issue(() => CheckMagnitude(head["glow"], label, positive: false))) ?? field;
+    }
+
+    (Control Panel, Button Add) PhasePanel(JsonObject head, string phase, bool crossing, bool pedestrian)
     {
         var panel = new StackPanel { Spacing = 5, Margin = new(0, 5, 0, 0) };
         var filename = new TextBlock { Name = "JunctionPhaseTexture", FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        var choose = Button("Choose DDS", "ChooseJunctionEmissive", "secondaryAction");
-        var asset = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6, Children = { filename, choose } };
-        Grid.SetColumn(choose, 1);
-        var textureField = CompactField("Emissive texture", asset, alignLabel: true);
-        panel.Children.Add(headChecks?.Field("Emissive texture", textureField,
-            () => PhaseLamps(head, phase).Any(lamp => !HasEmissive(lamp, assetExists!))
+        var choose = CatalogueAppearanceTable.ActionButton("ChooseJunctionEmissive", "Choose emissive DDS");
+        var image = new Image { Name = "JunctionEmissiveThumbnail", Stretch = Stretch.Uniform };
+        var swatch = new Border
+        {
+            Width = 32, Height = 32, Padding = new(1), Background = Brush.Parse("#292D29"),
+            BorderBrush = Brush.Parse("#A59C88"), BorderThickness = new(1), CornerRadius = new(3),
+            VerticalAlignment = VerticalAlignment.Center, Child = image
+        };
+        string? thumbnailTexture = null;
+        bool attached = false;
+        void ClearImage()
+        {
+            var previous = image.Source as Bitmap;
+            image.Source = null;
+            previous?.Dispose();
+        }
+        void LoadImage()
+        {
+            ClearImage();
+            if (thumbnailTexture == null || resolveTexture == null) return;
+            try
+            {
+                image.Source = MainWindow.CatalogueReadThumbnail(resolveTexture(thumbnailTexture));
+                ToolTip.SetTip(swatch, filename.Text);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                ToolTip.SetTip(swatch, "Texture preview unavailable. " + ex.Message);
+            }
+        }
+        swatch.AttachedToVisualTree += (_, _) => { attached = true; LoadImage(); };
+        swatch.DetachedFromVisualTree += (_, _) => { attached = false; ClearImage(); };
+        var asset = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 6, Children = { swatch, filename, choose } };
+        Grid.SetColumn(filename, 1);
+        Grid.SetColumn(choose, 2);
+        var textureField = CompactField("Emissive texture", asset);
+        panel.Children.Add(phaseChecks?.Field("Emissive texture", textureField,
+            () => PhaseLamps(head, phase, pedestrian).Any(lamp => !HasEmissive(lamp, assetExists!))
                 ? "Choose an emissive DDS for the lamps in this phase." : null) ?? textureField);
 
         var table = new Grid
@@ -96,11 +225,10 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
         add.HorizontalAlignment = HorizontalAlignment.Left;
         panel.Children.Add(tableBorder);
         panel.Children.Add(empty);
-        panel.Children.Add(add);
 
         void RefreshActions()
         {
-            var lamps = PhaseLamps(head, phase);
+            var lamps = PhaseLamps(head, phase, pedestrian);
             var textures = lamps.Select(lamp => Text(lamp["emissive"])).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             filename.Text = textures.Length switch
             {
@@ -108,7 +236,14 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
                 1 when textures[0].Length > 0 => Path.GetFileName(textures[0]),
                 _ => "No texture selected"
             };
-            add.IsEnabled = !crossing || NextLampGroup(head, phase) != null;
+            string? texture = textures is [var single] && single.Length > 0 ? single : null;
+            if (texture != thumbnailTexture)
+            {
+                thumbnailTexture = texture;
+                if (attached) LoadImage();
+            }
+            swatch.IsVisible = texture != null;
+            add.IsEnabled = !crossing || NextLampGroup(head, phase, pedestrian) != null;
             choose.IsEnabled = lamps.Length > 0 || add.IsEnabled;
             ToolTip.SetTip(choose, lamps.Length == 0 ? "Choose a DDS and add the first lamp to this phase."
                 : "Apply this DDS to every lamp in this phase.");
@@ -129,7 +264,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
                 Grid.SetColumn(caption, i);
                 table.Children.Add(caption);
             }
-            foreach (var lamp in PhaseLamps(head, phase))
+            foreach (var lamp in PhaseLamps(head, phase, pedestrian))
             {
                 int row = table.RowDefinitions.Count;
                 table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
@@ -141,7 +276,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
                 var cells = new List<Control> { id, face };
                 if (crossing)
                 {
-                    var groups = phase == "pause" ? Groups.Where(group => group.StartsWith("road_", StringComparison.Ordinal)) : Groups;
+                    var groups = FamilyGroups(pedestrian);
                     var group = Choice("JunctionGroup", Text(lamp["group"]), groups, DefinitionDraft.Label, value =>
                     {
                         lamp["group"] = value;
@@ -180,7 +315,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
 
         add.Click += (_, _) =>
         {
-            if (AddPhaseLamp(head, phase, crossing, null) == null) return;
+            if (AddPhaseLamp(head, phase, crossing, null, pedestrian) == null) return;
             RefreshTable();
             changed();
         };
@@ -191,14 +326,14 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
                 string? path = PickEmissiveFile is {} pick ? await pick() : await ChooseEmissiveFile();
                 if (path == null || !owner.IsVisible) return;
                 string texture = importTexture(path);
-                if (PhaseLamps(head, phase).Length == 0)
+                if (PhaseLamps(head, phase, pedestrian).Length == 0)
                 {
-                    if (AddPhaseLamp(head, phase, crossing, texture) == null) return;
+                    if (AddPhaseLamp(head, phase, crossing, texture, pedestrian) == null) return;
                     RefreshTable();
                 }
                 else
                 {
-                    SetPhaseTexture(head, phase, texture);
+                    SetPhaseTexture(head, phase, texture, pedestrian);
                     RefreshActions();
                 }
                 error.Text = "";
@@ -208,7 +343,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
             catch (Exception ex) { error.Text = ex.Message; error.IsVisible = true; }
         };
         RefreshTable();
-        return panel;
+        return (panel, add);
     }
 
     async Task<string?> ChooseEmissiveFile()

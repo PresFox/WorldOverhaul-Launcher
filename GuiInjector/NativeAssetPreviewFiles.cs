@@ -127,6 +127,19 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
                 lamp["emissive"] = Path.GetFileName(copy(path));
             }
         }
+        if (view["markings"] is JsonArray markings)
+        {
+            for (int i = 0; i < markings.Count; ++i)
+            {
+                if (markings[i] is not JsonObject row || row["texture"] is not JsonValue value ||
+                    !value.TryGetValue<string>(out string? texture) || texture == null ||
+                    !Path.GetExtension(texture).Equals(".dds", StringComparison.OrdinalIgnoreCase)) continue;
+                // A missing optional texture stays missing without accidentally resolving
+                // to another copied file with the same short basename.
+                row["texture"] = junction.Markings != null && junction.Markings.TryGetValue(texture, out var path) && File.Exists(path)
+                    ? Path.GetFileName(copy(path)) : $"missing_{i}.dds";
+            }
+        }
         view.Remove(CatalogueMaterialTuning.Key);
         view.Remove("construction_phases");
 

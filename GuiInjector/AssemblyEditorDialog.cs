@@ -23,6 +23,8 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     readonly CatalogueEditorLayout layout;
     readonly StackPanel construction = new() { Spacing = 6 };
     readonly ContentControl junctionSettings = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    readonly ContentControl markingFiles = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, IsVisible = false };
+    readonly Control? junctionModelAction, junctionSettingsSection;
     readonly ComboBox junctionElement = new()
     {
         Name = "AssemblyJunctionElement", HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -34,7 +36,8 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         (null, "Traffic light"),
         ("priority_main", "Priority road sign"),
         ("priority_giveway", "Give way sign"),
-        ("pedestrian_crossing", "Pedestrian crossing signals")
+        ("pedestrian_crossing", "Pedestrian crossing signals"),
+        ("markings", "Road markings")
     ];
     readonly CatalogueModelTable models;
     readonly ComboBox parts = new() { Name = "AssemblyPart", HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -94,6 +97,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         materialPicker = Field("Material role", parts);
         partField = Required("Part", new StackPanel { Children = { models, materialPicker } }, () => draft.PartsIssue(EffectiveEra));
         assets.Children.Add(partField);
+        if (IsJunction) assets.Children.Add(markingFiles);
         models.SelectionChanged += key =>
         {
             if (!populatingParts && available.FirstOrDefault(item => item.Label == key) is {} part)
@@ -116,18 +120,18 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         string? MaterialIssue() => pendingCrossing == null && selected != null && !draft.Exists(selected.Material) ? "Choose the material for this part." : null;
         Control? materialFiles = null;
         Control? settings = null;
-        Control? fixedModelAction = null;
         if (modelEditor)
         {
             changeModel.HorizontalAlignment = HorizontalAlignment.Stretch;
             var action = Required("Model", new Border { Child = changeModel }, ModelIssue);
-            if (IsJunction) fixedModelAction = action;
+            if (IsJunction) junctionModelAction = action;
             else assets.Children.Add(action);
             if (!IsJunction) assets.Children.Add(CatalogueModelHelp.FormatGuide());
             materialName.Name = "AssemblyMaterialFile";
             materialName.Margin = new(12, 3, 12, 6);
             materialFiles = Required("Material", materialName, MaterialIssue);
             settings = ModelSettings();
+            if (IsJunction) junctionSettingsSection = settings;
         }
         else
         {
@@ -140,7 +144,10 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             assetTable.AddRow(CatalogueAppearanceTable.AssetLabel("Preview"), thumbnail, generate);
         }
         tuning = new(() => selected == null ? null : draft.Selection(EffectiveEra, selected), () => RefreshScene(true),
-            modelHelp: modelEditor, materialFiles: materialFiles);
+            modelHelp: modelEditor, materialFiles: materialFiles,
+            editTexture: modelEditor ? block => _ = Run(() => EditTexture(block)) : null,
+            textureEditIssue: () => draft.UsesMid(era) ? InheritedHelp :
+                draft.Exists(selected?.Model) ? null : "Choose a model to edit its textures.");
         save = ActionButton("Save changes", "SaveAssembly", "saveAction", () => _ = Run(Save));
         var cancel = ActionButton("Cancel", "CancelAssembly", "secondaryAction", () => Close(false));
         var details = new StackPanel { Spacing = 8 };
@@ -189,7 +196,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         }
         layout = new(Title, save, cancel, assets, viewer, details, adjustments: tuning,
             objectSettings: settings, eraSelector: appearanceChoices, status: notifications,
-            nextOnAppearance: modelEditor, alignSettings: modelEditor, assetSelector: elementPicker, assetAction: fixedModelAction);
+            nextOnAppearance: modelEditor, alignSettings: modelEditor, assetSelector: elementPicker, assetAction: junctionModelAction);
         Content = layout;
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this, () =>
         {
@@ -264,7 +271,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             Child = new StackPanel
             {
                 Children = { titleRow, new StackPanel { Margin = new(12, 4, 12, 5), Spacing = 3,
-                    Children = { Label("Each element has its own models and settings."), junctionElement } } }
+                    Children = { Label("Select an element to edit its appearance."), junctionElement } } }
             }
         };
     }
@@ -459,12 +466,9 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         selected = item;
         if (modelField != null) modelField.IsVisible = item?.ModelKey != null;
         modelName.Text = FileLabel(item?.Model);
-        materialName.Text = FileLabel(item?.Material);
+        ShowMaterialFilename(item);
         if (modelEditor)
         {
-            if (item != null && available.Count(other => ReferenceEquals(other.MaterialOwner, item.MaterialOwner)
-                    && other.MaterialKey == item.MaterialKey) > 1)
-                materialName.Text = "Shared material · " + materialName.Text;
             bool editable = item != null && !draft.UsesMid(era);
             changeModel.IsEnabled = editable;
             string action = draft.Exists(item?.Model) ? "Change" : "Add";
@@ -475,10 +479,28 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         }
         tuning.RefreshSelection();
         if (IsJunction)
-            junctionSettings.Content = pendingCrossing != null ? Label("Add a pole or signal model to start this crossing.") : new JunctionSignalsEditor(this, draft.Appearance(EffectiveEra), selected,
-                draft.ImportTexture, () => RefreshScene(true), draft.IsNew ? draft.Exists : null);
+        {
+            string element = JunctionElements[junctionElement.SelectedIndex].Key ?? "traffic_light";
+            bool markings = element == "markings";
+            markingFiles.IsVisible = markings;
+            markingFiles.Content = markings ? new JunctionMarkingsEditor(this, draft, era, () => RefreshScene(true)) : null;
+            markingFiles.IsEnabled = !draft.UsesMid(era);
+            junctionModelAction!.IsVisible = tuning.IsVisible = junctionSettingsSection!.IsVisible = !markings;
+            if (pendingCrossing != null || selected?.ModelKey != "light_model")
+                viewer.ClearJunctionSignalPhase();
+            junctionSettings.Content = markings ? null : pendingCrossing != null ? Label("Add a pole or signal model to start this crossing.") : new JunctionSignalsEditor(this, draft.Appearance(EffectiveEra), selected,
+                draft.ImportTexture, () => RefreshScene(true), draft.IsNew ? draft.Exists : null,
+                (family, phase) => viewer.SetJunctionSignalPhase(element, family, phase), draft.Resolve);
+        }
         if (appearanceChanged || scene == null || (!IsRoadBridge && !IsJunction))
             RefreshScene(preserveView: IsJunction && scene != null);
+    }
+
+    void ShowMaterialFilename(AssemblyPart? item)
+    {
+        bool shared = modelEditor && item != null && available.Count(other =>
+            ReferenceEquals(other.MaterialOwner, item.MaterialOwner) && other.MaterialKey == item.MaterialKey) > 1;
+        materialName.Text = (shared ? "Shared material · " : "") + FileLabel(item?.Material);
     }
 
     void RefreshScene(bool preserveView)
@@ -558,6 +580,19 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         draft.ImportMaterial(era, selected, path);
         RefreshAppearance();
         notifications.Success("Imported " + Path.GetFileName(path) + ".");
+    }
+
+    async Task EditTexture(string submaterial)
+    {
+        if (selected is not { Model: { } model } part || draft.UsesMid(era)) return;
+        using var files = await CatalogueModelImportDialog.EditTextureAsync(this, draft.Catalogue.GameRoot,
+            draft.Resolve(model), draft.Resolve(part.Material), submaterial);
+        if (closed || files?.MaterialPath is not {} material) return;
+        draft.ImportMaterial(era, part, material, preserveTuning: true);
+        ShowMaterialFilename(part);
+        tuning.RefreshSelection();
+        RefreshScene(true);
+        notifications.Success("Updated textures for " + part.Label + ".");
     }
 
     async Task Capture()

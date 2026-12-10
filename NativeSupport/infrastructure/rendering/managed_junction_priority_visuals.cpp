@@ -162,7 +162,7 @@ bool Build(std::span<const ManagedSegmentSnapshot> segments, const ManagedJuncti
                     // for arrows/crossings. The renderer gates them on the live
                     // supporting road; cached lane conditions can predate completion.
                     if (item.rule != Rule::Yield || !item.lane->supportsRoadMarkings) continue;
-                    if (!assets.sharkTeethMaterial) return false;
+                    if (!assets.sharkTeethMaterial) continue;
                     road_markings::Decal paint{road_markings::Kind::Yield, segment->id,
                         item.lane->definitionLaneIndex, junction.id, assets.sharkTeethMaterial};
                     paint.approach = approach.id;

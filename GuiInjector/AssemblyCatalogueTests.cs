@@ -83,10 +83,12 @@ internal static class AssemblyCatalogueTests
         CatalogueNotificationTests.Run();
         AssemblyRequiredFieldsTests.CheckBridgeThumbnail(fixture);
         CheckJunctionThumbnails(runtimeRoot, fixture);
+        CheckMaterialOnlyEdit(runtimeRoot, fixture);
         CheckBridgeRecipes(runtimeRoot, Path.Combine(Path.GetDirectoryName(fixture)!,"bridge-recipes","WorldOverhaul"));
         AssemblyRequiredFieldsTests.Run(runtimeRoot);
         CheckMaterialSliders(runtimeRoot, fixture);
         JunctionSignalsEditorTests.Run(runtimeRoot, fixture);
+        JunctionMarkingTests.Run(runtimeRoot, fixture);
         if (validator != null) CheckNative(runtimeRoot, fixture, validator);
         Console.WriteLine($"PASS: {Families.Length} assembly catalogues, {entries} installed entries, {appearances} appearances, explicit Use Mid, part completeness, draft saves, stale writers and material sliders.");
     }
@@ -155,6 +157,123 @@ internal static class AssemblyCatalogueTests
             }
         }
         finally { owner.Close(); Dispatcher.UIThread.RunJobs(); }
+    }
+
+    private static void CheckMaterialOnlyEdit(string runtimeRoot, string fixture)
+    {
+        const string family = "junctions";
+        const string headLabel = "Traffic light head";
+        var source = new AssemblyCatalogue(runtimeRoot, family);
+        var row = source.Entries.First().DeepClone().AsObject();
+        var mid = row["era"]!["mid"]!.AsObject();
+        mid["light_model_center"] = new JsonArray(.375, 4.123456789012345, -.625);
+        mid["priority_main"]!["offset"] = new JsonArray(.123456789012345, 1.75, -.25);
+        var authoredHead = AssemblySpecialParts.Read(family, mid).Single(part => part.Label == headLabel);
+        string runtime = Path.Combine(Path.GetDirectoryName(fixture)!, "assembly-textures", "WorldOverhaul");
+        string catalogueFolder = Path.Combine(runtime, "vfx/infrastructure/content", family);
+        string sourceAssets = source.Folder(row);
+        string assetFolder = Path.Combine(catalogueFolder, Path.GetFileName(sourceAssets));
+        CopyAssets(sourceAssets, assetFolder);
+        string originalMaterial = Path.Combine(assetFolder, authoredHead.Material);
+        string originalText = File.ReadAllText(originalMaterial);
+        string submaterial = CatalogueMaterialBlocks.Read(originalText).Keys.First();
+        var tuning = CatalogueMaterialTuning.Edit(mid, authoredHead.Role(mid), submaterial);
+        tuning["specular"] = new JsonObject { ["strength"] = .32, ["tint"] = new JsonArray(1.0, 1.0, 1.0, 1.0) };
+        string cataloguePath = Path.Combine(catalogueFolder, family + ".json");
+        File.WriteAllText(cataloguePath, new JsonObject { ["eraSupported"] = 1, [family] = new JsonArray(row) }.ToJsonString());
+
+        string ddsSource = (string)mid["lights"]![0]!["emissive"]!;
+        byte[] replacement = File.ReadAllBytes(Path.Combine(assetFolder, ddsSource));
+        string input = Path.Combine(Path.GetDirectoryName(runtime)!, "replacement.dds");
+        File.WriteAllBytes(input, replacement);
+
+        var catalogue = new AssemblyCatalogue(runtime, family);
+        using var edit = catalogue.Edit(catalogue.Entries.Single());
+        var head = edit.Parts("mid").Single(part => part.Label == headLabel);
+        string model = head.Model!, originalBinding = head.Material;
+        byte[] geometry = File.ReadAllBytes(edit.Resolve(model));
+        byte[] manifest = File.ReadAllBytes(cataloguePath);
+        var files = SurfaceLibrary.Snapshot(assetFolder);
+        var untouched = edit.Appearance("mid").DeepClone().AsObject();
+        untouched.Remove(head.MaterialKey);
+        untouched.Remove("textures");
+
+        var owner = new Window { Width = 1100, Height = 750 };
+        owner.Show();
+        try
+        {
+            var editor = new AssemblyEditorDialog(edit);
+            _ = editor.ShowDialog<bool>(owner);
+            Dispatcher.UIThread.RunJobs();
+            Find<CatalogueModelTable>(editor, "AssemblyModels").Select(headLabel);
+            Dispatcher.UIThread.RunJobs();
+            Click(editor, "EditCatalogueTexture");
+            PumpUntil(() => editor.OwnedWindows.OfType<CatalogueModelImportDialog>().Any(), "Edit texture did not open its modal");
+            var modal = editor.OwnedWindows.OfType<CatalogueModelImportDialog>().Single();
+            PumpUntil(() => Find<Button>(modal, "ImportDiffuseFile").IsEffectivelyEnabled, "The texture modal did not preload its material");
+            Check(modal.Title == "Edit texture" && Find<TextBlock>(modal, "ImportModelName").Text == Path.GetFileName(model) &&
+                Find<TextBlock>(modal, "ImportMaterialName").Text == Path.GetFileName(originalBinding) &&
+                Equals(Find<ComboBox>(modal, "ImportSubmaterial").SelectedItem, submaterial) &&
+                !modal.GetVisualDescendants().OfType<Button>().Any(button => button.Name == "ImportModelFile" && button.IsEffectivelyVisible),
+                "Edit texture must preload the selected model, material and submaterial without allowing model replacement");
+
+            modal.PickFile = _ => Task.FromResult<string?>(input);
+            Click(modal, "ImportDiffuseFile");
+            PumpUntil(() => Find<TextBlock>(modal, "ImportDiffuseMap").Text == "replacement.dds" &&
+                Find<Button>(modal, "SaveModelImport").IsEffectivelyEnabled, "The modal did not stage the selected DDS");
+            Check(head.Material == originalBinding, "Selecting a DDS in the modal changed the parent draft before Apply");
+            Click(modal, "SaveModelImport");
+            PumpUntil(() => head.Material != originalBinding, "Applying the new diffuse DDS did not update the parent draft");
+            CheckMaterial(edit, head);
+            var duringEdit = SurfaceLibrary.Snapshot(assetFolder);
+            Check(manifest.SequenceEqual(File.ReadAllBytes(cataloguePath)) && files.Count == duringEdit.Count &&
+                files.All(file => duringEdit.TryGetValue(file.Key, out var bytes) && file.Value.SequenceEqual(bytes)),
+                "Editing a texture changed the published catalogue or its assets before Save");
+            edit.Save();
+            editor.Close(false);
+            Dispatcher.UIThread.RunJobs();
+            var confirm = editor.OwnedWindows.SingleOrDefault();
+            confirm?.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Discard changes"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+        }
+        finally { owner.Close(); Dispatcher.UIThread.RunJobs(); }
+
+        var reopened = new AssemblyCatalogue(runtime, family);
+        using var read = reopened.Edit(reopened.Entries.Single());
+        CheckMaterial(read, read.Parts("mid").Single(part => part.Label == headLabel));
+        Check(JsonNode.DeepEquals(read.Data["era"]!["old"], row["era"]!["old"]) &&
+            JsonNode.DeepEquals(read.Data["era"]!["late"], row["era"]!["late"]),
+            "Publishing the Mid texture changed an unrelated authored era");
+
+        static T Find<T>(Control owner, string id) where T : Control =>
+            owner.GetVisualDescendants().OfType<T>().Single(control => control.Name == id);
+        static void Click(Control owner, string id) =>
+            Find<Button>(owner, id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        static void PumpUntil(Func<bool> ready, string message)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            while (stopwatch.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                Dispatcher.UIThread.RunJobs();
+                if (ready()) return;
+                Thread.Sleep(10);
+            }
+            throw new InvalidOperationException(message);
+        }
+
+        void CheckMaterial(AssemblyDraft draft, AssemblyPart part)
+        {
+            var appearance = draft.Appearance("mid").DeepClone().AsObject();
+            appearance.Remove(part.MaterialKey);
+            appearance.Remove("textures");
+            Check(part.Model == model && geometry.SequenceEqual(File.ReadAllBytes(draft.Resolve(model))) && JsonNode.DeepEquals(appearance, untouched),
+                "A texture change modified geometry, placement, lamp settings, sibling bindings, or material tuning");
+            string material = draft.Resolve(part.Material);
+            var diffuse = CatalogueMaterialTuning.TextureLine.Matches(File.ReadAllText(material)).First(line => line.Groups["slot"].Value == "0");
+            string texture = CatalogueMaterialTuning.TexturePath(diffuse, material, Path.Combine(runtime, "media_soviet"));
+            Check(replacement.SequenceEqual(File.ReadAllBytes(texture)), "The edited material did not resolve to the selected DDS");
+        }
     }
 
     private static void CheckBridgeRecipes(string runtimeRoot, string fixture)
@@ -290,6 +409,10 @@ internal static class AssemblyCatalogueTests
         string previousModel=role.Model!,previousMaterial=role.Material;
         edit.ImportReplacement("old",role,edit.Resolve(primary.Model!),edit.Resolve(primary.Material));
         Check(Path.ChangeExtension(role.Model,".mtl")==role.Material,"Replacement NMF and MTL basenames differ");
+        string pairedModel = role.Model!;
+        edit.ImportMaterial("old", role, edit.Resolve(primary.Material), preserveTuning: true);
+        Check(role.Model == pairedModel && role.Material == Path.ChangeExtension(pairedModel, ".mtl"),
+            "Editing textures on a newly imported model broke its NMF/MTL pair");
         Check(role.Model != primary.Model && File.Exists(edit.Resolve(role.Model!)), "Model import was not staged");
         Check(JsonNode.DeepEquals(Read(file), document) && JsonNode.DeepEquals(entry, row) &&
             !File.Exists(Path.Combine(folder, role.Model!)), "Editing changed the source before Save");

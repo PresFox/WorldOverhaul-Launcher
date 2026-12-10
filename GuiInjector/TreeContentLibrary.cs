@@ -23,6 +23,7 @@ internal sealed class TreeContentDraft
     internal Dictionary<string,byte[]> OriginalAssets {get;}=new(StringComparer.OrdinalIgnoreCase);
     internal Dictionary<string,string> Assets {get;}=new(StringComparer.OrdinalIgnoreCase);
     internal bool AssetsChanged {get;set;}
+    internal HashSet<string> EditedMaterials {get;}=new(StringComparer.Ordinal);
     internal byte[]? GeneratedPreview {get;set;}
     internal bool IsNew=>Existing==null;
     internal string Name {get=>Data["name"]?.GetValue<string>()??"";set=>Data["name"]=value;}
@@ -137,6 +138,26 @@ internal sealed class TreeContentLibrary
         draft.AssetsChanged=true;
     }
 
+    internal void ImportSeasonMaterial(TreeContentDraft draft,string role,string materialPath)
+    {
+        string season=role switch
+        {
+            "material"=>"Grow",
+            "material_fall" when draft.Seasonal=>"Fall",
+            "material_winter" when draft.Seasonal=>"Winter",
+            _=>throw new IOException("Choose an active tree season.")
+        };
+        if(!draft.Assets.TryGetValue("model",out var model) || !draft.Assets.ContainsKey(role))
+            throw new IOException("Choose this season's model and material first.");
+        var selection=new TreeContentDraft();
+        ImportAsset(selection,role,materialPath);
+        string path=selection.Assets[role];
+        ValidateMaterial(selection,path,season,RequiredModelSlots(draft,model));
+        foreach(var asset in selection.OriginalAssets)draft.OriginalAssets.TryAdd(asset.Key,asset.Value);
+        draft.Assets[role]=path;
+        draft.EditedMaterials.Add(role);
+    }
+
     void CaptureAssets(TreeContentDraft draft)
     {
         foreach(var pair in draft.Assets){Capture(draft,pair.Value);if(pair.Key.StartsWith("material",StringComparison.Ordinal))CaptureMaterial(draft,pair.Value);}
@@ -205,13 +226,14 @@ internal sealed class TreeContentLibrary
         CatalogueIdentity.ApplyAssetMetadata(data,draft.Existing?.Data);
         var retiredBillboards=new List<(string Path,string Backup)>();bool committed=false;
         bool appearanceChanged=AppearanceChanged(draft);
+        bool assetsChanged=draft.AssetsChanged||draft.EditedMaterials.Count>0;
         string folder;
         if(draft.Existing is {} existing){
             foreach(string key in new[]{"id","internal_name","location","type"})data[key]=existing.Data[key]?.DeepClone();
             folder=existing.Folder;
             // Shared edits retain the catalogue identity. Imported assets become
             // local inputs for that identity without replacing native media files.
-            if(existing.IsNative&&draft.AssetsChanged)data["location"]="local";
+            if(existing.IsNative&&assetsChanged)data["location"]="local";
         }else{
             if(items.Count>=256)throw new IOException("C3D supports at most 256 tree and bush types in one catalogue.");
             long id=items.OfType<JsonObject>().Select(n=>n["id"]!.GetValue<long>()).DefaultIfEmpty().Max()+1;
@@ -223,14 +245,17 @@ internal sealed class TreeContentLibrary
             folder=Configuration.Within(root,internalName+"_"+id);
             if(Directory.Exists(folder)||File.Exists(folder))throw new IOException("The new tree asset directory already exists. Reopen before saving.");
         }
-        if(!draft.IsNew&&!draft.AssetsChanged&&draft.GeneratedPreview==null&&JsonNode.DeepEquals(draft.Existing!.Data,data))return draft.Existing;
+        if(!draft.IsNew&&!assetsChanged&&draft.GeneratedPreview==null&&JsonNode.DeepEquals(draft.Existing!.Data,data))return draft.Existing;
         try{
-            if(draft.IsNew||draft.AssetsChanged){
+            if(draft.IsNew||assetsChanged){
                 // Publish all independent files before the catalogue reference; imported
                 // files receive fresh names so a failed save never overwrites live assets.
                 string suffix=draft.IsNew?"":"_"+Guid.NewGuid().ToString("N")[..8];
                 var files=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
                 var mapped=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+                // Native trees pull prepared billboards from media_soviet/trees. Their
+                // first appearance edit must localize the type so C3D regenerates them.
+                bool packAll=draft.IsNew||draft.AssetsChanged||draft.Existing!.IsNative;
                 string Add(string source,byte[]? bytes=null){
                     if(mapped.TryGetValue(source,out string? known))return known;
                     string stem=Path.GetFileNameWithoutExtension(source),ext=Path.GetExtension(source),name=stem+suffix+ext;
@@ -239,17 +264,24 @@ internal sealed class TreeContentLibrary
                     if(enginePath.Length>=127||enginePath.Any(c=>c<33||c>126))throw new IOException("Tree asset name is too long or contains characters C3D cannot read: "+name);
                     files.Add(name,bytes??draft.OriginalAssets[source]);mapped[source]=name;return name;
                 }
-                string Material(string source){
+                string Material(string source,string role){
                     if(mapped.TryGetValue(source,out string? known))return known;
                     string text=Utf8.GetString(draft.OriginalAssets[source]);
                     string body=MaterialBody(text,source);
-                    text=Texture.Replace(body,m=>m.Groups["indent"].Value+(m.Groups["token"].Value.Contains("NOMIP",StringComparison.OrdinalIgnoreCase)?"$TEXTURE_NOMIP_MTL":"$TEXTURE_MTL")+m.Groups["slot"].Value+Add(TexturePath(source,m)))+text[body.Length..];
-                    return Add(source,Utf8.GetBytes(text));
+                    string Localize(Match m)=>m.Groups["indent"].Value+(m.Groups["token"].Value.Contains("NOMIP",StringComparison.OrdinalIgnoreCase)?"$TEXTURE_NOMIP_MTL":"$TEXTURE_MTL")+m.Groups["slot"].Value+Add(TexturePath(source,m));
+                    string packed=packAll ? Texture.Replace(body,Localize) : PackEditedMaterial(draft,role,source,body,Localize);
+                    return Add(source,Utf8.GetBytes(packed+text[body.Length..]));
                 }
-                data["model"]=Add(draft.Assets["model"]);data["material"]=Material(draft.Assets["material"]);
-                foreach(string key in new[]{"material_fall","material_winter"})if(draft.Assets.TryGetValue(key,out string? seasonMaterial))data["seasons"]![key]=Material(seasonMaterial);
-                if(draft.GeneratedPreview==null&&draft.Assets.TryGetValue("preview",out string? preview))data["preview"]=Path.GetFileName(folder)+"/"+Add(preview);
-                if(draft.Assets.TryGetValue("preview_top",out string? top))data["preview_top"]=Path.GetFileName(folder)+"/"+Add(top);
+                if(packAll)data["model"]=Add(draft.Assets["model"]);
+                foreach(string key in new[]{"material","material_fall","material_winter"}){
+                    if((!packAll&&!draft.EditedMaterials.Contains(key))||!draft.Assets.TryGetValue(key,out string? materialPath))continue;
+                    var owner=key=="material"?data:data["seasons"]!.AsObject();
+                    owner[key]=Material(materialPath,key);
+                }
+                if(draft.IsNew||draft.AssetsChanged){
+                    if(draft.GeneratedPreview==null&&draft.Assets.TryGetValue("preview",out string? preview))data["preview"]=Path.GetFileName(folder)+"/"+Add(preview);
+                    if(draft.Assets.TryGetValue("preview_top",out string? top))data["preview_top"]=Path.GetFileName(folder)+"/"+Add(top);
+                }
                 if((draft.IsNew||draft.Existing?.IsNative==true)&&draft.Template is {} template)foreach(var asset in draft.OriginalAssets){
                     string filename=Path.GetFileName(asset.Key);
                     if(IsBillboard(filename,template.InternalName)&&(!appearanceChanged||!IsGeneratedBillboard(filename,template.InternalName))){
@@ -319,6 +351,32 @@ internal sealed class TreeContentLibrary
             }
         }
     }
+    string PackEditedMaterial(TreeContentDraft draft,string role,string source,string body,MatchEvaluator localize)
+    {
+        var existing=draft.Existing!;
+        var owner=role=="material"?existing.Data:existing.Data["seasons"]!.AsObject();
+        string original=ResolveAsset(owner,role,existing.Folder,existing.Location);
+        var blocks=CatalogueMaterialBlocks.Read(ActiveMaterial(draft,original));
+        return CatalogueMaterialBlocks.Map(body,(name,block)=>
+        {
+            if(!blocks.TryGetValue(name,out string? before))return Texture.Replace(block,localize);
+            var slots=Texture.Matches(before).ToDictionary(m=>m.Groups["slot"].Value.Trim());
+            return Texture.Replace(block,line=>
+            {
+                if(slots.TryGetValue(line.Groups["slot"].Value.Trim(),out var prior))
+                {
+                    // The importer stages every DDS. Keep an unedited binding's authored
+                    // token and path, including a media-relative texture shared elsewhere.
+                    string path=TexturePath(original,prior);
+                    if(!IsGeneratedBillboard(Path.GetFileName(path),existing.InternalName) &&
+                        draft.OriginalAssets[path].AsSpan().SequenceEqual(draft.OriginalAssets[TexturePath(source,line)]))
+                        return prior.Value;
+                }
+                return localize(line);
+            });
+        });
+    }
+
     bool AppearanceChanged(TreeContentDraft draft)
     {
         if(draft.Template is not {} source)return true;
@@ -354,25 +412,32 @@ internal sealed class TreeContentLibrary
         var issues=new Dictionary<string,string>();
         int requiredSlots=0;
         if(!draft.Assets.TryGetValue("model",out string? modelPath))issues["model"]="Choose a tree model.";
-        else try{
-            var model=NmfReader.Read(draft.OriginalAssets[modelPath],modelPath);var extent=model.Bounds.Extent;
-            if(model.Bounds.IsEmpty||!float.IsFinite(extent.X)||!float.IsFinite(extent.Y)||!float.IsFinite(extent.Z)||extent.Y<=0||(extent.X<=0&&extent.Z<=0)||!model.Meshes.Any(m=>m.Indices.Length>=3))
-                throw new IOException("The tree model must contain triangles with finite, nonzero dimensions.");
-            requiredSlots=model.Meshes.SelectMany(m=>m.Ranges).Select(r=>r.MaterialIndex+1).DefaultIfEmpty(0).Max();
-            if(requiredSlots>model.MaterialNames.Count)throw new IOException("The tree model references a material outside its NMF material table.");
-        }catch(Exception e)when(e is IOException or InvalidDataException or ArgumentException){issues["model"]=e.Message;}
+        else try{requiredSlots=RequiredModelSlots(draft,modelPath);}
+        catch(Exception e)when(e is IOException or InvalidDataException or ArgumentException){issues["model"]=e.Message;}
         foreach(var (role,season) in new[]{("material","Grow"),("material_fall","Fall"),("material_winter","Winter")}){
             if(!draft.Seasonal&&role!="material")continue;
             if(!draft.Assets.TryGetValue(role,out string? path)){issues[role]="Choose the "+season+" material.";continue;}
-            try{
-                string body=ActiveMaterial(draft,path);
-                var materials=MtlMaterials.Parse(body.TrimStart('\uFEFF').Replace("$TEXTURE_MTL_NOMIP","$TEXTURE_NOMIP_MTL",StringComparison.OrdinalIgnoreCase));
-                if(materials.Count==0||materials.Count<requiredSlots||materials.Any(m=>string.IsNullOrWhiteSpace(m.DiffuseTexture))||materials.Select(m=>m.Name.Trim('"')).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=materials.Count)
-                    throw new IOException("The "+season+" material needs a named submaterial and diffuse texture for each model slot.");
-                ValidateTreeTextures(draft,path,body);
-            }catch(Exception e)when(e is IOException or InvalidDataException or ArgumentException){issues[role]=e.Message;}
+            try{ValidateMaterial(draft,path,season,requiredSlots);}
+            catch(Exception e)when(e is IOException or InvalidDataException or ArgumentException){issues[role]=e.Message;}
         }
         return issues;
+    }
+    static int RequiredModelSlots(TreeContentDraft draft,string path)
+    {
+        var model=NmfReader.Read(draft.OriginalAssets[path],path);var extent=model.Bounds.Extent;
+        if(model.Bounds.IsEmpty||!float.IsFinite(extent.X)||!float.IsFinite(extent.Y)||!float.IsFinite(extent.Z)||extent.Y<=0||(extent.X<=0&&extent.Z<=0)||!model.Meshes.Any(m=>m.Indices.Length>=3))
+            throw new IOException("The tree model must contain triangles with finite, nonzero dimensions.");
+        int required=model.Meshes.SelectMany(m=>m.Ranges).Select(r=>r.MaterialIndex+1).DefaultIfEmpty(0).Max();
+        if(required>model.MaterialNames.Count)throw new IOException("The tree model references a material outside its NMF material table.");
+        return required;
+    }
+    void ValidateMaterial(TreeContentDraft draft,string path,string season,int requiredSlots)
+    {
+        string body=ActiveMaterial(draft,path);
+        var materials=MtlMaterials.Parse(body.TrimStart('\uFEFF').Replace("$TEXTURE_MTL_NOMIP","$TEXTURE_NOMIP_MTL",StringComparison.OrdinalIgnoreCase));
+        if(materials.Count==0||materials.Count<requiredSlots||materials.Any(m=>string.IsNullOrWhiteSpace(m.DiffuseTexture))||materials.Select(m=>m.Name.Trim('"')).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=materials.Count)
+            throw new IOException("The "+season+" material needs a named submaterial and diffuse texture for each model slot.");
+        ValidateTreeTextures(draft,path,body);
     }
     void ValidateTreeTextures(TreeContentDraft draft,string path,string body)
     {

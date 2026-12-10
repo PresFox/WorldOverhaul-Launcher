@@ -51,7 +51,8 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         var details=new StackPanel{Spacing=8};
         var settings=new StackPanel{Spacing=8,Margin=new(8)};
         var files=new CatalogueAppearanceTable(null,"Auto,*","Material","File");
-        materialControls=new CatalogueModelMaterialControls(CurrentMaterial,RefreshModel,modelHelp:true,materialFiles:files);
+        materialControls=new CatalogueModelMaterialControls(CurrentMaterial,RefreshModel,modelHelp:true,materialFiles:files,
+            editTexture:submaterial=>_ = EditTexture(submaterial),textureEditIssue:TextureEditIssue);
         save=Button("Save changes",()=>{},"SaveElectricityContent","saveAction");
         var name=new TextBox{Name="ElectricityContentName",Text=draft.Name};
         name.TextChanged+=(_,_)=>{draft.Name=name.Text??"";RefreshCompletion();};
@@ -197,6 +198,12 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         if(string.IsNullOrWhiteSpace(owner["materials"]?[part]?["material"]?.GetValue<string>()))return null;
         return new(owner,part,draft.MaterialPath(part,appearance),draft.MaterialText(part,appearance));
     }
+    private string? TextureEditIssue()
+    {
+        if(models.SelectedKey is not string part || string.IsNullOrWhiteSpace(draft.Data["models"]?[part]?.GetValue<string>()))
+            return "Choose a model to edit its textures.";
+        return Issue(()=>{if(!File.Exists(draft.Asset(part)))throw new IOException("The selected model file is missing.");});
+    }
     private void RefreshRecipe()
     {
         string priceYear=recipe.Children.OfType<CatalogueRecipeEditor>().FirstOrDefault()?.PriceEra??"mid";
@@ -283,6 +290,24 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
                 imported=null;
             }finally{imported?.Dispose();}
             RefreshAssets();notifications.Success("Model imported.");
+        }catch(Exception e){notifications.Error(e.Message);}
+    }
+
+    private async Task EditTexture(string submaterial)
+    {
+        if(TopLevel.GetTopLevel(this) is not Window owner || busy || disposed || models.SelectedKey is not string part)return;
+        try{
+            string? appearance=variantIds.ElementAtOrDefault(variant.SelectedIndex);
+            var edited=await CatalogueModelImportDialog.EditTextureAsync(owner,library.GameRoot,draft.Asset(part),
+                draft.MaterialPath(part,appearance),submaterial);
+            if(edited==null)return;
+            try{
+                if(disposed)return;
+                library.ImportTextureEdit(draft,part,edited.MaterialPath??throw new IOException("Missing edited material."),appearance);
+                modelImports.Add(edited);
+                edited=null;
+            }finally{edited?.Dispose();}
+            RefreshAssets();notifications.Success("Textures updated. Save to keep the changes.");
         }catch(Exception e){notifications.Error(e.Message);}
     }
 

@@ -22,9 +22,15 @@ internal sealed partial class JunctionSignalsEditor
         return lamp;
     }
 
-    internal static JsonObject[] PhaseLamps(JsonObject head, string phase) =>
+    static bool IsPedestrianGroup(string group) => group.StartsWith("ped_", StringComparison.OrdinalIgnoreCase);
+
+    static IEnumerable<string> FamilyGroups(bool pedestrian) =>
+        Groups.Where(group => IsPedestrianGroup(group) == pedestrian);
+
+    internal static JsonObject[] PhaseLamps(JsonObject head, string phase, bool pedestrian = false) =>
         head["lights"]!.AsArray().OfType<JsonObject>()
-            .Where(lamp => Text(lamp["light"]).Equals(phase, StringComparison.OrdinalIgnoreCase)).ToArray();
+            .Where(lamp => Text(lamp["light"]).Equals(phase, StringComparison.OrdinalIgnoreCase) &&
+                IsPedestrianGroup(Text(lamp["group"])) == pedestrian).ToArray();
 
     internal static void SetLampFace(JsonObject lamp, string face)
     {
@@ -37,18 +43,18 @@ internal sealed partial class JunctionSignalsEditor
         rotation[1] = side * 90.0;
     }
 
-    internal static string? NextLampGroup(JsonObject head, string phase)
+    internal static string? NextLampGroup(JsonObject head, string phase, bool pedestrian = false)
     {
-        var existing = PhaseLamps(head, phase);
-        return Groups.FirstOrDefault(group => (phase != "pause" || !group.StartsWith("ped_", StringComparison.Ordinal)) &&
-            !existing.Any(lamp => Text(lamp["group"]) == group));
+        if (pedestrian && phase == "pause") return null;
+        var existing = PhaseLamps(head, phase, pedestrian);
+        return FamilyGroups(pedestrian).FirstOrDefault(group => !existing.Any(lamp => Text(lamp["group"]) == group));
     }
 
-    internal static JsonObject? AddPhaseLamp(JsonObject head, string phase, bool crossing, string? texture)
+    internal static JsonObject? AddPhaseLamp(JsonObject head, string phase, bool crossing, string? texture, bool pedestrian = false)
     {
-        string? group = crossing ? NextLampGroup(head, phase) : null;
+        string? group = crossing ? NextLampGroup(head, phase, pedestrian) : null;
         if (crossing && group == null) return null;
-        var existing = PhaseLamps(head, phase);
+        var existing = PhaseLamps(head, phase, pedestrian);
         string face = group?.Split('_')[1] ?? Faces.FirstOrDefault(side => !existing.Any(lamp => Text(lamp["face"]) == side)) ?? "front";
         string stem = phase + "_" + face, id = stem;
         var lights = head["lights"]!.AsArray();
@@ -61,9 +67,9 @@ internal sealed partial class JunctionSignalsEditor
         return lamp;
     }
 
-    internal static void SetPhaseTexture(JsonObject head, string phase, string texture)
+    internal static void SetPhaseTexture(JsonObject head, string phase, string texture, bool pedestrian = false)
     {
-        foreach (var lamp in PhaseLamps(head, phase)) lamp["emissive"] = texture;
+        foreach (var lamp in PhaseLamps(head, phase, pedestrian)) lamp["emissive"] = texture;
     }
 
     static JsonObject Head() => new()

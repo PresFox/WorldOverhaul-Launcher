@@ -1,5 +1,7 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using WorldOverhaul.BuildingEditor.Formats;
+using WorldOverhaul.BuildingEditor.Formats.Convert;
 namespace WorldOverhaul.Injector;
 internal static class ElectricityContentLibraryTests
 {
@@ -102,6 +104,7 @@ internal static class ElectricityContentLibraryTests
         string restoredNormal=CatalogueMaterialTuning.TexturePath(CatalogueMaterialTuning.TextureLine.Matches(restoredBody).First(line=>line.Groups["slot"].Value=="2"),
             restored.MaterialPath(variantRole,variantId),Path.Combine(Path.GetDirectoryName(fixture)!,"media_soviet"));
         Require(File.ReadAllBytes(restoredNormal).AsSpan().SequenceEqual(sourceNormal),"Reopened bump slider restores original DDS exactly");
+        CheckTextureEdit(library, restored, variantId, variantRole, materialName);
         var slotCandidate = library.Load().SelectMany(e => library.Edit(e).Roles.Select(r => (Entry:e, Role:r)))
             .First(candidate => WorldOverhaul.BuildingEditor.Formats.NmfReader.Read(File.ReadAllBytes(library.Edit(candidate.Entry).Asset(candidate.Role)), "fixture").Meshes.SelectMany(m=>m.Ranges).Any(r=>r.MaterialIndex>0));
         var fallbackDraft=library.Edit(library.Load().Single(e=>e.Id==native.Id));
@@ -186,6 +189,41 @@ internal static class ElectricityContentLibraryTests
         Console.WriteLine($"Electricity catalogue data tests passed: {entries.Count} entries; fixture {fixture}");
         return 0;
     }
+    static void CheckTextureEdit(ElectricityContentLibrary library, ElectricityContentDraft draft, string variant, string role, string submaterial)
+    {
+        string model = draft.Asset(role), oldMaterial = draft.MaterialPath(role, variant);
+        byte[] oldBytes = File.ReadAllBytes(oldMaterial);
+        var oldModels = draft.Data["models"]!.DeepClone();
+        var defaultMaterials = draft.Data["materials"]!.DeepClone();
+        var otherVariant = draft.Data["variants"]![1]!.DeepClone();
+        var record = CatalogueMaterialTuning.Records(draft.Owner(variant), role)![submaterial]!.AsObject();
+        var diffuse = record["diffuse"]!.DeepClone();
+        record["normal_strength"] = .75;
+        using var session = new CatalogueModelImportSession(library.GameRoot);
+        session.PreloadNative(model, oldMaterial);
+        string input = Path.Combine(library.GameRoot, "replacement-normal.dds");
+        byte[] bytes = DdsWriter.Encode(new RgbaImage(4,4,Enumerable.Range(0,16).SelectMany(_=>new byte[]{178,191,211,255}).ToArray()));
+        File.WriteAllBytes(input, bytes);
+        session.SetTexture(submaterial, SurfaceTextureKind.Normal, input);
+        using var edited = session.CompleteTextureEdit() ?? throw new Exception("Changed normal produced no texture edit");
+        library.ImportTextureEdit(draft, role, edited.MaterialPath!, variant);
+        Require(draft.ImportedModels.Count == 0 && draft.PendingAssets.Keys.All(path => !path.EndsWith(".nmf", StringComparison.OrdinalIgnoreCase)),
+            "Texture edits only stage the selected material and its textures");
+        var reopened = library.Edit(library.Save(draft));
+        Require(JsonNode.DeepEquals(reopened.Data["models"], oldModels) && reopened.Asset(role) == model &&
+            JsonNode.DeepEquals(reopened.Data["materials"], defaultMaterials) && JsonNode.DeepEquals(reopened.Data["variants"]![1], otherVariant),
+            "Texture edit preserves models and other appearances");
+        var saved = CatalogueMaterialTuning.Records(reopened.Owner(variant), role)![submaterial]!;
+        Require(JsonNode.DeepEquals(saved["diffuse"], diffuse) && saved["normal_strength"]!.GetValue<double>() == .75 &&
+            File.ReadAllBytes(reopened.Local(saved["normal_source"]!.GetValue<string>())).AsSpan().SequenceEqual(bytes),
+            "Texture edit retains slider strengths and stores the replacement normal as the source");
+        string body = CatalogueMaterialBlocks.Read(reopened.MaterialText(role, variant))[submaterial];
+        var line = CatalogueMaterialTuning.TextureLine.Matches(body).Single(match => match.Groups["slot"].Value == "2");
+        string map = CatalogueMaterialTuning.TexturePath(line, reopened.MaterialPath(role, variant), Path.Combine(library.GameRoot, "media_soviet"));
+        Require(File.ReadAllBytes(map).AsSpan().SequenceEqual(CatalogueNormalMap.Bake(bytes,.75)) &&
+            File.ReadAllBytes(oldMaterial).AsSpan().SequenceEqual(oldBytes), "Saved game MTL uses the retuned replacement and preserves its authored source");
+    }
+
     static void CheckPreviewReferences(ElectricityContentDraft draft,string role,string media,string? variant=null)
     {
         string materialPath=draft.MaterialPath(role,variant);

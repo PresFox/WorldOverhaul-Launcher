@@ -43,6 +43,7 @@ public sealed record NativeViewerBillboard(string Id, string Texture, NativeView
     float Width, float Height, NativeViewerColor Color, bool Visible = true, bool Pickable = true, bool DepthTest = true,
     NativeViewerBillboardStyle Style = NativeViewerBillboardStyle.Sprite, float Strength = 1);
 public sealed record NativeViewerRoadEditTarget(int LaneIndex, string Kind);
+public sealed record NativeViewerJunctionSignal(string Element, string Family, string Phase);
 public sealed record NativeViewerClick(string Button, float X, float Y, string HitKind, string? ObjectId, NativeViewerVector? WorldPosition,
     NativeViewerRoadEditTarget? EditTarget = null, long SceneRevision = 0);
 public sealed record NativeViewerHover(float X, float Y, string HitKind, string? ObjectId, NativeViewerVector? WorldPosition,
@@ -326,7 +327,21 @@ public sealed class NativeViewerClient : IAsyncDisposable
 
     /// <summary>Shows the draft signal and sign assemblies on a road junction in the selected era.</summary>
     public Task<JsonElement> SetJunctionPreviewAsync(string catalogue, string era, bool preserveView, CancellationToken token = default) =>
-        SendAsync("setJunctionPreview", new { catalogue = Path.GetFullPath(catalogue), era, preserveView }, token);
+        SetJunctionPreviewAsync(catalogue, era, preserveView, null, token);
+
+    public Task<JsonElement> SetJunctionPreviewAsync(string catalogue, string era, bool preserveView,
+        NativeViewerJunctionSignal? signal, CancellationToken token)
+    {
+        catalogue = Path.GetFullPath(catalogue);
+        return SendAsync("setJunctionPreview", signal == null ? new { catalogue, era, preserveView } : (object)new {
+            catalogue, era, preserveView, signalElement = signal.Element, signalFamily = signal.Family, signalPhase = signal.Phase
+        }, token);
+    }
+
+    public Task<JsonElement> SetJunctionSignalPhaseAsync(long sceneRevision, NativeViewerJunctionSignal? signal, CancellationToken token = default) =>
+        SendAsync("setJunctionSignalPhase", signal == null ? new { sceneRevision } : (object)new {
+            sceneRevision, element = signal.Element, family = signal.Family, phase = signal.Phase
+        }, token);
 
     public Task<JsonElement> FocusJunctionElementAsync(string element, long sceneRevision, CancellationToken token = default) =>
         SendAsync("focusJunctionElement", new { element, sceneRevision }, token);
@@ -537,7 +552,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
 
     static TimeSpan CommandTimeout(string command) => command switch {
         "loadRoad" or "setRoadEra" or "loadRail" or "setRailEra" or "loadBridge" or "setBridgeEra" or "loadModel" or "replaceModelInstances" or
-        "replaceAssetScene" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or
+        "replaceAssetScene" or "setJunctionPreview" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or
         "setSeason" or "setTerrainPreset" or "digTerrain" or "resetTerrainEdits" or "resize" or "addBillboard" or "updateBillboard" or
         "clearRoad" or "clearRail" or "clearTrees" or "setEnvironment" or "setUnderground"
             => TimeSpan.FromSeconds(120),

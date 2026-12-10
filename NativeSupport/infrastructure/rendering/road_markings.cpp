@@ -1541,18 +1541,20 @@ bool Build(std::span<const ManagedSegmentSnapshot> segments, const ManagedJuncti
                                 signalGroup=control.signalGroup;
                     }
                     if (signalGroup) {
-                        if (!materials.stopLine) {fail(j.id,ps->id,pl->definitionLaneIndex,Kind::StopLine,FailureReason::MissingMaterial);continue;}
                         const float sign=forward ? -1.f : 1.f;
                         const float stopNear=limit-sign*T().stopLineOffset, stopFar=stopNear+sign*T().stopLineLength;
-                        Decal line{Kind::StopLine,ps->id,pl->definitionLaneIndex,j.id,materials.stopLine};
-                        line.approach=a.id;
-                        // Installed atlas: full-width solid band at Y29..122 in
-                        // a 512x1024 texture. Crop its blank area, not the lane.
-                        if (!PrepareLaneMarking(line,*ps,*pl,std::min(stopNear,stopFar),std::max(stopNear,stopFar),
-                            lookup.Network(ps->id),next,pl->widthMeters,29.f/1024.f,123.f/1024.f)) {
-                            fail(j.id,ps->id,pl->definitionLaneIndex,Kind::StopLine,FailureReason::Geometry);continue;
+                        // The stopping zone and arrow position survive a design that omits its stop line.
+                        if (materials.stopLine) {
+                            Decal line{Kind::StopLine,ps->id,pl->definitionLaneIndex,j.id,materials.stopLine};
+                            line.approach=a.id;
+                            // Installed atlas: full-width solid band at Y29..122 in
+                            // a 512x1024 texture. Crop its blank area, not the lane.
+                            if (!PrepareLaneMarking(line,*ps,*pl,std::min(stopNear,stopFar),std::max(stopNear,stopFar),
+                                lookup.Network(ps->id),next,pl->widthMeters,29.f/1024.f,123.f/1024.f)) {
+                                fail(j.id,ps->id,pl->definitionLaneIndex,Kind::StopLine,FailureReason::Geometry);continue;
+                            }
+                            if (!line.vertices.empty()) next.push_back(std::move(line));
                         }
-                        if (!line.vertices.empty()) next.push_back(std::move(line));
                         limit=stopFar+sign*T().stopLineArrowGap; // ROAD_MARKING_STOP_LINE_ARROW_GAP between arrow tip and stop line
                     }
                     void* material = mask ? materials.arrows[mask] : nullptr;

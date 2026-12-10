@@ -6,6 +6,7 @@
 #include <array>
 #include <map>
 #include "shader_profile.h"
+#include "junction_signal_preview.h"
 namespace wo_infrastructure::registry { struct LaneDefinition; }
 namespace wo_infrastructure::builder::geometry_probe { struct RoadProbeLayer; }
 namespace native_viewer {
@@ -27,6 +28,7 @@ struct RoadPreviewLayer {
     bool native_uv{};
     // Sampling follows the published/cut scene, not the original probe order.
     bool road_user_surface{true};
+    bool catalogue_junction_marking{};
     void set_probe_vertices(const wo_infrastructure::builder::geometry_probe::RoadProbeLayer& source);
 };
 struct RoadPreviewAccessory {
@@ -50,6 +52,7 @@ struct RoadPreviewLight {
     std::filesystem::path signal_texture;
     float signal_size{};
     float signal_strength{1};
+    std::optional<JunctionSignalLens> signal_lens;
     std::array<float,3> signal_forward{0,0,1};
     bool ground_patch{true};
     // Vehicle emitters provide an explicit display diameter. Catalogue lamps

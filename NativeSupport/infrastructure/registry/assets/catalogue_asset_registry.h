@@ -70,6 +70,15 @@ struct JunctionPedestrianCrossing : JunctionTrafficLight
 {
     std::array<JunctionCrossingGroup, 4> groups;
 };
+inline constexpr wchar_t JunctionMarkingCrossing[] = L"pedestrian_crossing";
+inline constexpr wchar_t JunctionMarkingStopLine[] = L"intersection_stop_line";
+inline constexpr wchar_t JunctionMarkingGiveWay[] = L"intersection_shark_teeth";
+struct JunctionMarkings
+{
+    C3D_MATERIAL *crossing{};
+    C3D_MATERIAL *stopLine{};
+    C3D_MATERIAL *giveWay{};
+};
 struct CatalogueSignAssembly
 {
     C3D_MESH *pole{};
@@ -160,6 +169,7 @@ struct CatalogueAssetEra
     std::vector<RepeatedObjectLightPoint> lamps;
     // junctions/traffic_light: resolved assembly and variable-length light list.
     std::optional<JunctionTrafficLight> trafficLight;
+    JunctionMarkings junctionMarkings;
     std::optional<JunctionPedestrianCrossing> pedestrianCrossing;
     std::optional<CatalogueSignAssembly> priorityMain;
     std::optional<CatalogueSignAssembly> priorityGiveway;

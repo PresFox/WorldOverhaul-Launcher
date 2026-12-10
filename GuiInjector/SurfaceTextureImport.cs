@@ -16,6 +16,13 @@ internal static class SurfaceTextureImport
         CatalogueTextureImport.Prepare(sourcePath, kind, stagingDirectory, roadSurface: true);
 }
 
+internal static class JunctionMarkingTextureImport
+{
+    internal static SurfaceTextureImportResult Prepare(string sourcePath, string stagingDirectory) =>
+        CatalogueTextureImport.Prepare(sourcePath, SurfaceTextureKind.Diffuse, stagingDirectory,
+            roadSurface: false, junctionMarking: true);
+}
+
 internal static class CatalogueTextureImport
 {
     const uint Dxt5 = 0x35545844;
@@ -24,7 +31,8 @@ internal static class CatalogueTextureImport
 
     // The calling editor owns this staging directory until it saves or closes.
     // Snapshot even compatible DDS files so a later external edit cannot change the selection.
-    internal static SurfaceTextureImportResult Prepare(string sourcePath, SurfaceTextureKind kind, string stagingDirectory, bool roadSurface)
+    internal static SurfaceTextureImportResult Prepare(string sourcePath, SurfaceTextureKind kind, string stagingDirectory,
+        bool roadSurface, bool junctionMarking = false)
     {
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         if (extension is not (".png" or ".jpg" or ".jpeg" or ".dds"))
@@ -52,13 +60,13 @@ internal static class CatalogueTextureImport
         }
 
         int across = Math.Min(width, height), along = Math.Max(width, height);
-        bool rotated = roadSurface && width > height;
+        bool rotated = (roadSurface || junctionMarking) && width > height;
         bool diffuse = kind == SurfaceTextureKind.Diffuse;
         bool lowResolution = roadSurface && diffuse && (across < 512 || along < 2048);
         bool unchanged = isDds && (roadSurface
             ? !rotated && SurfaceLibrary.IsImportSize((uint)width, (uint)height) &&
               SurfaceLibrary.DescribeDds(source, out _, out _, out uint format) == null && (!diffuse || format == Dxt5)
-            : along <= DdsImage.MaxDimension);
+            : !rotated && along <= DdsImage.MaxDimension);
         byte[] output = source;
         string message;
         if (unchanged)

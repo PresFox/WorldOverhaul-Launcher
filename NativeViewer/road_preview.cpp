@@ -322,6 +322,7 @@ void append_junction_controls(RoadPreviewData& result,const RoadJunctionControls
     for(const auto& glow:controls.glows) {
         RoadPreviewLight light;light.x=glow.position.x;light.y=glow.position.y;light.z=glow.position.z;
         light.signal_texture=descriptors.find(glow.texture).absolutePath;light.signal_size=glow.size;light.signal_strength=glow.strength;
+        light.signal_lens=glow.preview_lens;
         light.signal_forward={glow.forward.x,glow.forward.y,glow.forward.z};result.lights.push_back(std::move(light));
     }
 }
@@ -340,10 +341,12 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
     if(!cpu::PrepareRenderContent(sources,network,prepared,registry,{},nullptr,nullptr,nullptr,&diagnostics) ||
         !prepared.meshes || diagnostics.undrawn || diagnostics.skippedFills || diagnostics.skippedApproaches)
         throw std::runtime_error("Production junction geometry could not prepare the complete preview scene.");
-    const auto append_native=[&](std::span<const gpu::NativeInfrastructureVertex> vertices,void* material,std::string id,bool ground=true) {
+    const auto append_native=[&](std::span<const gpu::NativeInfrastructureVertex> vertices,void* material,std::string id,
+        bool ground=true,bool catalogue_marking=false) {
         if(vertices.empty())return;
         const auto& asset=descriptors.find(material);
         RoadPreviewLayer layer;layer.id=std::move(id);layer.material_path=asset.absolutePath;layer.road_user_surface=ground;
+        layer.catalogue_junction_marking=catalogue_marking;
         layer.shader_profile=ground?SurfaceShaderProfile::Road:SurfaceShaderProfile::Wire;
         layer.material_is_texture=asset.kind==reg::AssetKind::Texture;
         layer.texture_rotation_degrees=asset.textureRotationDegrees.value_or(0);layer.native_uv=true;
@@ -384,11 +387,12 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
     const wchar_t* arrow_names[]{L"",L"arrow_straight",L"arrow_left",L"arrow_straight_left",L"arrow_right",
         L"arrow_straight_right",L"arrow_left_right",L"arrow_straight_left_right"};
     for(unsigned i=1;i<8;++i)if(const auto* marking=registry->FindRoadMarking(arrow_names[i],0))materials.arrows[i]=marking->material;
-    if(!catalogue_overview) {
-        if(const auto* marking=registry->FindRoadMarking(L"pedestrian_crossing",0))materials.crossing=marking->material;
+    const auto catalogue=registry->CatalogueAssets();
+    if(const auto* junction=catalogue?catalogue->Junctions():nullptr) {
+        if(!catalogue_overview)materials.crossing=junction->junctionMarkings.crossing;
+        materials.stopLine=junction->junctionMarkings.stopLine;
     }
     if(const auto* marking=registry->FindRoadMarking(L"one_way_marker_30",90)){materials.oneWay=marking->material;materials.interval=float(marking->repeated);}
-    if(const auto* marking=registry->FindRoadMarking(L"intersection_stop_line",0))materials.stopLine=marking->material;
     materials.guidance.enabled=true;materials.guidance.laneEnd=materials.stopLine;
     if(const auto* marking=registry->FindRoadMarking(paint::MergeLeftMarking,0))materials.guidance.mergeLeft=marking->material;
     if(const auto* marking=registry->FindRoadMarking(paint::MergeRightMarking,0))materials.guidance.mergeRight=marking->material;
@@ -402,7 +406,9 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
     for(std::size_t i=0;i<decals.size();++i) {
         const auto& decal=decals[i];
         const auto prefix=decal.junction?scene_junction_prefix(decal.junction):scene_road_prefix(decal.segment);
-        append_native(decal.vertices,decal.material,prefix+"paint_"+std::to_string(i));
+        const bool catalogue_marking=catalogue_overview&&(decal.kind==paint::Kind::StopLine||
+            decal.kind==paint::Kind::Yield||decal.kind==paint::Kind::Crossing);
+        append_native(decal.vertices,decal.material,prefix+"paint_"+std::to_string(i),true,catalogue_marking);
         if(decal.kind==paint::Kind::Crossing && !decal.vertices.empty()) {
             float min_x=1e6f,max_x=-1e6f,min_z=1e6f,max_z=-1e6f;
             for(const auto& v:decal.vertices) {
@@ -438,8 +444,9 @@ void append_catalogue_crossing(RoadPreviewData& result,const RoadJunctionTopolog
     const auto arm=std::find_if(topology.pieces.begin(),topology.pieces.end(),
         [](const auto& piece){return piece.id==preview_cross_left_road_id;});
     if(arm==topology.pieces.end())throw std::runtime_error("The junction catalogue fixture requires a left approach.");
-    const auto* marking=registry.FindRoadMarking(L"pedestrian_crossing",0);
-    if(!marking||!marking->material)throw std::runtime_error("The junction catalogue fixture requires a crossing material.");
+    const auto catalogue=registry.CatalogueAssets();
+    const auto& appearance=*catalogue->Junctions();
+    if(!appearance.junctionMarkings.crossing&&!appearance.pedestrianCrossing)return;
 
     // The painter uses straight local Z stations. The left arm travels along
     // world +X, so local Z is world X and local X points towards world -Z.
@@ -454,9 +461,12 @@ void append_catalogue_crossing(RoadPreviewData& result,const RoadJunctionTopolog
     constexpr float distance_from_corner=13.f;
     const std::array<float,1> stations{-result.width*.5f-distance_from_corner};
     const auto& road=std::get<reg::RoadDefinitionData>(definition.domainData);
-    auto layers=build_crossing_preview(road,local,stations,descriptors.find(marking->material).absolutePath,
-        &result.junction_crossings);
-    if(layers.empty())throw std::runtime_error("The junction catalogue fixture requires painted zebra geometry.");
+    std::vector<RoadPreviewLayer> layers;
+    if(const auto material=appearance.junctionMarkings.crossing) {
+        layers=build_crossing_preview(road,local,stations,descriptors.find(material).absolutePath,
+            &result.junction_crossings);
+        if(layers.empty())throw std::runtime_error("The junction catalogue fixture requires painted zebra geometry.");
+    }
     const auto turn_into_arm=[](float& x,float& z) { const float local_x=x; x=z; z=-local_x; };
     const auto place_on_arm=[&](float& x,float& z) { turn_into_arm(x,z); z+=arm_z; };
     for(auto& footprint:result.junction_crossings) {
@@ -467,6 +477,7 @@ void append_catalogue_crossing(RoadPreviewData& result,const RoadJunctionTopolog
     float low=std::numeric_limits<float>::max(),high=-low;
     for(auto& layer:layers) {
         layer.id=scene_road_prefix(arm->id)+layer.id;
+        layer.catalogue_junction_marking=true;
         for(auto& vertex:layer.vertices) {
             low=std::min(low,vertex.z);high=std::max(high,vertex.z);
             place_on_arm(vertex.x,vertex.z);
@@ -476,9 +487,10 @@ void append_catalogue_crossing(RoadPreviewData& result,const RoadJunctionTopolog
         result.layers.push_back(std::move(layer));
     }
 
-    const auto catalogue=registry.CatalogueAssets();
-    if(const auto& crossing=catalogue->Junctions()->pedestrianCrossing;crossing) {
-        auto controls=prepare_road_pedestrian_signals(*crossing,road,local,(low+high)*.5f,high-low,
+    if(const auto& crossing=appearance.pedestrianCrossing;crossing) {
+        const float station=low<=high?(low+high)*.5f:stations.front();
+        const float width=low<=high?high-low:result.crossing_width;
+        auto controls=prepare_road_pedestrian_signals(*crossing,road,local,station,width,
             [&](void* mesh){return junction_mesh_source(descriptors,mesh);});
         for(auto& model:controls.models) {
             place_on_arm(model.position.x,model.position.z);
@@ -1037,6 +1049,9 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
         append_catalogue_crossing(result,*topology,definition,*profiles.registry,descriptors);
         return result;
     }
+    std::filesystem::path crossing_texture;
+    if(const auto* junction=catalogue.registry->Junctions();junction&&junction->junctionMarkings.crossing)
+        crossing_texture=descriptors.find(junction->junctionMarkings.crossing).absolutePath;
     std::vector<RoadUserFootprint> connection_passages;
     std::optional<reg::InfrastructureDefinition> footpath_definition;
     std::vector<probe::RoadGeometryProbeBatch> footpath_connections;
@@ -1083,14 +1098,15 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
             const std::array<float,1> station{0.f};
             // This path has an authored width. Feed that width to the existing
             // crosswalk builder without changing the other junction crossings.
-            const auto crossing_width=values.Get(constants::Key::ROAD_MARKING_CROSSING_WIDTH).value();
-            values.Set(constants::Key::ROAD_MARKING_CROSSING_WIDTH,path_width);
-            auto crossing=build_crossing_preview(*road,batch,station,
-                paths.vfxRoot/L"roadmarkings"/L"pedestrian_crossing.dds",&result.junction_crossings);
-            values.Set(constants::Key::ROAD_MARKING_CROSSING_WIDTH,crossing_width);
-            result.layers.insert(result.layers.end(),std::make_move_iterator(crossing.begin()),std::make_move_iterator(crossing.end()));
-            result.crossing_stations.push_back(0.f);
-            std::sort(result.crossing_stations.begin(),result.crossing_stations.end());
+            if(!crossing_texture.empty()) {
+                const auto crossing_width=values.Get(constants::Key::ROAD_MARKING_CROSSING_WIDTH).value();
+                values.Set(constants::Key::ROAD_MARKING_CROSSING_WIDTH,path_width);
+                auto crossing=build_crossing_preview(*road,batch,station,crossing_texture,&result.junction_crossings);
+                values.Set(constants::Key::ROAD_MARKING_CROSSING_WIDTH,crossing_width);
+                result.layers.insert(result.layers.end(),std::make_move_iterator(crossing.begin()),std::make_move_iterator(crossing.end()));
+                result.crossing_stations.push_back(0.f);
+                std::sort(result.crossing_stations.begin(),result.crossing_stations.end());
+            }
             result.crossing_width=std::max(result.crossing_width,path_width);
             connection_passages.push_back({-result.width*.5f,result.width*.5f,-path_width*.5f-.3f,path_width*.5f+.3f});
             // Continue the same selected path across dividers, rather than
@@ -1110,13 +1126,12 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
             }
         }
     }
-    if(road&&!junction_scene&&crossing_preview_enabled(definition.directives,*road)) {
+    if(road&&!junction_scene&&!crossing_texture.empty()&&crossing_preview_enabled(definition.directives,*road)) {
         result.crossing_width=static_cast<float>(values.Get(constants::Key::ROAD_MARKING_CROSSING_WIDTH).value());
         // One-third and two-thirds along a road whose origin is its midpoint.
         if(length/3.f>result.crossing_width+2.f) {
             result.crossing_stations={-length/6.f,length/6.f};
-            auto crossings=build_crossing_preview(*road,batch,result.crossing_stations,
-                paths.vfxRoot/L"roadmarkings"/L"pedestrian_crossing.dds");
+            auto crossings=build_crossing_preview(*road,batch,result.crossing_stations,crossing_texture);
             result.layers.insert(result.layers.end(),std::make_move_iterator(crossings.begin()),std::make_move_iterator(crossings.end()));
         }
     }

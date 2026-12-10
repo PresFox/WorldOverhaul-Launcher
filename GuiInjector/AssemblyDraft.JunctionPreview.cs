@@ -30,6 +30,6 @@ internal sealed partial class AssemblyDraft
             return new NativeAssetModel(role, model, material, CatalogueMaterialBlocks.ApplyColours(text, tuning),
                 NormalMaps: CatalogueMaterialTuning.NormalMaps(tuning, text, material, Folder, Media));
         }).ToArray();
-        return new(models, Junction: new(era, view, emissives));
+        return new(models, Junction: new(era, view, emissives, JunctionMarkingAssets(view)));
     }
 }

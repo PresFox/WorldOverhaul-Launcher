@@ -254,18 +254,33 @@ internal sealed partial class AssemblyDraft : IDisposable
         CatalogueMaterialTuning.Clear(view,part.Role(view));
     }
 
-    internal void ImportMaterial(string era,AssemblyPart part,string path)
+    internal void ImportMaterial(string era,AssemblyPart part,string path,bool preserveTuning = false)
     {
         var view=Appearance(era);
         var assets=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         var material=ReadMaterial(path,assets);
-        string name=AssetName(material.Bytes,".mtl");
-        assets[name]=material.Bytes;
+        string name=preserveTuning && replacements.IsPaired(part.Material) ? part.Material : AssetName(material.Bytes,".mtl");
         foreach(var asset in assets) WriteStaged(asset.Key,asset.Value);
+        string role = part.Role(view);
+        // A newly imported NMF owns a same-name MTL. Compare its old maps before
+        // replacing that MTL, and publish its new tuning only after the write succeeds.
+        var tuning = new JsonObject();
+        if (preserveTuning && view[CatalogueMaterialTuning.Key] is {} previous)
+        {
+            tuning[CatalogueMaterialTuning.Key] = previous.DeepClone();
+            CatalogueMaterialTuning.RetainForTextureEdit(tuning,role,Resolve(part.Material),path,Media);
+        }
+        Configuration.SaveAtomicBytes(Configuration.Within(scratch,name),material.Bytes);
+        if (preserveTuning)
+        {
+            if (tuning.Remove(CatalogueMaterialTuning.Key, out var retained)) view[CatalogueMaterialTuning.Key] = retained;
+            else view.Remove(CatalogueMaterialTuning.Key);
+        }
+        else CatalogueMaterialTuning.Clear(view,role);
+        assets[name]=material.Bytes;
         foreach(var asset in assets) pending[asset.Key]=asset.Value;
         replacements.Track(assets.Keys);
         BindMaterial(view,part,name,material);
-        CatalogueMaterialTuning.Clear(view,part.Role(view));
     }
 
     MaterialPackage ReadMaterial(string path,Dictionary<string,byte[]> assets)
@@ -375,7 +390,7 @@ internal sealed partial class AssemblyDraft : IDisposable
                 if(part.Material.Length==0 || !File.Exists(Resolve(part.Material)))
                     throw new IOException("Choose the material for "+part.Label+" ("+era+").");
                 var settings=CatalogueMaterialTuning.Records(view,role);
-                if(settings!=null && !JsonNode.DeepEquals(settings,CatalogueMaterialTuning.Records(before,role)))
+                if(settings!=null && (pending.ContainsKey(part.Material) || !JsonNode.DeepEquals(settings,CatalogueMaterialTuning.Records(before,role))))
                 {
                     string path=Resolve(part.Material);
                     var material=Package(path,RoadText.BoundedText(path),settings,Keep);

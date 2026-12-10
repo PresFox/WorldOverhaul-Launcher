@@ -1,4 +1,5 @@
 using Avalonia;
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Avalonia.Controls;
@@ -47,6 +48,7 @@ internal static partial class CatalogueModelImportTests
                 var library = new RoadContentLibrary(runtime);
                 var entry = library.Load(RoadContentKind.Lights).Single(e => e.Id == origin.Id);
                 CheckOtherFormats(owner,game,inputs,library.Edit(entry));
+                CheckTextureMode(owner,game,inputs);
                 CheckNewAsset(owner,runtime,library,entry,inputs.Glb);
                 CheckParentRoundTrip(owner,runtime,library,entry,inputs);
                 CheckSeasonalModel(owner,sourceLibrary,runtime,inputs.Glb);
@@ -138,6 +140,73 @@ internal static partial class CatalogueModelImportTests
                 "embedded material keeps the GLB basename");
             CheckColour(Map(files.MaterialPath!,"glass",0,game), red:true);
         }
+    }
+
+    static void CheckTextureMode(Window owner, string game, Inputs input)
+    {
+        using var native = ReplacementModelImport.Stage(input.Obj, input.Mtl, decodeBytes: ModelTextureImport.DecodeImage);
+        string fixture = Path.Combine(game, "texture-mode");
+        Directory.CreateDirectory(fixture);
+        string material = Path.Combine(fixture, "authored.mtl");
+        string odd = Path.Combine(game, "media_soviet", "authored_odd.dds");
+        // Heights 29 and 32 both use eight DXT5 block rows. The last row is
+        // partially cropped at 29 pixels without changing the one-level payload.
+        byte[] atypical = DdsWriter.EncodeDxt5(new RgbaImage(16, 32, new byte[16 * 32 * 4]), mipChain: false);
+        BinaryPrimitives.WriteUInt32LittleEndian(atypical.AsSpan(12), 29);
+        Check(ModelTextureImport.ValidateDds(atypical, "authored_odd.dds", checkAspect: false) == (16, 29),
+            "atypical DDS fixture has the wrong geometry or payload");
+        File.WriteAllBytes(odd, atypical);
+        File.Copy(input.Dds, Path.Combine(fixture, "authored_normal.dds"));
+        const string suffix = "$END\n$SUBMATERIAL unused\n$TEXTURE_MTL 0 missing.dds\n";
+        string text = """
+            $SUBMATERIAL pole
+            $TEXTURE 0 authored_odd.dds
+            $DIFFUSECOLOR 0.3 0.4 0.5 0.6
+            $SUBMATERIAL glass
+            $TEXTURE 0 authored_odd.dds
+            $TEXTURE_MTL 1 authored_normal.dds
+            $TEXTURE 2 authored_odd.dds
+            $SPECULARCOLOR 0.6 0.7 0.8 1
+            """ + "\n" + suffix;
+        File.WriteAllText(material, text);
+        byte[] geometry = File.ReadAllBytes(native.ModelPath);
+
+        (CatalogueModelImportDialog Dialog, Task<ModelImportFiles?> Result) Open()
+        {
+            var result = CatalogueModelImportDialog.EditTextureAsync(owner, game, native.ModelPath, material, "glass", treeMaterial: true);
+            Pump();
+            var dialog = owner.OwnedWindows.OfType<CatalogueModelImportDialog>().Single();
+            Wait(() => Button(dialog,"SaveModelImport").IsEffectivelyEnabled, "texture dialog did not preload");
+            var selector = Find<ComboBox>(dialog,"ImportSubmaterial");
+            Check(dialog.Title == "Edit texture" &&
+                !dialog.GetVisualDescendants().OfType<Button>().Any(button => button.Name == "ImportModelFile" && button.IsEffectivelyVisible) &&
+                Text(dialog,"ImportModelName") == Path.GetFileName(native.ModelPath) &&
+                Text(dialog,"ImportMaterialName") == "authored.mtl" && (string?)selector.SelectedItem == "glass" &&
+                selector.Items.Cast<string>().SequenceEqual(["pole", "glass"]) &&
+                Text(dialog,"ImportDiffuseMap") == "authored_odd.dds" && Text(dialog,"ImportBumpMap") == "authored_normal.dds" &&
+                !dialog.GetVisualDescendants().OfType<Button>().Any(button => button.Name == "ImportSpecularFile"),
+                "texture mode must preload model, authored material, active block, diffuse and tree bump maps");
+            return (dialog, result);
+        }
+        var untouched = Open();
+        SelectFile(untouched.Dialog,"ImportMaterialFile",material);
+        Click(Button(untouched.Dialog,"SaveModelImport"));
+        Wait(() => untouched.Result.IsCompleted, "unchanged texture apply did not finish");
+        Check(untouched.Result.GetAwaiter().GetResult() == null, "applying unchanged preloaded assets returned a replacement");
+
+        var edited = Open();
+        SelectFile(edited.Dialog,"ImportBumpFile",input.Diffuse);
+        Click(Button(edited.Dialog,"SaveModelImport"));
+        Wait(() => edited.Result.IsCompleted, "changed texture apply did not finish");
+        using var files = edited.Result.GetAwaiter().GetResult() ?? throw new IOException("No edited texture package returned.");
+        string saved = File.ReadAllText(files.MaterialPath!);
+        Check(geometry.SequenceEqual(File.ReadAllBytes(files.ModelPath)) &&
+            atypical.SequenceEqual(File.ReadAllBytes(Map(files.MaterialPath!, "glass", 0, game))) &&
+            atypical.SequenceEqual(File.ReadAllBytes(Map(files.MaterialPath!, "glass", 2, game))) &&
+            saved.Contains("$SPECULARCOLOR 0.6 0.7 0.8 1", StringComparison.Ordinal) && saved.EndsWith(suffix, StringComparison.Ordinal) &&
+            !File.ReadAllBytes(Map(files.MaterialPath!, "glass", 1, game)).SequenceEqual(File.ReadAllBytes(input.Dds)) &&
+            File.ReadAllText(material) == text && File.ReadAllBytes(native.ModelPath).SequenceEqual(geometry),
+            "texture edit did not preserve geometry, original material properties, untouched maps and live files");
     }
 
     static void CheckParentRoundTrip(Window owner,string runtime,RoadContentLibrary library,RoadContentEntry entry,Inputs input)
@@ -338,7 +407,7 @@ internal static partial class CatalogueModelImportTests
             picked=true;return Task.FromResult<string?>(path);
         };
         Click(Button(window,action));
-        Wait(() => picked && Button(window,"ImportModelFile").IsEffectivelyEnabled,action+" did not finish");
+        Wait(() => picked && Button(window,action).IsEffectivelyEnabled,action+" did not finish");
         bool error = Find<Control>(window,"CatalogueNotifications").IsEffectivelyVisible && Text(window,"CatalogueNotificationSeverity")=="Error";
         Check(error==expectError,action+": "+Text(window,"CatalogueNotificationMessage"));
     }

@@ -16,6 +16,8 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
     readonly Func<CatalogueMaterialSelection?> selection;
     readonly Action changed;
     readonly bool modelHelp;
+    readonly Button? editButton;
+    readonly Func<string?>? textureEditIssue;
     readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     readonly ComboBox selector = new() { Name="CatalogueSubmaterial", MinHeight=28, FontSize=13,
         Padding=new Thickness(7,2), MaxWidth=290, HorizontalAlignment=HorizontalAlignment.Stretch };
@@ -26,11 +28,13 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
     CatalogueMaterialSliders? activeSliders;
 
     internal CatalogueModelMaterialControls(Func<CatalogueMaterialSelection?> selection,Action changed,
-        bool modelHelp = false, Control? materialFiles = null)
+        bool modelHelp = false, Control? materialFiles = null,
+        Action<string>? editTexture = null, Func<string?>? textureEditIssue = null)
     {
         this.selection = selection;
         this.changed = changed;
         this.modelHelp = modelHelp;
+        this.textureEditIssue = textureEditIssue;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
         refreshTimer.Tick += (_,_) => FlushPending();
@@ -45,17 +49,25 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
         if (materialFiles != null) body.Children.Add(materialFiles);
         body.Children.Add(picker);
         body.Children.Add(values);
-        Content=CatalogueAppearanceTable.ScrollableSection("Material settings",body);
+        if (editTexture != null)
+            editButton = CatalogueAppearanceTable.ActionButton("EditCatalogueTexture", "Edit texture", () =>
+            {
+                if (!IsEffectivelyEnabled || TextureIssue() != null || selectedName == null) return;
+                FlushPending();
+                editTexture(selectedName);
+            });
+        Content=CatalogueAppearanceTable.ScrollableSection("Material settings",body,editButton);
         selector.SelectionChanged+=(_,_)=>{
             if(current!=null && selector.SelectedItem is string name && name!=selectedName) ShowMaterial(name);
         };
         ShowEmpty("Choose a model with a material to adjust its appearance.");
     }
 
-    internal CatalogueModelMaterialControls(RoadContentDraft draft,Action changed, Control? materialFiles = null)
+    internal CatalogueModelMaterialControls(RoadContentDraft draft,Action changed, Control? materialFiles = null,
+        Action<string>? editTexture = null, Func<string?>? textureEditIssue = null)
         : this(() => string.IsNullOrEmpty(draft.MaterialPath) ? null : new(draft.Active.Data,draft.Active.MaterialRole,
             draft.MaterialPath,RoadContentLibrary.ReadAuthoredMaterial(draft.MaterialPath)),changed,
-            modelHelp:true,materialFiles:materialFiles) { }
+            modelHelp:true,materialFiles:materialFiles,editTexture:editTexture,textureEditIssue:textureEditIssue) { }
 
     static TextBlock Hint(string text) => new() { Text=text, TextWrapping=TextWrapping.Wrap, Margin=new(12,2,12,8) };
 
@@ -66,13 +78,26 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
         if (modelHelp) CatalogueModelHelp.DisabledReason(selector, message);
         activeSliders=null;
         values.Content=Hint(message);
+        UpdateTextureButton(message);
+    }
+
+    string? TextureIssue() => textureEditIssue?.Invoke() ?? (current == null || !File.Exists(current.Path)
+        ? "Choose a material to edit its textures."
+        : selectedName == null || !materials.ContainsKey(selectedName) ? "Select a submaterial to edit its textures." : null);
+
+    void UpdateTextureButton(string? unavailable = null)
+    {
+        if (editButton == null) return;
+        string? reason = unavailable ?? TextureIssue();
+        editButton.IsEnabled = reason == null;
+        CatalogueModelHelp.DisabledReason(editButton, reason);
     }
 
     internal void RefreshSelection()
     {
         try {
             var next = selection();
-            if (next != null && next == current) return;
+            if (next != null && next == current) { UpdateTextureButton(); return; }
             refreshTimer.Stop();
             current = null;
             activeSliders = null;
@@ -98,6 +123,7 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
     {
         if(current==null || !materials.TryGetValue(name,out string? body))return;
         selectedName=name;
+        UpdateTextureButton();
         activeSliders=null;
         try { values.Content=activeSliders=Controls(current,name,body); }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or FormatException or InvalidDataException)

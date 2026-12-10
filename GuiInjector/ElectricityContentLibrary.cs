@@ -286,40 +286,49 @@ internal sealed class ElectricityContentLibrary
         draft.Replacements.Pair(Path.ChangeExtension(relative,".mtl"));
     }
 
-    internal void ImportMaterial(ElectricityContentDraft draft, string role, string path, string? variantId = null, string? relativePath = null)
+    internal void ImportTextureEdit(ElectricityContentDraft draft, string role, string path, string? variantId)
+    {
+        string previous = draft.MaterialPath(role, variantId);
+        string relative = draft.Owner(variantId)["materials"]![role]!["material"]!.GetValue<string>();
+        // A newly imported pair already owns an unpublished sibling MTL. An existing
+        // catalogue binding may be shared by other appearances and needs a fresh path.
+        ImportMaterial(draft, role, path, variantId, draft.Replacements.IsPaired(relative) ? relative : null, previous);
+    }
+
+    internal void ImportMaterial(ElectricityContentDraft draft, string role, string path, string? variantId = null,
+        string? relativePath = null, string? previousMaterialPath = null)
     {
         var owner = draft.Owner(variantId);
         if (owner["materials"]?[role] is not JsonObject || !Path.GetExtension(path).Equals(".mtl", StringComparison.OrdinalIgnoreCase)) throw new IOException("Choose an MTL for an existing material role.");
         string originalText = Encoding.UTF8.GetString(ImportBytes(path)).TrimStart('\uFEFF');
         _ = NormalizeMaterial(originalText);
-        string text = originalText;
         relativePath ??= "import_" + Guid.NewGuid().ToString("N") + "/" + Path.GetFileName(path);
         string folder = relativePath[..relativePath.LastIndexOf('/')];
         var assets = new Dictionary<string, byte[]>();
         var textures = new List<string>();
         int textureIndex = 0;
-        text = System.Text.RegularExpressions.Regex.Replace(text,
-            @"(?im)^(\s*)\$(TEXTURE_MTL|TEXTURE_NOMIP_MTL|TEXTURE_MTL_NOMIP|TEXTURE|TEXTURE_NOMIP)\s+(\d+)\s+([^\r\n]+)", match => {
-            string token = match.Groups[2].Value.ToUpperInvariant();
-            string filename = match.Groups[4].Value.Trim().Trim('"');
-            string texture = Configuration.Within(token.Contains("MTL", StringComparison.Ordinal) ? Path.GetDirectoryName(Path.GetFullPath(path))! : media, filename);
+        string text = CatalogueMaterialTuning.TextureLine.Replace(originalText, match => {
+            string token = match.Groups["kind"].Value;
+            string texture = CatalogueMaterialTuning.TexturePath(match, Path.GetFullPath(path), media);
             if (!Path.GetExtension(texture).Equals(".dds", StringComparison.OrdinalIgnoreCase)) throw new IOException("Material textures must be DDS files.");
             string ownedName = "texture_" + textureIndex++ + ".dds";
             string relative = folder + "/" + ownedName;
-            byte[] textureBytes = ImportBytes(texture); ValidateTexture(textureBytes, filename);
+            byte[] textureBytes = ImportBytes(texture); ValidateTexture(textureBytes, Path.GetFileName(texture));
             assets[relative] = textureBytes; textures.Add(relative);
-            return match.Groups[1].Value + (token.Contains("NOMIP", StringComparison.Ordinal) ? "$TEXTURE_NOMIP_MTL " : "$TEXTURE_MTL ") + match.Groups[3].Value + " " + ownedName;
+            string local = token.Contains("MTL", StringComparison.OrdinalIgnoreCase) ? token : token + "_MTL";
+            return match.Groups["indent"].Value + "$" + local + " " + match.Groups["slot"].Value + " " + ownedName + match.Groups["tail"].Value;
         });
         if (textures.Count == 0) throw new IOException("The material must reference a local DDS texture.");
         var material = (JsonObject)owner["materials"]![role]!.DeepClone();
         material["material"] = relativePath;
         material.Remove("file"); material.Remove("material_definition");
         assets[material["material"]!.GetValue<string>()] = new UTF8Encoding(false).GetBytes(text);
+        if (previousMaterialPath != null) CatalogueMaterialTuning.RetainForTextureEdit(owner, role, previousMaterialPath, path, media);
+        else CatalogueMaterialTuning.Clear(owner, role);
         foreach (var asset in assets) draft.PendingAssets[asset.Key] = asset.Value;
         draft.Replacements.Track(assets.Keys);
         owner["materials"]![role] = material; draft.ImportedMaterials[ElectricityContentDraft.MaterialKey(role, variantId)] = Path.GetFullPath(path);
         draft.ImportedMaterialTexts[ElectricityContentDraft.MaterialKey(role, variantId)] = originalText;
-        CatalogueMaterialTuning.Clear(owner, role);
         var list = owner["textures"] as JsonArray ?? new JsonArray();
         if (list.Parent == null) owner["textures"] = list;
         foreach (string texture in textures) if (!list.Any(n => n?.ToString() == texture)) list.Add(texture);

@@ -26,15 +26,19 @@ internal sealed class CatalogueModelImportDialog : Window
     readonly TextBlock footerHint = new() { Text = PublishHint, FontSize = 12,
         VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     string? sourceModel, sourceMaterial;
+    readonly bool textureOnly, treeMaterial;
     bool busy, closed;
 
     internal Func<FilePickerOpenOptions, Task<string?>>? PickFile { get; set; }
 
-    internal CatalogueModelImportDialog(string gameRoot)
+    internal CatalogueModelImportDialog(string gameRoot, string? modelPath = null, string? materialPath = null,
+        string? activeSubmaterial = null, bool treeMaterial = false)
     {
-        session = new CatalogueModelImportSession(gameRoot);
+        session = new CatalogueModelImportSession(gameRoot, treeMaterial);
+        textureOnly = modelPath != null;
+        this.treeMaterial = treeMaterial;
         Name = "CatalogueModelImport";
-        Title = "Change model";
+        Title = textureOnly ? "Edit texture" : "Change model";
         Width = 740; Height = 620; MinWidth = 510; MinHeight = 455;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
@@ -42,10 +46,14 @@ internal sealed class CatalogueModelImportDialog : Window
 
         var form = new Grid { RowDefinitions = new("Auto,Auto,*"), RowSpacing = 10 };
         pickModel = Action("ImportModelFile", "Import model", SelectModel);
+        pickModel.IsVisible = !textureOnly;
         var modelInfo = new CatalogueAppearanceTable(null, "1.2*,1.2*,*", "Filename", "Size (W × H × L)", "Triangles");
         modelInfo.AddRow(modelName, modelSize, triangles);
+        var modelPane = new StackPanel();
+        if (!textureOnly) modelPane.Children.Add(CatalogueModelHelp.FormatGuide());
+        modelPane.Children.Add(modelInfo);
         form.Children.Add(CatalogueAppearanceTable.ScrollableSection("Model",
-            new StackPanel { Children = { CatalogueModelHelp.FormatGuide(), modelInfo } }, pickModel));
+            modelPane, pickModel));
 
         pickMaterial = Action("ImportMaterialFile", "Select material", SelectMaterial);
         materialName.Margin = new(12, 4, 12, 10);
@@ -59,7 +67,7 @@ internal sealed class CatalogueModelImportDialog : Window
         AutomationProperties.SetName(submaterial, "Submaterial");
         var textureTable = new CatalogueAppearanceTable(null, "Auto,*,Auto", "Map", "Texture file", "Action");
         AddTextureRow(textureTable, SurfaceTextureKind.Diffuse, "Diffuse");
-        AddTextureRow(textureTable, SurfaceTextureKind.Specular, "Specular");
+        if (!treeMaterial) AddTextureRow(textureTable, SurfaceTextureKind.Specular, "Specular");
         AddTextureRow(textureTable, SurfaceTextureKind.Normal, "Bump");
         var textureSection = CatalogueAppearanceTable.ScrollableSection("Textures",
             new StackPanel { Children = { picker, textureTable } });
@@ -67,7 +75,7 @@ internal sealed class CatalogueModelImportDialog : Window
 
         var cancel = new Button { Name = "CancelModelImport", Content = "Cancel", IsCancel = true };
         cancel.Click += (_, _) => Close();
-        useModel = new Button { Name = "SaveModelImport", Content = "Use model", IsDefault = true };
+        useModel = new Button { Name = "SaveModelImport", Content = textureOnly ? "Apply changes" : "Use model", IsDefault = true };
         useModel.Click += (_, _) => _ = Run(Apply);
         var actions = DefinitionEditorHeader.Actions(cancel, useModel);
         var footer = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 10 };
@@ -80,6 +88,8 @@ internal sealed class CatalogueModelImportDialog : Window
         Grid.SetRow(footer, 2); layout.Children.Add(footer);
         Content = layout;
         submaterial.SelectionChanged += (_, _) => { RefreshTextures(); RefreshAvailability(); };
+        if (textureOnly)
+            Opened += (_, _) => _ = Run(() => Preload(modelPath!, materialPath!, activeSubmaterial));
         RefreshAvailability();
         Closed += (_, _) => {
             closed = true;
@@ -90,6 +100,10 @@ internal sealed class CatalogueModelImportDialog : Window
 
     internal static Task<ModelImportFiles?> PickAsync(Window owner, string gameRoot) =>
         new CatalogueModelImportDialog(gameRoot).ShowDialog<ModelImportFiles?>(owner);
+
+    internal static Task<ModelImportFiles?> EditTextureAsync(Window owner, string gameRoot, string modelPath, string materialPath,
+        string? submaterial, bool treeMaterial = false) =>
+        new CatalogueModelImportDialog(gameRoot, modelPath, materialPath, submaterial, treeMaterial).ShowDialog<ModelImportFiles?>(owner);
 
     static TextBlock Cell(string name, string text) => new() { Name = name, Text = text,
         VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
@@ -126,13 +140,32 @@ internal sealed class CatalogueModelImportDialog : Window
             return CatalogueModelInfo.Read(session.ModelPath);
         }, lifetime.Token);
         if (closed) return;
-        sourceModel = path;
         sourceMaterial = null;
+        ShowModel(path, info);
+        RefreshMaterial();
+    }
+
+    async Task Preload(string modelPath, string materialPath, string? activeSubmaterial)
+    {
+        footerHint.Text = "Reading the model, materials and textures…";
+        var info = await Task.Run(() =>
+        {
+            session.PreloadNative(modelPath, materialPath, lifetime.Token);
+            return CatalogueModelInfo.Read(session.ModelPath);
+        }, lifetime.Token);
+        if (closed) return;
+        sourceMaterial = materialPath;
+        ShowModel(modelPath, info);
+        RefreshMaterial(activeSubmaterial);
+    }
+
+    void ShowModel(string path, (string Dimensions, string Triangles) info)
+    {
+        sourceModel = path;
         modelName.Text = Path.GetFileName(path);
         ToolTip.SetTip(modelName, modelName.Text);
         modelSize.Text = info.Dimensions;
         triangles.Text = info.Triangles;
-        RefreshMaterial();
     }
 
     async Task SelectMaterial()
@@ -155,15 +188,17 @@ internal sealed class CatalogueModelImportDialog : Window
             new("Textures (DDS, PNG, JPEG)") { Patterns = ["*.dds", "*.png", "*.jpg", "*.jpeg"] }, sourceMaterial ?? sourceModel);
         if (closed || path == null) return;
         footerHint.Text = "Preparing the texture…";
-        string result = await Task.Run(() => session.SetTexture(block, slot, path, lifetime.Token), lifetime.Token);
+        string result = await Task.Run(() => session.SetTexture(block, slot, path, lifetime.Token, NativeSlot(slot)), lifetime.Token);
         if (closed) return;
         RefreshTextures();
         notice.Success(result);
     }
 
-    void RefreshMaterial()
+    int? NativeSlot(SurfaceTextureKind slot) => treeMaterial && slot == SurfaceTextureKind.Normal ? 1 : null;
+
+    void RefreshMaterial(string? preferred = null)
     {
-        string? previous = submaterial.SelectedItem as string;
+        string? previous = preferred ?? submaterial.SelectedItem as string;
         var names = session.Submaterials.ToArray();
         submaterial.ItemsSource = names;
         submaterial.SelectedItem = names.Contains(previous, StringComparer.Ordinal) ? previous : names.FirstOrDefault();
@@ -179,7 +214,7 @@ internal sealed class CatalogueModelImportDialog : Window
         string? block = submaterial.SelectedItem as string;
         if (block != null && !session.Submaterials.Contains(block, StringComparer.Ordinal)) block = null;
         foreach (var (slot, row) in textureRows) {
-            string? filename = block == null ? null : session.TextureName(block, slot);
+            string? filename = block == null ? null : session.TextureName(block, slot, NativeSlot(slot));
             row.File.Text = filename ?? "—";
             ToolTip.SetTip(row.File, filename);
             row.Pick.Content = filename == null ? "Select texture" : "Replace texture";
@@ -216,8 +251,9 @@ internal sealed class CatalogueModelImportDialog : Window
     async Task Apply()
     {
         footerHint.Text = "Preparing files for the catalogue editor…";
-        var files = await Task.Run(() => session.Complete(lifetime.Token), lifetime.Token);
-        if (closed) files.Dispose();
+        var files = await Task.Run(() => textureOnly ? session.CompleteTextureEdit(lifetime.Token) : session.Complete(lifetime.Token),
+            lifetime.Token);
+        if (closed) files?.Dispose();
         else Close(files);
     }
 

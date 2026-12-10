@@ -608,8 +608,31 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::optional<native_viewer::ModelBounds> bridge_asset_bounds;
         std::optional<std::uint64_t> bridge_asset_revision;
         std::optional<native_viewer::ModelBounds> junction_asset_bounds;
+        std::optional<native_viewer::ModelBounds> junction_marking_bounds;
         std::optional<std::uint64_t> junction_asset_revision;
         std::map<std::string,native_viewer::RoadPreviewFocus> junction_focus;
+        struct JunctionSignalBillboard {
+            native_viewer::BillboardState billboard;
+            native_viewer::JunctionSignalLens lens;
+        };
+        std::vector<JunctionSignalBillboard> junction_signal_billboards;
+        std::optional<native_viewer::JunctionSignalSelection> junction_signal_selection;
+        const auto apply_junction_signal_selection=[&](const std::optional<native_viewer::JunctionSignalSelection>& selection){
+            const auto manages=[&](const std::string& id) {
+                return std::any_of(junction_signal_billboards.begin(),junction_signal_billboards.end(),
+                    [&](const auto& lens){return lens.billboard.id==id;});
+            };
+            auto next=billboards.entries();
+            auto next_road_lights=road_lights;
+            std::erase_if(next,[&](const auto& billboard){return manages(billboard.id);});
+            std::erase_if(next_road_lights,manages);
+            for(const auto& lens:junction_signal_billboards)if(lens.lens.visible(selection)) {
+                next.push_back(lens.billboard);
+                next_road_lights.push_back(lens.billboard.id);
+            }
+            billboards.replace(next);
+            road_lights=std::move(next_road_lights);
+        };
         const auto junction_asset_active=[&]{return junction_asset_revision==road_scene_revision && junction_asset_bounds.has_value();};
         const auto bridge_asset_active=[&]{return bridge_asset_revision==road_scene_revision &&
             bridge_asset_bounds.has_value() && scene.terrain_preset()==native_viewer::TerrainPreset::Bridge;};
@@ -785,7 +808,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const auto hit=pick_scene(x,y);
             return hit.position?hit.position:hit.occluder_position;
         };
-        const auto load_road=[&](const std::filesystem::path& file,const std::wstring& era,float length,bool preserve_view=false,const std::filesystem::path& source_file=std::filesystem::path{},bool junction_scene=false,bool is_rail=false,std::string_view form="auto",bool is_bridge=false,float requested_bridge_height=6.f,const std::filesystem::path& staged_junction_catalogue=std::filesystem::path{}){
+        const auto load_road=[&](const std::filesystem::path& file,const std::wstring& era,float length,bool preserve_view=false,const std::filesystem::path& source_file=std::filesystem::path{},bool junction_scene=false,bool is_rail=false,std::string_view form="auto",bool is_bridge=false,float requested_bridge_height=6.f,const std::filesystem::path& staged_junction_catalogue=std::filesystem::path{},
+            const std::optional<native_viewer::JunctionSignalSelection>& initial_signal={}){
             const auto runtime=content_root.empty()?root/"WorldOverhaul":content_root;
             const bool catalogue_junction=!staged_junction_catalogue.empty();
             const bool preserve_current_view=(preserve_view||editor_mode)&&
@@ -809,11 +833,21 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             native_viewer::ModelBounds surface_bounds{{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),std::numeric_limits<float>::max()},
                 {-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max()}};
             auto main_surface_bounds=surface_bounds;
+            std::optional<native_viewer::ModelBounds> marking_bounds;
             std::size_t surface_vertices=0,main_surface_vertices=0;
             for(const auto& layer:data.layers)for(const auto& vertex:layer.vertices){
                 surface_bounds.minimum.x=std::min(surface_bounds.minimum.x,vertex.x);surface_bounds.maximum.x=std::max(surface_bounds.maximum.x,vertex.x);
                 surface_bounds.minimum.y=std::min(surface_bounds.minimum.y,vertex.y);surface_bounds.maximum.y=std::max(surface_bounds.maximum.y,vertex.y);
                 surface_bounds.minimum.z=std::min(surface_bounds.minimum.z,vertex.z);surface_bounds.maximum.z=std::max(surface_bounds.maximum.z,vertex.z);
+                if(layer.catalogue_junction_marking) {
+                    const native_viewer::SceneVector point{vertex.x,vertex.y,vertex.z};
+                    if(!marking_bounds)marking_bounds=native_viewer::ModelBounds{point,point};
+                    else {
+                        auto& b=*marking_bounds;
+                        b.minimum={std::min(b.minimum.x,point.x),std::min(b.minimum.y,point.y),std::min(b.minimum.z,point.z)};
+                        b.maximum={std::max(b.maximum.x,point.x),std::max(b.maximum.y,point.y),std::max(b.maximum.z,point.z)};
+                    }
+                }
                 // Side roads provide context, but must not determine the edited
                 // road's framing, orbit centre or zoom-out boundary.
                 if(structure_geometry||(layer.road_user_surface&&layer.id.starts_with("road_layer_"))) {
@@ -859,11 +893,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             roads.swap(candidate);scene.clear_model();
             for(const auto& b:asset_light_states)billboards.remove(b.id);asset_light_states.clear();asset_light_factor=-1;
             for(const auto& id:road_lights)billboards.remove(id);road_lights.clear();road_light_states.clear();road_light_factor=-1;
+            std::vector<JunctionSignalBillboard> staged_signals;
             for(std::size_t i=0;i<data.lights.size();++i){const auto& l=data.lights[i];
                 if(!l.signal_texture.empty()){native_viewer::BillboardState b;b.id="road-signal-"+std::to_string(i);
                     b.style=native_viewer::BillboardStyle::SignalGlow;b.texture=l.signal_texture.string();b.position={l.x,l.y,l.z};
                     b.forward={l.signal_forward[0],l.signal_forward[1],l.signal_forward[2]};
-                    b.width=b.height=l.signal_size;b.strength=l.signal_strength;b.pickable=false;billboards.add(b);road_lights.push_back(b.id);continue;}
+                    b.width=b.height=l.signal_size;b.strength=l.signal_strength;b.pickable=false;
+                    if(l.signal_lens)staged_signals.push_back({b,*l.signal_lens});
+                    if(!l.signal_lens||l.signal_lens->visible(initial_signal)){billboards.add(b);road_lights.push_back(b.id);}
+                    continue;}
                 for(bool ground:{false,true}){if(ground&&!l.ground_patch)continue;
                     auto b=native_viewer::road_lamp_billboard(l,"road-light-"+std::to_string(i),ground);
                     if(ground&&!l.ground_texture.empty()){
@@ -935,7 +973,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             ++road_scene_revision;
             if(junction_bounds){
                 junction_asset_bounds=junction_bounds;
+                junction_marking_bounds=marking_bounds;
                 junction_focus=std::move(data.junction_focus);
+                junction_signal_billboards=std::move(staged_signals);
+                junction_signal_selection=initial_signal;
                 junction_asset_revision=asset_preview_revision=road_scene_revision;
             }
         };
@@ -1150,7 +1191,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const auto prior_mapping=frame_stream_name;
             const auto prior_sequence=frame_stream?frame_stream->sequence():0;
             auto capture_camera=road_surface?native_viewer::road_surface_preview_camera():prior_camera;
-            if(command=="captureAssetPreview" && junction_asset_active()){
+            const bool junction_capture=command=="captureAssetPreview"&&junction_asset_active();
+            const bool restore_signal_override=junction_capture&&junction_signal_selection.has_value();
+            if(junction_capture){
                 auto fitted=controller;
                 fitted.set_mode("center-orbit");
                 fitted.set_junction_asset_view(*junction_asset_bounds,1.f);
@@ -1176,6 +1219,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 scene.set_season(prior_season);scene.set_environment(prior_environment);
                 if(prior_phase)scene.set_phase(*prior_phase);else scene.set_time_of_day(prior_hour);
                 scene.set_underground(prior_underground);scene.set_camera(prior_camera);
+                if(restore_signal_override)apply_junction_signal_selection(junction_signal_selection);
             };
             std::exception_ptr failure;
             try{
@@ -1183,6 +1227,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 // The first render of a new native timer has no previous frame interval.
                 // Later frames adapt exposure according to real elapsed time.
                 // The backbuffer size is independent of the embedded child HWND.
+                if(restore_signal_override)apply_junction_signal_selection(std::nullopt);
                 release_renderer();frame_stream_name.clear();initialize_renderer(size,size);
                 if(road_surface || light_top){
                     scene.set_underground(false);scene.set_season(native_viewer::SceneSeason::Grow);
@@ -1208,6 +1253,31 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(ground_mode||editor_mode)change_camera_mode("center-orbit");
             controller.set_junction_asset_view(*junction_asset_bounds,float(width)/height);
             reset_camera=controller.camera();ground_return_camera.reset();
+        };
+        const auto read_signal_selection=[](const Json& request,bool staged)
+            ->std::optional<native_viewer::JunctionSignalSelection> {
+            using namespace native_viewer;
+            const auto element_key=staged?"signalElement":"element";
+            const auto family_key=staged?"signalFamily":"family";
+            const auto phase_key=staged?"signalPhase":"phase";
+            if(!request.find(element_key)&&!request.find(family_key)&&!request.find(phase_key))return std::nullopt;
+            const auto element=request.string_at(element_key);
+            const auto family=request.string_at(family_key);
+            const auto phase=request.string_at(phase_key);
+            if(element!="traffic_light"&&element!="pedestrian_crossing")
+                throw std::invalid_argument("Unknown junction signal element.");
+            if(family!="vehicle"&&family!="pedestrian")
+                throw std::invalid_argument("Unknown junction signal family.");
+            if(element=="traffic_light"&&family=="pedestrian")
+                throw std::invalid_argument("Ordinary traffic lights have only vehicle phases.");
+            auto active=JunctionSignalPhase::Off;
+            if(phase=="wait")active=JunctionSignalPhase::Wait;
+            else if(phase=="pause"&&family=="vehicle")active=JunctionSignalPhase::Pause;
+            else if(phase=="go")active=JunctionSignalPhase::Go;
+            else if(!phase.empty())throw std::invalid_argument("Unsupported phase for this junction signal family.");
+            return JunctionSignalSelection{
+                element=="traffic_light"?JunctionSignalElement::TrafficLight:JunctionSignalElement::PedestrianCrossing,
+                family=="vehicle"?JunctionSignalFamily::Vehicle:JunctionSignalFamily::Pedestrian,active};
         };
         const auto execute=[&](const std::string& line,bool startup_command){
             auto id=Json::Null();auto response=Json::Object();
@@ -1303,18 +1373,34 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     const auto definition=runtime/"config/infrastructure/roads/native"/
                         (era=="late"?"road_asphaltside/road_asphaltside.ini":"road_brickside/road_brickside.ini");
                     const bool preserve=request.find("preserveView")&&request.at("preserveView").as_bool();
-                    load_road(definition,std::wstring(era.begin(),era.end()),44.f,preserve,{},true,false,"auto",false,6.f,catalogue);
+                    load_road(definition,std::wstring(era.begin(),era.end()),44.f,preserve,{},true,false,"auto",false,6.f,catalogue,
+                        read_signal_selection(request,true));
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                     reset_input();
                 }
+                else if(command=="setJunctionSignalPhase"){
+                    const auto revision=request.at("sceneRevision").as_int64();
+                    const auto selection=read_signal_selection(request,false);
+                    const bool applied=junction_asset_active()&&revision==static_cast<std::int64_t>(road_scene_revision);
+                    if(applied) {
+                        apply_junction_signal_selection(selection);
+                        junction_signal_selection=selection;
+                    }
+                    response.set("applied",Json::Bool(applied));
+                    response.set("roadSceneRevision",Json::Integer(road_scene_revision));
+                }
                 else if(command=="focusJunctionElement"){
                     const auto element=request.string_at("element");
-                    if(element!="traffic_light"&&element!="priority_main"&&element!="priority_giveway"&&element!="pedestrian_crossing")
+                    if(element!="traffic_light"&&element!="priority_main"&&element!="priority_giveway"&&element!="pedestrian_crossing"&&element!="markings")
                         throw std::invalid_argument("Unknown junction element.");
                     const auto revision=request.at("sceneRevision").as_int64();
                     bool focused=false;
                     if(junction_asset_active()&&revision==static_cast<std::int64_t>(road_scene_revision)) {
-                        if(const auto focus=junction_focus.find(element);focus!=junction_focus.end()) {
+                        if(element=="markings"&&junction_marking_bounds) {
+                            if(ground_mode||editor_mode)change_camera_mode("center-orbit");
+                            controller.set_junction_asset_view(*junction_marking_bounds,float(width)/height);
+                            focused=true;
+                        }else if(const auto focus=junction_focus.find(element);focus!=junction_focus.end()) {
                             const auto bounds=scene.model_instances_bounds(focus->second.model_ids);
                             const auto forward=scene.model_instance_forward(focus->second.face_id);
                             if(bounds&&forward) {
@@ -1702,6 +1788,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("captureRoadSurfacePreview"));
             capabilities.push(Json::String("setJunctionPreview"));
             capabilities.push(Json::String("focusJunctionElement"));
+            capabilities.push(Json::String("setJunctionSignalPhase"));
             capabilities.push(Json::String("captureAssetPreview"));
             capabilities.push(Json::String("captureLightSide"));
             capabilities.push(Json::String("captureLightTop"));

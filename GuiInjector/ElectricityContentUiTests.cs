@@ -44,6 +44,7 @@ internal static class ElectricityContentUiTests
    if(left.Y!=right.Y||left.X>=right.X||top.X!=right.X||top.Y>=right.Y)
     throw new Exception("The viewer should sit above object settings, aligned with the material panel.");
    var modelMaterial=Find<TextBlock>("ElectricityModelMaterialFile");
+   if(!Find<Button>("EditCatalogueTexture").IsEffectivelyEnabled)throw new Exception("A loaded electricity model needs an Edit texture action.");
    if(!materials.GetVisualDescendants().Contains(modelMaterial)||
       modelMaterial.Text!=Path.GetFileName(draft.MaterialPath(models.SelectedKey!))||
       editor.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="ChangeElectricityMaterial"))
@@ -148,6 +149,9 @@ internal static class ElectricityContentUiTests
    T Find<T>(string name) where T:Control=>editor.GetVisualDescendants().OfType<T>().Single(x=>x.Name==name);
    bool Marked(string field)=>editor.GetVisualDescendants().OfType<CatalogueIssueIcon>().Any(icon=>AutomationProperties.GetName(icon)==field&&icon.IsVisible);
    var save=Find<Button>("SaveElectricityContent");
+   var editTexture=Find<Button>("EditCatalogueTexture");
+   if(editTexture.IsEnabled || string.IsNullOrEmpty(AutomationProperties.GetHelpText(editTexture)))
+    throw new Exception("A blank electricity model must explain why textures cannot be edited.");
    var capture=Find<Button>("GenerateElectricityPreview");
    if(capture.IsEnabled||!ToolTip.GetShowOnDisabled(capture)||string.IsNullOrEmpty(AutomationProperties.GetHelpText(capture)))
     throw new Exception("The unavailable preview action should explain which files it needs.");
@@ -187,7 +191,7 @@ internal static class ElectricityContentUiTests
     library.ImportMaterial(draft,"wires",source.MaterialPath("wires"));editor.RefreshAssets();
    }
    Dispatcher.UIThread.RunJobs();
-   if(!save.IsEnabled||Marked("Material")||Marked("Model")||Marked("Wire material")||!capture.IsEnabled||
+   if(!save.IsEnabled||Marked("Material")||Marked("Model")||Marked("Wire material")||!capture.IsEnabled||!editTexture.IsEnabled||
       ToolTip.GetTip(save)!=null||ToolTip.GetTip(capture)!=null)
     throw new Exception("A complete electricity item with an optional, uncaptured thumbnail should be ready");
    if(Marked("Appearance")||Marked("Details")||!string.IsNullOrEmpty(AutomationProperties.GetHelpText(detailsTab))||

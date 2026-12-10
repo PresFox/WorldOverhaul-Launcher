@@ -16,7 +16,8 @@ internal static class TreeContentLibraryTests
         void Put(string path,string text){Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,text);}
         File.WriteAllBytes(Path.Combine(native,"pine1.nmf"),Mesh(2));File.WriteAllBytes(Path.Combine(native,"pine2.nmf"),Mesh(3));
         foreach(string season in new[]{"","_fall","_winter"}){
-            Put(Path.Combine(native,"pine"+season+".mtl"),"; preserve comment\r\n$SUBMATERIAL leaves\r\n$TEXTURE 0 trees/leaves"+season+".dds\r\n$CUSTOM_TOKEN keep\r\n$END\r\n");
+            string bumpLine=season=="_fall"?"$TEXTURE_NOMIP 1 trees/leaves_fall.dds\r\n":"";
+            Put(Path.Combine(native,"pine"+season+".mtl"),"; preserve comment\r\n$SUBMATERIAL leaves\r\n$TEXTURE 0 trees/leaves"+season+".dds\r\n"+bumpLine+"$CUSTOM_TOKEN keep\r\n$END\r\n");
             File.WriteAllBytes(Path.Combine(native,"leaves"+season+".dds"),Dds(40,120,30));
         }
         File.WriteAllBytes(Path.Combine(native,"pine1_diffuse_winter.dds"),Dds(35,95,45));
@@ -110,6 +111,43 @@ internal static class TreeContentLibraryTests
         var tail=ImportDraft();library.ImportAsset(tail,"material",ignoredTail);var tailSaved=library.Save(tail);Check(File.ReadAllText(tailSaved.MaterialPath).Contains("absent_after_end.dds"),"ignored material tail preserved without requiring inactive dependency");
 
         TreeContentEntry current=library.Resolve(renamed.InternalName)!;
+        var seasonDraft=library.Edit(current);
+        string previousFall=seasonDraft.Assets["material_fall"];
+        int snapshotCount=seasonDraft.OriginalAssets.Count;
+        Reject(()=>library.ImportSeasonMaterial(seasonDraft,"material_fall",badMaterial),"invalid texture edit");
+        Check(seasonDraft.Assets["material_fall"]==previousFall&&seasonDraft.OriginalAssets.Count==snapshotCount&&seasonDraft.EditedMaterials.Count==0,
+            "an invalid texture edit left changes in the draft");
+        string seasonEdit=Path.Combine(imports,"season_edit.mtl"),bump=Path.Combine(imports,"original_bump.dds");
+        File.Copy(Path.Combine(current.Folder,"leaves.dds"),bump);
+        Put(seasonEdit,oneMaterial+"$TEXTURE_NOMIP_MTL 1 original_bump.dds\n$END\n");
+        var incomplete=ImportDraft();incomplete.Seasonal=true;
+        library.ImportSeasonMaterial(incomplete,"material",seasonEdit);
+        var missingSeasons=library.RequiredAssetIssues(incomplete);
+        Check(incomplete.Assets["material"]==Path.GetFullPath(seasonEdit)&&missingSeasons.Keys.ToHashSet()
+            .SetEquals(["material_fall","material_winter"]),"Grow can be edited before Fall and Winter are assigned. Remaining issues: "+
+            string.Join(", ",missingSeasons.Select(pair=>pair.Key+" "+pair.Value)));
+        var beforeEdit=Snapshot(root,cache);
+        library.ImportSeasonMaterial(seasonDraft,"material_fall",seasonEdit);
+        CheckSnapshot(beforeEdit,root,cache,"opening and accepting a texture edit published files before Save");
+        using(var locked=new FileStream(catalogue,FileMode.Open,FileAccess.Read,FileShare.Read))
+            Reject(()=>library.Save(seasonDraft),"failed season material publication",accessDenied:true);
+        CheckSnapshot(beforeEdit,root,cache,"failed season material transaction changed the catalogue, assets or billboards");
+        var previousData=current.Data.DeepClone().AsObject();
+        var filesBefore=Directory.GetFiles(current.Folder).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        current=library.Save(seasonDraft);
+        var editedSeason=library.Edit(library.Resolve(current.Reference)!);
+        var fallPath=editedSeason.Assets["material_fall"];
+        var newFiles=Directory.GetFiles(current.Folder).Where(p=>!filesBefore.Contains(p)).ToArray();
+        previousData["seasons"]!["material_fall"]=current.Data["seasons"]!["material_fall"]!.DeepClone();
+        Check(JsonNode.DeepEquals(previousData,current.Data)&&fallPath!=previousFall&&newFiles.Length==2&&newFiles.Contains(fallPath),
+            "local texture edit must publish only its season MTL and new DDS, preserving every other catalogue field");
+        string editedText=File.ReadAllText(fallPath);
+        var textures=CatalogueMaterialTuning.TextureLine.Matches(editedText).ToArray();
+        Check(textures.Length==2&&textures[1].Groups["slot"].Value=="1"&&textures[1].Groups["kind"].Value.Contains("NOMIP")&&
+            File.ReadAllBytes(Path.Combine(current.Folder,textures[0].Groups["file"].Value)).SequenceEqual(File.ReadAllBytes(Path.Combine(imports,"leaves.dds")))&&
+            filesBefore.Contains(Path.Combine(current.Folder,textures[1].Groups["file"].Value)),
+            "the edited diffuse or the reused slot 1 bump texture did not reopen correctly");
+        Check(generated.All(path=>!File.Exists(path)),"texture edit retained outdated tree billboards");
         void ChangeAppearance(Action<TreeContentDraft> change,string label){
             string[] stale=SeedBillboards(current);var keep=Preserved(current);var d=library.Edit(current);change(d);current=library.Save(d);
             Check(stale.All(path=>!File.Exists(path)),label+" invalidates owned and cached generated billboards");CheckPreserved(keep,label);
@@ -129,6 +167,24 @@ internal static class TreeContentLibraryTests
         var changedCopy=library.NewDraft(library.Resolve("pine1")!);changedCopy.Name="Different capture";changedCopy.Data["clip_offset_shot_bump"]=.6;var changedCopySaved=library.Save(changedCopy);
         Check(!File.Exists(Path.Combine(changedCopySaved.Folder,changedCopySaved.InternalName+"_diffuse_winter.dds")),"native copy with changed capture settings does not reuse stale billboard");
         Check(File.Exists(Path.Combine(changedCopySaved.Folder,changedCopySaved.InternalName+"_top.dds"))&&File.Exists(Path.Combine(changedCopySaved.Folder,changedCopySaved.InternalName+"_light.dds")),"changed native copy retains authored top and light inputs");
+        // The editor UI tests reuse this catalogue's native entries after this suite.
+        string nativeFixture=Path.Combine(output,"shared-native-edit");
+        CopyTree(root,Path.Combine(nativeFixture,"WorldOverhaul/vfx/core/trees"));
+        CopyTree(native,Path.Combine(nativeFixture,"media_soviet/trees"));
+        var nativeLibrary=new TreeContentLibrary(Path.Combine(nativeFixture,"WorldOverhaul"));
+        var nativeEntry=nativeLibrary.Resolve("pine1")!;
+        var nativeEdit=nativeLibrary.EditShared(nativeEntry);
+        nativeLibrary.ImportSeasonMaterial(nativeEdit,"material_fall",seasonEdit);
+        var nativeSaved=nativeLibrary.Save(nativeEdit);
+        var localized=nativeLibrary.EditShared(nativeLibrary.Resolve(nativeSaved.Reference)!);
+        Check(!nativeSaved.IsNative&&nativeSaved.Reference==nativeEntry.Reference&&nativeSaved.PreviewPath==nativeEntry.PreviewPath&&
+            nativeSaved.TopPreviewPath==nativeEntry.TopPreviewPath&&nativeSaved.Data["unknown"]!["keep"]!.GetValue<string>()=="unchanged",
+            "shared native texture edit must retain identity, previews and metadata when localizing the billboard source");
+        Check(File.ReadAllBytes(nativeSaved.ModelPath).SequenceEqual(File.ReadAllBytes(nativeEntry.ModelPath))&&
+            File.ReadAllText(localized.Assets["material_winter"]).Contains("$CUSTOM_TOKEN keep")&&
+            !File.Exists(Path.Combine(nativeSaved.Folder,nativeSaved.InternalName+"_diffuse_winter.dds"))&&
+            File.Exists(Path.Combine(nativeSaved.Folder,nativeSaved.InternalName+"_light.dds")),
+            "localization must preserve native geometry and seasonal tuning and omit the stale prepared billboard");
         Check(source.All(p=>File.ReadAllBytes(p.Key).SequenceEqual(p.Value)),"all edits preserve original native assets");
         Check(Parse(catalogue)["future_metadata"]!.GetValue<string>()=="keep"&&Parse(catalogue)["trees"]!.AsArray().OfType<JsonObject>().Any(n=>n["type"]!.GetValue<string>()=="bush"),"root and excluded entries preserved");
         Console.WriteLine("PASS trees: valid NMF/DDS copies, native grouping and identity, dependency/material validation, first-END boundary, seasonal coverage, targeted billboard invalidation and transactional rollback.");

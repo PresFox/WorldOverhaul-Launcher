@@ -17,10 +17,12 @@ The file table aligns each asset role with its file and action. Import results a
 | `plumbing/plumbing.json`, `foot_bridges/foot_bridges.json` | Individual parts, their models, materials and applicable construction recipes. |
 | `road_bridges/bridges.json` | The viewer shows a sample of the primary and secondary decks joined over water. Select a deck, pillar or railing to edit its model and material. **Appearance** holds alignment, usable deck width and model offsets. In **Details → General**, set the maximum combined lane width and maximum speed. Each construction phase shows its resources and quantities in one row. Saving generates a catalogue preview from the assembled bridge. |
 | `factory_connections/factory_connections.json` | Procedural ribbon materials, including foundation, edges, arrows and blueprint layers. The selected material appears on a native demonstration strip. |
-| `junctions/junctions.json` | Select a traffic light, priority road sign, give way sign or pedestrian crossing signal to see it close up. **Reset view** shows the full junction. Each model row has X, Y and Z placement controls in metres. Moving a signal head carries its lamps with it. For an era without crossing signals, select the pedestrian pole or head and add its model to begin one. Saving captures the full junction from the overview. |
+| `junctions/junctions.json` | Select a traffic light, priority road sign, give way sign or pedestrian crossing signal to see it close up. **Road markings** frames the markings across the junction. **Reset view** shows the full junction. Each model row has X, Y and Z placement controls in metres. Moving a signal head carries its lamps with it. For an era without crossing signals, select the pedestrian pole or head and add its model to begin one. Saving captures the full junction from the overview. |
 | Core `trees.json` | Tree model, seasonal materials and forestry settings. Seasonal species offer Grow, Fall and Winter in the preview. |
 
-For a junction signal head, choose **Wait**, **Pause (optional)** or **Go** under **Element settings**. The table shows every lamp in that phase with its face and local X, Y and Z offsets in metres. Choosing a face sets the lamp’s horizontal direction. **Choose DDS** applies the emissive texture to every lamp in the selected phase of that head and era. Choosing a texture in an empty phase adds its first lamp. At a pedestrian crossing, Pause lamps can belong to the two road-facing groups.
+Under **Element settings**, the car icon groups **Wait**, **Pause (optional)** and **Go**. A crossing also has a pedestrian group with **Wait** and **Go**. Selecting a phase lights only the lamps listed in its table. For example, on the Mid native crossing, **Pedestrian Go** lights the left and right green lamps. Edit each lamp’s face and X, Y and Z offsets in metres. **Choose emissive DDS** applies to the selected group and phase in this era. Choosing a texture in an empty phase adds its first lamp. Use **Signal glow** below the lamps to adjust the head’s glow. A crossing group with an explicit glow uses its own value.
+
+Choose **Road markings** to change the pedestrian crossing, stop line and give-way teeth for the current era. Each row accepts PNG, JPEG or DDS. Landscape images rotate 90° clockwise during import. The viewer shows the draft textures on the junction. Save the catalogue entry to publish them. A missing texture leaves its marking unpainted.
 
 ## Open an existing asset from the command line
 
@@ -42,7 +44,9 @@ In the light editor, **Next** opens Details. **Save** generates a side image and
 
 ## Replace a catalogue model
 
-**Change model** and **Add model** open an empty import window for the selected part and appearance. This is where you replace its material. Choose a GLB to generate the NMF and its same-name game MTL from the embedded materials. For an OBJ, you can select a Wavefront MTL to convert. For an NMF, you can select a game MTL. You can also build the material by selecting a submaterial and assigning its diffuse texture in the table. Specular and bump maps are optional.
+Choose **Edit texture** in **Material settings** to open the model dialog with the selected model, material and submaterial loaded. Pick the texture you want to change and apply it to the draft. Save the catalogue entry to publish the edit.
+
+**Change model** and **Add model** open an empty import window for the selected part and appearance. Choose a GLB to generate the NMF and its same-name game MTL from the embedded materials. For an OBJ, you can select a Wavefront MTL to convert. For an NMF, you can select a game MTL. You can also build the material by selecting a submaterial and assigning its diffuse texture in the table. Specular and bump maps are optional.
 
 The texture table accepts PNG, JPEG and DDS. Each map can be square or have a power-of-two aspect ratio in either orientation, such as 512 × 1024 or 2048 × 512. The editor converts image inputs to game DDS. A 1024 × 1000 image fails validation and the previous selection stays in place.
 
