@@ -34,7 +34,7 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
     private readonly CheckBox? useMid;
     private readonly Button save;
     private readonly StackPanel assets=new(){Spacing=8};
-    private readonly CatalogueModelMaterialControls? materialControls;
+    private readonly CatalogueModelMaterialControls materialControls;
     private readonly CatalogueBarrierPreview? barrierPreview;
     private readonly StackPanel objectSettings=new(){Spacing=6}, construction=new(){Spacing=6};
     private readonly Dictionary<JsonObject,CatalogueRecipeEditor> recipeEditors=new();
@@ -53,7 +53,7 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
         this.library=library;this.draft=draft;this.runtime=runtime;
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this,()=>{closingApproved=true;Close(false);});
         bool lights=draft.Kind==RoadContentKind.Lights;
-        viewer=new(pointControlsInViewer:false, initialLighting:lights?NativeViewerLighting.Night:NativeViewerLighting.Day){Name="ContentViewer"};
+        viewer=new(pointControlsInViewer:false, initialLighting:lights?NativeViewerLighting.Night:NativeViewerLighting.Day){Name="ContentViewer",ShowModelAxes=lights};
         Name="RoadContentEditorDialog";Title=(draft.Existing==null?"Add ":"Edit ")+ContentNoun;
         Background=Brush.Parse("#F0E9D8");Foreground=Brush.Parse("#302D26");FontSize=14;
         name=Box("ContentName",S("name"));description=Box("ContentDescription",S("description"));category=Box("ContentCategory",S("category"));category.IsReadOnly=draft.Existing!=null||RoadContentLibrary.IsPole(draft.Kind);previewTop=Box("ContentPreviewTop",draft.PreviewTopPath);
@@ -69,6 +69,7 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
         if(draft.Existing==null||draft.Data.ContainsKey("category"))details.Children.Add(Field("Category",category));
         details.Children.Add(Mark("Construction",construction,()=>RoadContentRequirements.Recipe(draft.Active)));
         if(lights)details.Children.Add(Label(RequiresSharedSaveConfirmation?"Saving updates this light and all definitions using it after confirmation.":"Save creates a new light in your catalogue."));
+        materialControls=new CatalogueModelMaterialControls(draft,RefreshModel);
         if(lights)assets.Children.Add(CreateLightModelPane());
         else{
             bool seasonal=Appearances.Any(a=>a.Data["material_variants"] is JsonObject);
@@ -82,7 +83,6 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
             AddFileRow(assetTable,"Top preview",previewTop,"*.png","top preview",()=>{draft.PreviewTopPath=AssetPath(previewTop);RefreshPreview();},topImage);
             assets.Children.Add(Label("Diffuse (slot 0) required. Missing specular/bump use blank textures. Keep DDS files beside the MTL."));
             assets.Children.Add(Label("Authored top previews are preserved. Import a calibrated 20 pixels/metre PNG with its transparent margins and base marker."));
-            materialControls=new CatalogueModelMaterialControls(library,draft,RefreshModel);
         }
         if(draft.Kind==RoadContentKind.Barriers)barrierPreview=new CatalogueBarrierPreview(viewer);
         bool hasObjectSettings=lights||barrierPreview!=null||RoadContentLibrary.IsPole(draft.Kind)||draft.Kind==RoadContentKind.TreeHoles;
@@ -108,7 +108,7 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
         if(lights)viewer.PointSelected+=HighlightLampCard;
         ShowAppearance();baseline=Signature();
         Closing+=(_,e)=>{if(busy){e.Cancel=true;return;}if(!closingApproved&&Signature()!=baseline){e.Cancel=true;if(!asking)_=ConfirmDiscard();}};
-        Closed+=(_,_)=>{closed=true;foreach(var import in modelImports)import.Dispose();foreach(var editor in recipeEditors.Values)editor.Dispose();materialControls?.Dispose();viewer.Dispose();previewBitmap?.Dispose();topBitmap?.Dispose();foreach(var path in generatedPreviews)if(File.Exists(path))File.Delete(path);};
+        Closed+=(_,_)=>{closed=true;foreach(var import in modelImports)import.Dispose();foreach(var editor in recipeEditors.Values)editor.Dispose();materialControls.Dispose();viewer.Dispose();previewBitmap?.Dispose();topBitmap?.Dispose();foreach(var path in generatedPreviews)if(File.Exists(path))File.Delete(path);};
     }
 
     private string S(string key)=>draft.Data[key]?.GetValue<string>()??"";
@@ -128,7 +128,7 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
             useMid.IsChecked=draft.UsingMid;
         }
         assets.IsEnabled=objectSettings.IsEnabled=construction.IsEnabled=!draft.UsingMid;
-        if(materialControls!=null)materialControls.IsEnabled=assets.IsEnabled;
+        materialControls.IsEnabled=assets.IsEnabled;
         viewer.AllowLampEditing=draft.Kind==RoadContentKind.Lights&&!draft.UsingMid;
         SetAsset(model,draft.ModelPath);SetAsset(material,draft.MaterialPath);
         SetAsset(preview,draft.PreviewPath);SetAsset(previewTop,draft.PreviewTopPath);
@@ -194,17 +194,10 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
             if(imported==null||closed)return;
             string? companion=imported.MaterialPath;
             if(draft.Kind==RoadContentKind.Lights&&companion==null){
-                // Native NMFs reference submaterial names. Their MTL is a separate file.
-                string sibling=Path.ChangeExtension(imported.ModelPath,".mtl");
-                if(File.Exists(sibling))companion=sibling;
-                else if(!File.Exists(AssetPath(material))){
-                    var candidates=Directory.EnumerateFiles(Path.GetDirectoryName(imported.ModelPath)!,"*.mtl").Take(2).ToArray();
-                    if(candidates.Length!=1)
-                        throw new IOException("Give the light's MTL the same filename as its NMF, then choose the model again.");
-                    companion=candidates[0];
-                }
+                companion=await LightModelMaterialAsync(imported.ModelPath);
+                if(companion==null||closed)return;
             }
-            if(companion!=null){
+            if(companion!=null&&!string.Equals(companion,AssetPath(material),StringComparison.OrdinalIgnoreCase)){
                 library.ValidateMaterial(companion);
                 CatalogueMaterialTuning.Clear(draft.ActiveData,draft.Active.MaterialRole);
                 draft.Active.MaterialImported=true;
@@ -218,6 +211,29 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
         }
         catch(Exception ex){if(!closed)notifications.Error(ex.Message);}
         finally{imported?.Dispose();}
+    }
+
+    private async Task<string?> LightModelMaterialAsync(string modelPath)
+    {
+        // A catalogue NMF can share its material with other models. Its filename alone
+        // does not identify that material, so keep the selected appearance's pairing.
+        if(string.Equals(modelPath,draft.ModelPath,StringComparison.OrdinalIgnoreCase)&&File.Exists(draft.MaterialPath))
+            return draft.MaterialPath;
+        var known=Appearances.Where(a=>string.Equals(a.ModelPath,modelPath,StringComparison.OrdinalIgnoreCase))
+            .Select(a=>a.MaterialPath).Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        if(known.Length==1)return known[0];
+
+        string sibling=Path.ChangeExtension(modelPath,".mtl");
+        if(File.Exists(sibling))return sibling;
+        string directory=Path.GetDirectoryName(modelPath)!;
+        var candidates=Directory.EnumerateFiles(directory,"*.mtl").Take(2).ToArray();
+        if(candidates.Length==1)return candidates[0];
+        var files=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {
+            Title="Choose the material for "+Path.GetFileName(modelPath),AllowMultiple=false,
+            SuggestedStartLocation=await StorageProvider.TryGetFolderFromPathAsync(directory),
+            FileTypeFilter=[new FilePickerFileType("Game material"){Patterns=["*.mtl"]}]
+        });
+        return files.Count==0?null:files[0].TryGetLocalPath()??throw new IOException("Choose a local MTL file.");
     }
 
     private static string AssetPath(TextBox box)=>box.Tag as string??"";
@@ -269,10 +285,15 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
             objectSettings.Children.Add(Field("Vertical offset (metres)",offset));
         }
     }
+    private void OnLightModelSelected(string key)
+    {
+        if(key=="model")materialControls.RefreshSelection();
+    }
+
     private void RefreshModel(){
         previewVersion++;
         Sync();
-        materialControls?.RefreshSelection();
+        materialControls.RefreshSelection();
         viewer.IsVisible=File.Exists(draft.ModelPath);
         if(draft.Kind==RoadContentKind.Lights)ApplyLightPosition();
         else viewer.VerticalOffset=(float)(draft.ActiveData["verticalOffset"]?.Deserialize<double>()??0);
@@ -289,7 +310,7 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
     }
     private void Capture()
     {
-        materialControls?.FlushPending();
+        materialControls.FlushPending();
         var appearance=draft.Active;
         int version=++previewVersion;
         string capturedModel=appearance.ModelPath,capturedMaterial=appearance.MaterialPath;
@@ -317,7 +338,7 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
         
         draft.ModelPath=AssetPath(model);draft.MaterialPath=AssetPath(material);draft.PreviewPath=AssetPath(preview);draft.PreviewTopPath=AssetPath(previewTop);if(draft.ActiveData["material_variants"] is JsonObject)draft.Active.SelectSeason(draft.Active.SelectedSeason);
     }
-    private string Signature(){Sync();return draft.Data.ToJsonString()+string.Join("|",Appearances.Select(e=>e.UseMid+"|"+e.ModelPath+"|"+(e.SeasonalMaterials.Count==0?e.MaterialPath:string.Join(";",e.SeasonalMaterials.OrderBy(p=>p.Key).Select(p=>p.Key+"="+p.Value.Path)))+"|"+e.PreviewPath+"|"+e.PreviewTopPath));}
+    private string Signature(){Sync();return draft.Data.ToJsonString()+string.Join("|",Appearances.Select(e=>e.UseMid+"|"+e.ModelPath+"|"+e.PendingModelOrigin+"|"+(e.SeasonalMaterials.Count==0?e.MaterialPath:string.Join(";",e.SeasonalMaterials.OrderBy(p=>p.Key).Select(p=>p.Key+"="+p.Value.Path)))+"|"+e.PreviewPath+"|"+e.PreviewTopPath));}
     private async Task Save()
     {
         if(busy)return;Sync();RefreshCompletion();if(!save.IsEnabled)return;

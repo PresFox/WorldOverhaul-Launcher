@@ -21,7 +21,10 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     readonly CatalogueEditorLayout layout;
     readonly StackPanel construction = new() { Spacing = 6 };
     readonly ContentControl junctionSettings = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    readonly CatalogueModelTable models = new() { Name = "AssemblyModels" };
     readonly ComboBox parts = new() { Name = "AssemblyPart", HorizontalAlignment = HorizontalAlignment.Stretch };
+    readonly Control materialPicker;
+    readonly Dictionary<string,(string Dimensions,string Triangles)> modelInfo = new(StringComparer.OrdinalIgnoreCase);
     readonly TextBlock modelName = Label(""), materialName = Label("");
     readonly CatalogueNotificationArea notifications = new();
     readonly Image thumbnail = new() { Height = 52, MaxWidth = 144, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
@@ -64,8 +67,14 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         viewer = new(draft.Catalogue.GameRoot) { Name = "AssemblyViewer" };
         tuning = new(() => selected == null ? null : draft.Selection(EffectiveEra, selected), () => RefreshScene(true));
         var assets = new StackPanel { Spacing = 10 };
-        partField = Required("Part", Field("Part", parts), () => draft.PartsIssue(EffectiveEra));
+        materialPicker = Field("Material role", parts);
+        partField = Required("Part", new StackPanel { Children = { models, materialPicker } }, () => draft.PartsIssue(EffectiveEra));
         assets.Children.Add(partField);
+        models.SelectionChanged += key =>
+        {
+            if (!populatingParts && available.FirstOrDefault(item => item.Label == key) is {} part)
+                Select(part);
+        };
         parts.DropDownOpened += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(
             () => partChecks.Refresh(), Avalonia.Threading.DispatcherPriority.Loaded);
         parts.SelectionChanged += (_, _) =>
@@ -171,7 +180,6 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
 
     void RefreshAppearance()
     {
-        string? part = selected?.Label;
         string effective = EffectiveEra;
         bool inherits = draft.UsesMid(era);
         if (useMid != null)
@@ -180,19 +188,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             useMid.IsChecked = inherits;
         }
         modelField.IsEnabled = materialField.IsEnabled = tuning.IsEnabled = junctionSettings.IsEnabled = construction.IsEnabled = !inherits;
-        available = draft.Parts(effective);
-        populatingParts = true;
-        partChecks = new();
-        parts.ItemsSource = draft.IsNew ? available.Select(item => new ComboBoxItem {
-            Content = partChecks.Field(item.Label, Label(item.Label), () => draft.PartIssue(effective, item))
-        }).ToArray() : available.Select(item => (object)item.Label).ToArray();
-        partField.IsVisible = available.Count > 1;
-        int index = available.ToList().FindIndex(item => item.Label == part);
-        if (index < 0 && draft.Catalogue.Family == "factory_connections")
-            index = available.ToList().FindIndex(item => item.Label.Equals("Surface", StringComparison.OrdinalIgnoreCase));
-        parts.SelectedIndex = available.Count == 0 ? -1 : Math.Max(index, 0);
-        populatingParts = false;
-        Select(parts.SelectedIndex < 0 ? null : available[parts.SelectedIndex]);
+        RefreshPartPicker(effective);
         RefreshThumbnail();
         var appearance = draft.Appearance(effective);
         construction.Children.Clear();
@@ -206,6 +202,53 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         recipe.RefreshTotals();
         construction.Children.Add(recipe);
         if (draft.Data["cost_unit"] is JsonValue unit) construction.Children.Add(Label(unit.GetValue<string>()));
+    }
+
+    void RefreshPartPicker(string effective)
+    {
+        available = draft.Parts(effective);
+        populatingParts = true;
+        partChecks = new();
+        bool hasModels = available.Any(item => item.ModelKey != null);
+        models.ClearModels();
+        models.IsVisible = hasModels;
+        materialPicker.IsVisible = !hasModels && available.Count > 1;
+        partField.IsVisible = hasModels || materialPicker.IsVisible;
+        if (hasModels)
+        {
+            parts.ItemsSource = null;
+            for (int i = 0; i < available.Count; i++) AddModelRow(available[i], i + 1, effective);
+        }
+        else
+        {
+            parts.ItemsSource = draft.IsNew ? available.Select(item => new ComboBoxItem {
+                Content = partChecks.Field(item.Label, Label(item.Label), () => draft.PartIssue(effective, item))
+            }).ToArray() : available.Select(item => (object)item.Label).ToArray();
+        }
+        int index = available.ToList().FindIndex(item => item.Label == selected?.Label);
+        if (index < 0 && draft.Catalogue.Family == "factory_connections")
+            index = available.ToList().FindIndex(item => item.Label.Equals("Surface", StringComparison.OrdinalIgnoreCase));
+        var current = available.Count == 0 ? null : available[Math.Max(index, 0)];
+        if (hasModels && current != null) models.Select(current.Label);
+        else parts.SelectedIndex = current == null ? -1 : Math.Max(index, 0);
+        populatingParts = false;
+        Select(current);
+    }
+
+    void AddModelRow(AssemblyPart item, int number, string effective)
+    {
+        var role = CatalogueAppearanceTable.AssetLabel(item.Label);
+        var file = Label(FileLabel(item.ModelKey == null ? item.Material : item.Model));
+        var cell = new StackPanel { Children = { role, file } };
+        Control name = draft.IsNew ? partChecks.Field(item.Label, cell, () => draft.PartIssue(effective, item)) : cell;
+        var info = (Dimensions: "—", Triangles: "—");
+        if (draft.Exists(item.Model))
+        {
+            string path = draft.Resolve(item.Model!);
+            if (!modelInfo.TryGetValue(path, out info))
+                modelInfo[path] = info = CatalogueModelInfo.Read(path);
+        }
+        models.AddModel(item.Label, name, Label(info.Dimensions), Label(info.Triangles), rowName: "AssemblyPart" + number);
     }
 
     void Select(AssemblyPart? item)
@@ -269,7 +312,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         imports.Add(files);
         draft.ImportModel(era, selected, files.ModelPath);
         if (files.MaterialPath is {} material) draft.ImportMaterial(era, selected, material);
-        Select(selected);
+        RefreshAppearance();
         notifications.Success("Model imported for " + selected.Label + ".");
     }
 
@@ -282,7 +325,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         });
         if (chosen.FirstOrDefault()?.TryGetLocalPath() is not {} path) return;
         draft.ImportMaterial(era, selected, path);
-        Select(selected);
+        RefreshAppearance();
         notifications.Success("Imported " + Path.GetFileName(path) + ".");
     }
 

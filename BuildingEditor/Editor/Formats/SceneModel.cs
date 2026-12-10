@@ -33,6 +33,10 @@ public sealed record SceneModel(
     IReadOnlyList<SceneMesh> Meshes,
     Bounds3 Bounds)
 {
+    /// <summary>The first drawable node's authored world-matrix translation in NMF coordinates.</summary>
+    public Vector3 Origin { get; init; }
+    public bool CanTranslateOrigin { get; init; }
+
     /// <summary>The material name for a mesh range, falling back to the index when out of range.</summary>
     public string MaterialName(int materialIndex) =>
         materialIndex >= 0 && materialIndex < MaterialNames.Count ? MaterialNames[materialIndex] : "#" + materialIndex;

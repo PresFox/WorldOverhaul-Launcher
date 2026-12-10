@@ -10,21 +10,25 @@ namespace WorldOverhaul.Injector;
 internal sealed class CatalogueMaterialSliders : CatalogueAppearanceTable
 {
     readonly Action changed;
+    readonly IReadOnlyDictionary<int, string>? textureNames;
     internal Slider Diffuse { get; }
     internal Slider Specular { get; }
     internal Slider Bump { get; }
 
-    internal CatalogueMaterialSliders(string idPrefix, double diffuse, double specular, double bump, Action changed)
-        : base("Material settings", "Auto,*,Auto", "Setting", "Adjustment", "Value")
+    internal CatalogueMaterialSliders(string idPrefix, double diffuse, double specular, double bump, Action changed,
+        IReadOnlyDictionary<int, string>? textureNames = null)
+        : base("Material settings", textureNames == null ? "Auto,*,Auto" : "Auto,*,1.25*,Auto",
+            textureNames == null ? ["Setting", "Adjustment", "Value"] : ["Setting", "Texture", "Adjustment", "Value"])
     {
         this.changed = changed;
-        Diffuse = AddSlider(idPrefix + "DiffuseStrength", "Diffuse", diffuse);
-        Specular = AddSlider(idPrefix + "SpecularStrength", "Specular", specular);
-        Bump = AddSlider(idPrefix + "BumpStrength", "Bump", bump);
+        this.textureNames = textureNames;
+        Diffuse = AddSlider(idPrefix + "DiffuseStrength", "Diffuse", diffuse, textureSlot: 0);
+        Specular = AddSlider(idPrefix + "SpecularStrength", "Specular", specular, textureSlot: 1);
+        Bump = AddSlider(idPrefix + "BumpStrength", "Bump", bump, textureSlot: 2);
     }
 
     internal Slider AddSlider(string name, string label, double value, double min = 0, double max = 2,
-        double step = .01, bool percent = true)
+        double step = .01, bool percent = true, int textureSlot = -1)
     {
         var slider = new Slider { Name = name, Minimum = min, Maximum = max, Value = value,
             TickFrequency = step, SmallChange = step, IsSnapToTickEnabled = true, MinHeight = 32,
@@ -39,7 +43,16 @@ internal sealed class CatalogueMaterialSliders : CatalogueAppearanceTable
             changed();
         };
         AutomationProperties.SetName(slider, percent ? label + " strength" : label);
-        AddRow(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center }, slider, display);
+        var channel = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+        if (textureNames == null) AddRow(channel, slider, display);
+        else
+        {
+            string? filename = textureNames.GetValueOrDefault(textureSlot);
+            var file = new TextBlock { Name = name.Replace("Strength", "Map"), Text = filename ?? "—",
+                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+            ToolTip.SetTip(file, filename ?? "No texture in this slot");
+            AddRow(channel, file, slider, display);
+        }
         return slider;
     }
 }

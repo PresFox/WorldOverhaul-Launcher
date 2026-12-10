@@ -75,6 +75,8 @@ public static class NmfReader
         for (int i = 0; i < materialNames.Length; i++) materialNames[i] = Text(bytes, HeaderBytes + i * MaterialRecordBytes, MaterialNameBytes);
 
         var meshes = new List<SceneMesh>();
+        Vector3? origin = null;
+        bool canTranslate = true;
         long offset = HeaderBytes + (long)materialCount * MaterialRecordBytes;
         for (uint record = 0; record < objectCount; record++)
         {
@@ -88,9 +90,18 @@ public static class NmfReader
             int length = I32(bytes, source, offset + 4);
             string name = Text(bytes, (int)(offset + 8), 64);
             if (name.Length == 0) name = $"Object {record + 1}";
+            // The NMF exporter writes world and parent-local transforms at +4C and +8C.
+            // Static C3D rendering submits the baked vertices directly.
+            if (type == 1 || (type == 2 && length != RecordHeaderBytes + 0x40)) canTranslate = false;
             if (translation is {} move)
             {
-                if (type == 1) throw new InvalidDataException($"{source}: changing placement requires a static model without bone transforms.");
+                if (!canTranslate) throw new InvalidDataException($"{source}: changing placement requires static geometry and supported helper records.");
+                TranslateVectors(bytes, source, offset + 0x7C, 1, move);
+                // Root nodes use world space as their parent space. Some converters store
+                // their own node index as the parent. Children keep their relative offsets.
+                int parent = I16(bytes, source, offset + 0x48);
+                if (parent == -1 || parent == record) TranslateVectors(bytes, source, offset + 0xBC, 1, move);
+                if (type == 2) TranslateInverseMatrix(bytes, source, offset + RecordHeaderBytes, move);
                 // Every complete record contributes its authored box to the C3D mesh bounds.
                 TranslateVectors(bytes, source, offset + 0xCC, 2, move);
             }
@@ -120,6 +131,9 @@ public static class NmfReader
                 uint extraSetCount = U32(bytes, source, cursor + 16);
                 uint flags = U32(bytes, source, cursor + 20);
                 uint extraFlags = U32(bytes, source, cursor + 24);
+                if ((flags & 0x30000) != 0 || extraSetCount != 0) canTranslate = false;
+                if (origin == null && vertexCount > 0 && indexCount >= 3)
+                    origin = new Vector3(F32(bytes, source, offset + 0x7C), F32(bytes, source, offset + 0x80), F32(bytes, source, offset + 0x84));
                 cursor += GroupHeaderBytes;
 
                 if ((flags & ~KnownVertexFlags) != 0)
@@ -220,7 +234,9 @@ public static class NmfReader
 
         var bounds = Bounds3.Empty;
         foreach (var mesh in meshes) bounds = bounds.Union(mesh.Bounds);
-        return new SceneModel(signature, materialNames, meshes, bounds);
+        return new SceneModel(signature, materialNames, meshes, bounds) {
+            Origin = origin ?? Vector3.Zero, CanTranslateOrigin = canTranslate && origin is {} pivot && IsFinite(pivot)
+        };
     }
 
     /// <summary>
@@ -279,6 +295,18 @@ public static class NmfReader
     }
 
     static bool IsFinite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+
+    static void TranslateInverseMatrix(byte[] bytes, string source, long at, Vector3 delta)
+    {
+        // Helper records carry the inverse world matrix after their header. For the
+        // row-vector convention, inverse(world * T) = inverse(T) * inverse(world).
+        for (int column = 0; column < 4; column++, at += 4)
+        {
+            double change = (double)delta.X * F32(bytes, source, at)
+                + (double)delta.Y * F32(bytes, source, at + 16) + (double)delta.Z * F32(bytes, source, at + 32);
+            AddFloat(bytes, source, at + 48, -change);
+        }
+    }
 
     static void TranslateVectors(byte[] bytes, string source, long at, uint count, Vector3 delta)
     {

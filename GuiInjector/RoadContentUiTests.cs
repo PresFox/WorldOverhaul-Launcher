@@ -32,6 +32,9 @@ internal static partial class RoadContentUiTests
                 var entry=lights.FirstOrDefault(e=>e.Data["internal_name"]?.GetValue<string>()=="moscow_single")
                     ??lights.First(e=>e.Data["era"]?["mid"]?["lamps"] is JsonArray lamps&&lamps.Count>0);
                 Check(entry.Id==CatalogueIdentity.Reference(entry.Data),"numeric combined identity");
+                SeedLightModelOrigin(entry);
+                var testMaterials=CreateLightMaterialFixture(entry);
+                CheckModelRowSelection();
                 var captures=new LightCaptures();
                 var draft=library.Edit(entry);var editor=new RoadContentEditorDialog(library,draft,runtime){CaptureLightAppearance=captures.Capture};_=editor.ShowDialog<bool>(owner);Pump();
                 var lightPreview=editor.GetVisualDescendants().OfType<NativeAssetPreview>().Single();
@@ -40,15 +43,22 @@ internal static partial class RoadContentUiTests
                 foreach(string era in new[]{"Old","Mid","Late"})Check(Find<Button>(editor,"CatalogueEra"+era).IsEffectivelyVisible,era+" era available");
                 Check(!editor.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="CatalogueEraDefault"),"no separate default era");
                 CheckLightModelPane(editor,draft);
+                CheckLightSubmaterials(editor,draft);
                 Render(editor,output,"light-editor-appearance");
                 var originalMid=draft.ActiveData.DeepClone();
                 Click(Find<Button>(editor,"CatalogueEraOld"));Check(draft.SelectedEra=="old","selected era changes draft view");
                 Check(ReferenceEquals(lightPreview,editor.GetVisualDescendants().OfType<NativeAssetPreview>().Single()),"changing the light era preserves the user's preview session");
                 Check(!editor.GetVisualDescendants().OfType<CheckBox>().Any(c=>c.Name=="CatalogueUseMid"&&c.IsEffectivelyVisible),"existing Old appearance keeps its normal edit controls");
                 CheckLightModelPane(editor,draft);
+                EditOldLightSubmaterial(editor,draft);
                 var oldModel=WorldOverhaul.BuildingEditor.Formats.NmfReader.Read(draft.ModelPath);
-                var lightPlacementBefore=LightModelPlacement.Position(draft.Active);
+                var lightPlacementBefore=oldModel.Origin;
+                var roadOffsetBefore=draft.ActiveData["verticalOffset"]?.DeepClone();
+                CheckDisplayedModelPosition(editor,lightPlacementBefore);
+                decimal lampHeightBefore=Find<NumericUpDown>(editor,"Lamp1Y").Value!.Value;
                 SetLightPlacement(editor,lightPlacementBefore+new System.Numerics.Vector3(1.25f,2.5f,-.75f));
+                Check(Math.Abs(Find<NumericUpDown>(editor,"Lamp1Y").Value!.Value-lampHeightBefore-2.5m)<.001m,
+                    "the lamp follows the model's vertical movement");
                 Find<NumericUpDown>(editor,"Lamp1Colour0").Value=23;
                 Find<NumericUpDown>(editor,"Lamp1Colour1").Value=67;
                 Find<NumericUpDown>(editor,"Lamp1Colour2").Value=101;
@@ -67,6 +77,7 @@ internal static partial class RoadContentUiTests
                 Check(oldRecipe!=editor.GetVisualDescendants().OfType<CatalogueRecipeEditor>().Single(),"details switches to the selected era recipe");
                 Render(editor,output,"light-editor-details");
                 Click(Find<Button>(editor,"CatalogueEraOld"));CatalogueTabTests.Appearance(editor);
+                CheckOldLightSubmaterial(editor);
                 Check(ReferenceEquals(viewer,editor.GetVisualDescendants().OfType<RoadAssetModelViewer>().Single()),"page changes preserve the viewer");
                 Check(Find<NumericUpDown>(editor,"Lamp1Colour0").Value==23&&Find<NumericUpDown>(editor,"Lamp1Strength").Value==2.5m,"switching eras retains unsaved values");
                 Render(editor,output,"old-era-lamp-controls");CatalogueTabTests.Details(editor);
@@ -76,12 +87,16 @@ internal static partial class RoadContentUiTests
                 if(editor.IsVisible)throw new IOException(Find<TextBlock>(editor,"CatalogueNotificationMessage").Text);
                 var saved=library.Load(RoadContentKind.Lights).Single(e=>e.Id==entry.Id);
                 CheckCapturedEras(saved,captures,["old","mid","late"]);
+                CheckSavedLightMaterials(library.Edit(saved),testMaterials);
                 Check(JsonNode.DeepEquals(saved.Data["era"]!["mid"],saved.Data["era"]!["default"]),"Mid is also the default on disk");
                 var lamp=saved.Data["era"]!["old"]!["lamps"]![0]!;
+                Check(JsonNode.DeepEquals(roadOffsetBefore,saved.Data["era"]!["old"]!["verticalOffset"]),
+                    "moving the model leaves the catalogue road placement height unchanged");
                 Check(lamp["color"]![0]!.GetValue<int>()==23&&lamp["color"]![1]!.GetValue<int>()==67&&lamp["color"]![2]!.GetValue<int>()==101,"RGB persisted");
                 Check(lamp["strength"]!.GetValue<double>()==2.5&&lamp["radius"]!.GetValue<double>()==6.25&&lamp["offset_y"]!.GetValue<double>()==8,"strength and position persisted");
                 var reopened=new RoadContentEditorDialog(library,library.Edit(saved),runtime);_=reopened.ShowDialog<bool>(owner);Pump();Click(Find<Button>(reopened,"CatalogueEraOld"));
                 CheckReopenedLightPlacement(reopened,library.Edit(saved),oldModel,lightPlacementBefore);
+                CheckOldLightSubmaterial(reopened);
                 Check(Find<NumericUpDown>(reopened,"Lamp1Strength").Value==2.5m,"reopen displays saved old era");Click(Find<Button>(reopened,"CancelRoadContent"));Check(!reopened.IsVisible,"viewing era is not a dirty edit");
                 var barrier=library.Load(RoadContentKind.Barriers).First();var barrierEditor=new RoadContentEditorDialog(library,library.Edit(barrier),runtime);_=barrierEditor.ShowDialog<bool>(owner);Pump();
                 Check(barrierEditor.GetVisualDescendants().OfType<NativeAssetPreview>().Single().InitialLighting==NativeViewerLighting.Day,"barrier preview retains daylight");
@@ -162,6 +177,10 @@ internal static partial class RoadContentUiTests
         bool CanSave(Window w)=>Find<Button>(w,"SaveRoadContent").IsEffectivelyEnabled;
 
         var empty=Open(library.NewDraft(RoadContentKind.Lights));
+        var noMaterial=Find<ComboBox>(empty,"CatalogueSubmaterial");
+        Check(noMaterial.IsEffectivelyVisible&&!noMaterial.IsEffectivelyEnabled&&noMaterial.Items.Count==0&&
+            !empty.GetVisualDescendants().OfType<Slider>().Any(s=>s.Name=="CatalogueDiffuseStrength"&&s.IsEffectivelyVisible),
+            "a blank light shows an empty, disabled submaterial selector");
         Check(new[]{"Old","Mid","Late"}.All(e=>EraMissing(empty,e)),"blank light marks every missing era");
         CatalogueTabTests.CheckRoadHeaderGeometry(empty,"CatalogueNext","CancelRoadContent","CatalogueEraSelector");
         Check(!empty.GetVisualDescendants().OfType<CheckBox>().Any(c=>c.Name=="CatalogueUseMid"&&c.IsEffectivelyVisible),"Mid itself cannot inherit Mid");
@@ -183,6 +202,8 @@ internal static partial class RoadContentUiTests
         CatalogueTabTests.CheckRoadHeaderGeometry(editor,"CatalogueNext","CancelRoadContent","CatalogueEraSelector");
         SetUseMid(editor,true);
         Check(!Find<NumericUpDown>(editor,"Lamp1X").IsEffectivelyEnabled&&!Find<NumericUpDown>(editor,"LightModelX").IsEffectivelyEnabled,"inherited light positions and lamps are read only");
+        Check(!Find<Slider>(editor,"CatalogueDiffuseStrength").IsEffectivelyEnabled,
+            "inherited material strengths are read only");
         Check(!EraMissing(editor,"Old")&&EraMissing(editor,"Late"),"Old can explicitly inherit Mid independently");
         Select(editor,"Late");SetUseMid(editor,true);
         CatalogueTabTests.Details(editor);

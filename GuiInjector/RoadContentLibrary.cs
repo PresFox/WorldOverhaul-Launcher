@@ -39,7 +39,19 @@ internal sealed class RoadContentDraft
             if(!InheritsMid(era))yield return (era,Eras[era]);
     }
     private string modelPath="",materialPath="",previewPath="",previewTopPath="";
-    internal string ModelPath {get=>Active==this?modelPath:Active.ModelPath;set{if(Active==this)modelPath=value;else Active.ModelPath=value;}}
+    internal System.Numerics.Vector3? PendingModelOrigin;
+    internal LightModelPlacement.ModelInfo? LightModelInfo;
+    internal string ModelPath {
+        get => Active == this ? modelPath : Active.ModelPath;
+        set {
+            if (Active != this) { Active.ModelPath = value; return; }
+            if (!string.Equals(modelPath, value, StringComparison.OrdinalIgnoreCase)) {
+                LightModelInfo = null;
+                PendingModelOrigin = null;
+            }
+            modelPath = value;
+        }
+    }
     internal string MaterialPath {get=>Active==this?materialPath:Active.MaterialPath;set{if(Active==this)materialPath=value;else Active.MaterialPath=value;}}
     internal string PreviewPath {get=>Active==this?previewPath:Active.PreviewPath;set{if(Active==this)previewPath=value;else Active.PreviewPath=value;}}
     internal string PreviewTopPath {get=>Active==this?previewTopPath:Active.PreviewTopPath;set{if(Active==this)previewTopPath=value;else Active.PreviewTopPath=value;}}
@@ -224,7 +236,7 @@ internal sealed partial class RoadContentLibrary
     {
         draft=draft.Active;
         bool imported=draft.MaterialImported||draft.CatalogueMaterialPath.Length==0||!draft.MaterialPath.Equals(draft.CatalogueMaterialPath,StringComparison.OrdinalIgnoreCase);
-        return imported?ReadMaterial(draft.MaterialPath):Encoding.UTF8.GetString(ReadBytes(draft.MaterialPath,2*1024*1024));
+        return imported?ReadMaterial(draft.MaterialPath):ReadAuthoredMaterial(draft.MaterialPath);
     }
     internal string MaterialText(RoadContentDraft draft) => CatalogueMaterialBlocks.ApplyColours(
         OriginalMaterialText(draft), CatalogueMaterialTuning.Records(draft.Active.Data,draft.Active.MaterialRole));
@@ -248,11 +260,12 @@ internal sealed partial class RoadContentLibrary
             DdsImage.Decode(bytes,file);
         }
     }
-    static string ReadMaterial(string path)
+    internal static string ReadAuthoredMaterial(string path)
     {
         RequireExtension(path,".mtl");
-        return NormalizeMaterial(Encoding.UTF8.GetString(ReadBytes(path,2*1024*1024)));
+        return Encoding.UTF8.GetString(ReadBytes(path,2*1024*1024));
     }
+    static string ReadMaterial(string path)=>NormalizeMaterial(ReadAuthoredMaterial(path));
     static string NormalizeMaterial(string text)
     {
         var result=new StringBuilder();var slots=new HashSet<int>();string? block=null;int blocks=0;

@@ -21,12 +21,13 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
     private readonly StackPanel recipe=new(){Spacing=5};
     private readonly Dictionary<JsonObject,CatalogueRecipeEditor> recipeEditors=new();
     private readonly CatalogueNotificationArea notifications=new();
-    private readonly TextBlock modelFile=Filename(),materialFile=Filename(),wireFile=Filename(),previewFile=Filename();
-    private readonly Button generatePreview;
+    private readonly TextBlock materialFile=Filename(),wireFile=Filename(),previewFile=Filename();
+    private readonly Button generatePreview,modelButton;
     private readonly Button save;
     private readonly CatalogueCompletion completion=new();
     private string? modelIssue,materialIssue,wireIssue;
-    private readonly ComboBox role=new(){Name="ElectricityModelRole",HorizontalAlignment=HorizontalAlignment.Stretch};
+    private readonly CatalogueModelTable models=new(){Name="ElectricityModels"};
+    private readonly Dictionary<string,(TextBlock File,TextBlock Size,TextBlock Triangles)> modelRows=new();
     private readonly ComboBox variant=new(){Name="ElectricityVariant",HorizontalAlignment=HorizontalAlignment.Stretch};
     private readonly List<string?> variantIds=[null];
     private readonly Image preview=new(){MaxHeight=80,MaxWidth=120,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Left};
@@ -72,17 +73,26 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         }
         settings.Children.Add(dimensions);
         var assets=new StackPanel{Spacing=8};
-        role.ItemsSource=draft.Roles.ToArray();role.SelectedIndex=0;
-        role.SelectionChanged+=(_,_)=>{RefreshModel();materialControls.RefreshSelection();};
+        foreach(string role in draft.Roles)
+        {
+            var file=Filename();
+            var size=Filename();
+            var triangles=Filename();
+            modelRows.Add(role,(file,size,triangles));
+            var nameCell=new StackPanel{Spacing=1,Children={CatalogueAppearanceTable.AssetLabel(DefinitionDraft.Label(role)),file}};
+            models.AddModel(role,nameCell,size,triangles,rowName:"ElectricityModel_"+role);
+        }
+        models.SelectionChanged+=_=>{RefreshModel();materialControls.RefreshSelection();};
         var variantNames=new List<string>{"Default"};
         if(draft.Data["variants"] is JsonArray variants)foreach(var item in variants.OfType<JsonObject>()){variantIds.Add(item["id"]?.GetValue<string>());variantNames.Add(item["name"]?.GetValue<string>()??item["id"]?.GetValue<string>()??"Variant");}
         variant.ItemsSource=variantNames;variant.SelectedIndex=0;variant.SelectionChanged+=(_,_)=>{RefreshModel();materialControls.RefreshSelection();RefreshRecipe();};
-        var modelPart=CatalogueEditorFields.Field("Model part",role);
-        assets.Children.Add(variantIds.Count>1?CatalogueEditorFields.Pair(modelPart,CatalogueEditorFields.Field("Appearance",variant)):modelPart);
+        if(variantIds.Count>1)assets.Children.Add(CatalogueEditorFields.Field("Appearance",variant));
+        assets.Children.Add(Required("Model",models,()=>modelIssue));
+        modelButton=CatalogueAppearanceTable.ActionButton("ChangeElectricityModel","Change model",()=>_ = Import(false));
+        modelButton.HorizontalAlignment=HorizontalAlignment.Stretch;
+        assets.Children.Add(modelButton);
         var files=CatalogueAppearanceTable.Assets();
-        var modelButton=CatalogueAppearanceTable.ActionButton("ChangeElectricityModel","Choose model",()=>_ = Import(false));
         var changeMaterial=CatalogueAppearanceTable.ActionButton("ChangeElectricityMaterial","Choose material",()=>_ = Import(true));
-        files.AddRow(Required("Model",CatalogueAppearanceTable.AssetLabel("Model"),()=>modelIssue),modelFile,modelButton);
         files.AddRow(Required("Material",CatalogueAppearanceTable.AssetLabel("Material"),()=>materialIssue),materialFile,changeMaterial);
         if(draft.Data["materials"]?["wires"]!=null){
             var wireButton=CatalogueAppearanceTable.ActionButton("ChangeWireMaterial","Choose material",()=>_ = Import(true,"wires"));
@@ -151,6 +161,21 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
     // Validate imported files once per asset change, never on a name or recipe keystroke.
     internal void RefreshAssets()
     {
+        foreach(var (part,row) in modelRows)
+        {
+            string? reference=draft.Data["models"]?[part]?.GetValue<string>();
+            ShowFilename(row.File,reference);
+            string? model=null;
+            if(!string.IsNullOrWhiteSpace(reference))
+            {
+                try{model=draft.Asset(part);}
+                catch(Exception ex) when(ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException)
+                {
+                    // Keep the row selectable so the user can replace an invalid model reference.
+                }
+            }
+            (row.Size.Text,row.Triangles.Text)=CatalogueModelInfo.Read(model);
+        }
         if(draft.IsNew){
             modelIssue=Issue(draft.ValidateModels);
             materialIssue=Issue(()=>draft.ValidateMaterials(false));
@@ -160,7 +185,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
     }
     private CatalogueMaterialSelection? CurrentMaterial()
     {
-        if(role.SelectedItem is not string part)return null;
+        if(models.SelectedKey is not string part)return null;
         var appearance=variantIds.ElementAtOrDefault(variant.SelectedIndex);
         var owner=draft.Owner(appearance);
         if(string.IsNullOrWhiteSpace(owner["materials"]?[part]?["material"]?.GetValue<string>()))return null;
@@ -180,11 +205,12 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
     }
     private void RefreshModel()
     {
-        if(disposed||role.SelectedItem is not string part)return;
+        if(disposed||models.SelectedKey is not string part)return;
         try{
             string? appearance=variantIds.ElementAtOrDefault(variant.SelectedIndex);
             var materials=draft.Owner(appearance)["materials"];
-            ShowFilename(modelFile,draft.Data["models"]?[part]?.GetValue<string>());
+            modelButton.Content=string.IsNullOrWhiteSpace(draft.Data["models"]?[part]?.GetValue<string>())?"Add model":"Change model";
+            Avalonia.Automation.AutomationProperties.SetName(modelButton,modelButton.Content+" · "+DefinitionDraft.Label(part));
             ShowFilename(materialFile,materials?[part]?["material"]?.GetValue<string>());
             ShowFilename(wireFile,materials?["wires"]?["material"]?.GetValue<string>());
             if(draft.IsBlank&&(string.IsNullOrWhiteSpace(draft.Data["models"]?[part]?.GetValue<string>())
@@ -230,7 +256,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
     {
         var top=TopLevel.GetTopLevel(this);if(top==null||busy||disposed)return;
         try{
-            string part=fixedRole??role.SelectedItem as string??throw new IOException("Choose a model part.");
+            string part=fixedRole??models.SelectedKey??throw new IOException("Choose a model part.");
             string? appearance=variantIds.ElementAtOrDefault(variant.SelectedIndex);
             if(!material){
                 if(top is not Window owner)return;

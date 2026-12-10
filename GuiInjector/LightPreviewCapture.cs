@@ -37,15 +37,15 @@ internal sealed class LightPreviewCapture : IAsyncDisposable
     internal async Task<LightPreviewImages> CaptureAsync(RoadContentDraft appearance,CancellationToken token=default)
     {
         var lights = appearance.Data["lamps"]?.AsArray().OfType<JsonObject>().Select(LightLamp.From).ToArray() ?? [];
-        float vertical = LightModelPlacement.Position(appearance).Y;
+        float baseY = LightPreviewGeometry.GroundY + LightModelPlacement.RuntimeHeight(appearance);
         var shift = LightModelPlacement.MeshShift(appearance);
-        var position = new Vector3(shift.X, LightPreviewGeometry.GroundY + vertical, shift.Z);
+        var position = new Vector3(shift.X, baseY + shift.Y, shift.Z);
         var model = new NativeAssetModel("light",appearance.ModelPath,appearance.MaterialPath,library.MaterialText(appearance),
             new(position.X,position.Y,position.Z),NormalMaps:library.NormalMaps(appearance));
         var billboards = new List<NativeViewerBillboard>();
         for(int i=0;i<lights.Length;i++) {
             var lamp=lights[i];
-            LightPreviewGeometry.AddLamp(billboards,i,new(lamp.Position.X,lamp.Position.Y+position.Y,lamp.Position.Z),
+            LightPreviewGeometry.AddLamp(billboards,i,new(lamp.Position.X,lamp.Position.Y+baseY,lamp.Position.Z),
                 lamp.Radius,lamp.Colour,lamp.Strength);
         }
         var (geometry,staged) = await Task.Run(() => (NmfReader.Read(appearance.ModelPath),
@@ -55,7 +55,7 @@ internal sealed class LightPreviewCapture : IAsyncDisposable
         var plan = LightTopImage.Frame(bounds,geometry,lights);
         var result = await client.ReplaceAssetSceneAsync(staged.Models,staged.Surfaces,[],staged.Lights,token:token);
         long revision = result.GetProperty("roadSceneRevision").GetInt64();
-        await client.SetEditorCameraAsync(LightPreviewGeometry.SideCamera(bounds,lights,position.Y),token);
+        await client.SetEditorCameraAsync(LightPreviewGeometry.SideCamera(bounds,lights,baseY),token);
         byte[] side = await client.CaptureLightSideAsync(revision,token);
         byte[] topPlate = await client.CaptureLightTopAsync(revision,plan.Size,plan.CenterX,plan.CenterZ,plan.WorldWidth,token);
         byte[] top = await Task.Run(()=>{

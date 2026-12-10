@@ -38,6 +38,18 @@ internal static partial class RoadContentUiTests
         }
     }
 
+    static void SeedLightModelOrigin(RoadContentEntry fixture)
+    {
+        string model = Configuration.Within(fixture.Folder, fixture.Data["era"]!["old"]!["model"]!.GetValue<string>());
+        var delta = new Vector3(-2, .5f, 1);
+        var before = NmfReader.Read(model).Origin;
+        // A nonzero authored origin distinguishes NMF coordinates from an untouched
+        // catalogue placement offset. This is the suite's private copy of the NMF.
+        File.WriteAllBytes(model, NmfReader.TranslateStatic(File.ReadAllBytes(model), delta, model));
+        Check(Vector3.Distance(NmfReader.Read(model).Origin, before + delta) < .001f,
+            "fixture has a nonzero authored NMF origin");
+    }
+
     static void CheckLightModelPane(Window editor, RoadContentDraft draft)
     {
         var model = NmfReader.Read(draft.ModelPath);
@@ -53,13 +65,19 @@ internal static partial class RoadContentUiTests
             .Zip(new[] { extent.X, extent.Y, extent.Z }).All(pair => Math.Abs(pair.First - pair.Second) < .01),
             "model dimensions give the NMF width, height and length in metres");
         var change = Find<Button>(editor, "ChooseContentmodel");
-        Check(change.IsEffectivelyVisible && change.Bounds.Width >= 200, "a large Change model action is visible");
+        var row = Find<ListBoxItem>(editor, "LightModelRow");
+        var outline = Find<Border>(editor, "LightModelRowOutline");
+        Check(row.IsSelected, "the current era's model is selected");
+        Check(outline.Classes.Contains("selected") && outline.BorderThickness.Left > 0, "the initially selected model has a visible outline");
+        Check(row.GetVisualDescendants().Contains(name) && row.GetVisualDescendants().Contains(change),
+            "the model and its Change action share one row");
+        Check(change.IsEffectivelyVisible && change.IsEffectivelyEnabled, "Change model is available for this model");
         string[] retired = ["ChooseContentmaterial", "ChooseContentpreview", "ChooseContentpreviewTop", "GenerateContentPreview",
             "SelectedContentPreview", "ContentMaterial", "ContentPreviewTop"];
         Check(!editor.GetVisualDescendants().OfType<Control>().Any(c => c.IsEffectivelyVisible && c.Name != null && retired.Contains(c.Name)),
             "the light model pane excludes material and preview pickers, thumbnails and manual preview capture");
-        Check(!editor.GetVisualDescendants().OfType<CatalogueModelMaterialControls>().Any(c => c.IsEffectivelyVisible),
-            "the light model pane excludes material adjustments");
+        Check(editor.GetVisualDescendants().OfType<CatalogueModelMaterialControls>().Count(c => c.IsEffectivelyVisible) == 1,
+            "the selected light model has one visible texture settings panel");
         Check(!editor.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible &&
             (t.Text?.Contains("Diffuse (slot 0)") == true || t.Text?.Contains("Authored top previews") == true)),
             "the Light editor excludes the DDS and authored-top-preview help lines");
@@ -77,16 +95,23 @@ internal static partial class RoadContentUiTests
         Pump();
     }
 
+    static void CheckDisplayedModelPosition(Window editor, Vector3 expected)
+    {
+        var placement = new Vector3((float)Find<NumericUpDown>(editor, "LightModelX").Value!.Value,
+            (float)Find<NumericUpDown>(editor, "LightModelY").Value!.Value,
+            (float)Find<NumericUpDown>(editor, "LightModelZ").Value!.Value);
+        Check(Vector3.Distance(placement, expected) < .001f, "model XYZ controls show the origin stored in the NMF");
+    }
+
     static void CheckReopenedLightPlacement(Window reopened, RoadContentDraft saved, SceneModel original, Vector3 before)
     {
         saved.SelectedEra = "old";
-        var placement = new Vector3((float)Find<NumericUpDown>(reopened, "LightModelX").Value!.Value,
-            (float)Find<NumericUpDown>(reopened, "LightModelY").Value!.Value,
-            (float)Find<NumericUpDown>(reopened, "LightModelZ").Value!.Value);
-        Check(Vector3.Distance(placement, before + new Vector3(1.25f, 2.5f, -.75f)) < .001f, "the world XYZ inputs reopen at the saved origin");
+        var move = new Vector3(1.25f, 2.5f, -.75f);
+        CheckDisplayedModelPosition(reopened, before + move);
         var packaged = NmfReader.Read(saved.ModelPath);
-        Check(Vector3.Distance(packaged.Bounds.Min - original.Bounds.Min, new Vector3(1.25f, 0, -.75f)) < .001f,
-            "the saved NMF applies horizontal translation exactly once");
+        Check(Vector3.Distance(packaged.Origin, before + move) < .001f &&
+            Vector3.Distance(packaged.Bounds.Min - original.Bounds.Min, move) < .001f,
+            "the saved NMF translates both its stored world origin and geometry once on every axis");
     }
 
     static void VerifyLampSelection(Window editor, RoadAssetModelViewer viewer, JsonArray lamps, int newIndex)

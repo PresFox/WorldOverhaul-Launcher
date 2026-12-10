@@ -21,6 +21,16 @@ internal static class ElectricityContentUiTests
    T Find<T>(string name) where T:Control=>editor.GetVisualDescendants().OfType<T>().Single(x=>x.Name==name);
    void Click(string name){Find<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();}
    if(!editor.Viewer.HasModel)throw new Exception("Model failed: "+editor.Viewer.Error);
+   var models=Find<CatalogueModelTable>("ElectricityModels");
+   if(models.SelectedKey!=draft.Roles[0])throw new Exception("The first electricity model must be selected on entry.");
+   foreach(string role in draft.Roles)
+   {
+    var row=Find<ListBoxItem>("ElectricityModel_"+role);
+    string[] cells=row.GetVisualDescendants().OfType<TextBlock>().Select(t=>t.Text??"").ToArray();
+    var info=CatalogueModelInfo.Read(draft.Asset(role));
+    if(!cells.Contains(Path.GetFileName(draft.Asset(role)))||!cells.Contains(info.Dimensions)||!cells.Contains(info.Triangles)
+        ||info.Triangles=="—")throw new Exception("Electricity model row lacks geometry for "+role);
+   }
    if(editor.IsDirty)throw new Exception("Opening editor changed draft");
    if(!draft.RequiresSharedSaveConfirmation)throw new Exception("Existing edit lost shared-save confirmation");
    var viewer=editor.Viewer;
@@ -37,7 +47,7 @@ internal static class ElectricityContentUiTests
     throw new Exception("Viewing late-era electricity prices must only change the selected year.");
    if(Find<TextBlock>("ElectricityContentSource").Text!=draft.Entry.Source || editor.GetVisualDescendants().OfType<Control>().Any(c=>c.Name=="ElectricityContentset"))
     throw new Exception("Electricity metadata must show the recorded source and omit the Set field");
-   if(!Find<TextBox>("ElectricityContentName").IsEffectivelyVisible || Find<ComboBox>("ElectricityModelRole").IsEffectivelyVisible)
+   if(!Find<TextBox>("ElectricityContentName").IsEffectivelyVisible || models.IsEffectivelyVisible)
     throw new Exception("Details should expose metadata, while model part belongs to Appearance");
    CatalogueTabTests.Appearance(editor);
    if(editor.IsDirty || confirmations!=0 || viewer.Bounds.Size!=previewSize)throw new Exception("Switching tabs changed the draft, submitted it or resized the preview");
@@ -56,7 +66,10 @@ internal static class ElectricityContentUiTests
    }else{
     if(editor.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="AddViewerLamp"&&b.IsEffectivelyVisible))
      throw new Exception("Underground point editor visible");
-    Find<ComboBox>("ElectricityModelRole").SelectedIndex=1;Dispatcher.UIThread.RunJobs();
+    var portal=Find<ListBoxItem>("ElectricityModel_portal");
+    portal.IsSelected=true;Dispatcher.UIThread.RunJobs();
+    if(models.SelectedKey!="portal"||Find<ListBoxItem>("ElectricityModel_cable").IsSelected)
+     throw new Exception("Selecting a portal row must deselect the cable and switch the active model.");
     Find<ComboBox>("ElectricityVariant").SelectedIndex=1;Dispatcher.UIThread.RunJobs();
     if(!editor.Viewer.HasModel)throw new Exception("Portal model failed");
    }
@@ -66,7 +79,7 @@ internal static class ElectricityContentUiTests
       !Find<Button>("ChangeElectricityMaterial").Classes.Contains("catalogueEditAction"))
     throw new Exception("Appearance must expose material adjustments and the shared catalogue file actions.");
    diffuse.Value=diffuse.Value==.4 ? .35 : .4;
-   string modelRole=(string)Find<ComboBox>("ElectricityModelRole").SelectedItem!;
+   string modelRole=models.SelectedKey!;
    string? appearance=category=="underground"?draft.Data["variants"]![0]!["id"]!.GetValue<string>():null;
    if(CatalogueMaterialTuning.Records(draft.Owner(appearance),modelRole)==null)throw new Exception("Adjustments did not reach the selected model and appearance");
    CatalogueTabTests.Details(editor);
@@ -80,7 +93,7 @@ internal static class ElectricityContentUiTests
    CatalogueTabTests.Appearance(editor);
    if(!ReferenceEquals(viewer,editor.Viewer) || !viewer.IsEffectivelyVisible || !viewer.HasModel)
     throw new Exception("Switching tabs replaced or cleared the viewer");
-   if(category=="underground" && (Find<ComboBox>("ElectricityModelRole").SelectedIndex!=1 ||
+   if(category=="underground" && (models.SelectedKey!="portal" ||
     Find<ComboBox>("ElectricityVariant").SelectedIndex!=1 || Find<NumericUpDown>("Electricity_diameter_m").Value!=.625m))
     throw new Exception("Returning to Appearance lost cable diameter, portal role or appearance");
    if(draft.Data["description"]!.GetValue<string>()!="Edited description")throw new Exception("Description edit missing");

@@ -19,6 +19,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
 {
     readonly BuildingViewportHost host = new();
     readonly NativeViewerLighting initialLighting;
+    internal bool ShowModelAxes { get; init; }
     NativeAssetPreview? native;
     NativeAssetModel? nativeModel;
     string? nativeMediaRoot;
@@ -35,7 +36,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         lightModelShift=meshShift;
         VerticalOffset=height;
         lightOriginHeight=height;
-        if(nativeModel!=null)nativeModel=nativeModel with { Position=new(meshShift.X,10+height,meshShift.Z) };
+        if(nativeModel!=null)nativeModel=nativeModel with { Position=new(meshShift.X,LightPreviewGeometry.GroundY+height+meshShift.Y,meshShift.Z) };
         foreach(var window in windows.ToArray())window.Viewer.SetLightModelPosition(meshShift,height);
     }
     internal void ClearModel()
@@ -224,7 +225,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
                 }
                 nativeMediaRoot = mediaRoot;
                 nativeFrameRequested |= nativeModel?.Model != nmfPath || nativeModel?.MeshPart != MeshPart;
-                nativeModel = new("asset", nmfPath, materialPath, materialText, new(lightModelShift.X, 10 + VerticalOffset, lightModelShift.Z),
+                nativeModel = new("asset", nmfPath, materialPath, materialText, new(lightModelShift.X, LightPreviewGeometry.GroundY + VerticalOffset + lightModelShift.Y, lightModelShift.Z),
                     Shader:Shader, MeshPart:MeshPart, AxisScale:AxisScale, NormalMaps:normalMaps);
             }
             Error = null;
@@ -297,7 +298,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (windows.Count > 0) { windows[0].Window.Activate(); return windows[0].Window; }
-        var viewer = new RoadAssetModelViewer(initialLighting:initialLighting);
+        var viewer = new RoadAssetModelViewer(initialLighting:initialLighting) { ShowModelAxes = ShowModelAxes };
         viewer.CopyFrom(this);
         var window = new Window { Title = title, Width = 760, Height = 640, MinWidth = 460, MinHeight = 400, Content = viewer, Padding = new Thickness(12), Background = Brush.Parse("#EEE8D8"), WindowStartupLocation = WindowStartupLocation.CenterOwner };
         windows.Add((window, viewer));
@@ -368,10 +369,12 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     {
         RefreshNative();
         float axis = scene == null ? 1 : Math.Clamp(scene.Bounds.Radius * .5f, 1, 8);
-        host.Viewport.Overlay = BuildOverlay(lamps, selectedLamp, axis, lampRadii);
+        host.Viewport.Overlay = BuildOverlay(lamps, selectedLamp, axis, lampRadii, ShowModelAxes);
         var labels = new List<(Vector3 World, string Text, bool Endpoint)>();
         labels.AddRange(lamps.Select((p, i) => (p, (attachmentMode?"Point ":"Lamp ") + (i + 1).ToString(CultureInfo.InvariantCulture), false)));
-        labels.Add((Vector3.UnitX*axis,"X →",false));labels.Add((Vector3.UnitZ*axis,attachmentMode?"Z ↓":"Y ↓",false));
+        labels.Add((Vector3.UnitX*axis,"X →",false));
+        labels.Add((Vector3.UnitZ*axis,attachmentMode||ShowModelAxes?"Z ↓":"Y ↓",false));
+        if (ShowModelAxes) labels.Add((Vector3.UnitY * axis, "Y ↑", false));
         host.Overlay.SelectedWorldLabel=selectedLamp;
         host.Overlay.SetWorldLabels(labels);
         host.Overlay.Update(host.Viewport);
@@ -393,8 +396,22 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         if (native == null || nativeModel == null || disposed) return;
         var markers = new List<NativeViewerPrimitive>();
         var lights = new List<NativeViewerBillboard>();
+        if (ShowModelAxes && scene != null)
+        {
+            // The preview ground represents world Y = 0. Both authored mesh movement
+            // and the catalogue's independent height adjustment leave the axes fixed.
+            float span = Math.Clamp(scene.Bounds.Radius * 2.2f, 2, 200);
+            float stroke = Math.Clamp(span * .0025f, .014f, .15f);
+            var zero = new NativeViewerVector(0, LightPreviewGeometry.GroundY, 0);
+            var white = new NativeViewerColor(1, 1, 1);
+            void Axis(string id, NativeViewerVector size) =>
+                markers.Add(new(id, NativeViewerPrimitiveType.Box, zero, default, size, white, Pickable:false, DepthTest:false));
+            Axis("world-axis-x", new(span*2, stroke, stroke));
+            Axis("world-axis-y", new(stroke, span*2, stroke));
+            Axis("world-axis-z", new(stroke, stroke, span*2));
+        }
         for (int i = 0; i < lamps.Length; i++) {
-            var p = lamps[i]; var position = new NativeViewerVector(p.X, p.Y + lightOriginHeight + 10, p.Z);
+            var p = lamps[i]; var position = new NativeViewerVector(p.X, p.Y + lightOriginHeight + LightPreviewGeometry.GroundY, p.Z);
             bool selected=i==selectedLamp;
             markers.Add(new("marker-" + i, NativeViewerPrimitiveType.Sphere, position, default, new(.18f,.18f,.18f),
                 selected ? new(1,1,.2f) : new(1,.5f,.1f)));
@@ -422,18 +439,26 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         void Tick(string axis,NativeViewerVector position,NativeViewerVector size) =>
             markers.Add(new("selection-"+axis,NativeViewerPrimitiveType.Box,position,default,size,cyan,Pickable:false));
     }
-    internal static OverlayBatch BuildOverlay(IReadOnlyList<Vector3> offsets, int selectedIndex, float axis, IReadOnlyList<float>? radii=null)
+    internal static OverlayBatch BuildOverlay(IReadOnlyList<Vector3> offsets, int selectedIndex, float axis, IReadOnlyList<float>? radii=null, bool modelAxes=false)
     {
         var batch = new OverlayBatch();
-        batch.Lines.Add(new(Vector3.Zero, Vector3.UnitX * axis, new(1, .2f, .2f, 1)));
-        batch.Lines.Add(new(Vector3.Zero, Vector3.UnitY * axis, new(.2f, 1, .3f, 1)));
-        batch.Lines.Add(new(Vector3.Zero, Vector3.UnitZ * axis, new(.2f, .5f, 1, 1)));
-        // Arrowheads in the horizontal plane: user Y maps to model Z; vertical is Height.
-        float head=axis*.2f;
-        batch.Lines.Add(new(Vector3.UnitX*axis,Vector3.UnitX*(axis-head)+Vector3.UnitZ*head*.5f,new(1,.2f,.2f,1)));
-        batch.Lines.Add(new(Vector3.UnitX*axis,Vector3.UnitX*(axis-head)-Vector3.UnitZ*head*.5f,new(1,.2f,.2f,1)));
-        batch.Lines.Add(new(Vector3.UnitZ*axis,Vector3.UnitZ*(axis-head)+Vector3.UnitX*head*.5f,new(.2f,.5f,1,1)));
-        batch.Lines.Add(new(Vector3.UnitZ*axis,Vector3.UnitZ*(axis-head)-Vector3.UnitX*head*.5f,new(.2f,.5f,1,1)));
+        if (modelAxes)
+        {
+            foreach (var direction in new[] { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ })
+                batch.Lines.Add(new(-direction * axis, direction * axis, Vector4.One));
+        }
+        else
+        {
+            batch.Lines.Add(new(Vector3.Zero, Vector3.UnitX * axis, new(1, .2f, .2f, 1)));
+            batch.Lines.Add(new(Vector3.Zero, Vector3.UnitY * axis, new(.2f, 1, .3f, 1)));
+            batch.Lines.Add(new(Vector3.Zero, Vector3.UnitZ * axis, new(.2f, .5f, 1, 1)));
+            // Arrowheads in the horizontal plane: user Y maps to model Z; vertical is Height.
+            float head=axis*.2f;
+            batch.Lines.Add(new(Vector3.UnitX*axis,Vector3.UnitX*(axis-head)+Vector3.UnitZ*head*.5f,new(1,.2f,.2f,1)));
+            batch.Lines.Add(new(Vector3.UnitX*axis,Vector3.UnitX*(axis-head)-Vector3.UnitZ*head*.5f,new(1,.2f,.2f,1)));
+            batch.Lines.Add(new(Vector3.UnitZ*axis,Vector3.UnitZ*(axis-head)+Vector3.UnitX*head*.5f,new(.2f,.5f,1,1)));
+            batch.Lines.Add(new(Vector3.UnitZ*axis,Vector3.UnitZ*(axis-head)-Vector3.UnitX*head*.5f,new(.2f,.5f,1,1)));
+        }
         for (int i = 0; i < offsets.Count; i++)
         {
             var p = offsets[i];

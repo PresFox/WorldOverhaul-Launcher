@@ -1,3 +1,9 @@
+## Model selection, materials and world coordinates (10 December 2026)
+
+The light, electricity and assembly editors list model roles in a compact table. Selecting a model outlines its entry and switches the visible material settings. The dropdown lists the selected MTL's submaterials in file order. Each row shows the texture filename and adjustment for its slot.
+
+The light editor reads the first drawable NMF object's stored world origin. Editing XYZ translates the model and its lamps, and retains the independent road placement height. White world axes stay fixed at the preview origin and are omitted from saved catalogue pictures. Verification covered an installed Moscow single light and a private model with an authored nonzero origin and two submaterials. Moving the private model by two metres left the axes fixed to within one screen pixel. The light, multi-part assembly, electricity, native guide and photo tests passed. The launcher libraries and native viewer were installed in `gameDev`.
+
 ## Light catalogue editor (10 December 2026)
 
 Appearance opens at midnight. The model panel shows its filename, measured dimensions, triangle count and XYZ placement. Each lamp has position, radius, RGB and strength controls with arrow buttons. Focusing a lamp field highlights it in the native scene. Next opens Details. Saving publishes the side photograph and calibrated transparent top PNG for each independent era, with default following Mid.

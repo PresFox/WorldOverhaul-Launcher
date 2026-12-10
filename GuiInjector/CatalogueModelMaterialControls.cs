@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -16,6 +17,7 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
     readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     CatalogueMaterialSelection? current;
     string? selectedName;
+    CatalogueMaterialSliders? activeSliders;
 
     internal CatalogueModelMaterialControls(Func<CatalogueMaterialSelection?> selection,Action changed)
     {
@@ -23,56 +25,79 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
         this.changed = changed;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         refreshTimer.Tick += (_,_) => FlushPending();
-        Content = Hint("Choose a material to adjust its appearance.");
+        Content = EmptySelection("Choose a model with a material to adjust its appearance.");
     }
 
-    internal CatalogueModelMaterialControls(RoadContentLibrary library,RoadContentDraft draft,Action changed)
+    internal CatalogueModelMaterialControls(RoadContentDraft draft,Action changed)
         : this(() => string.IsNullOrEmpty(draft.MaterialPath) ? null : new(draft.Active.Data,draft.Active.MaterialRole,
-            draft.MaterialPath,library.OriginalMaterialText(draft)),changed) { }
+            draft.MaterialPath,RoadContentLibrary.ReadAuthoredMaterial(draft.MaterialPath)),changed) { }
 
     static TextBlock Hint(string text) => new() { Text=text, TextWrapping=TextWrapping.Wrap };
+
+    static ComboBox Selector(string[] names)
+    {
+        var selector = new ComboBox { Name="CatalogueSubmaterial", ItemsSource=names,
+            IsEnabled=names.Length>0, HorizontalAlignment=HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(selector,"Submaterial");
+        return selector;
+    }
+
+    static Control EmptySelection(string message) => new StackPanel { Spacing=6,
+        Children={Hint("Submaterial"),Selector([]),Hint(message)} };
 
     internal void RefreshSelection()
     {
         try {
             var next = selection();
-            if (next == current) return;
+            if (next != null && next == current) return;
             refreshTimer.Stop();
             current = next;
-            if (next == null) { Content = Hint("Choose a material to adjust its appearance."); return; }
+            activeSliders = null;
+            if (next == null) { Content = EmptySelection("Choose a model with a material to adjust its appearance."); return; }
             var materials = CatalogueMaterialBlocks.Read(next.Material);
-            if (materials.Count == 0) { Content = Hint("This file has no named submaterials."); return; }
+            if (materials.Count == 0) { Content = EmptySelection("This file has no named submaterials."); return; }
             var panel = new StackPanel { Spacing=6 };
             if (selectedName == null || !materials.ContainsKey(selectedName)) selectedName = materials.Keys.First();
             var host = new ContentControl { HorizontalContentAlignment=HorizontalAlignment.Stretch };
-            if (materials.Count > 1) {
-                var selector = new ComboBox { Name="CatalogueSubmaterial",ItemsSource=materials.Keys.ToArray(),
-                    SelectedItem=selectedName, HorizontalAlignment=HorizontalAlignment.Stretch };
-                panel.Children.Add(Hint("Submaterial")); panel.Children.Add(selector);
-                selector.SelectionChanged += (_,_) => {
-                    if (selector.SelectedItem is not string name) return;
-                    selectedName=name;
-                    host.Content=Controls(next,name,materials[name]);
-                };
+            var selector = Selector(materials.Keys.ToArray());
+            selector.SelectedItem=selectedName;
+            panel.Children.Add(Hint("Submaterial")); panel.Children.Add(selector);
+            void ShowMaterial(string name) {
+                selectedName=name;
+                activeSliders=null;
+                try { host.Content=activeSliders=Controls(next,name,materials[name]); }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or FormatException or InvalidDataException)
+                { host.Content=Hint("Material controls unavailable. "+ex.Message); }
             }
-            host.Content=Controls(next,selectedName,materials[selectedName]);
+            selector.SelectionChanged += (_,_) => {
+                if (ReferenceEquals(current,next) && selector.SelectedItem is string name && name!=selectedName)
+                    ShowMaterial(name);
+            };
+            ShowMaterial(selectedName);
             panel.Children.Add(host); Content=panel;
         } catch (Exception e) when (e is IOException or InvalidOperationException or ArgumentException or FormatException) {
+            refreshTimer.Stop();
+            activeSliders=null;
             current=null;
-            Content=Hint("Material controls unavailable. "+e.Message);
+            Content=EmptySelection("Material controls unavailable. "+e.Message);
         }
     }
 
-    Control Controls(CatalogueMaterialSelection source,string name,string body)
+    CatalogueMaterialSliders Controls(CatalogueMaterialSelection source,string name,string body)
     {
         var saved=CatalogueMaterialTuning.Records(source.Appearance,source.Role)?[name] as JsonObject;
         double Value(string channel) => saved?[channel]?["strength"]?.GetValue<double>() ??
             CatalogueMaterialBlocks.ReadColour(body,channel).Take(3).Max();
         double diffuse=Math.Clamp(Value("diffuse"),0,2), specular=Math.Clamp(Value("specular"),0,2);
         double bump=saved?["normal_strength"]?.GetValue<double>() ?? 1;
+        var maps=new Dictionary<int,string>();
+        foreach (System.Text.RegularExpressions.Match texture in CatalogueMaterialTuning.TextureLine.Matches(body)) {
+            if (int.TryParse(texture.Groups["slot"].Value,out int slot))
+                maps.TryAdd(slot,Path.GetFileName(texture.Groups["file"].Value.Trim().Trim('"').Replace('\\','/')));
+        }
         CatalogueMaterialSliders? sliders=null;
         sliders=new("Catalogue",diffuse,specular,bump,() => {
-            if (sliders == null) return;
+            if (sliders == null || activeSliders != sliders || !IsEffectivelyEnabled) return;
             var record=CatalogueMaterialTuning.Edit(source.Appearance,source.Role,name);
             void SaveColour(string channel,double value,ref double previous) {
                 if (previous == value) return;
@@ -91,8 +116,8 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
                 record["normal_strength"]=bump;
             }
             refreshTimer.Stop(); refreshTimer.Start();
-        });
-        sliders.Bump.IsEnabled=CatalogueMaterialTuning.TextureLine.Matches(body).Any(line=>line.Groups["slot"].Value=="2");
+        },maps);
+        sliders.Bump.IsEnabled=maps.ContainsKey(2);
         return sliders;
     }
 

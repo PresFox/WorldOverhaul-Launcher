@@ -291,7 +291,9 @@ native_viewer::PrimitiveState primitive_value(const Json& j){
     if(auto v=j.find("dimensions"))p.dimensions=vector_value(*v);
     if(auto v=j.find("color"))p.color={number(*v,"r"),number(*v,"g"),number(*v,"b"),number(*v,"a")};
     if(auto v=j.find("visible"))p.visible=v->as_bool();
-    if(auto v=j.find("pickable"))p.pickable=v->as_bool();return p;
+    if(auto v=j.find("pickable"))p.pickable=v->as_bool();
+    if(auto v=j.find("depthTest"))p.depth_test=v->as_bool();
+    return p;
 }
 native_viewer::BillboardState billboard_value(const Json& j){
     native_viewer::BillboardState b;b.id=j.string_at("id");if(auto v=j.find("texture"))b.texture=v->as_string();

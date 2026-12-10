@@ -64,6 +64,8 @@ internal static class NmfTests
             BitConverter.TryWriteBytes(expected.AsSpan(at + 4), value.Y);
             BitConverter.TryWriteBytes(expected.AsSpan(at + 8), value.Z);
         }
+        WriteVector(nodeStart + 0x7C, delta);
+        WriteVector(nodeStart + 0xBC, delta);
         WriteVector(nodeStart + 0xCC, min);
         WriteVector(nodeStart + 0xD8, max);
         for (int i = 0; i < positions.Length; i++) WriteVector(positionStart + i * 12, positions[i] + delta);
@@ -78,12 +80,31 @@ internal static class NmfTests
         var translated = NmfReader.TranslateStatic(source, delta, "static.nmf");
         Check.Require(translated.SequenceEqual(expected), "placement must shift vertices, node and triangle boxes, and planes, preserving every other byte");
         var placed = NmfReader.Read(translated, "placed.nmf");
+        Check.Near(delta, placed.Origin, 0f, "placed world origin");
         Check.Near(min, placed.Bounds.Min, 0f, "placed min");
         Check.Near(max, placed.Bounds.Max, 0f, "placed max");
         var unchanged = NmfReader.TranslateStatic(source, Vector3.Zero, "static.nmf");
         Check.Require(unchanged.SequenceEqual(original) && !ReferenceEquals(unchanged, source), "zero placement returns an unchanged copy");
         Check.Require(source.SequenceEqual(original), "placement keeps the source model unchanged");
         Check.Reject(() => NmfReader.TranslateStatic(source[..^10], delta, "short.nmf"), "truncated placement streams");
+
+        // A nonzero world transform is authored independently of the vertex box. A
+        // second node authored relative to the first keeps that local translation.
+        var multi = source.Concat(source[nodeStart..]).ToArray();
+        BitConverter.TryWriteBytes(multi.AsSpan(12), 2);
+        BitConverter.TryWriteBytes(multi.AsSpan(16), multi.Length);
+        var second = source.Length;
+        BitConverter.TryWriteBytes(multi.AsSpan(nodeStart + 0x48), (short)-1);
+        BitConverter.TryWriteBytes(multi.AsSpan(nodeStart + 0x7C), 3f);
+        BitConverter.TryWriteBytes(multi.AsSpan(nodeStart + 0xBC), 3f);
+        BitConverter.TryWriteBytes(multi.AsSpan(second + 0x7C), 11f);
+        BitConverter.TryWriteBytes(multi.AsSpan(second + 0xBC), 8f);
+        Check.Near(new Vector3(3,0,0), NmfReader.Read(multi, "parented.nmf").Origin, 0, "origin independent of geometry");
+        var moved = NmfReader.TranslateStatic(multi, delta, "parented.nmf");
+        Check.Near(3 + delta.X, BitConverter.ToSingle(moved, nodeStart + 0x7C), 0, "root world origin");
+        Check.Near(3 + delta.X, BitConverter.ToSingle(moved, nodeStart + 0xBC), 0, "root local origin");
+        Check.Near(11 + delta.X, BitConverter.ToSingle(moved, second + 0x7C), 0, "child world origin");
+        Check.Near(8, BitConverter.ToSingle(moved, second + 0xBC), 0, "child local origin");
     }
 
     public static void Fixture()

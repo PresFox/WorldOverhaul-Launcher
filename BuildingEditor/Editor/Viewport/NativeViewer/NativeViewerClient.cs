@@ -36,7 +36,8 @@ public readonly record struct NativeViewerWater(bool Enabled, float Level = 0);
 public readonly record struct NativeViewerVector(float X, float Y, float Z);
 public readonly record struct NativeViewerColor(float R, float G, float B, float A = 1);
 public sealed record NativeViewerPrimitive(string Id, NativeViewerPrimitiveType Type, NativeViewerVector Position,
-    NativeViewerVector Rotation, NativeViewerVector Dimensions, NativeViewerColor Color, bool Visible = true, bool Pickable = true);
+    NativeViewerVector Rotation, NativeViewerVector Dimensions, NativeViewerColor Color, bool Visible = true, bool Pickable = true,
+    bool DepthTest = true);
 /// <summary>Camera-facing textured quad. Width and height are scene units; alpha is supported.</summary>
 public sealed record NativeViewerBillboard(string Id, string Texture, NativeViewerVector Position,
     float Width, float Height, NativeViewerColor Color, bool Visible = true, bool Pickable = true, bool DepthTest = true,
@@ -490,7 +491,8 @@ public sealed class NativeViewerClient : IAsyncDisposable
     static object Vector(NativeViewerVector value) => new { x = value.X, y = value.Y, z = value.Z };
     static object Primitive(NativeViewerPrimitive p) => new { id = p.Id, type = p.Type.ToString().ToLowerInvariant(),
         position = Vector(p.Position), rotation = Vector(p.Rotation), dimensions = Vector(p.Dimensions),
-        color = new { r = p.Color.R, g = p.Color.G, b = p.Color.B, a = p.Color.A }, visible = p.Visible, pickable = p.Pickable };
+        color = new { r = p.Color.R, g = p.Color.G, b = p.Color.B, a = p.Color.A }, visible = p.Visible, pickable = p.Pickable,
+        depthTest = p.DepthTest };
     public Task<JsonElement> AddPrimitiveAsync(NativeViewerPrimitive primitive, CancellationToken token = default) => SendAsync("addPrimitive", new { primitive = Primitive(primitive) }, token);
     public Task<JsonElement> UpdatePrimitiveAsync(NativeViewerPrimitive primitive, CancellationToken token = default) => SendAsync("updatePrimitive", new { primitive = Primitive(primitive) }, token);
     public Task<JsonElement> RemovePrimitiveAsync(string objectId, CancellationToken token = default) => SendAsync("removePrimitive", new { objectId }, token);

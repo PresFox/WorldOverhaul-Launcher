@@ -157,6 +157,8 @@ struct TerrainScene::Impl {
     void* load_material(const std::string& material_path);
     SceneSeason season{SceneSeason::Harvest};
     std::vector<PrimitiveState> primitives;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> guide_context;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> guide_depth;
     unsigned model_serial{},material_serial{};
     std::filesystem::path staging_directory;
     std::vector<std::filesystem::path> material_copies;
@@ -254,8 +256,24 @@ struct TerrainScene::Impl {
         auto texture=fn<void*(*)(void*,const char*)>("?TextureGet@C3D_LIGHTING@@QEAAPEAVC3DAPI_TEXTURE@@PEBD@Z")(underground_lighting,"SKY");
         fn<void(*)(void*,const Vec3*,void*)>("?Render2@C3D_SKYBOX@@QEAAXVC3DVECTOR3@@PEAVC3DAPI_TEXTURE@@@Z")(underground_sky,&zero,texture);
     }
-    void draw_primitives(){
-        for(const auto& p:primitives){if(!p.visible||p.color[3]==0)continue;
+    void prepare_guide_depth() {
+        if(guide_depth)return;
+        auto* resource=fn<ID3D11Resource*(*)(void*)>(
+            "?GetTextureResource@C3DAPI_D3D11_TEXTURE@@QEAAPEAUID3D11Resource@@XZ")(unshadowed);
+        if(!resource)throw std::runtime_error("The viewer has no device for editor guides");
+        Microsoft::WRL::ComPtr<ID3D11Device> device;
+        resource->GetDevice(&device);
+        CD3D11_DEPTH_STENCIL_DESC depth(D3D11_DEFAULT);
+        depth.DepthEnable=FALSE;
+        depth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
+        depth.DepthFunc=D3D11_COMPARISON_ALWAYS;
+        if(FAILED(device->CreateDepthStencilState(&depth,&guide_depth)))
+            throw std::runtime_error("Could not create the guide depth state");
+        device->GetImmediateContext(&guide_context);
+    }
+    void draw_primitives(bool depth_test){
+        for(const auto& p:primitives){if(p.depth_test!=depth_test||!p.visible||p.color[3]==0)continue;
+            if(!depth_test)prepare_guide_depth();
             auto vertices=primitive_vertices(p);
             const auto byte=[](float c){return static_cast<unsigned>(c*255+.5f);};
             const auto color=(byte(p.color[3])<<24)|(byte(p.color[0])<<16)|(byte(p.color[1])<<8)|byte(p.color[2]);
@@ -263,7 +281,23 @@ struct TerrainScene::Impl {
             virtual_call<unsigned(*)(void*)>(debug_shader,0x30)(debug_shader);
             virtual_call<void(*)(void*,unsigned,int)>(debug_shader,0x40)(debug_shader,0,-1);
             auto device=*static_cast<void**>(host->middlepoint());
-            virtual_call<void(*)(void*,int,unsigned,const void*,unsigned)>(device,0xa0)(device,1,static_cast<unsigned>(vertices.size()/3),vertices.data(),sizeof(Vec3));
+            const auto draw=[&]{
+                virtual_call<void(*)(void*,int,unsigned,const void*,unsigned)>(device,0xa0)(device,1,static_cast<unsigned>(vertices.size()/3),vertices.data(),sizeof(Vec3));
+            };
+            if(depth_test)draw();
+            else{
+                // BeginPass binds the debug shader's ordinary depth state. Override it only
+                // across this draw and restore the exact state and stencil reference afterward.
+                struct RestoreDepth {
+                    ID3D11DeviceContext* context;
+                    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> previous;
+                    UINT reference{};
+                    ~RestoreDepth(){context->OMSetDepthStencilState(previous.Get(),reference);}
+                } restore{guide_context.Get()};
+                guide_context->OMGetDepthStencilState(&restore.previous,&restore.reference);
+                guide_context->OMSetDepthStencilState(guide_depth.Get(),0);
+                draw();
+            }
             virtual_call<Void>(debug_shader,0x48)(debug_shader);virtual_call<Void>(debug_shader,0x38)(debug_shader);
         }
     }
@@ -943,7 +977,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         // so it cannot cover vehicle wheels or pedestrian feet afterward.
         s.draw_model(false,false,false,footpath_icon);
         s.draw_model(false,true,false,footpath_icon);
-        if(!footpath_icon)s.draw_primitives();
+        if(!footpath_icon)s.draw_primitives(true);
         if(draw_content)draw_content();
     };
     if(!s.underground_enabled)draw_scene_content();
@@ -987,6 +1021,9 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
     // The game composites the normal above-ground context at 22% opacity over
     // its separately rendered underground scene (SOVIET64 140482790).
     s.fn<void(*)(void*,float)>("?RenderFinal@C3D_POSTEFFECT@@QEAAXM@Z")(s.post,s.underground_enabled?underground_surface_opacity:1.f);
+    // Editor guides stay legible through soil, overlapping models and night exposure.
+    // Ordinary markers still take part in the scene's existing depth and HDR passes.
+    if(!footpath_icon)s.draw_primitives(false);
     s.rendered_preview_fog=s.underground_enabled ? PreviewFogParameters{} : fog;
 }
 
@@ -1344,7 +1381,7 @@ PickResult TerrainScene::pick(float x,float y){
     }
     // Native debug draw has no object IDs or picking. Test the exact local shape
     // with the same transform used to submit its native triangle geometry.
-    for(const auto& p:s.primitives){if(!p.visible||p.color[3]==0)continue;
+    for(const auto& p:s.primitives){if(!p.visible||p.color[3]==0||(!p.pickable&&!p.depth_test))continue;
         auto o=rotate(sub(s.position,p.position),p.rotation,true),d=rotate(dir,p.rotation,true);
         o={o.x/p.dimensions.x,o.y/p.dimensions.y,o.z/p.dimensions.z};d={d.x/p.dimensions.x,d.y/p.dimensions.y,d.z/p.dimensions.z};
         float t=std::numeric_limits<float>::infinity();
@@ -1359,6 +1396,8 @@ void TerrainScene::shutdown() noexcept {
     s.rendered_capture_bloom={};
     if(!s.host)return;
     s.ocean_haze.shutdown();
+    s.guide_depth.Reset();
+    s.guide_context.Reset();
     s.shadows.shutdown();
     try{
         s.release_underground();

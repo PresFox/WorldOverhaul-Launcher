@@ -577,7 +577,10 @@ Additional commands (same request/reply envelope):
 
 Marker state has `id`, `type` (`sphere` or `box`), `position` and `rotation`
 (`x,y,z`, radians), `dimensions` (`x,y,z`, full extents), `color` (`r,g,b,a`,0..1),
-`visible` and `pickable`. Updates replace the full marker state. IDs are stable
+`visible`, `pickable` and an optional `depthTest` (defaults to true). Set
+`depthTest` to false for an editor guide drawn over the finished scene. With
+`pickable` also false, clicks pass through the guide to the underlying object.
+Updates replace the full marker state. IDs are stable
 and unique within the viewport. Dimensions and positions use model world units.
 
 Interactive clicks emit independent events:

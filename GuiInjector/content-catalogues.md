@@ -32,7 +32,9 @@ The asset can be its catalogue reference (for example, `brick_lane_3`) or a uniq
 
 The command opens the asset on Appearance. Shared assets keep their usual save confirmation, and native electricity models open as editable copies.
 
-In the light editor, choose an era, then type the model position or use the arrow buttons to nudge it. Moving the model carries its lamps with it. To move one lamp independently, use that lamp's X, Y and Z fields. Y sets height. The preview clock stays at the selected time when you switch eras.
+The model table lists each part's filename, measured dimensions and triangle count. Click a model to outline its row and show its texture settings below. The **Submaterial** dropdown lists the names in that model's MTL, including a file with a single named block. Select a block to see its diffuse, specular and bump maps and adjust their strengths.
+
+In the light editor, XYZ shows the world position stored in the NMF. For a model with multiple objects, the first drawable object's world origin is the reference. Type coordinates or use the arrows to move the whole static model and its lamps together. White axes meet at world zero in the preview. The catalogue's placement height is independent of the model coordinates. To move a single lamp, edit its own XYZ fields. Y sets height.
 
 **Change model** accepts NMF, OBJ with MTL, and GLB. A native NMF can use a same-name companion MTL. **Next** opens Details. **Save** generates a side image and a scaled top image for each distinct era appearance and publishes them with the light. An era set to **Use Mid appearance** shares Mid's previews.
 

@@ -54,7 +54,7 @@ struct PrimitiveState {
     std::string id, type;
     SceneVector position{}, rotation{}, dimensions{1,1,1};
     std::array<float,4> color{1,1,0,1};
-    bool visible{true}, pickable{true};
+    bool visible{true}, pickable{true}, depth_test{true};
 };
 struct ModelInstanceState {
     std::string id, model, material;
