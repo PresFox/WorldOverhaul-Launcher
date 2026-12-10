@@ -14,6 +14,7 @@
 #include "road_layer.h"
 #include "road_lamp_billboard.h"
 #include "road_preview.h"
+#include "factory_connection_preview.h"
 #include "rail_preview.h"
 #include "bridge_preview.h"
 #include "shader_profile.h"
@@ -1622,19 +1623,41 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;
                     if(!request.find("preserveView")||!request.at("preserveView").as_bool())frame_model();
                 }
-                else if(command=="replaceAssetScene"){
-                    const auto& values=request.at("instances");
-                    if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("instances must be an array of at most 4096 models");
+                else if(command=="replaceAssetScene"||command=="setFactoryConnectionPreview"){
+                    const bool factory=command=="setFactoryConnectionPreview";
                     std::vector<native_viewer::ModelInstanceState> instances;
-                    for(const auto& value:values.items())instances.push_back(model_instance_value(value));
-                    auto layers=surface_layers_value(request.at("layers"),visuals);
-                    const auto& primitive_values=request.at("primitives");const auto& billboard_values=request.at("billboards");
-                    if(!primitive_values.is_array()||primitive_values.items().size()>1024||!billboard_values.is_array()||billboard_values.items().size()>1024)
-                        throw std::runtime_error("primitives and billboards must be arrays of at most 1024 entries");
-                    std::vector<native_viewer::PrimitiveState> primitives;std::vector<native_viewer::BillboardState> lights;std::set<std::string> ids;
-                    for(const auto& value:primitive_values.items()){auto p=primitive_value(value);if(!ids.insert(p.id).second)throw std::runtime_error("Duplicate scene object ID");primitives.push_back(std::move(p));}
-                    for(const auto& value:billboard_values.items()){auto p=billboard_value(value);if(!ids.insert(p.id).second)throw std::runtime_error("Duplicate scene object ID");lights.push_back(std::move(p));}
-                    const bool preserve=request.find("preserveView")?request.at("preserveView").as_bool():true;
+                    std::vector<native_viewer::RoadPreviewLayer> layers;
+                    std::vector<native_viewer::PrimitiveState> primitives;
+                    std::vector<native_viewer::BillboardState> lights;
+                    if(factory){
+                        native_viewer::FactoryConnectionPreview preview;
+                        preview.width=number(request,"width");
+                        preview.vertical_offset=number(request,"verticalOffset");
+                        if(request.find("length"))preview.length=number(request,"length");
+                        if(request.find("sampleDistance"))preview.sample_distance=number(request,"sampleDistance");
+                        if(request.find("selectedRole"))preview.selected_role=request.string_at("selectedRole");
+                        const auto& materials=request.at("materials");
+                        if(!materials.is_object())throw std::invalid_argument("Factory connection materials must be an object.");
+                        for(const auto role:native_viewer::factory_connection_material_roles){
+                            const auto* material=materials.find(std::string(role));
+                            if(material&&!material->is_null())
+                                preview.materials.emplace(role,std::filesystem::u8path(material->as_string()));
+                        }
+                        layers=native_viewer::factory_connection_layers(preview);
+                        response.set("empty",Json::Bool(layers.empty()));
+                    }else{
+                        const auto& values=request.at("instances");
+                        if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("instances must be an array of at most 4096 models");
+                        for(const auto& value:values.items())instances.push_back(model_instance_value(value));
+                        layers=surface_layers_value(request.at("layers"),visuals);
+                        const auto& primitive_values=request.at("primitives");const auto& billboard_values=request.at("billboards");
+                        if(!primitive_values.is_array()||primitive_values.items().size()>1024||!billboard_values.is_array()||billboard_values.items().size()>1024)
+                            throw std::runtime_error("primitives and billboards must be arrays of at most 1024 entries");
+                        std::set<std::string> ids;
+                        for(const auto& value:primitive_values.items()){auto p=primitive_value(value);if(!ids.insert(p.id).second)throw std::runtime_error("Duplicate scene object ID");primitives.push_back(std::move(p));}
+                        for(const auto& value:billboard_values.items()){auto p=billboard_value(value);if(!ids.insert(p.id).second)throw std::runtime_error("Duplicate scene object ID");lights.push_back(std::move(p));}
+                    }
+                    const bool preserve=request.find("preserveView")?request.at("preserveView").as_bool():!factory;
                     const auto old_instances=scene.model_instances();const auto old_layers=roads->layers();
                     const auto old_primitives=scene.primitives();const auto old_lights=billboards.entries();
                     const auto old_trees=forest?forest->instances():std::vector<native_viewer::TreeInstanceState>{};
@@ -1888,7 +1911,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(commands && running){
             auto ready=Json::Object();ready.set("event",Json::String("ready"));ready.set("protocol",Json::Integer(1));
             ready.set("hwnd",Json::String(std::to_string(reinterpret_cast<std::uintptr_t>(window.value))));
-            auto capabilities=Json::Array();for(auto name:{"ping","getState","setCamera","moveCamera","resetView","setEnvironment","resize","setInput","shutdown","setCameraMode","loadModel","clearModel","replaceModelInstances","clearModelInstances","replaceSurfaceLayers","clearSurfaceLayers","setTerrainPreset","setWater","setUnderground","setDaylight","setTime","setSeason","setPreviewFog","setInteractive","setVisible","renderFrame","addPrimitive","updatePrimitive","removePrimitive","addBillboard","updateBillboard","removeBillboard","loadRoad","setRoadEra","clearRoad","loadRail","setRailClassPreview","focusRailClassSection","setRailEra","clearRail","loadBridge","setBridgeEra","clearBridge","replaceAssetScene","refreshTrees","listTreeTypes","replaceTrees","clearTrees"})capabilities.push(Json::String(name));
+            auto capabilities=Json::Array();for(auto name:{"ping","getState","setCamera","moveCamera","resetView","setEnvironment","resize","setInput","shutdown","setCameraMode","loadModel","clearModel","replaceModelInstances","clearModelInstances","replaceSurfaceLayers","clearSurfaceLayers","setTerrainPreset","setWater","setUnderground","setDaylight","setTime","setSeason","setPreviewFog","setInteractive","setVisible","renderFrame","addPrimitive","updatePrimitive","removePrimitive","addBillboard","updateBillboard","removeBillboard","loadRoad","setRoadEra","clearRoad","loadRail","setRailClassPreview","focusRailClassSection","setRailEra","clearRail","loadBridge","setBridgeEra","clearBridge","replaceAssetScene","setFactoryConnectionPreview","refreshTrees","listTreeTypes","replaceTrees","clearTrees"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setPhase"));
             capabilities.push(Json::String("setEditorCamera"));
             capabilities.push(Json::String("setFrameStream"));

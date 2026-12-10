@@ -5,7 +5,8 @@ using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 namespace WorldOverhaul.Injector;
 
 internal sealed record NativeAssetStagedScene(NativeViewerModelInstance[] Models, NativeViewerSurfaceLayer[] Surfaces,
-    NativeViewerBillboard[] Lights, string? RoadSurfaceMaterial, string? JunctionCatalogue = null);
+    NativeViewerBillboard[] Lights, string? RoadSurfaceMaterial, string? JunctionCatalogue = null,
+    IReadOnlyDictionary<string,string>? FactoryMaterials = null);
 
 /// <summary>Owns only a random temporary directory. Sources and catalogue files are read-only.</summary>
 internal sealed class NativeAssetPreviewFiles : IDisposable
@@ -97,8 +98,10 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
         var lights = (scene.Lights ?? []).Select(light => string.IsNullOrEmpty(light.Texture) ? light : light with { Texture = Copy(light.Texture) }).ToArray();
         string? roadMaterial = scene.RoadSurface is {} road ? Material(road.Path, road.MaterialText, surfaceNormal:road.Normal) : null;
         string? junctionCatalogue = scene.Junction is {} junction ? StageJunction(revision, junction, models, Copy) : null;
+        var factory = scene.FactoryConnection?.Materials.ToDictionary(pair => pair.Key,
+            pair => Material(pair.Value.Path, pair.Value.Text, pair.Value.NormalMaps), StringComparer.Ordinal);
         recentNormals=usedNormals;
-        return new(models, surfaces, lights, roadMaterial, junctionCatalogue);
+        return new(models, surfaces, lights, roadMaterial, junctionCatalogue, factory);
     }
 
     static string StageJunction(string revision, NativeJunctionPreview junction, NativeViewerModelInstance[] models, Func<string, string> copy)

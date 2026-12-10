@@ -1,3 +1,11 @@
+## Supported spans and factory connection previews (10 December 2026)
+
+The asset editor joins the long and short conveyor, overhead heating pipe and overhead industrial pipe models on supports. Concrete and steel footbridge parts resolve their companions through the installed definitions. The big heating pipe's empty short model leaves one supported span. Choosing another part keeps the assembly in view. Draft edits are included in captures.
+
+Factory connections use a single ribbon at the referencing definition's width. The stock connection is 9.2 m wide and repeats its texture every 20 m. The viewer combines the selected era's gravel, edges, surface and direction arrows. Construction materials and blueprint roles have their own views.
+
+The managed Release build, nine-family assembly catalogue suite, native asset preview suite and factory geometry test passed. Native editor captures covered eight elevated examples and all ten factory material roles. The installed gameDev binaries were checked through the editor with an aggregate conveyor, the big heating pipe and the Late factory connection on a private copy of the catalogue. Mid factory pavement appears near white in the viewer at noon. Its exposure has not been compared against an in-game capture for that scene.
+
 ## Settings sections remember their state (10 December 2026)
 
 The Core, Infrastructure, Traffic and road debug settings cards now remember whether they were open or closed after a launcher restart. The Change installation panel remembers its state too. A click saves that section’s preference under state/launcher/sections in the selected installation. First-time defaults still apply to sections the player has never changed.

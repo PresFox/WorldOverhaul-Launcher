@@ -20,7 +20,7 @@ internal sealed record NativeJunctionPreview(string Era, JsonObject Appearance, 
 internal sealed record NativeAssetScene(IReadOnlyList<NativeAssetModel> Models,
     IReadOnlyList<NativeAssetSurface>? Surfaces = null, IReadOnlyList<NativeViewerPrimitive>? Markers = null,
     IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null, bool BridgeWater = false,
-    NativeJunctionPreview? Junction = null);
+    NativeJunctionPreview? Junction = null, NativeFactoryConnectionPreview? FactoryConnection = null);
 
 /// <summary>One private native process per editor. Draft files never replace catalogue assets.</summary>
 internal sealed class NativeAssetPreview : Border, IDisposable
@@ -89,7 +89,10 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                 Appearance = (JsonObject)junction.Appearance.DeepClone(),
                 Emissives = new Dictionary<string,string>(junction.Emissives),
                 Markings = junction.Markings == null ? null : new Dictionary<string,string>(junction.Markings, StringComparer.OrdinalIgnoreCase)
-            } : null };
+            } : null,
+            FactoryConnection = scene.FactoryConnection is {} factory
+                ? factory with { Materials = new Dictionary<string,NativeFactoryMaterial>(factory.Materials, StringComparer.Ordinal) }
+                : null };
         requestedTree = null;
         if (!preserveView) ++frameRequest;
         ++revision; debounce.Stop(); debounce.Start();
@@ -231,6 +234,10 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                             if (client != owned || current != revision) continue;
                             signal = SignalFor(next);
                             var reply = await client!.SetJunctionPreviewAsync(catalogue, next.Junction!.Era, preserve, signal, default);
+                            renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
+                        } else if (staged.FactoryMaterials is {} factoryMaterials && next.FactoryConnection is {} factory) {
+                            var reply = await client!.SetFactoryConnectionPreviewAsync(factory.Width, factory.VerticalOffset,
+                                factory.SampleDistance, factoryMaterials, factory.SelectedRole, preserve);
                             renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
                         } else if (staged.RoadSurfaceMaterial is {} material) {
                             var reply = await client!.SetRoadSurfacePreviewAsync(material, preserve);

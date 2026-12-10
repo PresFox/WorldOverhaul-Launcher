@@ -159,6 +159,9 @@ internal sealed partial class AssemblyDraft : IDisposable
     {
         if (Catalogue.Family == "road_bridges") return BridgeScene(era);
         if (Catalogue.Family == "junctions") return JunctionScene(era);
+        if (Catalogue.Family == FactoryConnectionFamily) return FactoryConnectionScene(era, part);
+        if (Catalogue.Family == "foot_bridges" && FootbridgeScene(era) is {} footbridge) return footbridge;
+        if (SupportedSpanScene(era) is {} span) return span;
         if(Selection(era,part) is not {} selection) return null;
         var records=CatalogueMaterialTuning.Records(selection.Appearance,selection.Role);
         string mtl=CatalogueMaterialBlocks.ApplyColours(selection.Material,records);

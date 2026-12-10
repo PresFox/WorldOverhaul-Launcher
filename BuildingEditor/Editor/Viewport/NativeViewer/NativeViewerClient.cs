@@ -326,6 +326,17 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<JsonElement> SetRoadSurfacePreviewAsync(string material, bool preserveView = true, CancellationToken token = default) =>
         SendAsync("setRoadSurfacePreview", new { material = Path.GetFullPath(material), preserveView }, token);
 
+    /// <summary>Renders the authored material roles on a procedural factory connection.</summary>
+    public Task<JsonElement> SetFactoryConnectionPreviewAsync(float width, float verticalOffset, float sampleDistance,
+        IReadOnlyDictionary<string,string> materials, string? selectedRole = null, bool preserveView = true,
+        CancellationToken token = default) =>
+        SendAsync("setFactoryConnectionPreview", new
+        {
+            width, verticalOffset, sampleDistance,
+            materials = materials.ToDictionary(pair => pair.Key, pair => Path.GetFullPath(pair.Value), StringComparer.Ordinal),
+            selectedRole = selectedRole ?? "", preserveView
+        }, token);
+
     /// <summary>Shows the draft signal and sign assemblies on a road junction in the selected era.</summary>
     public Task<JsonElement> SetJunctionPreviewAsync(string catalogue, string era, bool preserveView, CancellationToken token = default) =>
         SetJunctionPreviewAsync(catalogue, era, preserveView, null, token);
@@ -563,7 +574,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
 
     static TimeSpan CommandTimeout(string command) => command switch {
         "loadRoad" or "setRoadEra" or "loadRail" or "setRailEra" or "loadBridge" or "setBridgeEra" or "loadModel" or "replaceModelInstances" or
-        "replaceAssetScene" or "setJunctionPreview" or "setRailClassPreview" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or
+        "replaceAssetScene" or "setJunctionPreview" or "setRailClassPreview" or "setFactoryConnectionPreview" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or
         "setSeason" or "setTerrainPreset" or "digTerrain" or "resetTerrainEdits" or "resize" or "addBillboard" or "updateBillboard" or
         "clearRoad" or "clearRail" or "clearTrees" or "setEnvironment" or "setUnderground"
             => TimeSpan.FromSeconds(120),

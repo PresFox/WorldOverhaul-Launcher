@@ -73,6 +73,9 @@ internal static class AssemblyCatalogueTests
             }
             entries += rows.Length;
         }
+        SupportedSpanPreviewTests.Run(runtimeRoot);
+        FactoryConnectionPreviewTests.Run(runtimeRoot, fixture);
+        AssemblyFootbridgePreviewTests.Run(runtimeRoot);
         CheckEmptyCatalogues(runtimeRoot, fixture);
         CheckRoundTrip(runtimeRoot, fixture);
         CheckBridgeAlignment(runtimeRoot, fixture);

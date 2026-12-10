@@ -58,6 +58,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     readonly HashSet<string> invalidLimits = new();
     BridgeOffsetFields? bridgeOffsets;
     readonly JsonNode original;
+    readonly Dictionary<string, JsonNode> capturedAppearances = new();
     string era;
     string EffectiveEra => draft.EffectiveEra(era);
     bool IsRoadBridge => draft.Catalogue.Family == "road_bridges";
@@ -71,7 +72,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     NativeAssetScene? scene;
     string? sceneError, thumbnailError;
     const string InheritedHelp = "Edit Mid, or turn off Use Mid appearance to edit this era separately.";
-    const string CaptureHelp = "Use the displayed part for this appearance’s catalogue thumbnail.";
+    const string CaptureHelp = "Use this view for the catalogue thumbnail.";
 
     internal AssemblyEditorDialog(AssemblyDraft draft)
     {
@@ -393,6 +394,8 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             }).ToArray() : available.Select(item => (object)item.Label).ToArray();
         }
         int index = available.ToList().FindIndex(item => item.Label == selected?.Label);
+        if (index < 0 && draft.Catalogue.Family == "factory_connections")
+            index = available.ToList().FindIndex(item => item.Role(draft.Appearance(effective)) == "materials.surface/material");
         if (index < 0 && IsJunction)
             index = available.ToList().FindIndex(item => item.ModelKey is "light_model" or "model");
         if (index < 0 && draft.Catalogue.Family == "factory_connections")
@@ -462,7 +465,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
 
     void Select(AssemblyPart? item, bool appearanceChanged = false)
     {
-        if (IsRoadBridge || IsJunction) tuning.FlushPending();
+        tuning.FlushPending();
         selected = item;
         if (modelField != null) modelField.IsVisible = item?.ModelKey != null;
         modelName.Text = FileLabel(item?.Model);
@@ -492,8 +495,10 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
                 draft.ImportTexture, () => RefreshScene(true), draft.IsNew ? draft.Exists : null,
                 (family, phase) => viewer.SetJunctionSignalPhase(element, family, phase), draft.Resolve);
         }
-        if (appearanceChanged || scene == null || (!IsRoadBridge && !IsJunction))
-            RefreshScene(preserveView: IsJunction && scene != null);
+        bool completeSpan = scene?.Models.Count > 1 && (draft.HasSupportedSpans || draft.Catalogue.Family == "foot_bridges");
+        if (appearanceChanged || scene == null || (!IsRoadBridge && !IsJunction && !completeSpan))
+            RefreshScene(preserveView: scene != null && (IsJunction ||
+                (!appearanceChanged && draft.Catalogue.Family == "factory_connections")));
     }
 
     void ShowMaterialFilename(AssemblyPart? item)
@@ -609,7 +614,20 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     {
         byte[] png = source.RoadSurface == null ? await viewer.CaptureModelPreviewAsync()
             : await viewer.CaptureRoadSurfacePreviewAsync();
-        if (!closed) draft.SetPreview(appearance, png);
+        if (closed) return;
+        draft.SetPreview(appearance, png);
+        capturedAppearances[appearance] = draft.Appearance(appearance).DeepClone();
+    }
+
+    bool NeedsPreview(string key)
+    {
+        if (!File.Exists(PreviewPath(key))) return true;
+        if (!(draft.HasSupportedSpans || draft.Catalogue.Family is "foot_bridges" or "factory_connections")) return false;
+        var appearance = draft.Appearance(key);
+        if (capturedAppearances.TryGetValue(key, out var captured))
+            return !JsonNode.DeepEquals(appearance, captured);
+        var before = original["era"] is JsonObject eras ? eras[key] : original;
+        return draft.IsNew || !JsonNode.DeepEquals(appearance, before);
     }
 
     async Task CompletePreviews()
@@ -634,7 +652,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         {
             foreach (string key in appearances)
             {
-                if (draft.UsesMid(key) || draft.UneditedLegacyFallback(key) || File.Exists(PreviewPath(key))) continue;
+                if (draft.UsesMid(key) || draft.UneditedLegacyFallback(key) || !NeedsPreview(key)) continue;
                 var roles = draft.Parts(key);
                 var part = roles.OrderByDescending(item => item.Label == selected?.Label)
                     .FirstOrDefault(item => item.Material.Length > 0 && (item.ModelKey == null || !string.IsNullOrEmpty(item.Model)));
