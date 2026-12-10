@@ -158,7 +158,7 @@ internal sealed partial class JunctionSignalsEditor
         if (node is not JsonArray coords || coords.Count != 3) throw new InvalidDataException(label + " requires X, Y and Z.");
         foreach (var value in coords) Number(value, label);
     }
-    static double Number(JsonNode? node, string label)
+    internal static double Number(JsonNode? node, string label)
     {
         if (node?.GetValueKind() != JsonValueKind.Number ||
             !double.TryParse(node.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||

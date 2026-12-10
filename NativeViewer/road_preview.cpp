@@ -312,6 +312,11 @@ void append_junction_controls(RoadPreviewData& result,const RoadJunctionControls
         accessory.mesh_part=model.mesh_part;accessory.axis_scale={model.scale.x,model.scale.y,model.scale.z};
         accessory.x=model.position.x;accessory.y=model.position.y;accessory.z=model.position.z;
         accessory.pitch_degrees=model.rotation_degrees.x;accessory.yaw_degrees=model.rotation_degrees.y;accessory.roll_degrees=model.rotation_degrees.z;
+        if(!model.focus_element.empty()) {
+            auto& focus=result.junction_focus[model.focus_element];
+            focus.model_ids.push_back(model.id);
+            if(model.focus_face)focus.face_id=model.id;
+        }
         result.accessories.push_back(std::move(accessory));
     }
     for(const auto& glow:controls.glows) {

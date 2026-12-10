@@ -28,6 +28,8 @@ struct RoadJunctionControlModel {
     // XYZ Euler degrees, matching the viewer's X-then-Y-then-Z convention.
     wo_infrastructure::builder::segment_ownership::ManagedFloat3 rotation_degrees;
     wo_infrastructure::builder::segment_ownership::ManagedFloat3 scale{1,1,1};
+    std::string focus_element;
+    bool focus_face{};
 };
 struct RoadJunctionControlGlow {
     std::string id;

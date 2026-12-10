@@ -21,7 +21,7 @@ internal sealed class CatalogueEditorLayout : Grid
     internal CatalogueEditorLayout(string title, Button save, Button cancel,
         Control assets, Control viewer, Control details, Control? adjustments = null,
         Control? objectSettings = null, Control? eraSelector = null, CatalogueNotificationArea? status = null,
-        bool nextOnAppearance = false, bool alignSettings = false, Control? assetSelector = null)
+        bool nextOnAppearance = false, bool alignSettings = false, Control? assetSelector = null, Control? assetAction = null)
     {
         EditorTitle = title;
         AutomationProperties.SetName(this, title);
@@ -62,10 +62,15 @@ internal sealed class CatalogueEditorLayout : Grid
             if (assetSelector == null) appearance.Children.Add(assetScroll);
             else
             {
-                var column = new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 6 };
+                var column = new Grid { RowDefinitions = new("Auto,*,Auto"), RowSpacing = 3 };
                 column.Children.Add(assetSelector);
                 SetRow(assetScroll, 1);
                 column.Children.Add(assetScroll);
+                if (assetAction != null)
+                {
+                    SetRow(assetAction, 2);
+                    column.Children.Add(assetAction);
+                }
                 appearance.Children.Add(column);
             }
             SetRow(adjustments, 1);

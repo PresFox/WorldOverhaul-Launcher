@@ -117,7 +117,7 @@ internal static class AssemblyRequiredFieldsTests
             var crossing = JunctionSignalsEditor.BlankCrossing();
             var crossingParts = AssemblySpecialParts.CrossingModels(crossing);
             Check(CheckRows(signals, crossingParts).SelectedKey == "Pedestrian crossing signal" &&
-                Equals(Find<Button>(signals, "ChooseAssemblyModel").Content, "Add model") &&
+                Equals(Find<Button>(signals, "ChooseAssemblyModel").Content, "Add pedestrian crossing signal model") &&
                 !junction.Appearance("mid").ContainsKey("pedestrian_crossing"),
                 "Browsing an empty crossing should offer its pole and head without adding it to the draft");
             var nativeEntry = junctions.Entries.First();
@@ -130,7 +130,7 @@ internal static class AssemblyRequiredFieldsTests
             Check(ReferenceEquals(junction.Appearance("mid")["pedestrian_crossing"], crossing) &&
                 !junction.Appearance("old").ContainsKey("pedestrian_crossing") &&
                 Find<ComboBox>(signals, "JunctionGroup").IsEffectivelyVisible &&
-                Equals(Find<Button>(signals, "ChooseAssemblyModel").Content, "Change model"),
+                Equals(Find<Button>(signals, "ChooseAssemblyModel").Content, "Change pedestrian crossing signal model"),
                 "Importing the first crossing model should expose its own signal controls only in the edited era");
             junction.Appearance("mid").Remove("pedestrian_crossing");
             element.SelectedIndex = 0; Pump();

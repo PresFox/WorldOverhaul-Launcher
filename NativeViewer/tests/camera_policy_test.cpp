@@ -47,6 +47,26 @@ int main(){
    const SceneVector d{target.x-camera.x,target.y-camera.y,target.z-camera.z};
    return std::array<float,3>{d.x*r.x+d.y*r.y+d.z*r.z,d.x*u.x+d.y*u.y+d.z*u.z,d.x*f.x+d.y*f.y+d.z*f.z};
  };
+ // The assembly focus must frame every transformed bound corner and
+ // approach from the authored face for wide and narrow editor viewports.
+ const ModelBounds assembly{{-20,0,-6},{-16,6,-3}};
+ const SceneVector assembly_center{-18,3,-4.5f};
+ for(float aspect:{.75f,1.45f,2.f}){
+   CameraController focus;
+   focus.set_mode("center-orbit");
+   assert(focus.set_junction_element_view(assembly,{-1,0,0},aspect));
+   const auto camera=focus.camera();
+   assert(camera.x<assembly_center.x);
+   const auto centre=pivot_view(camera,assembly_center);
+   assert(near(centre[0],0)&&near(centre[1],0)&&centre[2]>0);
+   const float half_fov=std::tan(viewer_vertical_fov_radians*.5f);
+   for(const auto x:{assembly.minimum.x,assembly.maximum.x})
+     for(const auto y:{assembly.minimum.y,assembly.maximum.y})
+       for(const auto z:{assembly.minimum.z,assembly.maximum.z}){
+         const auto p=pivot_view(camera,{x,y,z});
+         assert(p[2]>0&&std::abs(p[0])<p[2]*half_fov*aspect&&std::abs(p[1])<p[2]*half_fov);
+       }
+ }
  for(const float width:{8.0f,22.0f})for(const float aspect:{1100.0f/350.0f,800.0f/600.0f}){
    const float road_low[]{-width*.5f,-.4f,-100},road_high[]{width*.5f,.2f,100};
    CameraController road;road.set_top_road_view(road_low,road_high);a=road.camera();

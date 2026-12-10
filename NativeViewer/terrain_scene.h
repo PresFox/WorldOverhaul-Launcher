@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <span>
 #include <array>
 #include <optional>
 #include <vector>
@@ -143,7 +145,8 @@ public:
     // Call after selecting the native winter technique. Shared by model and
     // surface passes; binds the terrain mask and native winter resources.
     void bind_winter_shader_inputs(void* shader) const;
-    std::optional<ModelBounds> model_instances_bounds() const;
+    std::optional<ModelBounds> model_instances_bounds(std::span<const std::string> ids={}) const;
+    std::optional<SceneVector> model_instance_forward(std::string_view id) const;
     void set_flat_ground(bool enabled);
     std::optional<ModelBounds> model_bounds() const;
     std::string model_path() const;

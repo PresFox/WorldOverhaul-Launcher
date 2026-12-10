@@ -29,7 +29,7 @@ internal static class LightModelPlacement
         return appearance.LightModelInfo = new(Vector3.Zero, false);
     }
 
-    static bool Representable(Vector3 position)
+    internal static bool Representable(Vector3 position)
     {
         // Decimal UI inputs cannot represent the full range of a float.
         const double max = (double)decimal.MaxValue;

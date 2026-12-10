@@ -1278,9 +1278,10 @@ void TerrainScene::set_season(SceneSeason season){
 }
 SceneSeason TerrainScene::season()const noexcept{return impl_->season;}
 void TerrainScene::bind_winter_shader_inputs(void* shader)const{impl_->bind_winter_inputs(shader);}
-std::optional<ModelBounds> TerrainScene::model_instances_bounds()const{
+std::optional<ModelBounds> TerrainScene::model_instances_bounds(std::span<const std::string> ids)const{
     std::optional<ModelBounds> result;
     for(const auto& instance:impl_->instances){
+        if(!ids.empty()&&std::find(ids.begin(),ids.end(),instance.state.id)==ids.end())continue;
         const auto& b=instance.bounds;
         for(int corner=0;corner<8;++corner){
             const bool node_mirrored=instance.state.mirror_x&&!instance.resource.mirror_baked;
@@ -1292,6 +1293,12 @@ std::optional<ModelBounds> TerrainScene::model_instances_bounds()const{
         }
     }
     return result;
+}
+std::optional<SceneVector> TerrainScene::model_instance_forward(std::string_view id)const{
+    const auto instance=std::find_if(impl_->instances.begin(),impl_->instances.end(),
+        [&](const auto& value){return value.state.id==id;});
+    if(instance==impl_->instances.end())return std::nullopt;
+    return rotate({0,0,1},instance->state.rotation);
 }
 void TerrainScene::clear_model(){impl_->model=nullptr;impl_->bounds.reset();impl_->model_file.clear();impl_->material_file.clear();impl_->model_profile=ModelShaderProfile::Generic;}
 std::optional<ModelBounds> TerrainScene::model_bounds()const{

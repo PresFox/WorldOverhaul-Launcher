@@ -35,6 +35,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
     long revision, rendered = -1;
     long renderedSceneRevision;
     long frameRequest, framed;
+    long focusRequest;
     bool busy, loaded, disposed, bridgeWater;
     Task pending = Task.CompletedTask;
     internal NativeViewerViewport? Viewport { get; }
@@ -91,6 +92,21 @@ internal sealed class NativeAssetPreview : Border, IDisposable
 
     internal NativeAssetPreview(Func<NativeAssetScene,bool,Task> transport) : this(Path.GetTempPath(), true) { testTransport = transport; }
     internal Task FlushPendingAsync() { debounce.Stop(); if (!busy) pending = FlushAsync(); return pending; }
+
+    internal async Task FocusJunctionElementAsync(string element)
+    {
+        long selection = ++focusRequest;
+        if (disposed || Viewport == null || requested?.Junction == null) return;
+        try
+        {
+            if (await Viewport.Initialization != null || disposed || selection != focusRequest) return;
+            await FlushPendingAsync();
+            if (disposed || selection != focusRequest || requested?.Junction == null || rendered != revision ||
+                renderedSceneRevision <= 0 || !IsVisible || Viewport.Client is not {} client) return;
+            await client.FocusJunctionElementAsync(element, renderedSceneRevision);
+        }
+        catch (Exception error) { if (!disposed && selection == focusRequest) Fail(error); }
+    }
 
     internal Task<byte[]> CaptureRoadSurfacePreviewAsync() => CapturePreviewAsync(roadSurface:true);
     internal Task<byte[]> CaptureModelPreviewAsync() => CapturePreviewAsync(roadSurface:false);

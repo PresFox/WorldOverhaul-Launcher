@@ -4,6 +4,7 @@
 #include <vector>
 #include <cstdint>
 #include <array>
+#include <map>
 #include "shader_profile.h"
 namespace wo_infrastructure::registry { struct LaneDefinition; }
 namespace wo_infrastructure::builder::geometry_probe { struct RoadProbeLayer; }
@@ -73,6 +74,10 @@ struct RoadPreviewEditTarget {
     float x{},y{},z{},radius{.35f},height{};
     bool surface_marker{};
 };
+struct RoadPreviewFocus {
+    std::vector<std::string> model_ids;
+    std::string face_id;
+};
 struct RoadPreviewData {
     std::wstring internal_name;
     float length{},width{};
@@ -94,6 +99,7 @@ struct RoadPreviewData {
     float crossing_width{};
     std::vector<RoadPreviewLayer> layers;
     std::vector<RoadPreviewAccessory> accessories;
+    std::map<std::string,RoadPreviewFocus> junction_focus;
     // Winter may change meshes, not only materials; positions and IDs stay fixed.
     std::array<std::vector<RoadPreviewAccessory>,3> seasonal_citizens;
     std::vector<std::string> diagnostics;

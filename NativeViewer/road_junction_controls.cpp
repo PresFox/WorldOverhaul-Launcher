@@ -116,10 +116,12 @@ RoadJunctionControls prepare_road_junction_controls(std::span<const managed::Man
                 *selected->priorityGiveway:*selected->priorityMain;
             const float yaw=std::atan2(sign.forward.x,sign.forward.z)+sign.additionalYawDegrees*radians;
             const auto id="road_junction_"+std::to_string(sign.junction)+"_priority_"+std::to_string(sign.approach);
-            output.models.push_back({id+"_pole",assembly.pole,-1,sign.position,{0,yaw/radians,0},sign.scale});
+            const std::string element=catalogue_overview?
+                (sign.priority==traffic::PriorityRule::Yield?"priority_giveway":"priority_main"):"";
+            output.models.push_back({id+"_pole",assembly.pole,-1,sign.position,{0,yaw/radians,0},sign.scale,element});
             output.models.push_back({id+"_sign",assembly.sign,-1,
                 add(sign.position,rotate_yaw(multiply(from(assembly.offset),sign.scale),yaw)),
-                world_rotation(from(assembly.rotationDegrees),yaw),sign.scale});
+                world_rotation(from(assembly.rotationDegrees),yaw),sign.scale,element,true});
         }
     }
     if(needs_signals) {
@@ -162,7 +164,11 @@ RoadJunctionControls prepare_road_junction_controls(std::span<const managed::Man
             const auto id="road_junction_"+std::to_string(signal.junction)+"_signal_"+
                 std::to_string(signal.segment)+"_"+std::to_string(index);
             const float yaw=std::atan2(signal.forward.x,signal.forward.z);
-            output.models.push_back({id,signal.mesh,signal.part,signal.position,{0,yaw/radians,0},signal.scale});
+            // The near (negative Z) assembly is the representative for the
+            // signal family. Group its mast parts with the matching head.
+            const std::string element=catalogue_overview&&signal.position.z<0?"traffic_light":"";
+            output.models.push_back({id,signal.mesh,signal.part,signal.position,{0,yaw/radians,0},signal.scale,
+                element,signal.mesh==assets.head});
             if(signal.group&&signal.glow>0) {
                 const unsigned active_phase=signal.segment==preview_main_road_id?2u:0u;
                 unsigned lens_index{};
@@ -219,8 +225,10 @@ RoadJunctionControls prepare_road_pedestrian_signals(const reg::JunctionPedestri
         const Point base{side*(edge+*edge_offset+.65f),edge_lane->verticalOffsetMeters,
             crossing_station+(faces_positive?station:-station)};
         const auto id=std::string("road_junction_pedestrian_")+(side<0?"left":"right");
-        output.models.push_back({id+"_pole",crossing.pole,-1,base,{0,yaw/radians,0}});
-        output.models.push_back({id+"_signal",crossing.light,-1,base,{0,yaw/radians,0}});
+        // Frame one placed assembly; its partner remains part of the scene.
+        const std::string element=side<0?"pedestrian_crossing":"";
+        output.models.push_back({id+"_pole",crossing.pole,-1,base,{0,yaw/radians,0},{1,1,1},element});
+        output.models.push_back({id+"_signal",crossing.light,-1,base,{0,yaw/radians,0},{1,1,1},element,true});
         for(std::size_t g=0;g<crossing.groups.size();++g) {
             const auto& group=crossing.groups[g];
             if(group.glow<=0)continue;

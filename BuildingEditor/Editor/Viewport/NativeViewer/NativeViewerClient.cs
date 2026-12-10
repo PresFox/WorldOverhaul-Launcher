@@ -328,6 +328,9 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<JsonElement> SetJunctionPreviewAsync(string catalogue, string era, bool preserveView, CancellationToken token = default) =>
         SendAsync("setJunctionPreview", new { catalogue = Path.GetFullPath(catalogue), era, preserveView }, token);
 
+    public Task<JsonElement> FocusJunctionElementAsync(string element, long sceneRevision, CancellationToken token = default) =>
+        SendAsync("focusJunctionElement", new { element, sceneRevision }, token);
+
     /// <summary>Captures a square catalogue image of the specified road-surface revision at noon.</summary>
     public Task<byte[]> CaptureRoadSurfacePreviewAsync(long sceneRevision, CancellationToken token = default) =>
         CaptureCataloguePreviewAsync("captureRoadSurfacePreview",sceneRevision,token);

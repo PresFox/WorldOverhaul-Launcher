@@ -416,11 +416,23 @@ void CameraController::set_junction_asset_view(const ModelBounds& bounds,float a
     // Look along the signal-controlled street with the separate zebra on the left.
     const float low[]{bounds.minimum.x-3.f,bounds.minimum.y,bounds.minimum.z-4.f};
     const float high[]{bounds.maximum.x+3.f,bounds.maximum.y+2.f,bounds.maximum.z+4.f};
-    set_model_bounds(low,high,aspect,false,false);
+    set_model_bounds(low,high,aspect,false,true);
+    for(int axis=0;axis<3;++axis)pivot_[axis]=(low[axis]+high[axis])*.5f;
     const auto centre=orbit_pivot();
     const float azimuth=193*pi/180,elevation=47*pi/180;
     const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
     apply_orbit(azimuth,elevation,std::max(2.f,-bounds_fit_inset(origin)*1.12f),false);
+}
+bool CameraController::set_junction_element_view(const ModelBounds& bounds,SceneVector forward,float aspect) {
+    const float low[]{bounds.minimum.x,bounds.minimum.y,bounds.minimum.z};
+    const float high[]{bounds.maximum.x,bounds.maximum.y,bounds.maximum.z};
+    set_model_bounds(low,high,aspect,false,true);
+    for(int axis=0;axis<3;++axis)pivot_[axis]=(low[axis]+high[axis])*.5f;
+    const auto centre=orbit_pivot();
+    const float facing=std::hypot(forward.x,forward.z)>1e-4f?std::atan2(forward.x,forward.z):azimuth_;
+    const float azimuth=facing+26*pi/180,elevation=19*pi/180;
+    const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
+    return apply_orbit(azimuth,elevation,std::max(2.f,-bounds_fit_inset(origin)*1.3f),false);
 }
 void CameraController::set_top_road_view(const float* minimum,const float* maximum) {
     if(!minimum||!maximum)throw std::invalid_argument("Invalid road surface bounds");

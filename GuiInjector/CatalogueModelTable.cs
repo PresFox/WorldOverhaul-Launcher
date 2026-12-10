@@ -25,12 +25,14 @@ internal sealed class CatalogueModelTable : Border
         HorizontalAlignment = HorizontalAlignment.Stretch, SelectionMode = SelectionMode.Single
     };
     readonly Dictionary<string,(ListBoxItem Item, Border Outline)> entries = new(StringComparer.Ordinal);
+    readonly Thickness cellPadding;
 
     internal string? SelectedKey => (models.SelectedItem as ListBoxItem)?.Tag as string;
     internal event Action<string>? SelectionChanged;
 
-    internal CatalogueModelTable(string title = "Models")
+    internal CatalogueModelTable(string title = "Models", bool compact = false)
     {
+        cellPadding = new(7, compact ? 2 : 4);
         Background = Paper;
         BorderBrush = Edge;
         BorderThickness = new(1);
@@ -41,7 +43,7 @@ internal sealed class CatalogueModelTable : Border
         ScrollViewer.SetHorizontalScrollBarVisibility(models, ScrollBarVisibility.Disabled);
         ScrollViewer.SetVerticalScrollBarVisibility(models, ScrollBarVisibility.Disabled);
         models.ItemsPanel = new FuncTemplate<Panel?>(() => new StackPanel());
-        var heading = new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold, Margin = new(10,5) };
+        var heading = new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold, Margin = new(10,compact ? 2 : 5) };
         var columns = SummaryGrid(Caption("Model"), Caption("Size (W × H × L)"), Caption("Triangles"));
         var labels = new Border
         {
@@ -73,14 +75,14 @@ internal sealed class CatalogueModelTable : Border
         Text = text, FontSize = 12, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap
     };
 
-    static Grid SummaryGrid(params Control[] cells)
+    Grid SummaryGrid(params Control[] cells)
     {
         var grid = new Grid { ColumnDefinitions = new(Columns) };
         for (int i = 0; i < cells.Length; i++)
         {
             var cell = new Border
             {
-                Padding = new(7,4), BorderBrush = Divider,
+                Padding = cellPadding, BorderBrush = Divider,
                 BorderThickness = new(i == 0 ? 0 : 1,0,0,0), Child = cells[i]
             };
             Grid.SetColumn(cell,i);
@@ -100,7 +102,7 @@ internal sealed class CatalogueModelTable : Border
             if (extra == null) continue;
             body.Children.Add(new Border
             {
-                Padding = new(7,4), BorderBrush = Divider, BorderThickness = new(0,1,0,0), Child = extra
+                Padding = cellPadding, BorderBrush = Divider, BorderThickness = new(0,1,0,0), Child = extra
             });
         }
         var outline = new Border

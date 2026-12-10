@@ -609,6 +609,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::optional<std::uint64_t> bridge_asset_revision;
         std::optional<native_viewer::ModelBounds> junction_asset_bounds;
         std::optional<std::uint64_t> junction_asset_revision;
+        std::map<std::string,native_viewer::RoadPreviewFocus> junction_focus;
         const auto junction_asset_active=[&]{return junction_asset_revision==road_scene_revision && junction_asset_bounds.has_value();};
         const auto bridge_asset_active=[&]{return bridge_asset_revision==road_scene_revision &&
             bridge_asset_bounds.has_value() && scene.terrain_preset()==native_viewer::TerrainPreset::Bridge;};
@@ -934,6 +935,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             ++road_scene_revision;
             if(junction_bounds){
                 junction_asset_bounds=junction_bounds;
+                junction_focus=std::move(data.junction_focus);
                 junction_asset_revision=asset_preview_revision=road_scene_revision;
             }
         };
@@ -1202,6 +1204,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             try{restore();}catch(...){running=false;throw std::runtime_error("Could not restore the editor after the catalogue photo");}
             if(failure)std::rethrow_exception(failure);
         };
+        const auto set_junction_overview=[&]{
+            if(ground_mode||editor_mode)change_camera_mode("center-orbit");
+            controller.set_junction_asset_view(*junction_asset_bounds,float(width)/height);
+            reset_camera=controller.camera();ground_return_camera.reset();
+        };
         const auto execute=[&](const std::string& line,bool startup_command){
             auto id=Json::Null();auto response=Json::Object();
             try{
@@ -1300,6 +1307,33 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                     reset_input();
                 }
+                else if(command=="focusJunctionElement"){
+                    const auto element=request.string_at("element");
+                    if(element!="traffic_light"&&element!="priority_main"&&element!="priority_giveway"&&element!="pedestrian_crossing")
+                        throw std::invalid_argument("Unknown junction element.");
+                    const auto revision=request.at("sceneRevision").as_int64();
+                    bool focused=false;
+                    if(junction_asset_active()&&revision==static_cast<std::int64_t>(road_scene_revision)) {
+                        if(const auto focus=junction_focus.find(element);focus!=junction_focus.end()) {
+                            const auto bounds=scene.model_instances_bounds(focus->second.model_ids);
+                            const auto forward=scene.model_instance_forward(focus->second.face_id);
+                            if(bounds&&forward) {
+                                auto fitted=controller;
+                                if(ground_mode||editor_mode)fitted.set_mode("center-orbit");
+                                if(fitted.set_junction_element_view(*bounds,*forward,float(width)/height)) {
+                                    if(ground_mode||editor_mode)change_camera_mode("center-orbit");
+                                    controller=std::move(fitted);
+                                    focused=true;
+                                }
+                            }
+                        }
+                        if(!focused)set_junction_overview();
+                        scene.set_camera(controller.camera());
+                        explicit_camera=false;reset_input();
+                    }
+                    response.set("focused",Json::Bool(focused));
+                    response.set("roadSceneRevision",Json::Integer(road_scene_revision));
+                }
                 else if(command=="setRoadEra"){
                     const auto era=request.string_at("era");
                     if(era!="default"&&era!="old"&&era!="mid"&&era!="late")throw std::runtime_error("Road era must be default, old, mid or late");
@@ -1335,11 +1369,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     load_road(std::filesystem::u8path(road_path),std::wstring(era.begin(),era.end()),bridge_length,true,road_source_path,false,false,"auto",true,bridge_height);reset_input();
                 }
                 else if(command=="resetView"){
-                    if(junction_asset_active()){
-                        if(ground_mode||editor_mode)change_camera_mode("center-orbit");
-                        controller.set_junction_asset_view(*junction_asset_bounds,float(width)/height);
-                        reset_camera=controller.camera();ground_return_camera.reset();
-                    }else if(bridge_asset_active()){
+                    if(junction_asset_active())set_junction_overview();
+                    else if(bridge_asset_active()){
                         if(ground_mode||editor_mode)change_camera_mode("center-orbit");
                         controller.set_bridge_asset_view(*bridge_asset_bounds,float(width)/height);
                         reset_camera=controller.camera();ground_return_camera.reset();
@@ -1670,6 +1701,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("setRoadSurfacePreview"));
             capabilities.push(Json::String("captureRoadSurfacePreview"));
             capabilities.push(Json::String("setJunctionPreview"));
+            capabilities.push(Json::String("focusJunctionElement"));
             capabilities.push(Json::String("captureAssetPreview"));
             capabilities.push(Json::String("captureLightSide"));
             capabilities.push(Json::String("captureLightTop"));

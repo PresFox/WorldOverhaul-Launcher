@@ -166,6 +166,7 @@ internal static class JunctionSignalsEditorTests
                 "reopened blank junction did not own all eight signal, pole, and sign assets");
             Check(JsonNode.DeepEquals(view, saved["era"]!["mid"]), "an explicitly inherited era did not receive the populated Mid appearance");
         }
+        JunctionModelPlacementTests.Run(reloaded, saved);
     }
 
     static void CheckPreviewStaging(AssemblyDraft draft, byte[] original, string sourceCatalogue)
