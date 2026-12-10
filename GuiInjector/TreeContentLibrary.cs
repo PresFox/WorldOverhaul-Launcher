@@ -150,10 +150,12 @@ internal sealed class TreeContentLibrary
     }
     void CaptureMaterial(TreeContentDraft draft,string path)
     {
-        string text=MaterialBody(Utf8.GetString(draft.OriginalAssets[path]),path);
+        string text=ActiveMaterial(draft,path);
         var matches=Texture.Matches(text);if(matches.Count==0)throw new IOException("Tree material has no textures: "+path);
         foreach(Match match in matches)Capture(draft,TexturePath(path,match));
     }
+    internal static string ActiveMaterial(TreeContentDraft draft,string path) =>
+        MaterialBody(Utf8.GetString(draft.OriginalAssets[path]),path);
     // The native material loader stops at the first $END. The existing managed
     // reader is line based and also accepts blocks after $END, so bound its input
     // and reject unsupported token forms before capturing or rewriting assets.
@@ -278,7 +280,7 @@ internal sealed class TreeContentLibrary
             if(!draft.AssetsChanged&&obsolete.Length>0){
                 var dependencies=new HashSet<string>(StringComparer.OrdinalIgnoreCase){draft.Assets["model"]};
                 foreach(string material in draft.Assets.Where(p=>p.Key.StartsWith("material",StringComparison.Ordinal)).Select(p=>p.Value))
-                    foreach(Match match in Texture.Matches(MaterialBody(Utf8.GetString(draft.OriginalAssets[material]),material)))dependencies.Add(TexturePath(material,match));
+                    foreach(Match match in Texture.Matches(ActiveMaterial(draft,material)))dependencies.Add(TexturePath(material,match));
                 if(obsolete.Any(dependencies.Contains))throw new IOException("A tree texture uses a generated billboard filename. Import it under a different filename before changing billboard settings.");
                 // If a preview explicitly aliases a derived billboard, retain the
                 // editable image under a distinct name before retiring that output.
@@ -344,7 +346,7 @@ internal sealed class TreeContentLibrary
         // Dormant authored materials may also be copied into a new local folder.
         if(!draft.Seasonal)foreach(string key in new[]{"material_fall","material_winter"})
             if(draft.Assets.TryGetValue(key,out var path))
-                ValidateTreeTextures(draft,path,MaterialBody(Utf8.GetString(draft.OriginalAssets[path]),path));
+                ValidateTreeTextures(draft,path,ActiveMaterial(draft,path));
         ValidateRenderingValues(draft.Data);
     }
     internal Dictionary<string,string> RequiredAssetIssues(TreeContentDraft draft)
@@ -363,7 +365,7 @@ internal sealed class TreeContentLibrary
             if(!draft.Seasonal&&role!="material")continue;
             if(!draft.Assets.TryGetValue(role,out string? path)){issues[role]="Choose the "+season+" material.";continue;}
             try{
-                string body=MaterialBody(Utf8.GetString(draft.OriginalAssets[path]),path);
+                string body=ActiveMaterial(draft,path);
                 var materials=MtlMaterials.Parse(body.TrimStart('\uFEFF').Replace("$TEXTURE_MTL_NOMIP","$TEXTURE_NOMIP_MTL",StringComparison.OrdinalIgnoreCase));
                 if(materials.Count==0||materials.Count<requiredSlots||materials.Any(m=>string.IsNullOrWhiteSpace(m.DiffuseTexture))||materials.Select(m=>m.Name.Trim('"')).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=materials.Count)
                     throw new IOException("The "+season+" material needs a named submaterial and diffuse texture for each model slot.");

@@ -63,7 +63,9 @@ internal static class ElectricityContentLibraryTests
         string variantRole = variantDraft.Roles.First();
         string defaultMaterial = variantDraft.Data["materials"]!.ToJsonString();
         string otherVariant = variantDraft.Data["variants"]![1]!.ToJsonString();
-        library.ImportMaterial(variantDraft, variantRole, variantDraft.MaterialPath(variantRole, variantId), variantId);
+        string otherModels=string.Join("|",variantDraft.Roles.Where(r=>r!=variantRole).Select(r=>variantDraft.Asset(r)));
+        library.ImportReplacement(variantDraft, variantRole, variantDraft.Asset(variantRole),
+            variantDraft.MaterialPath(variantRole, variantId), variantId);
         CheckPreviewReferences(variantDraft,variantRole,Path.Combine(Path.GetDirectoryName(fixture)!,"media_soviet"),variantId);
         const string materialName = "cable";
         var adjustments = CatalogueMaterialTuning.Edit(variantDraft.Owner(variantId), variantRole, materialName);
@@ -85,6 +87,10 @@ internal static class ElectricityContentLibraryTests
         Require(File.ReadAllBytes(variantRead.Local(savedNormal)).AsSpan().SequenceEqual(sourceNormal), "Original normal retained for further edits");
         Require(variantRead.Data["materials"]!.ToJsonString() == defaultMaterial, "Variant edit preserves default");
         Require(variantRead.Data["variants"]![1]!.ToJsonString() == otherVariant, "Variant edit preserves other variant");
+        Require(Path.ChangeExtension(variantRead.Asset(variantRole),".mtl")==variantRead.MaterialPath(variantRole,variantId),
+            "The selected variant owns the material paired with the replacement model");
+        Require(string.Join("|",variantRead.Roles.Where(r=>r!=variantRole).Select(r=>variantRead.Asset(r)))==otherModels,
+            "Replacing one electricity model preserves the other model roles");
         Require(variantRead.Owner(variantId)["construction_phases"]!.AsArray().Last()!["unknown_fixture"]!.GetValue<bool>(), "Recipe unknown metadata roundtrip");
         Require(variantRead.Data["diameter_m"]!.GetValue<double>() == .75 && variantRead.Data["era"] == null, "Diameter roundtrip without era expansion");
         CatalogueMaterialTuning.Records(variantRead.Owner(variantId),variantRole)![materialName]!["normal_strength"]=1.0;

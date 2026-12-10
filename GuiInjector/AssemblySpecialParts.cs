@@ -63,18 +63,10 @@ internal static class AssemblySpecialParts
         string templateName = FileName((string?)entry["definition_template"], "definition template");
         string template = Encoding.UTF8.GetString(assets[templateName]).TrimStart('\uFEFF');
         var tokens = Object(entry, "requiredToken");
-        string? Effective(string key)
-        {
-            string jsonKey = TokenKey(tokens, key);
-            if (!tokens.ContainsKey(jsonKey)) return RoadText.Get(template, key);
-            return tokens[jsonKey] switch
-            {
-                null => null,
-                JsonValue value when value.TryGetValue<string>(out string? text) => text,
-                JsonValue value when value.TryGetValue<bool>(out bool enabled) => enabled ? "" : null,
-                _ => throw new InvalidDataException("Invalid bridge asset or flag in " + jsonKey)
-            };
-        }
+        string? Effective(string key) => EffectiveToken(tokens, key, template);
+        foreach (string key in new[] { "DECK_VERTICAL_OFFSET", "SURFACE_VERTICAL_OFFSET" })
+            if (Effective(key) is { Length: > 0 } number && !DefinitionFieldContract.ValidNumber(key, number))
+                throw new InvalidDataException("Invalid bridge offset in $" + key + ".");
         bool sides = Effective("ALLOW_MERGE") != null || !string.IsNullOrWhiteSpace(Effective("SIDE_OFFSETS"))
             || BridgeStructure.ModelTokens.Where(key => key.EndsWith("_SIDE", StringComparison.Ordinal))
                 .Any(key => Effective(key) != null || Effective(key.Replace("MODEL", "MATERIAL", StringComparison.Ordinal)) != null);
@@ -96,7 +88,21 @@ internal static class AssemblySpecialParts
     private static JsonObject Object(JsonObject parent, string key) =>
         parent[key] as JsonObject ?? throw new InvalidDataException("Missing catalogue object " + key + ".");
 
-    private static string TokenKey(JsonObject tokens, string key)
+    internal static string? EffectiveToken(JsonObject tokens, string key, string template)
+    {
+        string jsonKey = TokenKey(tokens, key);
+        if (!tokens.ContainsKey(jsonKey)) return RoadText.Get(template, key);
+        return tokens[jsonKey] switch
+        {
+            null => null,
+            JsonValue value when value.TryGetValue<string>(out string? text) => text,
+            JsonValue value when value.TryGetValue<bool>(out bool enabled) => enabled ? "" : null,
+            JsonValue value when value.GetValueKind() == System.Text.Json.JsonValueKind.Number => value.ToJsonString(),
+            _ => throw new InvalidDataException("Invalid bridge asset or flag in " + jsonKey)
+        };
+    }
+
+    internal static string TokenKey(JsonObject tokens, string key)
     {
         // The preset loader applies overrides in document order and accepts both forms.
         string prefixed = "$" + key;

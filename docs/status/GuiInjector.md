@@ -6322,3 +6322,9 @@ The shared Change model window starts empty and stages OBJ, GLB or NMF with an e
 The Windows x64 Release build is installed in gameDev. The installed Moscow single editor opened the blank importer. Native preview and Windows file-picker checks used an isolated catalogue.
 
 The Model section explains supported formats and automatic conversion. Disabled actions expose their current reason on hover and through accessibility help. The catalogue import regression covered the empty window, embedded GLB materials and missing diffuse maps. Hovering over a disabled texture button in the installed launcher displayed its explanation.
+
+## Model catalogue layouts and bridge type previews (10 December 2026)
+
+The roadside, electricity, tree and model assembly catalogues share a selectable model table, native viewer, material panel and type-specific controls. Change model replaces the selected model and MTL together. Details holds Save. Road bridge types preview their joined decks, pillars and available railings over water. Their settings include Straight/Curved alignment, deck support depth, road surface offset and applicable railing offsets. Road and footbridge construction resources share rows at launcher width.
+
+The Windows x64 launcher and native viewer are installed in gameDev. The installed steel truss editor displayed both decks and all three pillars. Isolated checks covered all five bridge types, signed offsets, alignment overrides, resource edits, model selection, material staging, cancellation and save/reopen. Two native saves of a private bridge generated the full-bridge thumbnail used by its chooser card.

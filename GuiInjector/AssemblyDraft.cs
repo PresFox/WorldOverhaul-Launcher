@@ -5,7 +5,7 @@ using WorldOverhaul.BuildingEditor.Formats;
 
 namespace WorldOverhaul.Injector;
 
-internal sealed class AssemblyDraft : IDisposable
+internal sealed partial class AssemblyDraft : IDisposable
 {
     internal AssemblyCatalogue Catalogue { get; }
     internal JsonObject Data { get; }
@@ -63,6 +63,16 @@ internal sealed class AssemblyDraft : IDisposable
         data["era"] is JsonObject eras ? (eras[era=="default"?"mid":era] ?? eras["default"] ?? eras["mid"])!.AsObject() : data;
     internal JsonObject Appearance(string era)=>Appearance(Data,era);
     internal IReadOnlyList<AssemblyPart> Parts(string era)=>Catalogue.Parts(Appearance(era));
+    internal void SetBridgeAlignment(bool curved)
+    {
+        if (Catalogue.Family != "road_bridges") throw new InvalidOperationException("Only a road bridge type has an alignment.");
+        const string flag = "CURVED_ALIGNMENT";
+        string? originalFlag = AssemblySpecialParts.EffectiveToken(OriginalBridgeTokens, flag, BridgeTemplate);
+        // The chooser reads bridge_type. The created definition uses the effective presence flag.
+        // Restore the authored spelling or absence when the user returns to the original alignment.
+        Data["bridge_type"] = curved ? "curved" : "straight";
+        SetBridgeToken(flag, JsonValue.Create(curved), curved ? originalFlag == "" : originalFlag == null);
+    }
     internal bool UsesMid(string era) => useMid.Contains(era);
     internal bool HasMidChoice => useMid.Count > 0;
     internal bool UneditedLegacyFallback(string era) =>
@@ -147,6 +157,7 @@ internal sealed class AssemblyDraft : IDisposable
     }
     internal NativeAssetScene? Scene(string era,AssemblyPart part)
     {
+        if (Catalogue.Family == "road_bridges") return BridgeScene(era);
         if(Selection(era,part) is not {} selection) return null;
         var records=CatalogueMaterialTuning.Records(selection.Appearance,selection.Role);
         string mtl=CatalogueMaterialBlocks.ApplyColours(selection.Material,records);
@@ -154,7 +165,10 @@ internal sealed class AssemblyDraft : IDisposable
         if(part.ModelKey==null)
             return new([],RoadSurface:new(selection.Path,mtl,normals?.Values.FirstOrDefault()));
         if(string.IsNullOrEmpty(part.Model)) return null;
-        return new([new("part",Resolve(part.Model),selection.Path,mtl,Position:new(0,10,0),NormalMaps:normals)]);
+        string model = Resolve(part.Model);
+        float y = CatalogueModelInfo.PreviewGroundElevation;
+        if (Catalogue.UsesModelEditor) y = CatalogueModelInfo.GroundedPreviewY(model) ?? y;
+        return new([new("part",model,selection.Path,mtl,Position:new(0,y,0),NormalMaps:normals)]);
     }
 
     static byte[] ReadAsset(string path,string extension)
@@ -263,8 +277,22 @@ internal sealed class AssemblyDraft : IDisposable
     {
         if(bytes.Length<24 || !bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}))
             throw new IOException("The viewer did not return a PNG.");
-        string name=AssetName(bytes,".png");
-        Stage(name,bytes); Appearance(era)["preview"]=name;
+        var view = Appearance(era);
+        string name = AssetName(bytes,".png");
+        if (Catalogue.Family == "road_bridges")
+        {
+            // Reuse our published thumbnail on subsequent saves, but never overwrite an
+            // existing user file, source icon or stamp that happens to have the same name.
+            string? current = (string?)view["preview"];
+            for (int i = 1; ; i++)
+            {
+                name = i == 1 ? "bridge_preview.png" : $"bridge_preview_{i}.png";
+                bool Same(string? file) => string.Equals(name,file,StringComparison.OrdinalIgnoreCase);
+                if (Same((string?)Data["source_icon"]) || Same((string?)Data["icon_stamp"])) continue;
+                if (Same(current) || (!OriginalFiles.ContainsKey(name) && !pending.ContainsKey(name))) break;
+            }
+        }
+        Stage(name,bytes); view["preview"]=name;
     }
     internal string ImportTexture(string path)
     {

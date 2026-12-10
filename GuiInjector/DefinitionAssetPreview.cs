@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
-using WorldOverhaul.BuildingEditor.Formats;
 
 namespace WorldOverhaul.Injector;
 
@@ -66,19 +65,11 @@ internal sealed record DefinitionPreviewAsset(string Id,string Label,NativeAsset
 
 internal static class DefinitionPreviewAssets
 {
-    static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Path,long Size,long Stamp),float> minimumY=new();
-    // These are individual inspection samples, not world placements. Native bridge
-    // pillars commonly extend below their deck origin; put the actual mesh base
-    // on the preview ground so the entire selected part remains visible.
     static DefinitionPreviewAsset ModelSample(string id,string label,NativeAssetModel model)
     {
-        var file=new FileInfo(model.Model);
-        float y=minimumY.GetOrAdd((file.FullName,file.Length,file.LastWriteTimeUtc.Ticks),
-            key=>{var bounds=NmfReader.Read(key.Path).Bounds;return bounds.IsEmpty?float.PositiveInfinity:bounds.Min.Y;});
         // Some native utility sets intentionally supply an empty optional part.
-        if(float.IsPositiveInfinity(y))return new(id,label+" (empty model)",new([]));
-        if(!float.IsFinite(y))throw new IOException("Model has no finite preview bounds: "+model.Model);
-        return new(id,label,new([model with {Position=new(0,10-y,0)}]));
+        if(CatalogueModelInfo.GroundedPreviewY(model.Model) is not {} y)return new(id,label+" (empty model)",new([]));
+        return new(id,label,new([model with {Position=new(0,y,0)}]));
     }
     internal static IReadOnlyList<DefinitionPreviewAsset> Read(DefinitionDraft draft,string era,string scratch)
     {

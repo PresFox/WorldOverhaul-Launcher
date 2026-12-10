@@ -49,6 +49,7 @@ internal static partial class CatalogueModelImportTests
                 CheckOtherFormats(owner,game,inputs,library.Edit(entry));
                 CheckNewAsset(owner,runtime,library,entry,inputs.Glb);
                 CheckParentRoundTrip(owner,runtime,library,entry,inputs);
+                CheckSeasonalModel(owner,sourceLibrary,runtime,inputs.Glb);
                 Check(originals.All(pair => File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)), "import modified a source file");
             }
             finally { owner.Close(); Pump(); }
@@ -56,6 +57,44 @@ internal static partial class CatalogueModelImportTests
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    static void CheckSeasonalModel(Window owner,RoadContentLibrary source,string runtime,string glb)
+    {
+        var prop=source.Load(RoadContentKind.Props).First(p=>p.Data["era"]?["old"]?["material_variants"] is JsonObject);
+        string target=Path.Combine(runtime,"vfx/infrastructure/content/props");
+        CopyFiles(prop.Folder,Path.Combine(target,Path.GetFileName(prop.Folder)));
+        File.Copy(Path.Combine(Path.GetDirectoryName(prop.Folder)!,"props.json"),Path.Combine(target,"props.json"));
+        var library=new RoadContentLibrary(runtime);
+        var draft=library.Edit(library.Load(RoadContentKind.Props).Single(p=>p.Id==prop.Id));
+        var window=new RoadContentEditorDialog(library,draft,runtime);
+        _=window.ShowDialog<bool>(owner); Pump(); Click(Button(window,"CatalogueEraOld"));
+        var seasons=Find<ComboBox>(window,"ContentSeason");
+        string grow=draft.MaterialPath;
+        var original=draft.ActiveData["material_variants"]!.DeepClone();
+        seasons.SelectedItem="winter"; Pump();
+        string previous=draft.MaterialPath;
+        Click(Button(window,"ChooseContentmodel"));
+        var import=window.OwnedWindows.OfType<CatalogueModelImportDialog>().Single();
+        SelectFile(import,"ImportModelFile",glb);
+        Click(Button(import,"SaveModelImport"));
+        Wait(()=>!import.IsVisible&&draft.MaterialPath!=previous,"the winter replacement was not staged");
+        string staged=draft.MaterialPath;
+        Check(Text(window,"ContentMaterial")==Path.GetFileName(staged),"the selected season must show the imported material");
+        seasons.SelectedItem="grow"; Pump();
+        Check(draft.MaterialPath==grow,"changing the winter model replaced the grow material");
+        seasons.SelectedItem="winter"; Pump();
+        Check(draft.MaterialPath==staged,"switching seasons discarded the replacement material");
+        Click(Button(window,"CatalogueNext")); Click(Button(window,"SaveRoadContent"));
+        Click(Button(window.OwnedWindows.Single(),"ConfirmContentSave"));
+        Wait(()=>!window.IsVisible||Button(window,"SaveRoadContent").IsEffectivelyEnabled,"seasonal Save did not finish");
+        Check(!window.IsVisible,"seasonal Save failed: "+(window.IsVisible?Text(window,"CatalogueNotificationMessage"):""));
+        var saved=library.Edit(library.Load(RoadContentKind.Props).Single(p=>p.Id==prop.Id));
+        saved.SelectedEra="old"; saved.SelectSeason("winter");
+        var variants=saved.ActiveData["material_variants"]!;
+        Check(File.Exists(saved.MaterialPath)&&Path.ChangeExtension(saved.ModelPath,".mtl")==saved.MaterialPath&&
+            JsonNode.DeepEquals(original["grow"],variants["grow"])&&JsonNode.DeepEquals(original["harvest"],variants["harvest"]),
+            "the model and winter MTL must reopen as a pair with the other seasons preserved");
     }
 
     static void CheckOtherFormats(Window owner,string game,Inputs input,RoadContentDraft native)

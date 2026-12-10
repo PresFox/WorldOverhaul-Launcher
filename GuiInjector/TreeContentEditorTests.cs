@@ -31,10 +31,21 @@ internal static class TreeContentEditorTests
         var window=new Window{Width=1100,Height=980,Content=editor};window.Show();Pump();
         try{
             Check(!editor.IsDirty&&draft.Data.ToJsonString()==before,"open does not mutate draft");
+            Check(Find<Border>(editor,"TreeModelRowOutline").Classes.Contains("selected") &&
+                Find<TextBlock>(editor,"TreeAsset_model").Text==Path.GetFileName(original.ModelPath) &&
+                Find<TextBlock>(editor,"TreeModelSize").Text?.EndsWith(" m")==true &&
+                int.Parse(Find<TextBlock>(editor,"TreeModelTriangles").Text!)>0,"selected tree row contains its real model facts");
+            var materialPane=Find<Border>(editor,"TreeMaterialSettings");var treePane=Find<Border>(editor,"TreeSettings");
+            Check(materialPane.TranslatePoint(default,editor)?.Y==treePane.TranslatePoint(default,editor)?.Y &&
+                materialPane.Bounds.Height==treePane.Bounds.Height,"lower panels align");
+            var previewOptions=Find<Expander>(editor,"TreeCataloguePreviews");
+            previewOptions.IsExpanded=true;Pump();
             Check(Find<Button>(editor,"ChooseTree_model").Classes.Contains("catalogueEditAction") &&
-                Find<Button>(editor,"ChooseTree_material").Classes.Contains("catalogueEditAction") &&
+                !editor.GetVisualDescendants().OfType<Button>().Any(b=>b.Name?.StartsWith("ChooseTree_material")==true) &&
+                Find<Button>(editor,"ChooseTree_preview").IsEffectivelyVisible &&
                 Find<Button>(editor,"ChooseTree_preview_top").IsEffectivelyVisible,
-                "Appearance shows the shared model and material actions and both catalogue previews");
+                "Appearance offers model replacement and both preview pickers");
+            previewOptions.IsExpanded=false;Pump();
             var controls=editor.GetVisualDescendants().OfType<NumericUpDown>().ToDictionary(c=>c.Name!);
             foreach(string key in new[]{"mature_height_m","scale0","scale1","color0","color1","color_variation0","color_variation1","color_variation2","billboard_distance","billboard_variations","wind_factor"})
                 Check(controls.ContainsKey("TreeValue_"+key),"visible rendering control "+key);
@@ -51,15 +62,16 @@ internal static class TreeContentEditorTests
             advanced.BringIntoView();Pump();
             using(var capture=new RenderTargetBitmap(new PixelSize(1100,980),new Vector(96,96))){capture.Render(window);capture.Save(Path.Combine(output,"tree-rendering-controls.png"));}
             var preview=Find<NativeAssetPreview>(editor,"TreeNativePreview");
-            Check(preview.IsEffectivelyVisible && Find<Button>(editor,"SaveTreeContent").IsEffectivelyVisible,
-                "Appearance shows the viewer and Save");
-            CatalogueTabTests.Details(editor);
+            Check(preview.IsEffectivelyVisible && Find<Button>(editor,"CatalogueNext").IsEffectivelyVisible &&
+                !Find<Button>(editor,"SaveTreeContent").IsEffectivelyVisible,"Appearance shows the viewer and Next");
+            Click(Find<Button>(editor,"CatalogueNext"));
             Check(!preview.IsEffectivelyVisible && Find<TextBox>(editor,"TreeContentName").IsEffectivelyVisible,
                 "Details shows the name");
             CatalogueTabTests.Appearance(editor);
             Check(ReferenceEquals(preview,Find<NativeAssetPreview>(editor,"TreeNativePreview")) &&
                 controls["TreeValue_color_variation0"].Value==.65m,"returning keeps the viewer and draft edits");
-            CatalogueTabTests.CheckHeader(editor,0,"SaveTreeContent","CancelTreeContent");
+            Click(Find<Button>(editor,"CatalogueNext"));
+            CatalogueTabTests.CheckHeader(editor,1,"SaveTreeContent","CancelTreeContent");
             Click(Find<Button>(editor,"SaveTreeContent"));
             Check(saved!=null&&confirms==1,"existing tree shared-save confirmation");
             var reopened=library.Edit(library.Resolve(saved!.Reference)!);
@@ -83,6 +95,8 @@ internal static class TreeContentEditorTests
             Click(Find<ToggleButton>(nativeEditor,"CatalogueSeasonFall"));
             Check(Find<TextBlock>(nativeEditor,"TreeAsset_material_fall").IsEffectivelyVisible &&
                 !Find<TextBlock>(nativeEditor,"TreeAsset_material").IsEffectivelyVisible &&
+                Equals(Find<ComboBox>(nativeEditor,"TreeSubmaterial").SelectedItem,"leaves") &&
+                nativeEditor.GetVisualDescendants().OfType<TextBlock>().Any(item=>item.Text=="leaves_fall.dds"&&item.IsEffectivelyVisible) &&
                 !nativeEditor.IsDirty,"Fall shows the authored material without editing the tree");
             Click(Find<ToggleButton>(nativeEditor,"CatalogueSeasonWinter"));
             Check(Find<TextBlock>(nativeEditor,"TreeAsset_material_winter").IsEffectivelyVisible,"Winter material selected");
@@ -109,6 +123,7 @@ internal static class TreeContentEditorTests
             headless:true,owner:launcher,capturePreview:()=>Task.FromResult(png));
         var sharedWindow=new Window{Width=850,Height=760,Content=sharedEditor};sharedWindow.Show();Pump();
         try{
+            Find<Expander>(sharedEditor,"TreeCataloguePreviews").IsExpanded=true;Pump();
             Click(Find<Button>(sharedEditor,"GenerateTreePreview"));
             Check(sharedEditor.IsDirty&&sharedDraft.GeneratedPreview?.SequenceEqual(png)==true&&
                 File.ReadAllBytes(catalogue).SequenceEqual(beforeCapture),"generating previews modifies only the draft");
@@ -138,7 +153,12 @@ internal static class TreeContentEditorTests
         using(var editor=new TreeContentEditor(library,blank,_=>saved=true,()=>cancelled=true,()=>Task.FromResult(true),headless:true)){
             var window=new Window{Width=850,Height=760,Content=editor};window.Show();Pump();
             try{
+                Find<Expander>(editor,"TreeCataloguePreviews").IsExpanded=true;Pump();
                 var save=Find<Button>(editor,"SaveTreeContent");
+                var capture=Find<Button>(editor,"GenerateTreePreview");
+                Check(ToolTip.GetShowOnDisabled(capture) && AutomationProperties.GetHelpText(capture)?.Contains("model")==true &&
+                    Equals(ToolTip.GetTip(capture),AutomationProperties.GetHelpText(capture)),
+                    "the disabled capture button explains the missing model on hover and to assistive technology");
                 Check(!save.IsEnabled&&Find<Button>(editor,"ChooseTree_model").IsEnabled,"blank tree keeps its shared model chooser and disables save");
                 Check(Badge(editor,"Model").IsEffectivelyVisible&&Badge(editor,"Grow material").IsEffectivelyVisible&&
                     Badge(editor,"Grow season").IsEffectivelyVisible,"required file fields and the Grow selector are marked");
@@ -153,12 +173,23 @@ internal static class TreeContentEditorTests
         var grow=library.NewDraft();
         var template=library.Load().First(t=>t.IsNative&&t.Data["seasons"]?["seasons"]?.GetValue<bool>()==true);
         library.ImportAsset(grow,"model",template.ModelPath);
-        library.ImportAsset(grow,"material",template.MaterialPath);
+        string twoMaterials=Path.Combine(Directory.GetParent(library.RuntimeRoot)!.FullName,"imports","tree_inspector.mtl");
+        File.WriteAllText(twoMaterials,"$SUBMATERIAL leaves\n$TEXTURE_MTL 0 leaves.dds\n$SUBMATERIAL bark\n"+
+            "$TEXTURE_MTL 0 leaves.dds\n$TEXTURE_MTL 1 leaves.dds\n$END\n$SUBMATERIAL ignored\n");
+        library.ImportAsset(grow,"material",twoMaterials);
         using(var editor=new TreeContentEditor(library,grow,_=>saved=true,()=>{},()=>Task.FromResult(true),headless:true)){
             var window=new Window{Width=850,Height=760,Content=editor};window.Show();Pump();
             try{
+                var picker=Find<ComboBox>(editor,"TreeSubmaterial");
+                Check(picker.Items.Count==2,"tree material list stops at the game's first END");
+                picker.SelectedItem="bark";Pump();
+                Check(editor.GetVisualDescendants().OfType<TextBlock>().Any(label=>label.Text=="Bump"&&label.IsEffectivelyVisible),
+                    "the selected tree submaterial shows its slot 1 bump map");
+                Find<Expander>(editor,"TreeCataloguePreviews").IsExpanded=true;Pump();
                 var save=Find<Button>(editor,"SaveTreeContent");CatalogueTabTests.Details(editor);
                 Check(!save.IsEnabled,"nameless Grow-only tree cannot save");
+                Check(ToolTip.GetShowOnDisabled(save) && AutomationProperties.GetHelpText(save)?.Contains("name")==true,
+                    "Save explains which field is still required");
                 Find<TextBox>(editor,"TreeContentName").Text="Evergreen";Pump();
                 Check(save.IsEnabled,"a named tree with only a Grow material needs no seasonal or preview files");
                 CatalogueTabTests.Appearance(editor);
@@ -167,15 +198,27 @@ internal static class TreeContentEditorTests
                 Check(Badge(editor,"Fall season").IsEffectivelyVisible&&Badge(editor,"Winter season").IsEffectivelyVisible&&
                     !Badge(editor,"Grow season").IsVisible,"missing enabled seasons are marked independently");
                 Click(Find<ToggleButton>(editor,"CatalogueSeasonFall"));
+                Check(AutomationProperties.GetHelpText(Find<Button>(editor,"GenerateTreePreview"))?.Contains("Fall")==true,
+                    "capture help names the missing material for the selected season");
                 Check(Badge(editor,"Fall material").IsEffectivelyVisible,"selecting a marked season exposes its missing material");
-                library.ImportAsset(grow,"material_fall",template.MaterialPath);
-                seasonal.IsChecked=false;seasonal.IsChecked=true;Pump();
-                Check(library.RequiredAssetIssues(grow).Keys.SequenceEqual(["material_winter"])&&!save.IsEnabled,
-                    "filling Fall leaves only Winter required");
+                Click(Find<Button>(editor,"ChooseTree_model"));
+                var import=window.OwnedWindows.OfType<CatalogueModelImportDialog>().Single();
+                import.PickFile=options=>Task.FromResult<string?>(options.Title=="Import model"?template.ModelPath:template.MaterialPath);
+                Click(Find<Button>(import,"ImportModelFile"));
+                CatalogueTitleBarTests.WaitFor(()=>Find<Button>(import,"ImportMaterialFile").IsEnabled,"the tree model import");
+                Click(Find<Button>(import,"ImportMaterialFile"));
+                CatalogueTitleBarTests.WaitFor(()=>Find<Button>(import,"SaveModelImport").IsEnabled,"the tree material import");
+                Click(Find<Button>(import,"SaveModelImport"));
+                CatalogueTitleBarTests.WaitFor(()=>grow.Assets.ContainsKey("material_fall"),"the Fall material in the tree draft");
+                Check(grow.Assets["material"]==twoMaterials&&Find<TextBlock>(editor,"TreeAsset_material_fall").Text==Path.GetFileName(grow.Assets["material_fall"])&&
+                    library.RequiredAssetIssues(grow).Keys.SequenceEqual(["material_winter"])&&!save.IsEnabled,
+                    "Change model sets the selected Fall material, preserves Grow and leaves only Winter required");
                 seasonal.IsChecked=false;Pump();
                 Check(save.IsEnabled,"disabling seasonal materials removes their requirements");
                 library.ImportAsset(grow,"material_winter",template.MaterialPath);seasonal.IsChecked=true;Pump();
                 Check(save.IsEnabled,"all three valid seasons enable save");
+                Check(ToolTip.GetTip(save)==null && ToolTip.GetTip(Find<Button>(editor,"GenerateTreePreview"))==null,
+                    "ready actions clear their disabled explanations");
                 var variations=Find<NumericUpDown>(editor,"TreeValue_billboard_variations");variations.Value=1.5m;Pump();
                 Check(!save.IsEnabled&&Badge(editor,"Billboard variations").IsEffectivelyVisible,"invalid billboard count marks its own field and blocks save");
                 variations.Value=1m;Pump();Check(save.IsEnabled,"repairing the count clears the last issue");

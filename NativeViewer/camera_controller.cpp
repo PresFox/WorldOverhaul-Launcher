@@ -93,8 +93,7 @@ SceneVector CameraController::orbit_pivot() const {
 float CameraController::orbit_elevation_limit() const noexcept {
     return mode_==CameraMode::CenterOrbit?pi/2:max_elevation;
 }
-float CameraController::road_zoom_inset(const CameraState& state) const {
-    if(mode_!=CameraMode::CenterOrbit||!road_zoom_limit_)return 0;
+float CameraController::bounds_fit_inset(const CameraState& state) const {
     const float vertical_tangent=std::tan(viewer_vertical_fov_radians*.5f);
     const float tangent=vertical_tangent*aspect_;
     const SceneVector forward{std::sin(state.yaw)*std::cos(state.pitch),std::sin(state.pitch),std::cos(state.yaw)*std::cos(state.pitch)};
@@ -116,7 +115,8 @@ float CameraController::road_zoom_inset(const CameraState& state) const {
     return inset;
 }
 void CameraController::constrain_road_zoom(CameraState& state) const {
-    const float inset=road_zoom_inset(state);
+    if(mode_!=CameraMode::CenterOrbit||!road_zoom_limit_)return;
+    const float inset=bounds_fit_inset(state);
     if(inset<=.0001f)return;
     auto next=state;
     next.x+=std::sin(state.yaw)*std::cos(state.pitch)*inset;
@@ -218,7 +218,7 @@ bool CameraController::apply_orbit(float azimuth,float elevation,float radius,bo
         // two large distances loses precision after a large wheel gesture.
         auto origin=candidate;origin.x=pivot.x;origin.y=pivot.y;origin.z=pivot.z;
         const float limited_radius=limit_zoom&&mode_==CameraMode::CenterOrbit&&road_zoom_limit_
-            ?std::min(radius,std::max(.1f,-road_zoom_inset(origin))):radius;
+            ?std::min(radius,std::max(.1f,-bounds_fit_inset(origin))):radius;
         candidate.x=pivot.x+std::sin(azimuth)*horizontal*limited_radius;
         candidate.y=pivot.y+std::sin(angle)*limited_radius;
         candidate.z=pivot.z+std::cos(azimuth)*horizontal*limited_radius;
@@ -398,9 +398,19 @@ void CameraController::set_bridge_view(float aspect,bool preserve_camera) {
     // through the same projected-corner limit used by outward wheel gestures.
     const float angle=70*pi/180;
     CameraState origin{0,10,0,-pi/2,-angle};
-    const float distance=mode_==CameraMode::CenterOrbit?std::max(.1f,-road_zoom_inset(origin)):
+    const float distance=mode_==CameraMode::CenterOrbit?std::max(.1f,-bounds_fit_inset(origin)):
         125.f/(std::tan(viewer_vertical_fov_radians*.5f)*aspect)+20.f;
     apply_orbit(pi/2,angle,distance,false);
+}
+void CameraController::set_bridge_asset_view(const ModelBounds& bounds,float aspect,bool preserve_camera) {
+    const float low[]{bounds.minimum.x,std::min(bounds.maximum.y,std::max(0.f,bounds.minimum.y)),bounds.minimum.z};
+    const float high[]{bounds.maximum.x,bounds.maximum.y,bounds.maximum.z};
+    set_model_bounds(low,high,aspect,!preserve_camera,preserve_camera);
+    if(preserve_camera)return;
+    const float azimuth=65*pi/180,elevation=19*pi/180;
+    const auto centre=orbit_pivot();
+    const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
+    apply_orbit(azimuth,elevation,std::max(2.f,-bounds_fit_inset(origin)*1.12f),false);
 }
 void CameraController::set_top_road_view(const float* minimum,const float* maximum) {
     if(!minimum||!maximum)throw std::invalid_argument("Invalid road surface bounds");

@@ -27,8 +27,7 @@ internal static class BridgePresetCatalogue
         using var document=JsonDocument.Parse(catalogueText,new JsonDocumentOptions {AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip});
         double standardWidth=Limit(document.RootElement,"standard_width_m")??throw new IOException("Bridge catalogue is missing standard_width_m.");
         var result=new List<RoadBridgePreset>();
-        var native=InfrastructureDefinitions.Read(Path.Combine(runtime,"config/infrastructure"),"road_bridges")
-            .Where(d=>Path.GetRelativePath(Path.Combine(runtime,"config/infrastructure/road_bridges"),d.Path).Replace('\\','/').StartsWith("native/",StringComparison.OrdinalIgnoreCase)).ToArray();
+        var native=NativeDefinitions(runtime);
         foreach(var item in document.RootElement.GetProperty("bridges").EnumerateArray()) {
             string directory=Text(item,"directory"),folder=RoadCatalogue.Local(root,directory);
             string id=Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
@@ -65,20 +64,8 @@ internal static class BridgePresetCatalogue
             var deck=NmfReader.Read(models["PRIMARY_MODEL"]).Bounds;
             double width=deck.Max.X-deck.Min.X;
             if(!double.IsFinite(width)||width<=0)throw new IOException("Bridge template has no positive deck width: "+id);
-            if(models.TryGetValue("PRIMARY_MODEL_SIDE",out var sideModel)&&!geometry.ContainsKey("SIDE_OFFSETS")) {
-                // Use authored placement for the same deck and railing pair.
-                // Gross mesh bounds can include tips beyond the usable slab.
-                var sideReference=native.FirstOrDefault(d=>
-                    string.Equals(Path.GetFileName(RoadText.Get(d.Original,"PRIMARY_MODEL")),Path.GetFileName(models["PRIMARY_MODEL"]),StringComparison.OrdinalIgnoreCase)&&
-                    string.Equals(Path.GetFileName(RoadText.Get(d.Original,"PRIMARY_MODEL_SIDE")),Path.GetFileName(sideModel),StringComparison.OrdinalIgnoreCase)&&
-                    !string.IsNullOrWhiteSpace(RoadText.Get(d.Original,"SIDE_OFFSETS")));
-                if(sideReference!=null)geometry["SIDE_OFFSETS"]=RoadText.Get(sideReference.Original,"SIDE_OFFSETS")!;
-                else {
-                    // The same mesh is translated, not mirrored, on each side.
-                    var side=NmfReader.Read(sideModel).Bounds;
-                    geometry["SIDE_OFFSETS"]=RoadText.Number(deck.Min.X-side.Min.X)+" "+RoadText.Number(deck.Max.X-side.Max.X);
-                }
-            }
+            if(models.TryGetValue("PRIMARY_MODEL_SIDE",out var sideModel)&&!geometry.ContainsKey("SIDE_OFFSETS"))
+                geometry["SIDE_OFFSETS"]=SideOffsets(native,models["PRIMARY_MODEL"],sideModel,deck);
             BridgeStructure.ValidateSides(geometry,models,materials);
             var phases=RoadCatalogue.Phases(item).Select((phase,index)=>phase with {Occurrence=index,Role="bridge structure"}).ToList();
             string nl=template.Contains("\r\n")?"\r\n":"\n";
@@ -92,6 +79,8 @@ internal static class BridgePresetCatalogue
             }
             result.Add(new(id,Text(item,"name"),folder,models,materials,geometry,width,phases,RoadText.Asset(folder,Text(item,"source_icon"))) {
                 DefinitionFile=definition,DefinitionOriginal=original,DefinitionText=template,CatalogueSource=(path,catalogueText),
+                CataloguePreview=item.TryGetProperty("preview",out var preview) && preview.ValueKind==JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(preview.GetString()) ? Configuration.Within(folder,preview.GetString()!) : null,
                 EditorDefaults=defaults,
                 IconStamp=item.TryGetProperty("icon_stamp",out var stamp)&&stamp.ValueKind!=JsonValueKind.Null
                     ?RoadText.Asset(folder,stamp.GetString()??""):null,
@@ -103,6 +92,24 @@ internal static class BridgePresetCatalogue
             });
         }
         return result;
+    }
+
+    internal static InfrastructureDefinition[] NativeDefinitions(string runtime) =>
+        InfrastructureDefinitions.Read(Path.Combine(runtime,"config/infrastructure"),"road_bridges")
+            .Where(d=>Path.GetRelativePath(Path.Combine(runtime,"config/infrastructure/road_bridges"),d.Path).Replace('\\','/').StartsWith("native/",StringComparison.OrdinalIgnoreCase)).ToArray();
+
+    internal static string SideOffsets(IEnumerable<InfrastructureDefinition> native,string deckModel,string sideModel,
+        WorldOverhaul.BuildingEditor.Viewport.Bounds3 deck)
+    {
+        // Prefer the placement authored for this deck and railing pair. Gross bounds
+        // can include mesh tips beyond the usable slab. Both rails use the same mesh.
+        var sideReference=native.FirstOrDefault(d=>
+            string.Equals(Path.GetFileName(RoadText.Get(d.Original,"PRIMARY_MODEL")),Path.GetFileName(deckModel),StringComparison.OrdinalIgnoreCase)&&
+            string.Equals(Path.GetFileName(RoadText.Get(d.Original,"PRIMARY_MODEL_SIDE")),Path.GetFileName(sideModel),StringComparison.OrdinalIgnoreCase)&&
+            !string.IsNullOrWhiteSpace(RoadText.Get(d.Original,"SIDE_OFFSETS")));
+        if(sideReference!=null)return RoadText.Get(sideReference.Original,"SIDE_OFFSETS")!;
+        var side=NmfReader.Read(sideModel).Bounds;
+        return RoadText.Number(deck.Min.X-side.Min.X)+" "+RoadText.Number(deck.Max.X-side.Max.X);
     }
 
     private static string WithRequiredTokens(string template,JsonElement tokens)

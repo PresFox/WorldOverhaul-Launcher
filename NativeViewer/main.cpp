@@ -605,6 +605,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::vector<native_viewer::BillboardState> asset_light_states;float asset_light_factor=-1;
         std::uint64_t road_scene_revision{};
         std::optional<std::uint64_t> surface_preview_revision,asset_preview_revision;
+        std::optional<native_viewer::ModelBounds> bridge_asset_bounds;
+        std::optional<std::uint64_t> bridge_asset_revision;
+        const auto bridge_asset_active=[&]{return bridge_asset_revision==road_scene_revision &&
+            bridge_asset_bounds.has_value() && scene.terrain_preset()==native_viewer::TerrainPreset::Bridge;};
         Json surface_preview_layout=Json::Null();
         const auto surface_preview_active=[&]{return surface_preview_revision==road_scene_revision;};
         std::vector<native_viewer::RoadPreviewEditTarget> road_edit_targets;
@@ -956,7 +960,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 controller=*editor_return_controller;controller.set_mode("center-orbit");editor_return_controller.reset();
             }
             else if(was_editor&&controller.mode()==native_viewer::CameraMode::CenterOrbit)controller.set_camera(ground_return_camera.value_or(reset_camera));
-            if(controller.mode()==native_viewer::CameraMode::CenterOrbit&&scene.terrain_preset()==native_viewer::TerrainPreset::Bridge)
+            if(controller.mode()==native_viewer::CameraMode::CenterOrbit&&scene.terrain_preset()==native_viewer::TerrainPreset::Bridge&&!bridge_asset_active())
                 controller.set_bridge_view(float(width)/height,true);
             else if(controller.mode()==native_viewer::CameraMode::CenterOrbit&&!road_path.empty()&&road_surface_bounds){
                 const auto& b=*road_surface_bounds;
@@ -1123,6 +1127,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const auto prior_mapping=frame_stream_name;
             const auto prior_sequence=frame_stream?frame_stream->sequence():0;
             auto capture_camera=road_surface?native_viewer::road_surface_preview_camera():prior_camera;
+            if(command=="captureAssetPreview" && bridge_asset_active()){
+                auto fitted=controller;
+                fitted.set_mode("center-orbit");
+                fitted.set_bridge_asset_view(*bridge_asset_bounds,1.f);
+                capture_camera=fitted.camera();
+            }
             float plan_width=0;
             if(light_top){
                 plan_width=number(request,"worldWidth");
@@ -1286,7 +1296,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     load_road(std::filesystem::u8path(road_path),std::wstring(era.begin(),era.end()),bridge_length,true,road_source_path,false,false,"auto",true,bridge_height);reset_input();
                 }
                 else if(command=="resetView"){
-                    if(scene.terrain_preset()==native_viewer::TerrainPreset::Bridge){
+                    if(bridge_asset_active()){
+                        if(ground_mode||editor_mode)change_camera_mode("center-orbit");
+                        controller.set_bridge_asset_view(*bridge_asset_bounds,float(width)/height);
+                        reset_camera=controller.camera();ground_return_camera.reset();
+                    }else if(scene.terrain_preset()==native_viewer::TerrainPreset::Bridge){
                         if(ground_mode||editor_mode)change_camera_mode("center-orbit");
                         controller.set_bridge_view(float(width)/height);reset_camera=controller.camera();ground_return_camera.reset();
                     }else if(!rail_loaded&&!road_path.empty()&&road_surface_bounds&&initial_top){
@@ -1375,7 +1389,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                     // Markers must not enlarge otherwise well-defined asset framing.
                     if(!bounds)for(const auto& p:primitives)if(p.visible)include(p.position);
-                    if(bounds){const float low[]{bounds->minimum.x,bounds->minimum.y,bounds->minimum.z},high[]{bounds->maximum.x,bounds->maximum.y,bounds->maximum.z};
+                    if(bounds&&scene.terrain_preset()==native_viewer::TerrainPreset::Bridge && asset_preview_revision==road_scene_revision){
+                        bridge_asset_bounds=*bounds;bridge_asset_revision=road_scene_revision;
+                        auto fitted=controller;
+                        fitted.set_bridge_asset_view(*bounds,float(width)/height);
+                        reset_camera=fitted.camera();
+                        if(preserve)controller.set_bridge_asset_view(*bounds,float(width)/height,true);
+                        else controller=fitted;
+                        scene.set_camera(controller.camera());
+                    }else if(bounds){const float low[]{bounds->minimum.x,bounds->minimum.y,bounds->minimum.z},high[]{bounds->maximum.x,bounds->maximum.y,bounds->maximum.z};
                         controller.set_model_bounds(low,high,float(width)/height,!preserve,preserve);if(initial_top&&!preserve)controller.set_top_view();scene.set_camera(controller.camera());
                         auto fitted=controller;fitted.set_model_bounds(low,high,float(width)/height,true);if(initial_top)fitted.set_top_view();reset_camera=fitted.camera();
                     }else controller.clear_model();
@@ -1548,7 +1570,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         try{initialize_renderer(w,h);}
                         catch(...){running=false;throw;}
                         width=w;height=h;controller.set_aspect_ratio(float(width)/height);
-                        if(scene.terrain_preset()==native_viewer::TerrainPreset::Bridge){
+                        if(bridge_asset_active()){
+                            auto fitted=controller;
+                            fitted.set_bridge_asset_view(*bridge_asset_bounds,float(width)/height);
+                            reset_camera=fitted.camera();
+                            if(at_reset)controller=fitted;
+                        }else if(scene.terrain_preset()==native_viewer::TerrainPreset::Bridge){
                             auto fitted=controller;
                             if(ground_mode||editor_mode)fitted.set_mode("center-orbit");
                             fitted.set_bridge_view(float(width)/height);reset_camera=fitted.camera();

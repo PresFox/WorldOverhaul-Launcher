@@ -28,6 +28,7 @@ internal sealed class CatalogueBarrierPreview : StackPanel
         spacing = originalModel && source!.Data["dimensions"]?["length_m"] is {} authoredLength
             ? authoredLength.Deserialize<float>() : viewer.ModelLength;
         sections.IsEnabled = spacing > 0;
+        CatalogueModelHelp.DisabledReason(sections,sections.IsEnabled ? null : "Choose a model with a repeat distance to preview several sections.");
         length.Text = spacing > 0 ? $"Road placement repeats every {spacing:0.###} m." : "Choose a model to see its repeat distance.";
         RenderRun();
     }

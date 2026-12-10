@@ -44,7 +44,13 @@ internal sealed partial class RoadContentEditorDialog
         objectSettings.Children.Clear();
         lampCards.Clear();
         var lamps = draft.ActiveData["lamps"] as JsonArray;
-        if (addLamp != null) addLamp.IsEnabled = !draft.UsingMid && (lamps?.Count ?? 0) < 64;
+        if (addLamp != null)
+        {
+            string? reason = draft.UsingMid ? InheritedAppearanceHelp : (lamps?.Count ?? 0) >= 64
+                ? "Remove a lamp before adding another. An appearance can have up to 64 lamps." : null;
+            addLamp.IsEnabled = reason == null;
+            CatalogueModelHelp.DisabledReason(addLamp,reason);
+        }
         if (lamps != null)
             for (int i = 0; i < lamps.Count; i++)
             {
@@ -96,6 +102,7 @@ internal sealed partial class RoadContentEditorDialog
             RefreshLampAppearance();
         }, "dangerAction");
         remove.Name = "RemoveLamp" + (index + 1);
+        CatalogueModelHelp.DisabledReason(remove,draft.UsingMid ? InheritedAppearanceHelp : null);
         AutomationProperties.SetName(remove, "Remove lamp " + (index + 1));
         Grid.SetColumn(remove, 2);
         heading.Children.Add(remove);

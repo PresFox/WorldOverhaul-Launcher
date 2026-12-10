@@ -14,6 +14,7 @@ namespace WorldOverhaul.Injector;
 internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
 {
     readonly AssemblyDraft draft;
+    readonly bool modelEditor;
     readonly NativeAssetPreview viewer;
     readonly CatalogueModelMaterialControls tuning;
     readonly CatalogueEditorLayout layout;
@@ -25,29 +26,35 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     readonly Dictionary<string,(string Dimensions,string Triangles)> modelInfo = new(StringComparer.OrdinalIgnoreCase);
     readonly TextBlock modelName = Label(""), materialName = Label("");
     readonly CatalogueNotificationArea notifications = new();
-    readonly Image thumbnail = new() { Height = 52, MaxWidth = 144, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
-    readonly Button save, generate;
+    readonly Image thumbnail = new() { Name = "AssemblyCatalogueThumbnail", Height = 52, MaxWidth = 144, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
+    readonly Button save, generate, changeModel;
     readonly CatalogueTagEditor? tagEditor;
     readonly Control partField;
-    readonly CatalogueAppearanceTable.Row modelField, materialField;
+    readonly CatalogueAppearanceTable.Row? modelField, materialField;
     readonly CatalogueCompletion completion = new();
     CatalogueCompletion partChecks = new();
     readonly Control? eraSelector;
     readonly CheckBox? useMid;
     readonly Dictionary<JsonObject, CatalogueRecipeEditor> recipes = new();
     readonly HashSet<string> invalidLimits = new();
+    BridgeOffsetFields? bridgeOffsets;
     readonly JsonNode original;
     string era;
     string EffectiveEra => draft.EffectiveEra(era);
+    bool IsRoadBridge => draft.Catalogue.Family == "road_bridges";
+    internal Func<NativeAssetScene,Task<byte[]>>? CaptureBridgeThumbnail { private get; init; }
     bool busy, approved, prompting, closed, populatingParts;
     AssemblyPart? selected;
     Bitmap? image;
     NativeAssetScene? scene;
     string? sceneError, thumbnailError;
+    const string InheritedHelp = "Edit Mid, or turn off Use Mid appearance to edit this era separately.";
+    const string CaptureHelp = "Use the displayed part for this appearance’s catalogue thumbnail.";
 
     internal AssemblyEditorDialog(AssemblyDraft draft)
     {
         this.draft = draft;
+        modelEditor = draft.Catalogue.UsesModelEditor;
         original = draft.Data.DeepClone();
         bool eras = draft.Data["era"] is JsonObject;
         era = eras ? "mid" : "default";
@@ -62,8 +69,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         Title = draft.IsNew ? "New " + family.ToLowerInvariant() : family + " · " + draft.Data["name"];
         Background = Brush.Parse("#F0E9D8"); Foreground = Brush.Parse("#252B26"); FontSize = 15;
         viewer = new(draft.Catalogue.GameRoot) { Name = "AssemblyViewer" };
-        tuning = new(() => selected == null ? null : draft.Selection(EffectiveEra, selected), () => RefreshScene(true));
-        var assets = new StackPanel { Spacing = 10 };
+        var assets = new StackPanel { Spacing = modelEditor ? 6 : 10 };
         materialPicker = Field("Material role", parts);
         partField = Required("Part", new StackPanel { Children = { models, materialPicker } }, () => draft.PartsIssue(EffectiveEra));
         assets.Children.Add(partField);
@@ -79,21 +85,36 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             if (!populatingParts && parts.SelectedIndex >= 0 && parts.SelectedIndex < available.Count)
                 Select(available[parts.SelectedIndex]);
         };
-        var assetTable = CatalogueAppearanceTable.Assets();
-        assets.Children.Add(assetTable);
-        modelField = AssetRow("Model", modelName, "Choose model", "ChooseAssemblyModel", PickModel,
-            () => selected?.ModelKey != null && !draft.Exists(selected.Model) ? "Choose the model for this part." : null);
-        materialField = AssetRow("Material", materialName, "Choose material", "ChooseAssemblyMaterial", PickMaterial,
-            () => selected != null && !draft.Exists(selected.Material) ? "Choose the material for this part." : null);
-        CatalogueAppearanceTable.Row AssetRow(string title, TextBlock value, string action, string id, Func<Task> choose, Func<string?> issue)
-        {
-            value.VerticalAlignment = VerticalAlignment.Center;
-            return assetTable.AddRow(Required(title, CatalogueAppearanceTable.AssetLabel(title), issue), value,
-                CatalogueAppearanceTable.ActionButton(id, action, () => _ = Run(choose)));
-        }
+        changeModel = CatalogueAppearanceTable.ActionButton("ChooseAssemblyModel", "Choose model", () => _ = Run(PickModel));
         generate = CatalogueAppearanceTable.GeneratePreview("GenerateAssemblyPreview", () => _ = Run(Capture));
-        ToolTip.SetTip(generate, "Use the displayed part for this appearance’s catalogue thumbnail.");
-        assetTable.AddRow(CatalogueAppearanceTable.AssetLabel("Preview"), thumbnail, generate);
+        ToolTip.SetTip(generate, CaptureHelp);
+        string? ModelIssue() => selected?.ModelKey != null && !draft.Exists(selected.Model) ? "Choose the model for this part." : null;
+        string? MaterialIssue() => selected != null && !draft.Exists(selected.Material) ? "Choose the material for this part." : null;
+        Control? materialFiles = null;
+        Control? settings = null;
+        if (modelEditor)
+        {
+            changeModel.HorizontalAlignment = HorizontalAlignment.Stretch;
+            assets.Children.Add(Required("Model", new Border { Child = changeModel }, ModelIssue));
+            assets.Children.Add(CatalogueModelHelp.FormatGuide());
+            materialName.Name = "AssemblyMaterialFile";
+            materialName.Margin = new(12, 3, 12, 6);
+            materialFiles = Required("Material", materialName, MaterialIssue);
+            settings = ModelSettings();
+        }
+        else
+        {
+            var changeMaterial = CatalogueAppearanceTable.ActionButton("ChooseAssemblyMaterial", "Choose material", () => _ = Run(PickMaterial));
+            var assetTable = CatalogueAppearanceTable.Assets();
+            assets.Children.Add(assetTable);
+            modelName.VerticalAlignment = materialName.VerticalAlignment = VerticalAlignment.Center;
+            modelField = assetTable.AddRow(Required("Model", CatalogueAppearanceTable.AssetLabel("Model"), ModelIssue), modelName, changeModel);
+            materialField = assetTable.AddRow(Required("Material", CatalogueAppearanceTable.AssetLabel("Material"), MaterialIssue), materialName, changeMaterial);
+            assetTable.AddRow(CatalogueAppearanceTable.AssetLabel("Preview"), thumbnail, generate);
+            if (draft.Catalogue.Family == "junctions") settings = junctionSettings;
+        }
+        tuning = new(() => selected == null ? null : draft.Selection(EffectiveEra, selected), () => RefreshScene(true),
+            modelHelp: modelEditor, materialFiles: materialFiles);
         save = ActionButton("Save changes", "SaveAssembly", "saveAction", () => _ = Run(Save));
         var cancel = ActionButton("Cancel", "CancelAssembly", "secondaryAction", () => Close(false));
         var details = new StackPanel { Spacing = 8 };
@@ -109,15 +130,9 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             details.Children.Add(Field("Tags", tagEditor));
         }
         foreach (var key in new[] { "category", "type", "bridge_type", "medium" })
-            if (draft.Data[key] is JsonValue value && value.TryGetValue<string>(out var text))
+            if (!(key == "bridge_type" && draft.Catalogue.Family == "road_bridges") &&
+                draft.Data[key] is JsonValue value && value.TryGetValue<string>(out var text))
                 classification.Add(Field(DefinitionDraft.Label(key), Label(DefinitionDraft.Label(text))));
-        if (draft.Catalogue.Family == "road_bridges")
-        {
-            details.Children.Add(Pair(
-                Limit("max_width_m", "Maximum combined lane width (m)", optional: true),
-                Limit("max_speed_kmh", "Maximum speed (km/h)", optional: true)));
-            details.Children.Add(Limit("usableDeck", "Usable deck width (%)", optional: false, percent: true));
-        }
         details.Children.Add(Required("Construction", construction, () => draft.RecipeIssue(era)));
         if (classification.Count > 0)
         {
@@ -136,8 +151,8 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             appearanceChoices = new StackPanel { Children = { eraSelector, useMid } };
         }
         layout = new(Title, save, cancel, assets, viewer, details, adjustments: tuning,
-            objectSettings: draft.Catalogue.Family == "junctions" ? junctionSettings : null,
-            eraSelector: appearanceChoices, status: notifications);
+            objectSettings: settings, eraSelector: appearanceChoices, status: notifications,
+            nextOnAppearance: modelEditor, alignSettings: modelEditor);
         Content = layout;
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this, () =>
         {
@@ -150,7 +165,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         {
             if (approved) return;
             if (busy) { e.Cancel = true; return; }
-            if (draft.HasMidChoice || invalidLimits.Count > 0 || !string.IsNullOrEmpty(tagEditor?.PendingText) ||
+            if (draft.HasMidChoice || invalidLimits.Count > 0 || bridgeOffsets?.Issue != null || !string.IsNullOrEmpty(tagEditor?.PendingText) ||
                 !JsonNode.DeepEquals(draft.Data, original))
             {
                 e.Cancel = true;
@@ -168,6 +183,46 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
 
     IReadOnlyList<AssemblyPart> available = [];
 
+    static Grid FileAction(Control value, Button action)
+    {
+        var row = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Margin = new(12, 3, 12, 6) };
+        value.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(value);
+        Grid.SetColumn(action, 1);
+        row.Children.Add(action);
+        return row;
+    }
+
+    Control ModelSettings()
+    {
+        if (draft.Catalogue.Family != "road_bridges")
+            return CatalogueAppearanceTable.ScrollableSection("Catalogue preview", FileAction(thumbnail, generate));
+
+        var body = new StackPanel { Spacing = 8, Margin = new(12, 0, 12, 8) };
+        body.Children.Add(Pair(Limit("max_width_m", "Maximum combined lane width (m)", optional: true),
+            Limit("max_speed_kmh", "Maximum speed (km/h)", optional: true)));
+        var alignment = new ComboBox
+        {
+            Name = "AssemblyBridgeAlignment", ItemsSource = new[] { "Straight", "Curved" },
+            SelectedIndex = string.Equals((string?)draft.Data["bridge_type"], "curved", StringComparison.OrdinalIgnoreCase) ? 1 : 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        alignment.SelectionChanged += (_, _) =>
+        {
+            if (alignment.SelectedIndex < 0) return;
+            draft.SetBridgeAlignment(alignment.SelectedIndex == 1);
+            RefreshScene(true);
+        };
+        body.Children.Add(Pair(Limit("usableDeck", "Usable deck width (%)", optional: false, percent: true),
+            Field("Alignment", alignment)));
+        bridgeOffsets = new(draft, changed => { if (changed) RefreshScene(true); else UpdateSave(); });
+        body.Children.Add(bridgeOffsets);
+        body.Children.Add(CatalogueAppearanceTable.AssetLabel("Catalogue preview"));
+        body.Children.Add(thumbnail);
+        body.Children.Add(Label("Saving takes a new picture of the complete bridge."));
+        return CatalogueAppearanceTable.ScrollableSection("Bridge settings", body);
+    }
+
     void SelectEra(string key)
     {
         era = key;
@@ -183,15 +238,19 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             useMid.IsVisible = era is "old" or "late";
             useMid.IsChecked = inherits;
         }
-        modelField.IsEnabled = materialField.IsEnabled = tuning.IsEnabled = junctionSettings.IsEnabled = construction.IsEnabled = !inherits;
+        if (modelField != null && materialField != null)
+            modelField.IsEnabled = materialField.IsEnabled = !inherits;
+        junctionSettings.IsEnabled = construction.IsEnabled = tuning.IsEnabled = !inherits;
         RefreshPartPicker(effective);
+        bridgeOffsets?.Refresh();
         RefreshThumbnail();
         var appearance = draft.Appearance(effective);
         construction.Children.Clear();
         if (!recipes.TryGetValue(appearance, out var recipe))
         {
             recipe = new(appearance, effective == "default" ? "Construction" : "Construction · " + DefinitionDraft.Label(effective),
-                draft.Catalogue.GameRoot, effective, phase=>draft.NewPhaseBasis(effective,phase));
+                draft.Catalogue.GameRoot, effective, phase=>draft.NewPhaseBasis(effective,phase),
+                compactResources:draft.Catalogue.Family is "road_bridges" or "foot_bridges");
             recipe.Changed += UpdateSave;
             recipes.Add(appearance, recipe);
         }
@@ -228,7 +287,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         if (hasModels && current != null) models.Select(current.Label);
         else parts.SelectedIndex = current == null ? -1 : Math.Max(index, 0);
         populatingParts = false;
-        Select(current);
+        Select(current, appearanceChanged:true);
     }
 
     void AddModelRow(AssemblyPart item, int number, string effective)
@@ -247,17 +306,29 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         models.AddModel(item.Label, name, Label(info.Dimensions), Label(info.Triangles), rowName: "AssemblyPart" + number);
     }
 
-    void Select(AssemblyPart? item)
+    void Select(AssemblyPart? item, bool appearanceChanged = false)
     {
+        if (IsRoadBridge) tuning.FlushPending();
         selected = item;
-        modelField.IsVisible = item?.ModelKey != null;
+        if (modelField != null) modelField.IsVisible = item?.ModelKey != null;
         modelName.Text = FileLabel(item?.Model);
         materialName.Text = FileLabel(item?.Material);
+        if (modelEditor)
+        {
+            if (item != null && available.Count(other => ReferenceEquals(other.MaterialOwner, item.MaterialOwner)
+                    && other.MaterialKey == item.MaterialKey) > 1)
+                materialName.Text = "Shared material · " + materialName.Text;
+            bool editable = item != null && !draft.UsesMid(era);
+            changeModel.IsEnabled = editable;
+            changeModel.Content = draft.Exists(item?.Model) ? "Change model" : "Add model";
+            string? help = item == null ? "Select a model part first." : editable ? null : InheritedHelp;
+            CatalogueModelHelp.DisabledReason(changeModel, help);
+        }
         tuning.RefreshSelection();
         if (draft.Catalogue.Family == "junctions")
             junctionSettings.Content = new JunctionSignalsEditor(this, draft.Appearance(EffectiveEra), selected,
                 draft.ImportTexture, RefreshAppearance, () => RefreshScene(true), draft.IsNew ? draft.Exists : null);
-        RefreshScene(false);
+        if (!IsRoadBridge || appearanceChanged || scene == null) RefreshScene(false);
     }
 
     void RefreshScene(bool preserveView)
@@ -267,13 +338,22 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         sceneError = null;
         try
         {
-            if (selected != null) scene = draft.Scene(EffectiveEra, selected);
+            if (IsRoadBridge) scene = draft.BridgeScene(EffectiveEra);
+            else if (selected != null) scene = draft.Scene(EffectiveEra, selected);
             if (scene != null) viewer.ShowScene(scene, preserveView);
         }
         catch (Exception e) { scene = null; sceneError = "Preview unavailable. " + e.Message; }
         notifications.SetPreviewError(sceneError ?? thumbnailError);
         viewer.IsVisible = scene != null;
         generate.IsEnabled = scene != null && !draft.UsesMid(era);
+        if (modelEditor)
+        {
+            string? issue = draft.UsesMid(era) ? InheritedHelp : sceneError ??
+                (scene != null ? null : selected == null ? "Select a model part first." :
+                    draft.PartIssue(EffectiveEra, selected) ?? "Choose a model and material before generating a preview.");
+            CatalogueModelHelp.DisabledReason(generate, issue);
+            if (issue == null) ToolTip.SetTip(generate, CaptureHelp);
+        }
         UpdateSave();
     }
 
@@ -297,6 +377,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             }
         }
         catch (Exception e) { thumbnailError = "Catalogue preview unavailable. " + e.Message; }
+        if (IsRoadBridge) thumbnail.IsVisible = image != null;
         notifications.SetPreviewError(sceneError ?? thumbnailError);
     }
 
@@ -343,6 +424,14 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     async Task CompletePreviews()
     {
         tuning.FlushPending();
+        if (IsRoadBridge)
+        {
+            var bridge = draft.BridgeScene(EffectiveEra);
+            viewer.ShowScene(bridge, preserveView:true);
+            byte[] png = CaptureBridgeThumbnail is {} capture ? await capture(bridge) : await viewer.CaptureModelPreviewAsync();
+            if (!closed) { draft.SetPreview(EffectiveEra, png); RefreshThumbnail(); }
+            return;
+        }
         string[] appearances = draft.Data.ContainsKey("era") ? ["mid", "old", "late"] : ["default"];
         bool switched = false;
         try
@@ -440,7 +529,9 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
                 invalidLimits.Remove(key);
             }
             else invalidLimits.Add(key);
-            UpdateSave();
+            if (IsRoadBridge && !invalidLimits.Contains(key) && key is "max_width_m" or "usableDeck")
+                RefreshScene(true);
+            else UpdateSave();
         };
         return Field(caption, input);
     }
@@ -450,7 +541,8 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
 
     void UpdateSave()
     {
-        string? issue = invalidLimits.Count > 0 ? "Enter a positive limit. Usable deck width must be at most 100%." : draft.NameIssue();
+        string? issue = invalidLimits.Count > 0 ? "Enter a positive limit. Usable deck width must be at most 100%." :
+            bridgeOffsets?.Issue ?? draft.NameIssue();
         if (draft.IsNew)
         {
             completion.Refresh();
@@ -459,10 +551,12 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             {
                 string? eraIssue = draft.EraIssue(key);
                 CatalogueEditorLayout.SetAppearanceIssue(eraSelector, key, eraIssue);
-                issue ??= eraIssue;
+                if (eraIssue != null) issue ??= modelEditor && key != "default"
+                    ? DefinitionDraft.Label(key) + " · " + eraIssue : eraIssue;
             }
         }
         save.IsEnabled = issue == null;
+        if (modelEditor) CatalogueModelHelp.DisabledReason(save, issue);
         notifications.SetValidationWarning(issue ?? (scene == null && sceneError == null
             ? "Choose the files for this part to see it in the viewer." : null));
     }

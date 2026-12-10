@@ -23,7 +23,36 @@ def photograph(viewer, revision):
     after = viewer.state()
     assert view(before) == view(after)
     assert before["roadSceneRevision"] == after["roadSceneRevision"]
-    return image
+    return image, reply["captureCamera"]
+
+
+def check_bridge_preview(viewer, root, output):
+    assets = root / 'WorldOverhaul/vfx/infrastructure/content/road_bridges/road_bridge'
+    def part(label, model, material, z):
+        return dict(id=label, model=str(assets / model), material=str(assets / material),
+                    position=dict(x=0, y=8, z=z), shaderProfile='infrastructure')
+    spans = [part('deck', 'roadbridge_primary.nmf', 'roadbridge_primary.mtl', 0)]
+    for z in (-15, 15):
+        spans.append(part('support' + str(z), 'roadbridge_pilier.nmf', 'roadbridge_pilier.mtl', z))
+    viewer.command('setCameraMode', mode='center-orbit')
+    viewer.command('setTerrainPreset', preset='bridge')
+    viewer.command('setSeason', season='grow')
+    viewer.command('setTime', hour=12)
+    scene = dict(instances=spans, layers=[], primitives=[], billboards=[], preserveView=False)
+    revision = viewer.command('replaceAssetScene', **scene)['roadSceneRevision']
+    state = viewer.state()
+    assert state['terrainPreset'] == 'bridge' and state['water'] == dict(enabled=True, level=0)
+    image, canonical = photograph(viewer, revision)
+    image.save(output / 'bridge-catalogue.png')
+    viewer.command('setCamera', x=40, y=10, z=28, yaw=-1, pitch=-.1)
+    moved = viewer.state()['camera']
+    assert moved != state['camera']
+    _, again = photograph(viewer, revision)
+    assert again == canonical and viewer.state()['camera'] == moved
+    viewer.command('resetView')
+    assert viewer.state()['camera'] == state['camera']
+    viewer.command('setTerrainPreset', preset='flat')
+    assert not viewer.state()['water']['enabled']
 
 
 def run(executable, root, output):
@@ -43,7 +72,8 @@ def run(executable, root, output):
         scene = dict(instances=[instance], layers=[layer], primitives=[p], billboards=[], preserveView=False)
         revision=viewer.command('replaceAssetScene', **scene)['roadSceneRevision']
         output.mkdir(parents=True, exist_ok=True)
-        photograph(viewer, revision).save(output/'asset-preview.png')
+        image, _ = photograph(viewer, revision)
+        image.save(output/'asset-preview.png')
         results.append('native catalogue PNG, stale revision rejected and editor camera restored')
         before=viewer.state()
         assert before['primitiveCount']==1 and before['modelInstances'][0]['id']=='lamp'
@@ -102,6 +132,8 @@ def run(executable, root, output):
         viewer.command('replaceAssetScene',**scene)
         assert viewer.state()['treeCount']==0
         results.append('native Forestry refresh, preservation and invalid type rejection; mixed mode cleanup')
+        check_bridge_preview(viewer, root, output)
+        results.append('bridge water, assembly-scale reset and square thumbnail independent of the editor camera')
     finally:
         viewer.close()
         output.mkdir(parents=True,exist_ok=True)

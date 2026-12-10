@@ -34,7 +34,8 @@ internal sealed class BridgeTypeCard : Button
             }});
             var iconFrame=new Border{Width=60,Height=60,Background=Brush.Parse("#E8E1CE"),CornerRadius=new(5),Padding=new(3)};
             try {
-                if(File.Exists(type.Icon)){var image=new Bitmap(type.Icon);images.Add(image);iconFrame.Child=new Image{Source=image,Stretch=Stretch.Uniform};}
+                string path=File.Exists(type.CataloguePreview)?type.CataloguePreview:type.Icon;
+                if(File.Exists(path)){var image=new Bitmap(path);images.Add(image);iconFrame.Child=new Image{Source=image,Stretch=Stretch.Uniform};}
                 else iconFrame.Child=new TextBlock{Text="No image",FontSize=10,TextWrapping=TextWrapping.Wrap,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
             }catch(Exception ex)when(ex is IOException or ArgumentException or InvalidOperationException){ToolTip.SetTip(iconFrame,"Bridge image unavailable.");}
             Grid.SetColumn(iconFrame,1);top.Children.Add(iconFrame);

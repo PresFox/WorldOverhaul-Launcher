@@ -34,9 +34,26 @@ internal static class ElectricityContentUiTests
    if(editor.IsDirty)throw new Exception("Opening editor changed draft");
    if(!draft.RequiresSharedSaveConfirmation)throw new Exception("Existing edit lost shared-save confirmation");
    var viewer=editor.Viewer;
-   CatalogueTabTests.CheckHeader(editor,0,"SaveElectricityContent","CancelElectricityContent");
+   CatalogueTabTests.CheckHeader(editor,0,"CatalogueNext","CancelElectricityContent");
+   if(!Find<TextBlock>("ImportFormatHelp").IsEffectivelyVisible)throw new Exception("Missing model format guide");
+   var materials=editor.GetVisualDescendants().OfType<CatalogueModelMaterialControls>().Single();
+   var settings=Find<Border>("ElectricitySettings");
+   var left=materials.TranslatePoint(default,editor)!.Value;
+   var right=settings.TranslatePoint(default,editor)!.Value;
+   var top=viewer.TranslatePoint(default,editor)!.Value;
+   if(left.Y!=right.Y||left.X>=right.X||top.X!=right.X||top.Y>=right.Y)
+    throw new Exception("The viewer should sit above object settings, aligned with the material panel.");
+   var modelMaterial=Find<TextBlock>("ElectricityModelMaterialFile");
+   if(!materials.GetVisualDescendants().Contains(modelMaterial)||
+      modelMaterial.Text!=Path.GetFileName(draft.MaterialPath(models.SelectedKey!))||
+      editor.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="ChangeElectricityMaterial"))
+    throw new Exception("The selected model's MTL must be a read-only filename in Material settings.");
+   var wirePicker=materials.GetVisualDescendants().OfType<Button>().SingleOrDefault(b=>b.Name=="ChangeWireMaterial");
+   if(category=="overhead"?(wirePicker?.IsEffectivelyEnabled!=true||
+       Find<TextBlock>("ElectricityWireMaterialFile").Text!=Path.GetFileName(draft.MaterialPath("wires"))):wirePicker!=null)
+    throw new Exception("Only an independent wire material has a separate material picker.");
    var previewSize=viewer.Bounds.Size;
-   CatalogueTabTests.Details(editor);
+   Click("CatalogueNext");
    CatalogueTabTests.CheckHeader(editor,1,"SaveElectricityContent","CancelElectricityContent");
    CatalogueTabTests.CheckRoadHeaderGeometry(editor,"SaveElectricityContent","CancelElectricityContent");
    var years=Find<StackPanel>("ElectricityCostEraButtons").Children.OfType<Avalonia.Controls.Primitives.ToggleButton>().ToArray();
@@ -58,6 +75,9 @@ internal static class ElectricityContentUiTests
    if(category=="overhead"){
     int count=draft.Attachments.Count;Click("AddViewerLamp");
     if(draft.Attachments.Count!=count+1)throw new Exception("Add attachment failed");
+    if(!Equals(ToolTip.GetTip(Find<Button>("MoveWirePointUp0")),"This is the first wire attachment.")||
+       !Equals(ToolTip.GetTip(Find<Button>("MoveWirePointDown"+count)),"This is the last wire attachment."))
+     throw new Exception("The wire table must explain disabled reorder actions.");
     Find<NumericUpDown>("SelectedLampX").Value=12.25m;
     Find<NumericUpDown>("SelectedLampHeight").Value=15.5m;
     Find<NumericUpDown>("SelectedLampY").Value=-3.75m;
@@ -74,13 +94,13 @@ internal static class ElectricityContentUiTests
     if(!editor.Viewer.HasModel)throw new Exception("Portal model failed");
    }
    var diffuse=Find<Slider>("CatalogueDiffuseStrength");
-   if(!diffuse.IsEffectivelyVisible ||
-      !Find<Button>("ChangeElectricityModel").Classes.Contains("catalogueEditAction") ||
-      !Find<Button>("ChangeElectricityMaterial").Classes.Contains("catalogueEditAction"))
-    throw new Exception("Appearance must expose material adjustments and the shared catalogue file actions.");
+   if(!diffuse.IsEffectivelyVisible || !Find<Button>("ChangeElectricityModel").Classes.Contains("catalogueEditAction"))
+    throw new Exception("Appearance must expose material adjustments and Change model.");
    diffuse.Value=diffuse.Value==.4 ? .35 : .4;
    string modelRole=models.SelectedKey!;
    string? appearance=category=="underground"?draft.Data["variants"]![0]!["id"]!.GetValue<string>():null;
+   if(modelMaterial.Text!=Path.GetFileName(draft.MaterialPath(modelRole,appearance)))
+    throw new Exception("The MTL filename must follow the selected model and appearance.");
    if(CatalogueMaterialTuning.Records(draft.Owner(appearance),modelRole)==null)throw new Exception("Adjustments did not reach the selected model and appearance");
    CatalogueTabTests.Details(editor);
    if(Find<Avalonia.Controls.Primitives.ToggleButton>("ElectricityCostEra1980").IsChecked!=true)
@@ -128,6 +148,9 @@ internal static class ElectricityContentUiTests
    T Find<T>(string name) where T:Control=>editor.GetVisualDescendants().OfType<T>().Single(x=>x.Name==name);
    bool Marked(string field)=>editor.GetVisualDescendants().OfType<CatalogueIssueIcon>().Any(icon=>AutomationProperties.GetName(icon)==field&&icon.IsVisible);
    var save=Find<Button>("SaveElectricityContent");
+   var capture=Find<Button>("GenerateElectricityPreview");
+   if(capture.IsEnabled||!ToolTip.GetShowOnDisabled(capture)||string.IsNullOrEmpty(AutomationProperties.GetHelpText(capture)))
+    throw new Exception("The unavailable preview action should explain which files it needs.");
    var detailsTab=CatalogueTabTests.Tab(editor,1);
    var appearanceTab=CatalogueTabTests.Tab(editor,0);
    if(!Marked("Details")||!Marked("Appearance")||
@@ -137,6 +160,9 @@ internal static class ElectricityContentUiTests
       !Equals(ToolTip.GetTip(detailsTab),AutomationProperties.GetHelpText(detailsTab)))
     throw new Exception("Both tabs should identify their missing fields before the first visit to Details");
    CatalogueTabTests.Details(editor);
+   if(!ToolTip.GetShowOnDisabled(save)||string.IsNullOrEmpty(AutomationProperties.GetHelpText(save))||
+      !Equals(AutomationProperties.GetHelpText(save),ToolTip.GetTip(save)))
+    throw new Exception("Disabled Save must explain the first missing requirement.");
    if(save.IsEnabled||!Marked("Name")||!Marked("Model")||!Marked("Material")||Marked("Construction")||Marked("Wire material")!=(category=="overhead"))
     throw new Exception("Blank "+category+" completion (Save enabled="+save.IsEnabled+"): "+
       string.Join(", ",editor.GetVisualDescendants().OfType<CatalogueIssueIcon>().Select(icon=>AutomationProperties.GetName(icon)+"="+(icon.Issue??"complete"))));
@@ -152,8 +178,7 @@ internal static class ElectricityContentUiTests
    CatalogueTabTests.Appearance(editor);
    if(Marked("Name")||save.IsEnabled)throw new Exception("Fixing the name should clear only its own requirement");
    foreach(string role in draft.Roles){
-    library.ImportModel(draft,role,source.Asset(role));
-    library.ImportMaterial(draft,role,source.MaterialPath(role));
+    library.ImportReplacement(draft,role,source.Asset(role),source.MaterialPath(role),null);
     editor.RefreshAssets();
     if(role=="cable" && (!Marked("Model")||save.IsEnabled))throw new Exception("Cable still needs its separate portal");
    }
@@ -162,7 +187,8 @@ internal static class ElectricityContentUiTests
     library.ImportMaterial(draft,"wires",source.MaterialPath("wires"));editor.RefreshAssets();
    }
    Dispatcher.UIThread.RunJobs();
-   if(!save.IsEnabled||Marked("Material")||Marked("Model")||Marked("Wire material")||!Find<Button>("GenerateElectricityPreview").IsEnabled)
+   if(!save.IsEnabled||Marked("Material")||Marked("Model")||Marked("Wire material")||!capture.IsEnabled||
+      ToolTip.GetTip(save)!=null||ToolTip.GetTip(capture)!=null)
     throw new Exception("A complete electricity item with an optional, uncaptured thumbnail should be ready");
    if(Marked("Appearance")||Marked("Details")||!string.IsNullOrEmpty(AutomationProperties.GetHelpText(detailsTab))||
       !string.IsNullOrEmpty(AutomationProperties.GetHelpText(appearanceTab))||
@@ -184,7 +210,9 @@ internal static class ElectricityContentUiTests
    // to verify publication for one item; the other deliberately has no generated image.
    if(category=="overhead")draft.PendingPreview=SurfaceLibraryTests.FramePng;
    CatalogueTabTests.Appearance(editor);
-   CatalogueTabTests.CheckHeader(editor,0,"SaveElectricityContent","CancelElectricityContent");
+   CatalogueTabTests.CheckHeader(editor,0,"CatalogueNext","CancelElectricityContent");
+   Find<Button>("CatalogueNext").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+   CatalogueTabTests.CheckHeader(editor,1,"SaveElectricityContent","CancelElectricityContent");
    save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
    var written=library.Load().Single(entry=>entry.Category==category);
    if(saved!=1||!Directory.Exists(written.Folder)||Path.Exists(draft.Entry.Folder))throw new Exception("Completed item saved to an unexpected folder");

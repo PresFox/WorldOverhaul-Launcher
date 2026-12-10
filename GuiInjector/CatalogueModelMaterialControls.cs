@@ -15,6 +15,7 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
 {
     readonly Func<CatalogueMaterialSelection?> selection;
     readonly Action changed;
+    readonly bool modelHelp;
     readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(140) };
     readonly ComboBox selector = new() { Name="CatalogueSubmaterial", MinHeight=28, FontSize=13,
         Padding=new Thickness(7,2), MaxWidth=290, HorizontalAlignment=HorizontalAlignment.Stretch };
@@ -24,10 +25,12 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
     string? selectedName;
     CatalogueMaterialSliders? activeSliders;
 
-    internal CatalogueModelMaterialControls(Func<CatalogueMaterialSelection?> selection,Action changed)
+    internal CatalogueModelMaterialControls(Func<CatalogueMaterialSelection?> selection,Action changed,
+        bool modelHelp = false, Control? materialFiles = null)
     {
         this.selection = selection;
         this.changed = changed;
+        this.modelHelp = modelHelp;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
         refreshTimer.Tick += (_,_) => FlushPending();
@@ -38,16 +41,21 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
         Grid.SetColumn(selector,1);
         selector.MinWidth=148;
         picker.Children.Add(selector);
-        Content=CatalogueAppearanceTable.ScrollableSection("Material settings",new StackPanel { Children = { picker,values } });
+        var body = new StackPanel();
+        if (materialFiles != null) body.Children.Add(materialFiles);
+        body.Children.Add(picker);
+        body.Children.Add(values);
+        Content=CatalogueAppearanceTable.ScrollableSection("Material settings",body);
         selector.SelectionChanged+=(_,_)=>{
             if(current!=null && selector.SelectedItem is string name && name!=selectedName) ShowMaterial(name);
         };
         ShowEmpty("Choose a model with a material to adjust its appearance.");
     }
 
-    internal CatalogueModelMaterialControls(RoadContentDraft draft,Action changed)
+    internal CatalogueModelMaterialControls(RoadContentDraft draft,Action changed, Control? materialFiles = null)
         : this(() => string.IsNullOrEmpty(draft.MaterialPath) ? null : new(draft.Active.Data,draft.Active.MaterialRole,
-            draft.MaterialPath,RoadContentLibrary.ReadAuthoredMaterial(draft.MaterialPath)),changed) { }
+            draft.MaterialPath,RoadContentLibrary.ReadAuthoredMaterial(draft.MaterialPath)),changed,
+            modelHelp:true,materialFiles:materialFiles) { }
 
     static TextBlock Hint(string text) => new() { Text=text, TextWrapping=TextWrapping.Wrap, Margin=new(12,2,12,8) };
 
@@ -55,6 +63,7 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
     {
         selector.ItemsSource=Array.Empty<string>();
         selector.IsEnabled=false;
+        if (modelHelp) CatalogueModelHelp.DisabledReason(selector, message);
         activeSliders=null;
         values.Content=Hint(message);
     }
@@ -74,6 +83,7 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
             selector.ItemsSource=materials.Keys.ToArray();
             selector.SelectedItem=selectedName;
             selector.IsEnabled=true;
+            if (modelHelp) CatalogueModelHelp.DisabledReason(selector,null);
             current=next;
             ShowMaterial(selectedName);
         } catch (Exception e) when (e is IOException or InvalidOperationException or ArgumentException or FormatException) {
@@ -129,6 +139,8 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
             refreshTimer.Stop(); refreshTimer.Start();
         },maps,title:null);
         sliders.Bump.IsEnabled=maps.ContainsKey(2);
+        if (modelHelp && !sliders.Bump.IsEnabled)
+            CatalogueModelHelp.DisabledReason(sliders.Bump, "Assign a bump texture to this submaterial to adjust its strength.");
         return sliders;
     }
 

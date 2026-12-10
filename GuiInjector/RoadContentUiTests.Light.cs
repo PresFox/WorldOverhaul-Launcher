@@ -73,11 +73,13 @@ internal static partial class RoadContentUiTests
             "the model and its Change action share one row");
         Check(change.IsEffectivelyVisible && change.IsEffectivelyEnabled, "Change model is available for this model");
         string[] retired = ["ChooseContentmaterial", "ChooseContentpreview", "ChooseContentpreviewTop", "GenerateContentPreview",
-            "SelectedContentPreview", "ContentMaterial", "ContentPreviewTop"];
+            "SelectedContentPreview", "ContentPreviewTop"];
         Check(!editor.GetVisualDescendants().OfType<Control>().Any(c => c.IsEffectivelyVisible && c.Name != null && retired.Contains(c.Name)),
             "the light model pane excludes material and preview pickers, thumbnails and manual preview capture");
         Check(editor.GetVisualDescendants().OfType<CatalogueModelMaterialControls>().Count(c => c.IsEffectivelyVisible) == 1,
             "the selected light model has one visible texture settings panel");
+        Check(Find<TextBlock>(editor,"ContentMaterial").Text==Path.GetFileName(draft.MaterialPath),
+            "the selected light model shows its material filename");
         Check(!editor.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible &&
             (t.Text?.Contains("Diffuse (slot 0)") == true || t.Text?.Contains("Authored top previews") == true)),
             "the Light editor excludes the DDS and authored-top-preview help lines");

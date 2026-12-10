@@ -1,5 +1,9 @@
 # NativeViewer status
 
+## Bridge type catalogue preview (2026-12-10)
+
+The asset editor can place a complete bridge specimen in the native bridge channel. The orbit camera frames the visible decks and supports above the waterline. The 512 × 512 catalogue capture uses its own fitted camera and restores the editing view. The installed steel truss editor and an isolated capture verified both deck sections, the three pillars and water reflections.
+
 ## Material and lighting column (2026-11-26)
 
 Road and cube sheets show the loaded C3D material in the fourth column beside

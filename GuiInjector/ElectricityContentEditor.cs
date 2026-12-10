@@ -49,8 +49,9 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
     {
         this.library=library;this.draft=draft;this.runtime=runtime;
         var details=new StackPanel{Spacing=8};
-        var settings=new StackPanel{Spacing=6};
-        materialControls=new CatalogueModelMaterialControls(CurrentMaterial,RefreshModel);
+        var settings=new StackPanel{Spacing=8,Margin=new(8)};
+        var files=new CatalogueAppearanceTable(null,"Auto,*","Material","File");
+        materialControls=new CatalogueModelMaterialControls(CurrentMaterial,RefreshModel,modelHelp:true,materialFiles:files);
         save=Button("Save changes",()=>{},"SaveElectricityContent","saveAction");
         var name=new TextBox{Name="ElectricityContentName",Text=draft.Name};
         name.TextChanged+=(_,_)=>{draft.Name=name.Text??"";RefreshCompletion();};
@@ -87,25 +88,27 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         variant.ItemsSource=variantNames;variant.SelectedIndex=0;variant.SelectionChanged+=(_,_)=>{RefreshModel();materialControls.RefreshSelection();RefreshRecipe();};
         if(variantIds.Count>1)assets.Children.Add(CatalogueEditorFields.Field("Appearance",variant));
         assets.Children.Add(Required("Model",models,()=>modelIssue));
-        modelButton=CatalogueAppearanceTable.ActionButton("ChangeElectricityModel","Change model",()=>_ = Import(false));
+        assets.Children.Add(CatalogueModelHelp.FormatGuide());
+        modelButton=CatalogueAppearanceTable.ActionButton("ChangeElectricityModel","Change model",()=>_ = ImportModel());
         modelButton.HorizontalAlignment=HorizontalAlignment.Stretch;
         assets.Children.Add(modelButton);
-        var files=CatalogueAppearanceTable.Assets();
-        var changeMaterial=CatalogueAppearanceTable.ActionButton("ChangeElectricityMaterial","Choose material",()=>_ = Import(true));
-        files.AddRow(Required("Material",CatalogueAppearanceTable.AssetLabel("Material"),()=>materialIssue),materialFile,changeMaterial);
-        if(draft.Data["materials"]?["wires"]!=null){
-            var wireButton=CatalogueAppearanceTable.ActionButton("ChangeWireMaterial","Choose material",()=>_ = Import(true,"wires"));
-            files.AddRow(Required("Wire material",CatalogueAppearanceTable.AssetLabel("Wire material"),()=>wireIssue),wireFile,wireButton);
+        materialFile.Name="ElectricityModelMaterialFile";
+        files.AddRow(Required("Material",CatalogueAppearanceTable.AssetLabel("Model material"),()=>materialIssue),materialFile);
+        if(draft.Data["materials"]?["wires"]!=null&&!draft.Roles.Contains("wires")){
+            var wireButton=CatalogueAppearanceTable.ActionButton("ChangeWireMaterial","Change wire material",()=>_ = ImportWireMaterial());
+            wireFile.Name="ElectricityWireMaterialFile";
+            var wire=new Grid{ColumnDefinitions=new("*,Auto"),ColumnSpacing=8};
+            wire.Children.Add(wireFile);Grid.SetColumn(wireButton,1);wire.Children.Add(wireButton);
+            files.AddRow(Required("Wire material",CatalogueAppearanceTable.AssetLabel("Wire material"),()=>wireIssue),wire);
         }
-        assets.Children.Add(files);
         if(File.Exists(draft.Entry.PreviewPath)){
             ShowFilename(previewFile,draft.Entry.PreviewPath);
             try{previewBitmap=new Avalonia.Media.Imaging.Bitmap(draft.Entry.PreviewPath);preview.Source=previewBitmap;}
             catch(Exception e)when(e is IOException or ArgumentException){notifications.Error("Could not display the preview image. "+e.Message);}
         }
         generatePreview=CatalogueAppearanceTable.GeneratePreview("GenerateElectricityPreview",Capture);
-        files.AddRow(CatalogueAppearanceTable.AssetLabel("Front preview"),
-            new StackPanel{Spacing=4,Children={previewFile,preview}},generatePreview);
+        var previewRow=new CatalogueAppearanceTable(null,"*,Auto","Front preview","Actions");
+        previewRow.AddRow(new StackPanel{Spacing=4,Children={previewFile,preview}},generatePreview);
         bool overhead=draft.Entry.Category=="overhead";
         Viewer.UseWireAttachments();Viewer.AllowLampEditing=overhead;
         Viewer.LampAdded+=(p,_)=>{draft.AddPoint(p);RefreshPoints(draft.Attachments.Count-1);};
@@ -126,6 +129,9 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
                 settings.Children.Add(CatalogueEditorFields.Advanced("Wire reference (model coordinates)",referenceRow));
             }
         }
+        settings.Children.Add(previewRow);
+        var settingsPanel=CatalogueAppearanceTable.ScrollableSection(overhead?"Pylon settings":"Cable settings",settings);
+        settingsPanel.Name="ElectricitySettings";
         details.Children.Add(Required("Construction",recipe,()=>Issue(draft.ValidateRecipes)));
         save.Click+=async(_,_)=>{
             if(busy||disposed)return;
@@ -139,7 +145,8 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         };
         var cancel=Button("Cancel",cancelled,"CancelElectricityContent","secondaryAction");
         string title=(draft.IsNew?"Create ":"Edit ")+(overhead?"overhead pylon":"underground cable");
-        Content=new CatalogueEditorLayout(title,save,cancel,assets,Viewer,details,materialControls,settings,status:notifications);
+        Content=new CatalogueEditorLayout(title,save,cancel,assets,Viewer,details,materialControls,settingsPanel,
+            status:notifications,nextOnAppearance:true,alignSettings:true);
         RefreshAssets();RefreshPoints();RefreshRecipe();baseline=Signature();
     }
     private Control Required(string label,Control content,Func<string?> issue) =>
@@ -155,7 +162,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         completion.Refresh();
         notifications.SetValidationWarning(completion.FirstIssue);
         save.IsEnabled=!completion.HasIssues;
-        ToolTip.SetTip(save,save.IsEnabled?null:"Complete the marked fields on Appearance and Details.");
+        CatalogueModelHelp.DisabledReason(save,completion.FirstIssue);
     }
     // Validate imported files once per asset change, never on a name or recipe keystroke.
     internal void RefreshAssets()
@@ -214,7 +221,8 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
             ShowFilename(wireFile,materials?["wires"]?["material"]?.GetValue<string>());
             if(draft.IsBlank&&(string.IsNullOrWhiteSpace(draft.Data["models"]?[part]?.GetValue<string>())
                 ||string.IsNullOrWhiteSpace(draft.Owner(appearance)["materials"]?[part]?["material"]?.GetValue<string>()))) {
-                Viewer.IsVisible=generatePreview.IsEnabled=false;notifications.SetPreviewError(null);return;
+                SetPreviewAvailability(false,"Choose a model and material to generate a preview.");
+                notifications.SetPreviewError(null);return;
             }
             string model=draft.Asset(part),material=draft.MaterialPath(part,appearance);
             string media=Path.Combine(Directory.GetParent(runtime)!.FullName,"media_soviet");
@@ -222,9 +230,15 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
             var adjustments=CatalogueMaterialTuning.Records(draft.Owner(appearance),part);
             Viewer.LoadModel(model,material,media,CatalogueMaterialBlocks.ApplyColours(text,adjustments),
                 CatalogueMaterialTuning.NormalMaps(adjustments,text,material,draft.Entry.Folder,media));
-            Viewer.IsVisible=generatePreview.IsEnabled=Viewer.HasModel;
+            SetPreviewAvailability(Viewer.HasModel,Viewer.Error??"Load a valid model and material to generate a preview.");
             notifications.SetPreviewError(Viewer.Error);
-        }catch(Exception e){Viewer.IsVisible=generatePreview.IsEnabled=false;notifications.SetPreviewError(e.Message);}
+        }catch(Exception e){SetPreviewAvailability(false,e.Message);notifications.SetPreviewError(e.Message);}
+    }
+    private void SetPreviewAvailability(bool available,string reason)
+    {
+        Viewer.IsVisible=available;
+        generatePreview.IsEnabled=available;
+        CatalogueModelHelp.DisabledReason(generatePreview,available?null:reason);
     }
     private void RefreshPoints(int index=-1)
     {
@@ -242,6 +256,8 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
             Avalonia.Automation.AutomationProperties.SetName(select,"Select wire point "+(i+1));
             var up=Button("↑",()=>{draft.MovePoint(index,index-1);RefreshPoints(index-1);},"MoveWirePointUp"+i,"secondaryAction");up.IsEnabled=i>0;
             var down=Button("↓",()=>{draft.MovePoint(index,index+1);RefreshPoints(index+1);},"MoveWirePointDown"+i,"secondaryAction");down.IsEnabled=i<draft.Attachments.Count-1;
+            if(!up.IsEnabled)CatalogueModelHelp.DisabledReason(up,"This is the first wire attachment.");
+            if(!down.IsEnabled)CatalogueModelHelp.DisabledReason(down,"This is the last wire attachment.");
             Avalonia.Automation.AutomationProperties.SetName(up,"Move wire point "+(i+1)+" up");
             Avalonia.Automation.AutomationProperties.SetName(down,"Move wire point "+(i+1)+" down");
             var remove=ConstructionCostPresentation.Button("Remove wire point "+(i+1),"RemoveWirePoint"+i,"resource");
@@ -251,32 +267,37 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         }
         pointRows.Children.Add(table);
     }
-    private async Task Import(bool material,string? fixedRole=null)
+    private async Task ImportModel()
+    {
+        if(TopLevel.GetTopLevel(this) is not Window owner||busy||disposed)return;
+        try{
+            string part=models.SelectedKey??throw new IOException("Choose a model part.");
+            string? appearance=variantIds.ElementAtOrDefault(variant.SelectedIndex);
+            var imported=await CatalogueModelImportDialog.PickAsync(owner,library.GameRoot);
+            if(imported==null)return;
+            try{
+                if(disposed)return;
+                library.ImportReplacement(draft,part,imported.ModelPath,
+                    imported.MaterialPath??throw new IOException("Choose a material for the model."),appearance);
+                modelImports.Add(imported);
+                imported=null;
+            }finally{imported?.Dispose();}
+            RefreshAssets();notifications.Success("Model imported.");
+        }catch(Exception e){notifications.Error(e.Message);}
+    }
+
+    private async Task ImportWireMaterial()
     {
         var top=TopLevel.GetTopLevel(this);if(top==null||busy||disposed)return;
         try{
-            string part=fixedRole??models.SelectedKey??throw new IOException("Choose a model part.");
             string? appearance=variantIds.ElementAtOrDefault(variant.SelectedIndex);
-            if(!material){
-                if(top is not Window owner)return;
-                var imported=await CatalogueModelImportDialog.PickAsync(owner,library.GameRoot);
-                if(imported==null)return;
-                try{
-                    if(disposed)return;
-                    library.ImportReplacement(draft,part,imported.ModelPath,
-                        imported.MaterialPath??throw new IOException("Choose a material for the model."),appearance);
-                    modelImports.Add(imported);
-                    imported=null;
-                }finally{imported?.Dispose();}
-                RefreshAssets();notifications.Success("Model imported.");return;
-            }
             var picked=await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{
-                Title="Choose material",AllowMultiple=false,
+                Title="Choose wire material",AllowMultiple=false,
                 FileTypeFilter=[new FilePickerFileType("Material"){Patterns=["*.mtl"]}]
             });
             if(disposed||picked.Count==0)return;
             string path=picked[0].TryGetLocalPath()??throw new IOException("Choose a local file.");
-            library.ImportMaterial(draft,part,path,appearance);
+            library.ImportMaterial(draft,"wires",path,appearance);
             RefreshAssets();notifications.Success(Path.GetFileName(path)+" imported.");
         }catch(Exception e){notifications.Error(e.Message);}
     }

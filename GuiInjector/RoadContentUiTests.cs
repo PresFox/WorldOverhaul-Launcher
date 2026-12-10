@@ -100,13 +100,22 @@ internal static partial class RoadContentUiTests
                 Check(Find<NumericUpDown>(reopened,"Lamp1Strength").Value==2.5m,"reopen displays saved old era");Click(Find<Button>(reopened,"CancelRoadContent"));Check(!reopened.IsVisible,"viewing era is not a dirty edit");
                 var barrier=library.Load(RoadContentKind.Barriers).First();var barrierEditor=new RoadContentEditorDialog(library,library.Edit(barrier),runtime);_=barrierEditor.ShowDialog<bool>(owner);Pump();
                 Check(barrierEditor.GetVisualDescendants().OfType<NativeAssetPreview>().Single().InitialLighting==NativeViewerLighting.Day,"barrier preview retains daylight");
-                Check(Find<Button>(barrierEditor,"SaveRoadContent").IsEffectivelyVisible&&Find<Button>(barrierEditor,"ChooseContentmaterial").IsEffectivelyVisible,"barrier keeps its material selector and direct Save");
+                Check(Find<Button>(barrierEditor,"CatalogueNext").IsEffectivelyVisible&&!Find<Button>(barrierEditor,"SaveRoadContent").IsEffectivelyVisible,"barriers open on Appearance with Next");
+                Check(Find<CatalogueModelTable>(barrierEditor,"ContentModelsTable").SelectedKey=="model"&&
+                    Find<TextBlock>(barrierEditor,"ContentModelSize").Text!="—"&&Find<TextBlock>(barrierEditor,"ContentModelTriangles").Text!="—",
+                    "the selected barrier shows its dimensions and triangles");
+                Check(Find<TextBlock>(barrierEditor,"ImportFormatHelp").IsEffectivelyVisible&&
+                    Find<TextBlock>(barrierEditor,"ContentMaterial").GetVisualAncestors().OfType<CatalogueModelMaterialControls>().Any()&&
+                    !barrierEditor.GetVisualDescendants().OfType<Button>().Any(b=>b.Name=="ChooseContentmaterial")&&
+                    Find<Button>(barrierEditor,"GenerateContentPreview").GetVisualAncestors().Contains(Find<Border>(barrierEditor,"ContentSettingsPanel")),
+                    "barrier shows the model material and keeps separate preview actions");
                 Check(!barrierEditor.GetVisualDescendants().OfType<Control>().Any(c=>c.Name is "CatalogueEraSelector" or "ContentPropType"),"flat barrier shows its own controls");
                 Find<ComboBox>(barrierEditor,"BarrierPreviewSections").SelectedItem=3;Pump();
                 var repeated=Find<RoadAssetModelViewer>(barrierEditor,"ContentViewer").PreviewModels();
                 double spacing=barrier.Data["dimensions"]!["length_m"]!.GetValue<double>();
                 Check(repeated.Count==3&&Math.Abs(repeated[2].Position.Z-repeated[1].Position.Z-spacing)<.001,"barrier preview follows catalogue repeat length");
-                Render(barrierEditor,output,"barrier-editor");CatalogueTabTests.Details(barrierEditor);
+                Render(barrierEditor,output,"barrier-editor");Click(Find<Button>(barrierEditor,"CatalogueNext"));
+                Check(Find<Button>(barrierEditor,"SaveRoadContent").IsEffectivelyVisible,"barrier Details provides Save");
                 Find<TextBox>(barrierEditor,"ContentName").Text="Unsaved name";Click(Find<Button>(barrierEditor,"CancelRoadContent"));
                 var discard=barrierEditor.OwnedWindows.Single();Click(discard.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()=="Discard changes"));Check(!barrierEditor.IsVisible,"discard closes");
                 Check(library.Load(RoadContentKind.Barriers).Single(e=>e.Id==barrier.Id).Name==barrier.Name,"cancel does not save");
@@ -201,6 +210,12 @@ internal static partial class RoadContentUiTests
         Select(editor,"Old");
         CatalogueTabTests.CheckRoadHeaderGeometry(editor,"CatalogueNext","CancelRoadContent","CatalogueEraSelector");
         SetUseMid(editor,true);
+        foreach(string action in new[]{"ChooseContentmodel","AddViewerLamp"}){
+            var inherited=Find<Button>(editor,action);
+            Check(!inherited.IsEffectivelyEnabled&&ToolTip.GetShowOnDisabled(inherited)&&
+                AutomationProperties.GetHelpText(inherited)?.Contains("Use Mid appearance")==true,
+                action+" explains how to change the inherited model");
+        }
         Check(!Find<NumericUpDown>(editor,"Lamp1X").IsEffectivelyEnabled&&!Find<NumericUpDown>(editor,"LightModelX").IsEffectivelyEnabled,"inherited light positions and lamps are read only");
         Check(!Find<Slider>(editor,"CatalogueDiffuseStrength").IsEffectivelyEnabled,
             "inherited material strengths are read only");
@@ -208,9 +223,13 @@ internal static partial class RoadContentUiTests
         Select(editor,"Late");SetUseMid(editor,true);
         CatalogueTabTests.Details(editor);
         Check(!CanSave(editor),"complete eras still require a name");
+        var save=Find<Button>(editor,"SaveRoadContent");
+        Check(ToolTip.GetShowOnDisabled(save)&&ToolTip.GetTip(save)?.ToString()==RoadContentRequirements.Name("")&&
+            AutomationProperties.GetHelpText(save)==RoadContentRequirements.Name(""),"Save explains which detail is missing");
         Find<TextBox>(editor,"ContentName").Text="Explicit era selection";Pump();
         Check(CanSave(editor),"new named light can save after choosing both inherited appearances");
         CatalogueTabTests.Appearance(editor);Select(editor,"Old");SetUseMid(editor,false);
+        Check(string.IsNullOrEmpty(AutomationProperties.GetHelpText(Find<Button>(editor,"ChooseContentmodel"))),"independent model clears the inherited help");
         Check(EraMissing(editor,"Old")&&!EraMissing(editor,"Late"),"clearing Old restores its incomplete draft only");
         CatalogueTabTests.Details(editor);Check(!CanSave(editor),"unresolved Old blocks Save on Details");
         CatalogueTabTests.Appearance(editor);SetUseMid(editor,true);CatalogueTabTests.Details(editor);

@@ -25,6 +25,8 @@ public:
     // Fixed editor crossing: retain the land ends as the zoom boundary, even
     // when a draft has no lanes or its authored structure bounds change.
     void set_bridge_view(float aspect,bool preserve_camera=false);
+    // A catalogue bridge shows only its authored spans and above-water supports.
+    void set_bridge_asset_view(const ModelBounds& bounds,float aspect,bool preserve_camera=false);
     void clear_model() noexcept { has_model_=false;has_point_orbit_pivot_=false;road_zoom_limit_=false; }
     bool set_point_orbit_pivot(const SceneVector& pivot);
     void clear_point_orbit_pivot() noexcept { has_point_orbit_pivot_=false; }
@@ -36,7 +38,7 @@ private:
     bool constrain_ground(CameraState& state) const;
     SceneVector orbit_pivot() const;
     float orbit_elevation_limit() const noexcept;
-    float road_zoom_inset(const CameraState& state) const;
+    float bounds_fit_inset(const CameraState& state) const;
     void constrain_road_zoom(CameraState& state) const;
     float road_pan_distance(float distance) const;
     void align_center_orbit();

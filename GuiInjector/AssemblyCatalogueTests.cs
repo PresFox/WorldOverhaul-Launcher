@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -48,6 +49,7 @@ internal static class AssemblyCatalogueTests
             {
                 Reject(() => catalogue.Copy(rows[0]).Dispose(), "Copied a bridge type without a definition template");
                 Reject(() => catalogue.Blank(rows[0]).Dispose(), "Created a blank bridge type without a definition template");
+                BridgeCataloguePreviewTests.Run(catalogue, rows);
             }
             if (family == "junctions")
             {
@@ -73,15 +75,58 @@ internal static class AssemblyCatalogueTests
         }
         CheckEmptyCatalogues(runtimeRoot, fixture);
         CheckRoundTrip(runtimeRoot, fixture);
+        CheckBridgeAlignment(runtimeRoot, fixture);
+        CheckBridgeOffsets(fixture);
         CheckLegacyEraDrafts(runtimeRoot, fixture);
         Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
         CatalogueEditorWindowTests.Run();
         CatalogueNotificationTests.Run();
+        AssemblyRequiredFieldsTests.CheckBridgeThumbnail(fixture);
+        CheckBridgeRecipes(runtimeRoot, Path.Combine(Path.GetDirectoryName(fixture)!,"bridge-recipes","WorldOverhaul"));
         AssemblyRequiredFieldsTests.Run(runtimeRoot);
         CheckMaterialSliders(runtimeRoot, fixture);
         JunctionSignalsEditorTests.Run(runtimeRoot, fixture);
         if (validator != null) CheckNative(runtimeRoot, fixture, validator);
         Console.WriteLine($"PASS: {Families.Length} assembly catalogues, {entries} installed entries, {appearances} appearances, explicit Use Mid, part completeness, draft saves, stale writers and material sliders.");
+    }
+
+    private static void CheckBridgeRecipes(string runtimeRoot, string fixture)
+    {
+        foreach (string family in new[] { "road_bridges", "foot_bridges" })
+        {
+            var source = new AssemblyCatalogue(runtimeRoot, family);
+            var row = source.Entries.First(r => r["construction_phases"]?[0]?["cost"] is JsonObject { Count: >= 2 });
+            string key = family == "road_bridges" ? "bridges" : family;
+            string target = Path.Combine(fixture,"vfx/infrastructure/content",family);
+            CopyAssets(source.Folder(row),Path.Combine(target,Path.GetFileName(source.Folder(row))));
+            File.WriteAllText(Path.Combine(target,key+".json"),new JsonObject { [key] = new JsonArray(row.DeepClone()) }.ToJsonString());
+            var catalogue = new AssemblyCatalogue(fixture,family);
+            using var draft = catalogue.Edit(catalogue.Entries.Single());
+            var owner = new Window { Width = 1100, Height = 750 };
+            owner.Show();
+            var editor = new AssemblyEditorDialog(draft);
+            _ = editor.ShowDialog<bool>(owner);
+            CatalogueTabTests.Details(editor);
+            var grid = editor.GetVisualDescendants().OfType<UniformGrid>().First(g => g.Name == "CataloguePhaseResources");
+            Check(grid.Columns == 2 && grid.Children[0].Bounds.Y == grid.Children[1].Bounds.Y &&
+                grid.Children[0].Bounds.Right < grid.Children[1].Bounds.Left, family+" resources should share a row");
+            owner.Width = 560; Dispatcher.UIThread.RunJobs(); editor.UpdateLayout();
+            Check(grid.Columns == 1 && grid.Children[0].Bounds.Bottom <= grid.Children[1].Bounds.Top,
+                family+" resources should stack when narrow");
+            var amount = grid.GetVisualDescendants().OfType<NumericUpDown>().First();
+            decimal updated = amount.Value!.Value + .125m;
+            string id = amount.Name!["ContentCost_".Length..];
+            amount.Value = updated;
+            draft.Save();
+            var expected = row["construction_phases"]!.DeepClone();
+            expected[0]!["cost"]![id] = (double)updated;
+            Check(JsonNode.DeepEquals(new AssemblyCatalogue(fixture,family).Entries.Single()["construction_phases"],expected),
+                family+" amount edit changed another quantity or basis on disk");
+            var reset = editor.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ResetCatalogueConstruction");
+            reset.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Check(JsonNode.DeepEquals(draft.Data["construction_phases"],row["construction_phases"]),family+" reset lost the original recipe");
+            editor.Close(); owner.Close(); Dispatcher.UIThread.RunJobs();
+        }
     }
 
     private static void CheckEmptyCatalogues(string runtimeRoot, string fixture)
@@ -285,6 +330,90 @@ internal static class AssemblyCatalogueTests
         var result = new AssemblyCatalogue(runtime, family).Entries.Last()["era"]!;
         Check(JsonNode.DeepEquals(result["late"], authoredLate) && JsonNode.DeepEquals(result["old"], fallback),
             "Saving a partial copy overwrote Late or discarded the explicit Old fallback");
+    }
+
+    private static void CheckBridgeAlignment(string runtime, string fixture)
+    {
+        var library = new AssemblyCatalogue(runtime, "road_bridges");
+        string destination = Path.Combine(fixture, "vfx", "infrastructure", "content", "road_bridges");
+        CopyAssets(library.Root, destination);
+        string file = Path.Combine(destination, "bridges.json");
+        var manifest = Read(file);
+        var bridge = manifest["bridges"]!.AsArray().OfType<JsonObject>().First(row => (string?)row["bridge_type"] == "straight");
+        string id = (string)bridge["directory"]!;
+        // Emulate an older preset that inherits the actual flag from its blank INI.
+        string template = Path.Combine(destination, id, (string)bridge["definition_template"]!);
+        string inherited = BridgeStructure.Remove(File.ReadAllText(template), "CURVED_ALIGNMENT") + "\n$CURVED_ALIGNMENT\n";
+        File.WriteAllText(template, inherited);
+        bridge["bridge_type"] = "curved";
+        var tokens = bridge["requiredToken"]!.AsObject();
+        tokens.Remove("CURVED_ALIGNMENT");
+        tokens.Remove("$CURVED_ALIGNMENT");
+        File.WriteAllText(file, manifest.ToJsonString());
+
+        foreach (bool curved in new[] { false, true })
+        {
+            var source = new AssemblyCatalogue(fixture, "road_bridges");
+            using var draft = source.Edit(source.Entries.Single(row => source.Id(row) == id));
+            draft.SetBridgeAlignment(curved);
+            draft.Save();
+            var loaded = BridgePresetCatalogue.Read(fixture).Single(p => p.Id == id);
+            string[] flags = RoadText.Tokens(loaded.DefinitionText).Where(t => t.Key == "CURVED_ALIGNMENT").Select(t => t.Value).ToArray();
+            Check(loaded.BridgeType == (curved ? "curved" : "straight") &&
+                loaded.Geometry.ContainsKey("CURVED_ALIGNMENT") == curved && flags.SequenceEqual(curved ? new[] { "" } : Array.Empty<string>()),
+                "The saved catalogue card and generated bridge definition must agree on alignment");
+            Check(File.ReadAllText(template) == inherited, "Changing alignment must preserve the authored blank template");
+        }
+    }
+
+    private static void CheckBridgeOffsets(string fixture)
+    {
+        AssemblyCatalogue Open() => new(fixture, "road_bridges");
+        var source = Open();
+        AssemblyDraft Edit(string id)
+        {
+            var current = Open();
+            return current.Edit(current.Entries.Single(row => current.Id(row) == id));
+        }
+        string file = Path.Combine(source.Root, "bridges.json");
+        var manifest = Read(file);
+        var wood = manifest["bridges"]!.AsArray().OfType<JsonObject>().Single(row => (string?)row["directory"] == "road_bridge_wood");
+        wood["requiredToken"]!.AsObject().Remove("$SURFACE_VERTICAL_OFFSET");
+        File.WriteAllText(file, manifest.ToJsonString());
+        string before = File.ReadAllText(file);
+        using (var stone = Edit("road_bridge_stone"))
+            Check(stone.BridgeVerticalOffset("DECK_VERTICAL_OFFSET") == 8.3 && stone.BridgeRailingOffsets() == null,
+                "The stone bridge must show its authored support depth and has no separate railings");
+        using (var cancelled = Edit("road_bridge_wood"))
+        {
+            Check(cancelled.BridgeVerticalOffset("SURFACE_VERTICAL_OFFSET") == .1, "The wooden deck must inherit its road clearance from its INI");
+            cancelled.SetBridgeVerticalOffset("SURFACE_VERTICAL_OFFSET", -.125);
+        }
+        Check(File.ReadAllText(file) == before, "Discarding offset edits must preserve the catalogue");
+        using (var edit = Edit("road_bridge_concrete"))
+        {
+            var inferred = edit.BridgeRailingOffsets()!.Value;
+            var initial = edit.Data.DeepClone();
+            edit.SetBridgeRailingOffsets(inferred.Left - 1, inferred.Right + 1);
+            edit.SetBridgeRailingOffsets(inferred.Left, inferred.Right);
+            Check(JsonNode.DeepEquals(initial, edit.Data), "Restoring the inferred railing offsets added an override");
+            Reject(() => edit.SetBridgeRailingOffsets(1, 0), "Accepted a left railing on the right of centre");
+            Reject(() => edit.SetBridgeVerticalOffset("DECK_VERTICAL_OFFSET", double.PositiveInfinity), "Accepted infinite support depth");
+            edit.SetBridgeVerticalOffset("DECK_VERTICAL_OFFSET", -.25);
+            edit.SetBridgeVerticalOffset("SURFACE_VERTICAL_OFFSET", -.125);
+            edit.SetBridgeRailingOffsets(-4.75, 0);
+            edit.Save();
+        }
+        var preset = BridgePresetCatalogue.Read(fixture).Single(p => p.Id == "road_bridge_concrete");
+        Check(preset.Geometry["DECK_VERTICAL_OFFSET"] == "-0.25" && preset.Geometry["SURFACE_VERTICAL_OFFSET"] == "-0.125"
+            && preset.Geometry["SIDE_OFFSETS"] == "-4.75 0", "Saved signed deck and railing offsets must reach the preset chooser");
+        using (var edit = Edit("road_bridge_wood"))
+        {
+            edit.SetBridgeVerticalOffset("SURFACE_VERTICAL_OFFSET", 0);
+            edit.Save();
+        }
+        Check(BridgePresetCatalogue.Read(fixture).Single(p => p.Id == "road_bridge_wood").Geometry["SURFACE_VERTICAL_OFFSET"] == "0",
+            "An explicit zero must override the blank INI's surface clearance");
     }
 
     private static void CopyAssets(string assets, string folder)

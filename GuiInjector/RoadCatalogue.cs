@@ -51,6 +51,7 @@ internal sealed record RoadBridgePreset(string Id,string Name,string Folder,Dict
     internal string DefinitionOriginal {get;init;}="";
     internal string DefinitionText {get;init;}="";
     internal (string Path,string Original)? CatalogueSource {get;init;}
+    internal string? CataloguePreview {get;init;}
     internal string? IconStamp {get;init;}
     internal Dictionary<string,string> EditorDefaults {get;init;}=[];
     internal string MaterialName {get;init;}="";

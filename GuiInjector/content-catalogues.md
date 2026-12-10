@@ -2,7 +2,7 @@
 
 Infrastructure discovers its catalogues under `WorldOverhaul/vfx/infrastructure/content`. Core trees live under `WorldOverhaul/vfx/core/trees`. Each shared editor keeps its draft while the user moves between Appearance and Details. Appearance holds the assets, native preview and object controls. Details holds the name, other catalogue metadata and applicable construction costs. Saving an existing entry preserves its identity.
 
-The editor uses the full launcher window. Select **Appearance** or **Details** in the top bar to switch pages. On Appearance, the asset files and material adjustments share the left column. The live viewer occupies the upper-right quarter. Asset-specific controls, such as a light’s lamp positions, sit below the viewer. **Cancel** and **Save** stay at the upper right on both tabs. Either returns to the catalogue or picker when complete.
+The editor uses the full launcher window. Select **Appearance** or **Details** in the top bar to switch pages. Model-based entries show their models at the upper left and the selected model in the native viewer at the upper right. Its materials sit below the model table. Asset-specific controls sit below the viewer, such as lamp positions, bridge limits or wire attachments. Choose **Next** to open Details, then **Save** to publish the entry. **Cancel** is available on either page. The surface, junction and factory connection editors offer **Save** on both pages.
 
 The file table aligns each asset role with its file and action. Import results and validation messages appear directly below the header on either tab. In **Details**, use the **1920**, **1950** and **1980** buttons above the construction totals to view prices for that year. Switching price years leaves the recipe quantities intact.
 
@@ -15,7 +15,7 @@ The file table aligns each asset role with its file and action. Import results a
 | `electricity/electricity.json` | Overhead pylons and underground cables, role and material variants, wire attachments and cable parameters. |
 | `fences/fences.json`, `heating/heating.json`, `industrial_pipes/industrial_pipes.json`, `conveyors/conveyors.json` | Choose a model role such as primary span, secondary span, pillar or portal. Heating roles use a common material when the catalogue provides a single MTL. |
 | `plumbing/plumbing.json`, `foot_bridges/foot_bridges.json` | Individual parts, their models, materials and applicable construction recipes. |
-| `road_bridges/bridges.json` | Existing bridge types, deck and pillar assets, optional railings, usable deck fraction and speed/width limits. The directory identifies the preset. The blank definition INI and its required-token overrides determine the effective model and material filenames. |
+| `road_bridges/bridges.json` | The viewer shows the deck sections and pillars together over water. Select a deck, pillar or railing to edit its model and material. **Bridge settings** holds Straight/Curved alignment, usable deck width and speed/width limits. **Details** shows each phase's workdays and resources side by side. Saving generates the catalogue preview from the assembled bridge. |
 | `factory_connections/factory_connections.json` | Procedural ribbon materials, including foundation, edges, arrows and blueprint layers. The selected material appears on a native demonstration strip. |
 | `junctions/junctions.json` | Signal poles and heads, priority signs and optional pedestrian signals. The signal controls edit lamps, emissives, phases and authored transforms. |
 | Core `trees.json` | Tree model, seasonal materials and forestry settings. Seasonal species offer Grow, Fall and Winter in the preview. |
@@ -32,7 +32,7 @@ The asset can be its catalogue reference (for example, `brick_lane_3`) or a uniq
 
 The command opens the asset on Appearance. Shared assets keep their usual save confirmation, and native electricity models open as editable copies.
 
-The model table lists each part's filename, measured dimensions and triangle count. Click a model to outline its row and show **Material settings** in the lower-left corner. The **Submaterial** dropdown beneath that heading lists the names in the model's MTL, including a file with a single named block. Select a block to see its diffuse, specular and bump maps and adjust their strengths.
+The model table lists each part's filename, measured dimensions and triangle count. Click a model to outline its row and see its **Material settings** in the lower-left corner. For road bridge types the complete bridge stays in view while you work on the selected part. The **Submaterial** dropdown lists the names in the selected MTL, even for a single named block. The selected block shows the texture files referenced by the material. Infrastructure model editors also offer strength adjustments. For trees, select a season to inspect that season's material and maps.
 
 In the light editor, XYZ shows the world position stored in the NMF. For a model with multiple objects, the first drawable object's world origin is the reference. Type coordinates or use the arrows to move the whole static model and its lamps together. White axes meet at world zero in the preview. The catalogue's placement height is independent of the model coordinates. To move a single lamp, edit its own XYZ fields. Y sets height.
 
@@ -40,7 +40,7 @@ In the light editor, **Next** opens Details. **Save** generates a side image and
 
 ## Replace a catalogue model
 
-**Change model** and **Add model** open an empty import window. Choose a GLB to generate the NMF and its same-name game MTL from the embedded materials. For an OBJ, you can select a Wavefront MTL to convert. For an NMF, you can select a game MTL. You can also build the material by selecting a submaterial and assigning its diffuse texture in the table. Specular and bump maps are optional.
+**Change model** and **Add model** open an empty import window for the selected part and appearance. This is where you replace its material. Choose a GLB to generate the NMF and its same-name game MTL from the embedded materials. For an OBJ, you can select a Wavefront MTL to convert. For an NMF, you can select a game MTL. You can also build the material by selecting a submaterial and assigning its diffuse texture in the table. Specular and bump maps are optional.
 
 The texture table accepts PNG, JPEG and DDS. Each map can be square or have a power-of-two aspect ratio in either orientation, such as 512 × 1024 or 2048 × 512. The editor converts image inputs to game DDS. A 1024 × 1000 image fails validation and the previous selection stays in place.
 
@@ -48,7 +48,7 @@ The texture table accepts PNG, JPEG and DDS. Each map can be square or have a po
 
 ## Start a new item
 
-Choose **Create new**, then **Start blank** to open an unnamed draft. **Copy definition** starts the same editor with the selected item’s assets. An amber exclamation mark identifies a required setting or appearance that needs attention. The corresponding tab carries the same mark. Hover over it for the reason. Once both pages are complete, you can save from either one.
+Choose **Create new**, then **Start blank** to open an unnamed draft. **Copy definition** starts the same editor with the selected item’s assets. An amber exclamation mark identifies a required setting or appearance that needs attention. The corresponding tab carries the same mark. Hover over it for the reason. For model entries, choose **Next** to finish the details and save.
 
 For a new era-enabled item, complete Mid and then select Old and Late. Each can have its own assets or use **Use Mid appearance**. Switching that choice off before saving restores that era’s draft. A tree with seasonal materials uses Grow, Fall and Winter instead.
 
@@ -67,3 +67,7 @@ Model material adjustments are scoped to the selected role, named submaterial an
 Era-enabled records expose Old, Mid and Late. The game also reads `era.default` with eras disabled and as its fallback. Saving writes Mid into that slot. Old and Late keep their own assets and recipes. Construction amounts retain their authored quantity basis, such as a metre of span, a fence mesh quantity or a bridge support.
 
 The existing marking profile editor continues to handle line width, colour, texture and dash spacing. It generates `config/infrastructure/_profiles/line_profiles.ini`. Road definitions continue to own their exported asset copies and use their existing confirmation and propagation paths.
+
+## Bridge type offsets
+
+**Deck support depth** sets the distance in metres from the deck reference height down to the pillar tops. **Road surface offset** raises or lowers the driving surface in a road bridge definition. The type editor previews the structural models. Bridges with railing models also expose their left and right offsets from the deck centre. Edits take effect in the open draft and are written to the type's catalogue overrides on **Save**.

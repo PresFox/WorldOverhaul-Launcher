@@ -44,13 +44,8 @@ internal sealed class CatalogueModelImportDialog : Window
         pickModel = Action("ImportModelFile", "Import model", SelectModel);
         var modelInfo = new CatalogueAppearanceTable(null, "1.2*,1.2*,*", "Filename", "Size (W × H × L)", "Triangles");
         modelInfo.AddRow(modelName, modelSize, triangles);
-        var formatHelp = new TextBlock {
-            Name = "ImportFormatHelp", Margin = new(12, 0, 12, 8), TextWrapping = TextWrapping.Wrap,
-            Text = "OBJ and GLB models convert to NMF automatically. GLB also generates its game material (MTL). " +
-                "For OBJ or native NMF, choose an MTL or assign textures below. PNG and JPEG textures convert to DDS."
-        };
         form.Children.Add(CatalogueAppearanceTable.ScrollableSection("Model",
-            new StackPanel { Children = { formatHelp, modelInfo } }, pickModel));
+            new StackPanel { Children = { CatalogueModelHelp.FormatGuide(), modelInfo } }, pickModel));
 
         pickMaterial = Action("ImportMaterialFile", "Select material", SelectMaterial);
         materialName.Margin = new(12, 4, 12, 10);
@@ -215,9 +210,7 @@ internal sealed class CatalogueModelImportDialog : Window
     {
         if (busy) reason = "Wait for the current import step to finish.";
         control.IsEnabled = reason == null;
-        ToolTip.SetShowOnDisabled(control, true);
-        ToolTip.SetTip(control, reason);
-        AutomationProperties.SetHelpText(control, reason ?? "");
+        CatalogueModelHelp.DisabledReason(control, reason);
     }
 
     async Task Apply()

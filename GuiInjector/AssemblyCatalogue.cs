@@ -22,7 +22,9 @@ internal sealed partial class AssemblyCatalogue
         ["heating"]="Heating", ["industrial_pipes"]="Industrial pipes", ["plumbing"]="Plumbing",
         ["conveyors"]="Conveyors", ["factory_connections"]="Factory connections", ["junctions"]="Junctions & traffic lights"
     };
-    internal readonly string Family, Root, GameRoot;
+    internal readonly string Family, Root, GameRoot, RuntimeRoot;
+    internal bool UsesModelEditor => Family is "road_bridges" or "foot_bridges" or "fences" or "heating"
+        or "industrial_pipes" or "plumbing" or "conveyors";
     readonly string file, key, original;
     readonly JsonObject document;
     internal IEnumerable<JsonObject> Entries => document[key]!.AsArray().Select(node => node!.AsObject());
@@ -31,7 +33,8 @@ internal sealed partial class AssemblyCatalogue
     {
         if (!Families.ContainsKey(family)) throw new ArgumentOutOfRangeException(nameof(family));
         Family = family;
-        GameRoot = Directory.GetParent(Path.GetFullPath(runtimeRoot))!.FullName;
+        RuntimeRoot = Path.GetFullPath(runtimeRoot);
+        GameRoot = Directory.GetParent(RuntimeRoot)!.FullName;
         Root = Configuration.Within(runtimeRoot,"vfx/infrastructure/content/"+family);
         key = family=="road_bridges" ? "bridges" : family;
         file = Configuration.Within(Root,key+".json");

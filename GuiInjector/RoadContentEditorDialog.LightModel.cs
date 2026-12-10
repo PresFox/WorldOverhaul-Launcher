@@ -8,19 +8,30 @@ namespace WorldOverhaul.Injector;
 
 internal sealed partial class RoadContentEditorDialog
 {
-    TextBlock lightModelName=null!,lightModelSize=null!,lightModelTriangles=null!;
+    TextBlock modelName=null!,modelSize=null!,modelTriangles=null!;
     NumericUpDown[] lightAxes=[];
-    Button? changeLightModel;
+    Button changeModel=null!;
     bool showingLightModel;
 
-    Control CreateLightModelPane()
+    Control CreateModelPane(bool lights)
     {
-        var table = new CatalogueModelTable { Name = "LightModelsTable" };
-        lightModelName = new TextBlock { Name = "LightModelName", FontSize = 14, FontWeight = FontWeight.SemiBold,
+        string prefix = lights ? "Light" : "Content";
+        var table = new CatalogueModelTable { Name = prefix+"ModelsTable" };
+        modelName = new TextBlock { Name = prefix+"ModelName", FontSize = 14, FontWeight = FontWeight.SemiBold,
             VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-        lightModelSize = new TextBlock { Name = "LightModelSize", VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-        lightModelTriangles = new TextBlock { Name = "LightModelTriangles", VerticalAlignment = VerticalAlignment.Center };
-        var model = Mark("Model", lightModelName, () => RoadContentRequirements.Model(draft.Active) ?? RoadContentRequirements.Material(draft.Active));
+        modelSize = new TextBlock { Name = prefix+"ModelSize", VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        modelTriangles = new TextBlock { Name = prefix+"ModelTriangles", VerticalAlignment = VerticalAlignment.Center };
+        var modelField = Mark("Model", modelName, () => RoadContentRequirements.Model(draft.Active) ?? RoadContentRequirements.Material(draft.Active));
+        changeModel = CatalogueAppearanceTable.ActionButton("ChooseContentmodel","Change model",() => _ = ChooseModelAsync());
+        changeModel.HorizontalAlignment = HorizontalAlignment.Stretch;
+        appearanceActions.Add(changeModel);
+        table.SelectionChanged += _ => materialControls.RefreshSelection();
+        table.AddModel("model",modelField,modelSize,modelTriangles,lights ? CreateLightPlacement() : null,changeModel,prefix+"ModelRow");
+        return table;
+    }
+
+    Control CreateLightPlacement()
+    {
         var placement = new Grid { ColumnDefinitions = new("Auto,*"), RowDefinitions = new("Auto,Auto"), ColumnSpacing = 8 };
         var label = new TextBlock { Text = "Model origin (m)", FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         const string help = "World coordinates of the first mesh in the model file. Moving it shifts the whole model and its lamps.";
@@ -66,11 +77,7 @@ internal sealed partial class RoadContentEditorDialog
                 Grid.SetColumnSpan(field,stack ? 3 : 1);
             }
         };
-        changeLightModel = CatalogueAppearanceTable.ActionButton("ChooseContentmodel","Change model",() => _ = ChooseModelAsync());
-        changeLightModel.HorizontalAlignment = HorizontalAlignment.Stretch;
-        table.SelectionChanged += OnLightModelSelected;
-        table.AddModel("model",model,lightModelSize,lightModelTriangles,placement,changeLightModel,"LightModelRow");
-        return table;
+        return placement;
     }
 
     void MoveLightModel(int axis, decimal? value)
@@ -88,21 +95,21 @@ internal sealed partial class RoadContentEditorDialog
         catch (InvalidDataException ex)
         {
             notifications.Error(ex.Message);
-            RefreshLightModelPane();
+            RefreshModelPane();
         }
     }
 
-    void RefreshLightModelPane()
+    void RefreshModelPane()
     {
-        if(changeLightModel==null)return;
         bool file=File.Exists(draft.ModelPath);
-        lightModelName.Text=file?Path.GetFileName(draft.ModelPath):"No model selected";
-        ToolTip.SetTip(lightModelName,file?draft.ModelPath:null);
+        modelName.Text=file?Path.GetFileName(draft.ModelPath):"No model selected";
+        ToolTip.SetTip(modelName,file?draft.ModelPath:null);
         var size=viewer.ModelSize;
-        lightModelSize.Text=file&&size.HasValue?CatalogueModelInfo.Dimensions(size.Value):"—";
-        lightModelTriangles.Text=file&&size.HasValue?viewer.TriangleCount.ToString("N0",CultureInfo.CurrentCulture):"—";
-        changeLightModel.Content=file?"Change model":"Add model";
-        AutomationProperties.SetName(changeLightModel,(string)changeLightModel.Content);
+        modelSize.Text=file&&size.HasValue?CatalogueModelInfo.Dimensions(size.Value):"—";
+        modelTriangles.Text=file&&size.HasValue?viewer.TriangleCount.ToString("N0",CultureInfo.CurrentCulture):"—";
+        changeModel.Content=file?"Change model":"Add model";
+        AutomationProperties.SetName(changeModel,(string)changeModel.Content);
+        if(lightAxes.Length==0)return;
         bool hasModel=file&&size.HasValue;
         bool canEdit=hasModel&&LightModelPlacement.CanEdit(draft.Active);
         var position=LightModelPlacement.Position(draft.Active);
@@ -113,6 +120,10 @@ internal sealed partial class RoadContentEditorDialog
             {
                 var input=lightAxes[i];
                 input.IsEnabled=canEdit;
+                string? reason=draft.UsingMid?InheritedAppearanceHelp:!hasModel?"Choose a model to edit its position.":
+                    !canEdit?"The origin of this model cannot be edited.":null;
+                CatalogueModelHelp.DisabledReason(input,reason);
+                if(reason==null)ToolTip.SetTip(input,AutomationProperties.GetName(input));
                 if(!hasModel)input.Value=null;
                 else if(Math.Abs(position[i])<(float)decimal.MaxValue)input.Value=(decimal)position[i];
                 else

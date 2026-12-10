@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -16,6 +17,7 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
     readonly string priceSelectorName;
     readonly ContentControl priceHeader=new();
     readonly Func<string,string>? newPhaseBasis;
+    readonly bool compactResources;
     readonly JsonNode? original;
     readonly bool originallyPresent;
     readonly StackPanel totals = new();
@@ -42,11 +44,12 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
     }
 
     internal CatalogueRecipeEditor(JsonObject appearance,string title="Construction",string gameRoot="",string initialPriceEra="mid",
-        Func<string,string>? newPhaseBasis=null,string priceSelectorName="CatalogueCostEra")
+        Func<string,string>? newPhaseBasis=null,string priceSelectorName="CatalogueCostEra",bool compactResources=false)
     {
         this.appearance=appearance;heading=title;this.gameRoot=gameRoot;this.newPhaseBasis=newPhaseBasis;
         priceEra=initialPriceEra is "old" or "late" ? initialPriceEra : "mid";
         this.priceSelectorName=priceSelectorName;
+        this.compactResources=compactResources;
         originallyPresent=appearance.ContainsKey("construction_phases");original=appearance["construction_phases"]?.DeepClone();
         Spacing=8;Refresh();
     }
@@ -59,6 +62,14 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
         return button;
     }
     Window Owner()=>TopLevel.GetTopLevel(this) as Window??throw new IOException("Open this editor in a window to select construction costs.");
+    Panel ResourcePanel()
+    {
+        if(!compactResources)return new StackPanel{Spacing=4};
+        // Use the surface editor's equal columns, leaving space for the label, quantity and delete action.
+        var resources=new UniformGrid{Name="CataloguePhaseResources",Columns=2,ColumnSpacing=6,RowSpacing=4};
+        resources.SizeChanged+=(_,e)=>resources.Columns=e.NewSize.Width>=660?2:1;
+        return resources;
+    }
     void Refresh()
     {
         Children.Clear();
@@ -95,7 +106,7 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
             Grid.SetColumn(delete,3);row.Children.Add(delete);
             section.Children.Add(row);
             section.Children.Add(new TextBlock{Text=ConstructionCostPresentation.BasisName(Basis(phase)),FontSize=12});
-            var resources=new StackPanel{Spacing=4};
+            var resources=ResourcePanel();
             if(phase["cost"] is JsonObject costs)
             foreach(var resource in costs.ToArray()){
                 string label=resource.Key.Equals("workers",StringComparison.OrdinalIgnoreCase)?"Workdays":DefinitionDraft.Label(resource.Key);

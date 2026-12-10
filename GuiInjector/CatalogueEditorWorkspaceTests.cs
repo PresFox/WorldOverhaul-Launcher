@@ -62,7 +62,7 @@ internal static class CatalogueEditorWorkspaceTests
         var copy=trees.NewDraft(trees.Load().First(t=>t.IsNative));copy.Name="Workspace saved tree";
         window.OpenTreeContentEditor(trees,copy);
         tree=(TreeContentEditor)window.Content!;CheckEditor(tree);
-        CatalogueTabTests.CheckHeader(tree,0,"SaveTreeContent","CancelTreeContent");Click(tree,"SaveTreeContent");
+        Click(tree,"CatalogueNext");CatalogueTabTests.CheckHeader(tree,1,"SaveTreeContent","CancelTreeContent");Click(tree,"SaveTreeContent");
         CheckShell();
         Check(window.GetVisualDescendants().OfType<Control>().Any(c=>c.Name=="TreeContentCards")&&
             trees.Load().Any(t=>t.Name=="Workspace saved tree"),"save returns to the refreshed tree catalogue");
