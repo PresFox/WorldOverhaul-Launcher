@@ -127,6 +127,16 @@ internal sealed class TreeContentLibrary
         draft.Assets[key]=file;draft.AssetsChanged=true;
         if(key=="preview")draft.GeneratedPreview=null;
     }
+    internal void ImportModelPair(TreeContentDraft draft,string model,string material,string materialRole)
+    {
+        var selection=new TreeContentDraft();
+        ImportAsset(selection,"model",model);
+        ImportAsset(selection,materialRole,material);
+        foreach(var asset in selection.OriginalAssets)draft.OriginalAssets.TryAdd(asset.Key,asset.Value);
+        foreach(var asset in selection.Assets)draft.Assets[asset.Key]=asset.Value;
+        draft.AssetsChanged=true;
+    }
+
     void CaptureAssets(TreeContentDraft draft)
     {
         foreach(var pair in draft.Assets){Capture(draft,pair.Value);if(pair.Key.StartsWith("material",StringComparison.Ordinal))CaptureMaterial(draft,pair.Value);}
@@ -186,6 +196,7 @@ internal sealed class TreeContentLibrary
     }
     internal TreeContentEntry Save(TreeContentDraft draft)
     {
+        using var writer=CatalogueIdentity.OpenWriter(root);
         Check(draft);CheckAssets(draft);Validate(draft);
         var document=Parse(draft.OriginalCatalogue);var items=Items(document);ValidateIdentities(items);
         var data=(JsonObject)draft.Data.DeepClone();string? createdFolder=null,stageFolder=null;var createdFiles=new List<string>();
@@ -391,7 +402,7 @@ internal sealed class TreeContentLibrary
     static void ValidateTexture(byte[] bytes,string path)
     {
         if(!Path.GetExtension(path).Equals(".dds",StringComparison.OrdinalIgnoreCase))throw new IOException("Tree material textures must be DDS files: "+path);
-        DdsImage.Decode(bytes,path);
+        ModelTextureImport.ValidateDds(bytes,path,checkAspect:false);
     }
     void Check(TreeContentDraft draft){if(!Read().AsSpan().SequenceEqual(draft.OriginalCatalogue))throw new IOException("Tree catalogue changed outside the editor. Reopen before saving.");}
     byte[] Read(){var info=new FileInfo(catalogue);if(!info.Exists||info.Length>1024*1024)throw new IOException("Missing or oversized tree catalogue: "+catalogue);return File.ReadAllBytes(Configuration.Within(root,"trees.json"));}

@@ -173,6 +173,7 @@ internal static class Program
         if(args.Contains("--ingame-bug-report-test")) { try { InGameBugReportTests.Run().GetAwaiter().GetResult(); string output = Argument(args,"--output") ?? throw new ArgumentException("--output required"); BugReportTests.Run(Path.Combine(output,"reports")).GetAwaiter().GetResult(); BugReportSnapshotTests.Run(Path.Combine(output,"snapshots")); if(Argument(args,"--native-client") is string nativeClient) InGameBugReportTests.RunNative(nativeClient,output).GetAwaiter().GetResult(); return 0; } catch(Exception e) { Console.Error.WriteLine(e); return 1; } }
         if(args.Contains("--road-model-viewer-live-test"))return RoadAssetModelViewerTests.RunLive(args);
         if(args.Contains("--road-content-ui-test"))return RoadContentUiTests.Run(args);
+        if(args.Contains("--catalogue-model-import-test"))return CatalogueModelImportTests.Run(args);
         if(args.Contains("--road-content-test")){
             try{string output=Argument(args,"--output")??throw new ArgumentException("--output required");string runtime=Argument(args,"--runtime-root")??throw new ArgumentException("--runtime-root required");
                 RoadContentLibraryTests.Run(Path.Combine(output,"assets"),runtime);

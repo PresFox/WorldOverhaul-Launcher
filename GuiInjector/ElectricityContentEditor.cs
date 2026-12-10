@@ -1,4 +1,3 @@
-using WorldOverhaul.BuildingEditor.Ui;
 using WorldOverhaul.BuildingEditor.Formats.Convert;
 using Avalonia;
 using Avalonia.Controls;
@@ -260,10 +259,16 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
             string? appearance=variantIds.ElementAtOrDefault(variant.SelectedIndex);
             if(!material){
                 if(top is not Window owner)return;
-                var imported=await ModelImportDialog.PickAsync(owner,allowAnimations:false);if(imported==null)return;
-                if(disposed){imported.Dispose();return;}modelImports.Add(imported);
-                if(imported.MaterialPath is string generatedMaterial)library.ImportMaterial(draft,part,generatedMaterial,appearance);
-                library.ImportModel(draft,part,imported.ModelPath);RefreshAssets();notifications.Success("Model imported.");return;
+                var imported=await CatalogueModelImportDialog.PickAsync(owner,library.GameRoot);
+                if(imported==null)return;
+                try{
+                    if(disposed)return;
+                    library.ImportReplacement(draft,part,imported.ModelPath,
+                        imported.MaterialPath??throw new IOException("Choose a material for the model."),appearance);
+                    modelImports.Add(imported);
+                    imported=null;
+                }finally{imported?.Dispose();}
+                RefreshAssets();notifications.Success("Model imported.");return;
             }
             var picked=await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{
                 Title="Choose material",AllowMultiple=false,

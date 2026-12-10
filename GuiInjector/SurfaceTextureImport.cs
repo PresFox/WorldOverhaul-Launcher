@@ -12,13 +12,19 @@ internal sealed record SurfaceTextureImportResult(string Path, string Message, b
 
 internal static class SurfaceTextureImport
 {
+    internal static SurfaceTextureImportResult Prepare(string sourcePath, SurfaceTextureKind kind, string stagingDirectory) =>
+        CatalogueTextureImport.Prepare(sourcePath, kind, stagingDirectory, roadSurface: true);
+}
+
+internal static class CatalogueTextureImport
+{
     const uint Dxt5 = 0x35545844;
     const int MaxFileBytes = 64 * 1024 * 1024;
     const int MaxPixels = DdsImage.MaxDimension * DdsImage.MaxDimension;
 
     // The calling editor owns this staging directory until it saves or closes.
     // Snapshot even compatible DDS files so a later external edit cannot change the selection.
-    internal static SurfaceTextureImportResult Prepare(string sourcePath, SurfaceTextureKind kind, string stagingDirectory)
+    internal static SurfaceTextureImportResult Prepare(string sourcePath, SurfaceTextureKind kind, string stagingDirectory, bool roadSurface)
     {
         string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
         if (extension is not (".png" or ".jpg" or ".jpeg" or ".dds"))
@@ -34,30 +40,25 @@ internal static class SurfaceTextureImport
                 throw new InvalidDataException($"{name} does not contain a complete DDS header.");
             width = BinaryPrimitives.ReadInt32LittleEndian(source.AsSpan(16));
             height = BinaryPrimitives.ReadInt32LittleEndian(source.AsSpan(12));
-            CheckDimensions(width, height);
+            CheckDimensions(width, height, roadSurface);
+            if (!roadSurface) ModelTextureImport.CheckDdsPayload(source, name, width, height);
         }
         else
         {
-            using var stream = new SKMemoryStream(source);
-            using var codec = SKCodec.Create(stream);
-            if (codec == null || codec.EncodedFormat != (extension == ".png" ? SKEncodedImageFormat.Png : SKEncodedImageFormat.Jpeg))
-                throw new InvalidDataException($"{name} does not contain the selected PNG or JPEG format.");
-            width = codec.Info.Width;
-            height = codec.Info.Height;
-            CheckDimensions(width, height);
-            byte[] pixels = new byte[checked(width * height * 4)];
-            var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
-            if (codec.GetPixels(info, pixels) != SKCodecResult.Success)
-                throw new InvalidDataException($"{name} could not be decoded completely.");
-            image = new(width, height, pixels);
+            image = DecodeImage(source, name, roadSurface, extension == ".png" ? SKEncodedImageFormat.Png : SKEncodedImageFormat.Jpeg)
+                ?? throw new InvalidDataException($"{name} does not contain the selected PNG or JPEG format.");
+            width = image.Width;
+            height = image.Height;
         }
 
         int across = Math.Min(width, height), along = Math.Max(width, height);
-        bool rotated = width > height;
+        bool rotated = roadSurface && width > height;
         bool diffuse = kind == SurfaceTextureKind.Diffuse;
-        bool lowResolution = diffuse && (across < 512 || along < 2048);
-        bool unchanged = isDds && !rotated && SurfaceLibrary.IsImportSize((uint)width, (uint)height) &&
-            SurfaceLibrary.DescribeDds(source, out _, out _, out uint format) == null && (!diffuse || format == Dxt5);
+        bool lowResolution = roadSurface && diffuse && (across < 512 || along < 2048);
+        bool unchanged = isDds && (roadSurface
+            ? !rotated && SurfaceLibrary.IsImportSize((uint)width, (uint)height) &&
+              SurfaceLibrary.DescribeDds(source, out _, out _, out uint format) == null && (!diffuse || format == Dxt5)
+            : along <= DdsImage.MaxDimension);
         byte[] output = source;
         string message;
         if (unchanged)
@@ -68,15 +69,17 @@ internal static class SurfaceTextureImport
             bool normal = kind == SurfaceTextureKind.Normal;
             if (rotated) image = RotateClockwise(image, normal);
             int ratio = along / across;
-            int targetWidth = 1 << BitOperations.Log2((uint)Math.Min(across, DdsImage.MaxDimension / ratio));
-            int targetHeight = targetWidth * ratio;
+            int shortSide = 1 << BitOperations.Log2((uint)Math.Min(across, DdsImage.MaxDimension / ratio));
+            int targetWidth = image.Width <= image.Height ? shortSide : shortSide * ratio;
+            int targetHeight = image.Width <= image.Height ? shortSide * ratio : shortSide;
+            bool resized = image.Width != targetWidth || image.Height != targetHeight;
             image = ImportMaterials.Filter(image, targetWidth, targetHeight, srgb: diffuse, normal, preserveNormalAlpha: true);
             RgbaImage NextMip(RgbaImage level) => ImportMaterials.Filter(level,
                 Math.Max(1, level.Width / 2), Math.Max(1, level.Height / 2), srgb: diffuse, normal, preserveNormalAlpha: true);
             output = diffuse ? DdsWriter.EncodeDxt5(image, NextMip) : DdsWriter.Encode(image, NextMip);
             message = $"Converted {name} to game DDS ({targetWidth} × {targetHeight}) with a full mip chain.";
             if (rotated) message += normal ? " Rotated 90° clockwise, including the normal vectors." : " Rotated 90° clockwise.";
-            if (targetWidth != across) message += $" Resized from {across} × {along}.";
+            if (resized) message += $" Resized from {width} × {height}.";
         }
         if (lowResolution) message += " The diffuse source is below the recommended 512 × 2048 pixels.";
 
@@ -86,12 +89,36 @@ internal static class SurfaceTextureImport
         return new(target, message, lowResolution);
     }
 
-    static void CheckDimensions(int width, int height)
+    internal static RgbaImage? DecodeImage(byte[] source, string name, bool roadSurface, SKEncodedImageFormat? expected = null)
+    {
+        if (source.Length > MaxFileBytes) throw new InvalidDataException($"{name} exceeds the 64 MiB image limit.");
+        using var stream = new SKMemoryStream(source);
+        using var codec = SKCodec.Create(stream);
+        if (codec == null)
+        {
+            bool png = source.Length >= 4 && source[0] == 0x89 && source.AsSpan(1,3).SequenceEqual("PNG"u8);
+            if (png || (source.Length >= 2 && source[0] == 0xff && source[1] == 0xd8))
+                throw new InvalidDataException($"{name} has a corrupt PNG or JPEG header.");
+            return null;
+        }
+        if (codec.EncodedFormat is not (SKEncodedImageFormat.Png or SKEncodedImageFormat.Jpeg) ||
+            (expected.HasValue && codec.EncodedFormat != expected.Value)) return null;
+        int width = codec.Info.Width, height = codec.Info.Height;
+        CheckDimensions(width, height, roadSurface);
+        var pixels = new byte[checked(width * height * 4)];
+        var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        if (codec.GetPixels(info, pixels) != SKCodecResult.Success)
+            throw new InvalidDataException($"{name} could not be decoded completely.");
+        return new(width, height, pixels);
+    }
+
+    static void CheckDimensions(int width, int height, bool roadSurface)
     {
         if (width <= 0 || height <= 0 || (long)width * height > MaxPixels)
             throw new InvalidDataException($"Choose an image with at most {MaxPixels:N0} pixels.");
         int across = Math.Min(width, height), along = Math.Max(width, height);
-        if ((long)across * 4 != along && (long)across * 8 != along)
+        if (!roadSurface) ModelTextureAspect.Validate(width, height);
+        else if ((long)across * 4 != along && (long)across * 8 != along)
             throw new InvalidDataException($"The image is {width} × {height}. Use 1:4 or 1:8, for example 512 × 2048 or 512 × 4096. Landscape versions of those ratios also work.");
     }
 

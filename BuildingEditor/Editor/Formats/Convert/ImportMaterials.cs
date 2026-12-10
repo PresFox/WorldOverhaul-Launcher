@@ -6,7 +6,10 @@ using WorldOverhaul.BuildingEditor.Formats;
 
 namespace WorldOverhaul.BuildingEditor.Formats.Convert;
 
-public sealed record ImportedMaterials(string MtlText, IReadOnlyDictionary<string, byte[]> Textures);
+public sealed record ImportedMaterials(string MtlText, IReadOnlyDictionary<string, byte[]> Textures)
+{
+    public IReadOnlyList<int> UnassignedDiffuseSlots { get; init; } = [];
+}
 
 /// <summary>Preparation-only material conversion. Produces local DDS bytes without writing files or using game media.</summary>
 public static class ImportMaterials
@@ -18,11 +21,16 @@ public static class ImportMaterials
         public Vector4 Specular = new(.04f, .04f, .04f, 1);
         public RgbaImage? Diffuse, SpecularMap, Normal, MetallicRoughness;
         public float Metallic, Roughness = 1, NormalScale = 1, NormalYSign = 1;
-        public bool Pbr, Opaque;
+        public bool Pbr, Opaque, AuthoredDiffuseColour, RequestedDiffuseTexture;
     }
 
     public static ImportedMaterials FromObj(string path, IReadOnlyList<string> materialNames, string textureStem,
         List<string> warnings, Func<string, RgbaImage?>? decodeImage, Func<byte[], RgbaImage?>? decodeBytes = null, string? materialPath = null)
+        => FromObj(path, materialNames, textureStem, warnings, decodeImage, decodeBytes, materialPath, null, CancellationToken.None);
+
+    internal static ImportedMaterials FromObj(string path, IReadOnlyList<string> materialNames, string textureStem,
+        List<string> warnings, Func<string, RgbaImage?>? decodeImage, Func<byte[], RgbaImage?>? decodeBytes,
+        string? materialPath, IReadOnlyList<string>? outputNames, CancellationToken token)
     {
         string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
         var definitions = new Dictionary<string, Input>(StringComparer.Ordinal);
@@ -42,11 +50,11 @@ public static class ImportMaterials
                 // A single unquoted filename containing spaces is common; prefer it if it exists.
                 string? whole = ModelConverter.FindTexture(rest.Trim('"'), folder);
                 if (whole != null) libraries.Add(whole);
-                else foreach (string token in Tokens(rest))
+                else foreach (string libraryName in Tokens(rest))
                 {
-                    string? found = ModelConverter.FindTexture(token, folder);
+                    string? found = ModelConverter.FindTexture(libraryName, folder);
                     if (found != null) libraries.Add(found);
-                    else warnings.Add($"Missing material library {token}; affected materials use generated defaults.");
+                    else warnings.Add($"Missing material library {libraryName}; affected materials use generated defaults.");
                 }
             }
             if (libraries.Count == 0 && File.Exists(Path.ChangeExtension(path, ".mtl")))
@@ -61,16 +69,17 @@ public static class ImportMaterials
             string baseFolder = Path.GetDirectoryName(library)!;
             foreach (string raw in File.ReadLines(library))
             {
+                token.ThrowIfCancellationRequested();
                 var (key, rest) = Directive(raw);
                 if (key == "newmtl") { current = new Input { Name = rest }; definitions[rest] = current; continue; }
                 if (current == null) continue;
                 switch (key)
                 {
-                    case "kd": current.Color = Color(rest, current.Color.W); break;
+                    case "kd": current.Color = Color(rest, current.Color.W); current.AuthoredDiffuseColour = true; break;
                     case "ks": current.Specular = Color(rest, 1); break;
                     case "d": current.Color.W = Number(rest); break;
                     case "tr": current.Color.W = 1 - Number(rest); break;
-                    case "map_kd": current.Diffuse = Map(rest); break;
+                    case "map_kd": current.RequestedDiffuseTexture = true; current.Diffuse = Map(rest); break;
                     case "map_ks": current.SpecularMap = Map(rest); break;
                     case "norm": case "map_kn":
                         current.Normal = Map(rest);
@@ -90,27 +99,37 @@ public static class ImportMaterials
                     }
                     string? found = ModelConverter.FindTexture(reference.Trim('"'), baseFolder);
                     if (found == null) { warnings.Add($"{current.Name}: missing texture {reference}; generated fallback used."); return null; }
-                    return Decode(File.ReadAllBytes(found), found, decodeImage, decodeBytes, warnings);
+                    return Decode(File.ReadAllBytes(found), found, decodeImage, decodeBytes, warnings, outputNames != null);
                 }
             }
         }
+        if (outputNames != null && !definitions.Keys.Any(name => !string.IsNullOrWhiteSpace(name)))
+            throw new InvalidDataException("This OBJ needs a Wavefront MTL containing newmtl definitions.");
         var inputs = new List<Input>();
-        foreach (string name in materialNames)
+        for (int i = 0; i < materialNames.Count; i++)
         {
+            string name = materialNames[i];
             if (!definitions.TryGetValue(name, out var input))
             {
                 input = new Input { Name = name };
                 warnings.Add($"{name}: no Wavefront material definition; generated white material used.");
             }
             if (input.Color.W < 1 || HasAlpha(input.Diffuse)) warnings.Add($"{name}: alpha is retained in DDS, but native transparency/cutout behavior needs material configuration.");
+            if (outputNames != null) input.Name = outputNames[i];
             inputs.Add(input);
         }
-        return Build(inputs, textureStem, warnings);
+        return Build(inputs, textureStem, warnings, token, replacement:outputNames != null);
     }
 
     public static ImportedMaterials FromGltf(ModelRoot source, string sourcePath, IReadOnlyList<Material?> orderedMaterials,
         IReadOnlyList<string> materialNames, string textureStem, List<string> warnings,
         Func<string, RgbaImage?>? decodeImage, Func<byte[], RgbaImage?>? decodeBytes = null)
+        => FromGltf(source, sourcePath, orderedMaterials, materialNames, textureStem, warnings, decodeImage, decodeBytes,
+            CancellationToken.None, replacement:false);
+
+    internal static ImportedMaterials FromGltf(ModelRoot source, string sourcePath, IReadOnlyList<Material?> orderedMaterials,
+        IReadOnlyList<string> materialNames, string textureStem, List<string> warnings,
+        Func<string, RgbaImage?>? decodeImage, Func<byte[], RgbaImage?>? decodeBytes, CancellationToken token, bool replacement)
     {
         if (orderedMaterials.Count != materialNames.Count) throw new InvalidDataException("glTF material order does not match geometry.");
         string folder = Path.GetDirectoryName(Path.GetFullPath(sourcePath))!;
@@ -118,14 +137,18 @@ public static class ImportMaterials
         if (source.ExtensionsUsed.Any(e => e.StartsWith("KHR_materials_", StringComparison.Ordinal) || e == "KHR_texture_transform")) warnings.Add("glTF material extensions (including texture transforms and advanced PBR shading) are not reproduced; core material channels only are imported.");
         for (int i = 0; i < orderedMaterials.Count; i++)
         {
+            token.ThrowIfCancellationRequested();
             var material = orderedMaterials[i];
-            var input = new Input { Name = materialNames[i] };
+            // A glTF base colour, including the specification's default white,
+            // can be represented as a one-pixel DDS without a source image.
+            var input = new Input { Name = materialNames[i], AuthoredDiffuseColour = true };
             if (material != null)
             {
                 var color = material.FindChannel("BaseColor");
                 var mr = material.FindChannel("MetallicRoughness");
                 var normal = material.FindChannel("Normal");
                 input.Color = color?.Color ?? Vector4.One;
+                input.RequestedDiffuseTexture = color?.Texture != null;
                 input.Diffuse = Channel(color);
                 input.Normal = Channel(normal);
                 input.NormalScale = normal.HasValue ? (float)normal.Value.Parameters[0].Value : 1;
@@ -155,22 +178,25 @@ public static class ImportMaterials
                 warnings.Add($"{input.Name}: texture sampler and UV transform settings are not reproduced; native UV0 sampling is used.");
                 var memory = image.Content;
                 string? sourceFile = string.IsNullOrEmpty(memory.SourcePath) ? null : ModelConverter.FindTexture(memory.SourcePath, folder);
-                return Decode(memory.Content.ToArray(), sourceFile, decodeImage, decodeBytes, warnings);
+                return Decode(memory.Content.ToArray(), sourceFile, decodeImage, decodeBytes, warnings, replacement);
             }
         }
-        return Build(inputs, textureStem, warnings);
+        return Build(inputs, textureStem, warnings, token, replacement);
     }
 
-    static ImportedMaterials Build(IReadOnlyList<Input> inputs, string stem, List<string> warnings)
+    static ImportedMaterials Build(IReadOnlyList<Input> inputs, string stem, List<string> warnings, CancellationToken token, bool replacement)
     {
         if (inputs.Count == 0) inputs = new[] { new Input() };
         // Never let source names become filenames or directives.
         stem = Regex.Replace(stem, "[^A-Za-z0-9_-]", "_");
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var materials = new List<MtlWriter.Material>();
+        var missingDiffuse = new List<int>();
         for (int i = 0; i < inputs.Count; i++)
         {
+            token.ThrowIfCancellationRequested();
             var input = inputs[i];
+            if (input.Diffuse == null && (input.RequestedDiffuseTexture || !input.AuthoredDiffuseColour)) missingDiffuse.Add(i);
             RgbaImage diffuse = Multiply(input.Diffuse ?? Solid(255, 255, 255), input.Color, true, input.Opaque);
             RgbaImage specular = input.Pbr ? Specular(input, diffuse) : Multiply(input.SpecularMap ?? Solid(255, 255, 255), input.Specular, false, true);
             RgbaImage normal = input.Normal ?? Solid(128, 128, 255);
@@ -181,26 +207,44 @@ public static class ImportMaterials
             Add(prefix + "_n.dds", normal, false, true);
             materials.Add(new MtlWriter.Material(input.Name.Replace('\r', '_').Replace('\n', '_'), prefix + "_d.dds", prefix + "_s.dds", prefix + "_n.dds"));
         }
-        return new ImportedMaterials(MtlWriter.Write(materials), files);
+        return new ImportedMaterials(MtlWriter.Write(materials), files) { UnassignedDiffuseSlots = missingDiffuse };
 
         void Add(string name, RgbaImage image, bool srgb, bool normal)
         {
+            token.ThrowIfCancellationRequested();
             int w = Power(image.Width), h = Power(image.Height);
+            if (replacement)
+            {
+                // Above the DDS size ceiling, scaling each axis independently
+                // can distort an otherwise valid material.
+                if (image.Width >= image.Height) h = w / (image.Width / image.Height);
+                else w = h / (image.Height / image.Width);
+            }
             if (w != image.Width || h != image.Height) warnings.Add($"{name}: resized {image.Width}x{image.Height} to {w}x{h} for DDS.");
             image = Filter(image, w, h, srgb, normal);
             files.Add(name, DdsWriter.Encode(image, level => Filter(level, Math.Max(1, level.Width / 2), Math.Max(1, level.Height / 2), srgb, normal)));
         }
     }
 
-    static RgbaImage? Decode(byte[] bytes, string? path, Func<string, RgbaImage?>? fileDecoder, Func<byte[], RgbaImage?>? byteDecoder, List<string> warnings)
+    static RgbaImage? Decode(byte[] bytes, string? path, Func<string, RgbaImage?>? fileDecoder, Func<byte[], RgbaImage?>? byteDecoder,
+        List<string> warnings, bool replacement)
     {
+        RgbaImage? result = null;
         try
         {
-            if (bytes.Length >= 4 && bytes[0] == 'D' && bytes[1] == 'D' && bytes[2] == 'S' && bytes[3] == ' ') return DdsImage.Decode(bytes, path ?? "embedded DDS");
-            var result = byteDecoder?.Invoke(bytes) ?? (path == null ? null : fileDecoder?.Invoke(path));
-            if (result != null) return result;
+            result = bytes.AsSpan().StartsWith("DDS "u8) ? DdsImage.Decode(bytes, path ?? "embedded DDS")
+                : byteDecoder?.Invoke(bytes) ?? (path == null ? null : fileDecoder?.Invoke(path));
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { warnings.Add($"Texture {path ?? "embedded image"}: {ex.Message}"); }
+        catch (InvalidDataException ex) when (replacement)
+        {
+            throw new InvalidDataException($"Invalid model texture {path ?? "embedded image"}. {ex.Message}", ex);
+        }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException)) { warnings.Add($"Texture {path ?? "embedded image"}: {ex.Message}"); }
+        if (result != null)
+        {
+            if (replacement) ModelTextureAspect.Validate(result.Width,result.Height);
+            return result;
+        }
         warnings.Add($"Texture {path ?? "embedded image"} could not be decoded; generated fallback used.");
         return null;
     }

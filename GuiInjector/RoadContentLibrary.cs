@@ -69,6 +69,7 @@ internal sealed class RoadContentDraft
         SelectedSeason=season;MaterialPath=next.Path;CatalogueMaterialPath=next.OriginalPath;MaterialImported=next.Imported;
     }
     internal string CatalogueMaterialPath="";
+    internal string? ImportedModelMaterial;
     internal bool MaterialImported,SharedMaterial,SharedModel;
     internal HashSet<string> SharedSeasonalPaths=new(StringComparer.OrdinalIgnoreCase);
     internal Dictionary<string,byte[]> OriginalFiles=new(StringComparer.OrdinalIgnoreCase);
@@ -254,10 +255,7 @@ internal sealed partial class RoadContentLibrary
         foreach(Match match in CatalogueMaterialTuning.TextureLine.Matches(material)){
             string file=CatalogueMaterialTuning.TexturePath(match,path,media);
             RequireExtension(file,".dds");var bytes=ReadBytes(file,64*1024*1024);
-            if(bytes.Length<128)throw new IOException("DDS header is truncated.");
-            uint w=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(16)),h=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12));
-            if(w==0||h==0||w>4096||h>4096)throw new IOException("DDS textures must be at most 4096 pixels per side.");
-            DdsImage.Decode(bytes,file);
+            ModelTextureImport.ValidateDds(bytes,file,checkAspect:false);
         }
     }
     internal static string ReadAuthoredMaterial(string path)
@@ -379,6 +377,26 @@ internal sealed partial class RoadContentLibrary
             if(!seasonal&&draft.SharedMaterial&&(draft.MaterialImported||draft.MaterialPath!=draft.CatalogueMaterialPath||TuningChanged("default")))
                 materialName=IndependentAsset("material",".mtl");
         }
+        string? pairedMaterial=null;
+        if(draft.ImportedModelMaterial!=null)
+        {
+            // A replacement may share its source filename with a different era or another
+            // local file. Reserve both names together so the model and MTL stay a pair.
+            string stem=Path.GetFileNameWithoutExtension(draft.ModelPath);
+            var originalFiles=draft.CopySource==null?draft.OriginalFiles:draft.CopiedFiles;
+            bool Occupied(string relative,string? original,bool shared) =>
+                originalFiles.ContainsKey(relative.Replace('/',Path.DirectorySeparatorChar)) &&
+                (shared || !string.Equals(original,relative,StringComparison.OrdinalIgnoreCase));
+            string? oldModel=assetSource==null?null:Text(assetSource.Data,"model");
+            string? oldMaterial=assetSource==null?null:AppearanceMaterial(assetSource.Data);
+            string pair=draft.AssetSuffix+stem;
+            for(int i=2;Occupied(pair+".nmf",oldModel,draft.SharedModel) ||
+                Occupied(pair+".mtl",oldMaterial,draft.SharedMaterial||seasonal);i++)
+                pair=draft.AssetSuffix+stem+"_"+i;
+            modelName=pair+".nmf";
+            pairedMaterial=pair+".mtl";
+            if(!seasonal&&draft.MaterialPath==draft.ImportedModelMaterial)materialName=pairedMaterial;
+        }
         string previewName=assetSource?.Data["preview"]?.GetValue<string>()??draft.AssetSuffix+"preview.png";
         if(captured==null&&assetSource!=null&&draft.AssetSuffix.Length>0&&draft.PreviewPath.Length>0&&draft.PreviewPath!=PreviewPath(assetSource.Folder,assetSource.Data))previewName=IndependentAsset("preview",".png");
         Configuration.Within(root,modelName);Configuration.Within(root,materialName);
@@ -437,9 +455,12 @@ internal sealed partial class RoadContentLibrary
             string material=CatalogueMaterialBlocks.Map(text,(submaterial,body)=>CatalogueMaterialTuning.TextureLine.Replace(body,match=>{
                 string token=match.Groups["kind"].Value.ToUpperInvariant(),slot=match.Groups["slot"].Value;
                 string texture=CatalogueMaterialTuning.TexturePath(match,path,media);
-                RequireExtension(texture,".dds");byte[] bytes=ReadBytes(texture,64*1024*1024);if(bytes.Length<128)throw new IOException("DDS header is truncated.");uint w=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(16)),h=System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12));if(w==0||h==0||w>4096||h>4096||(long)w*h>16777216)throw new IOException("DDS textures must be at most 4096 pixels per side.");DdsImage.Decode(bytes,texture);
+                RequireExtension(texture,".dds");byte[] bytes=ReadBytes(texture,64*1024*1024);
+                ModelTextureImport.ValidateDds(bytes,texture,checkAspect:false);
                 bool retained=retainedSource&&sameDirectory&&token.Contains("MTL");
                 string local=retained?Path.GetRelativePath(assetSource!.Folder,texture).Replace('\\','/'):Sibling(texturePrefix+"texture_"+textureIndex+".dds");
+                if(path==draft.ImportedModelMaterial)
+                    local=Sibling("map_"+Convert.ToHexString(SHA256.HashData(bytes))[..20].ToLowerInvariant()+".dds");
                 if(slot=="2"&&tuningChanged&&CatalogueMaterialTuning.PackNormal(settings?[submaterial] as JsonObject,assetSource?.Folder,texture,AddAsset) is {} derived){
                     bytes=derived;
                     // This material slot owns one derivative across repeated saves.
@@ -467,6 +488,7 @@ internal sealed partial class RoadContentLibrary
                 // eras/seasons previously shared the same material reference.
                 bool shared=draft.SharedSeasonalPaths.Contains(relative)||draft.SeasonalMaterials.Values.Count(s=>s.OriginalPath.Equals(state.OriginalPath,StringComparison.OrdinalIgnoreCase))>1;
                 if(!retained||shared&&TuningChanged(season))relative=IndependentAsset(season+"_material",".mtl");
+                if(pairedMaterial!=null&&state.Path==draft.ImportedModelMaterial)relative=pairedMaterial;
                 string text=retained?Encoding.UTF8.GetString(ReadBytes(state.Path,2*1024*1024)):ReadMaterial(state.Path);
                 Material(state.Path,relative,text,retained,Path.GetFileNameWithoutExtension(relative)+"_",season);
                 variants[season]=relative;
@@ -478,6 +500,7 @@ internal sealed partial class RoadContentLibrary
     internal RoadContentEntry Save(RoadContentDraft draft,bool updateDefinitions=false,
         IReadOnlyDictionary<RoadContentDraft,LightPreviewImages>? lightPreviews=null)
     {
+        using var writer=CatalogueIdentity.OpenWriter(Path.GetDirectoryName(Catalogue(draft.Kind))!);
         if(draft.Existing==null){
             CheckCatalogue(draft.Kind,draft.OriginalCatalogue);
             var current=File.Exists(Catalogue(draft.Kind))?ReadJson(Catalogue(draft.Kind))[Category(draft.Kind)]!.AsArray():new JsonArray();
@@ -520,6 +543,7 @@ internal sealed partial class RoadContentLibrary
     internal void Remove(RoadContentEntry entry)
     {
         if(!entry.IsCustom)throw new IOException("Native library entries cannot be removed.");
+        using var writer=CatalogueIdentity.OpenWriter(Path.GetDirectoryName(Catalogue(entry.Kind))!);
         var draft=Edit(entry);CheckUnchanged(draft,entry.Folder);
         string definitions=Configuration.Within(runtime,"config/infrastructure");
         if(Directory.Exists(definitions))foreach(string file in Files(definitions).Where(f=>Path.GetExtension(f).Equals(".ini",StringComparison.OrdinalIgnoreCase))){

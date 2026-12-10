@@ -6314,3 +6314,9 @@ Verification covered the published Windows picker with a low-resolution PNG and 
 Old, Mid and Late share the width and 48-DIP height of Appearance, Details, Cancel and Save. The tree season selector uses the same sizing. Longer captions and validation icons expand the shared width, and the selector moves below the tabs when the header needs more room.
 
 The light editor opens the native viewer at 00:00. Other catalogue editors default to noon. A native check with Moscow single observed night lighting and the lamp glow at startup. Moving the slider to 14:15 switched to daylight and kept that time across tab and era changes.
+
+## Catalogue model import (10 December 2026)
+
+The shared Change model window starts empty and stages OBJ, GLB or NMF with an editable set of textures per submaterial. Use model transfers the replacement to the open entry. The entry’s Save publishes the selected files in the category and adds or updates its JSON record. Reopen, discard and superseded replacement checks passed on private catalogues, including new and existing lights, assemblies, electricity and trees.
+
+The Windows x64 Release build is installed in gameDev. The installed Moscow single editor opened the blank importer. Native preview and Windows file-picker checks used an isolated catalogue.

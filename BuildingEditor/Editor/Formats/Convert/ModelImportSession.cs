@@ -19,6 +19,7 @@ public sealed class ModelImportSession
     readonly ImportedMaterials materials;
     readonly GltfAnimationSource? animation;
     readonly string stem;
+    readonly string materialName;
     public string SourcePath { get; }
     public string Name => Path.GetFileName(SourcePath);
     public int VertexCount => prepared.PreparedVertexCount;
@@ -27,10 +28,11 @@ public sealed class ModelImportSession
     public IReadOnlyList<string> Warnings { get; }
     public IReadOnlyList<ModelImportAnimation> Animations { get; }
 
-    ModelImportSession(string sourcePath, string stem, ObjModel original, ImportedMaterials materials,
+    ModelImportSession(string sourcePath, string stem, string materialName, ObjModel original, ImportedMaterials materials,
         GltfAnimationSource? animation, List<string> warnings)
     {
         SourcePath = sourcePath; this.stem = stem; this.original = original;
+        this.materialName = materialName;
         this.materials = materials; this.animation = animation;
         Animations = animation?.Clips.Select(clip => new ModelImportAnimation(clip.Index, clip.Name,
             clip.DurationSeconds, clip.UnsupportedReasons)).ToArray() ?? [];
@@ -46,7 +48,15 @@ public sealed class ModelImportSession
 
     public static ModelImportSession Open(string sourcePath,
         Func<string, RgbaImage?>? decodeImage = null, Func<byte[], RgbaImage?>? decodeBytes = null,
-        string? wavefrontMaterialPath = null)
+        string? wavefrontMaterialPath = null) =>
+        OpenCore(sourcePath, decodeImage, decodeBytes, wavefrontMaterialPath, replacement:false, CancellationToken.None);
+
+    internal static ModelImportSession OpenReplacement(string sourcePath, Func<string, RgbaImage?>? decodeImage,
+        Func<byte[], RgbaImage?>? decodeBytes, string? wavefrontMaterialPath, CancellationToken token) =>
+        OpenCore(sourcePath, decodeImage, decodeBytes, wavefrontMaterialPath, replacement:true, token);
+
+    static ModelImportSession OpenCore(string sourcePath, Func<string, RgbaImage?>? decodeImage,
+        Func<byte[], RgbaImage?>? decodeBytes, string? wavefrontMaterialPath, bool replacement, CancellationToken token)
     {
         string path = Path.GetFullPath(sourcePath);
         if (!ModelConverter.IsConvertible(path)) throw new InvalidDataException("Choose an OBJ with its MTL/textures, or a GLB model.");
@@ -61,8 +71,19 @@ public sealed class ModelImportSession
         if (Path.GetExtension(path).Equals(".obj", StringComparison.OrdinalIgnoreCase))
         {
             geometry = ObjReader.Read(path);
-            materialData = ImportMaterials.FromObj(path, geometry.Materials, stem, warnings, decodeImage, decodeBytes,
-                materialPath: wavefrontMaterialPath);
+            token.ThrowIfCancellationRequested();
+            var names = replacement ? ReplacementModelImport.SlotNames(geometry.Materials,warnings) : geometry.Materials;
+            if (replacement && wavefrontMaterialPath == null)
+            {
+                // The user chose the textures-only flow, even if an mtllib
+                // happens to exist beside the OBJ.
+                materialData = new ImportedMaterials(MtlWriter.Write(names.Select(name => (name,"blankdiffuse.dds")).ToArray()),
+                    new Dictionary<string,byte[]>()) { UnassignedDiffuseSlots = Enumerable.Range(0,names.Count).ToArray() };
+            }
+            else
+                materialData = ImportMaterials.FromObj(path, geometry.Materials, stem, warnings, decodeImage, decodeBytes,
+                    materialPath: wavefrontMaterialPath, outputNames: replacement ? names : null, token:token);
+            if (replacement) geometry = geometry with { Materials = names };
         }
         else
         {
@@ -70,14 +91,18 @@ public sealed class ModelImportSession
             geometry = GltfReader.Read(source, path, out var geometryWarnings, out _, out var bindings,
                 out var orderedMaterials, readMaterialImages: false);
             warnings.AddRange(geometryWarnings);
+            token.ThrowIfCancellationRequested();
+            if (replacement) geometry = geometry with { Materials = ReplacementModelImport.SlotNames(geometry.Materials,warnings) };
             materialData = ImportMaterials.FromGltf(source, path, orderedMaterials, geometry.Materials,
-                stem, warnings, decodeImage, decodeBytes);
+                stem, warnings, decodeImage, decodeBytes, token, replacement);
             animation = GltfAnimationImport.Inspect(source, geometry, bindings);
             if (bindings.Values.Any(binding => binding.Primitive.MorphTargetsCount > 0))
                 warnings.Add("Morph targets (shape keys) are not converted. The model uses its base mesh, and clips that animate morph weights cannot be imported.");
         }
         if (geometry.Meshes.Count == 0) throw new InvalidDataException("The selected model contains no triangle geometry.");
-        return new ModelImportSession(path, stem, geometry, materialData, animation, warnings);
+        token.ThrowIfCancellationRequested();
+        return new ModelImportSession(path, stem, replacement ? stem + ".mtl" : ModelConverter.GameMaterialName(stem),
+            geometry, materialData, animation, warnings);
     }
 
     public ModelImportFiles Export(IReadOnlyCollection<int> animationIndices, int samplesPerSecond = 30,
@@ -110,7 +135,7 @@ public sealed class ModelImportSession
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
         {
             [stem + ".nmf"] = model,
-            [ModelConverter.GameMaterialName(stem)] = new UTF8Encoding(false).GetBytes(materials.MtlText)
+            [materialName] = new UTF8Encoding(false).GetBytes(materials.MtlText)
         };
         foreach (var texture in materials.Textures) files.Add(texture.Key, texture.Value);
         var animationNames = new List<string>();
@@ -126,8 +151,8 @@ public sealed class ModelImportSession
         foreach (var clip in Animations.Where(clip => !selected.Contains(clip.Index)))
             warnings.Add($"Animation '{clip.Name}' was not imported.");
         cancellationToken.ThrowIfCancellationRequested();
-        return ModelImportFiles.Stage(stem + ".nmf", ModelConverter.GameMaterialName(stem), files,
-            animationNames, warnings, cancellationToken);
+        return ModelImportFiles.Stage(stem + ".nmf", materialName, files,
+            animationNames, warnings, cancellationToken, materials.UnassignedDiffuseSlots);
     }
 
     internal static string FileStem(string name)
@@ -151,7 +176,8 @@ public sealed class ModelImportFiles : IDisposable
     public string? MaterialPath { get; }
     public IReadOnlyList<string> AnimationPaths { get; }
     public IReadOnlyList<string> Warnings { get; }
-    public bool WasConverted => ownedFolder != null;
+    public IReadOnlyList<int> UnassignedDiffuseSlots { get; private init; } = [];
+    public bool WasConverted { get; private init; }
 
     ModelImportFiles(string modelPath, string? materialPath, string[] paths, string[] animations,
         IReadOnlyList<string> warnings, string? ownedFolder)
@@ -168,9 +194,20 @@ public sealed class ModelImportFiles : IDisposable
         return new(full, null, [full], [], [], null);
     }
 
-    internal static ModelImportFiles Stage(string model, string material, IReadOnlyDictionary<string, byte[]> files,
-        IReadOnlyList<string> animations, IReadOnlyList<string> warnings, CancellationToken token)
+    public static ModelImportFiles Stage(string model, string material, IReadOnlyDictionary<string, byte[]> files,
+        IReadOnlyList<string> animations, IReadOnlyList<string> warnings, CancellationToken token,
+        IReadOnlyList<int>? unassignedDiffuseSlots = null, bool wasConverted = true)
     {
+        token.ThrowIfCancellationRequested();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in files.Keys)
+        {
+            if (string.IsNullOrWhiteSpace(name) || Path.GetFileName(name) != name || name.EndsWith('.') || name.EndsWith(' ') ||
+                name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !names.Add(name))
+                throw new InvalidDataException("Import outputs must have unique local filenames.");
+        }
+        if (!names.Contains(model) || !names.Contains(material) || animations.Any(name => !names.Contains(name)))
+            throw new InvalidDataException("The staged package is missing a model, material or animation file.");
         string folder = Path.Combine(ImportRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
@@ -178,13 +215,13 @@ public sealed class ModelImportFiles : IDisposable
             foreach (var file in files)
             {
                 token.ThrowIfCancellationRequested();
-                if (Path.GetFileName(file.Key) != file.Key) throw new InvalidDataException("Import outputs must be local filenames.");
                 File.WriteAllBytes(Path.Combine(folder, file.Key), file.Value);
             }
             token.ThrowIfCancellationRequested();
             return new(Path.Combine(folder, model), Path.Combine(folder, material),
                 files.Keys.Select(name => Path.Combine(folder, name)).ToArray(),
-                animations.Select(name => Path.Combine(folder, name)).ToArray(), warnings.ToArray(), folder);
+                animations.Select(name => Path.Combine(folder, name)).ToArray(), warnings.ToArray(), folder)
+                { UnassignedDiffuseSlots = unassignedDiffuseSlots?.ToArray() ?? [], WasConverted = wasConverted };
         }
         catch { RemoveOwnedFolder(folder); throw; }
     }

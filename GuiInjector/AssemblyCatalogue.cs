@@ -71,8 +71,7 @@ internal sealed partial class AssemblyCatalogue
     {
         // Different entries share the same catalogue file. Serialize the final
         // compare+replace even when two launcher processes edit separate folders.
-        using var writer=new FileStream(Configuration.Within(Root,".catalogue-save.lock"),FileMode.OpenOrCreate,
-            FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
+        using var writer=CatalogueIdentity.OpenWriter(Root);
         void CheckCatalogue()
         {
             if (RoadText.BoundedText(file)!=original) throw new IOException("The catalogue changed. Reopen the item before saving.");

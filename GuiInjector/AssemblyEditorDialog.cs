@@ -5,8 +5,6 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
-using WorldOverhaul.BuildingEditor.Formats.Convert;
-using WorldOverhaul.BuildingEditor.Ui;
 using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 using static WorldOverhaul.Injector.CatalogueEditorFields;
 
@@ -37,7 +35,6 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     readonly Control? eraSelector;
     readonly CheckBox? useMid;
     readonly Dictionary<JsonObject, CatalogueRecipeEditor> recipes = new();
-    readonly List<ModelImportFiles> imports = new();
     readonly HashSet<string> invalidLimits = new();
     readonly JsonNode original;
     string era;
@@ -165,7 +162,6 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             closed = true;
             viewer.Dispose(); tuning.Dispose(); image?.Dispose();
             foreach (var item in recipes.Values) item.Dispose();
-            foreach (var item in imports) item.Dispose();
             draft.Dispose();
         };
     }
@@ -307,11 +303,9 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     async Task PickModel()
     {
         if (selected == null) return;
-        var files = await ModelImportDialog.PickAsync(this, allowAnimations: false);
-        if (files == null) return;
-        imports.Add(files);
-        draft.ImportModel(era, selected, files.ModelPath);
-        if (files.MaterialPath is {} material) draft.ImportMaterial(era, selected, material);
+        using var files = await CatalogueModelImportDialog.PickAsync(this, draft.Catalogue.GameRoot);
+        if (closed || files == null) return;
+        draft.ImportReplacement(era, selected, files.ModelPath, files.MaterialPath ?? throw new IOException("Choose a material for the model."));
         RefreshAppearance();
         notifications.Success("Model imported for " + selected.Label + ".");
     }

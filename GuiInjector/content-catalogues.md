@@ -36,7 +36,15 @@ The model table lists each part's filename, measured dimensions and triangle cou
 
 In the light editor, XYZ shows the world position stored in the NMF. For a model with multiple objects, the first drawable object's world origin is the reference. Type coordinates or use the arrows to move the whole static model and its lamps together. White axes meet at world zero in the preview. The catalogue's placement height is independent of the model coordinates. To move a single lamp, edit its own XYZ fields. Y sets height.
 
-**Change model** accepts NMF, OBJ with MTL, and GLB. A native NMF can use a same-name companion MTL. **Next** opens Details. **Save** generates a side image and a scaled top image for each distinct era appearance and publishes them with the light. An era set to **Use Mid appearance** shares Mid's previews.
+In the light editor, **Next** opens Details. **Save** generates a side image and a scaled top image for each distinct era appearance and publishes them with the light. An era set to **Use Mid appearance** shares Mid's previews.
+
+## Replace a catalogue model
+
+**Change model** and **Add model** open an empty import window. Choose a GLB to generate the NMF and its same-name game MTL from the embedded materials. For an OBJ, you can select a Wavefront MTL to convert. For an NMF, you can select a game MTL. You can also build the material by selecting a submaterial and assigning its diffuse texture in the table. Specular and bump maps are optional.
+
+The texture table accepts PNG, JPEG and DDS. Each map can be square or have a power-of-two aspect ratio in either orientation, such as 512 × 1024 or 2048 × 512. The editor converts image inputs to game DDS. A 1024 × 1000 image fails validation and the previous selection stays in place.
+
+**Use model** attaches the replacement to the open catalogue draft for preview and further editing. **Cancel** in the import window keeps the previous selection. Discarding the catalogue entry removes its staged files. Only **Save** on the catalogue entry publishes its model, material and textures in the entry’s asset directory and adds or updates its category JSON.
 
 ## Start a new item
 

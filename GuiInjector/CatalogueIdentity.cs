@@ -5,6 +5,15 @@ namespace WorldOverhaul.Injector;
 
 internal static class CatalogueIdentity
 {
+    // A catalogue JSON is shared by all entries. Serialize its snapshot check,
+    // asset publication and JSON replacement across open launcher instances.
+    internal static FileStream OpenWriter(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        return new FileStream(Configuration.Within(directory,".catalogue-save.lock"),FileMode.OpenOrCreate,
+            FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
+    }
+
     internal static string Source(JsonObject entry, bool nativeFallback = true)
     {
         if (entry["source"] is JsonValue source && source.TryGetValue<string>(out var name) && !string.IsNullOrWhiteSpace(name))

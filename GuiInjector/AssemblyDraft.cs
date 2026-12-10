@@ -17,6 +17,7 @@ internal sealed class AssemblyDraft : IDisposable
     readonly HashSet<string> useMid = new(StringComparer.Ordinal);
     readonly string scratch=Path.Combine(Path.GetTempPath(),"wo-catalogue",Guid.NewGuid().ToString("N"));
     readonly Dictionary<string,byte[]> pending=new(StringComparer.OrdinalIgnoreCase);
+    readonly CatalogueReplacementAssets replacements = new();
     string Media => Path.Combine(Catalogue.GameRoot,"media_soviet");
 
     internal AssemblyDraft(AssemblyCatalogue catalogue,JsonObject entry,bool copy=false,bool blank=false)
@@ -167,39 +168,97 @@ internal sealed class AssemblyDraft : IDisposable
     static string AssetName(byte[] bytes,string extension)=>
         "a_"+Convert.ToHexString(SHA256.HashData(bytes))[..20].ToLowerInvariant()+extension;
 
+    void WriteStaged(string relative,byte[] bytes)
+    {
+        if(pending.TryGetValue(relative,out var existing) && existing.AsSpan().SequenceEqual(bytes)) return;
+        var path=Configuration.Within(scratch,relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path,bytes);
+    }
+
     void Stage(string relative,byte[] bytes)
     {
-        var path=Configuration.Within(scratch,relative);
-        if(pending.TryGetValue(relative,out var existing) && existing.AsSpan().SequenceEqual(bytes)) return;
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllBytes(path,bytes); pending[relative]=bytes;
+        WriteStaged(relative,bytes);
+        pending[relative]=bytes;
     }
-    internal void ImportModel(string era,AssemblyPart part,string path)
+
+    static (byte[] Bytes,System.Numerics.Vector3 Size) ReadModel(AssemblyPart part,string path)
     {
-        if(part.ModelKey==null) throw new IOException("This part has procedural geometry.");
+        if(part.ModelKey==null || part.ModelOwner==null) throw new IOException("This part has procedural geometry.");
         var bytes=ReadAsset(path,".nmf");
         var bounds=NmfReader.Read(bytes,path).Bounds;
         var size=bounds.Extent;
         if(bounds.IsEmpty || !float.IsFinite(size.X)||!float.IsFinite(size.Y)||!float.IsFinite(size.Z))
             throw new IOException("The model has invalid bounds.");
-        string name=AssetName(bytes,".nmf");
-        Stage(name,bytes); part.ModelOwner![part.ModelKey]=name;
-        var view=Appearance(era);
+        return (bytes,size);
+    }
+
+    static void SetModel(JsonObject view,AssemblyPart part,string name,System.Numerics.Vector3 size)
+    {
+        part.ModelOwner![part.ModelKey!]=name;
         var dimensions=new JsonObject{["width_m"]=size.X,["height_m"]=size.Y,["length_m"]=size.Z};
         if(ReferenceEquals(view["models"],part.ModelOwner))
-            (view["model_dimensions"] ??= new JsonObject())[part.ModelKey]=dimensions;
+        {
+            if(view["model_dimensions"] is not JsonObject) view["model_dimensions"]=new JsonObject();
+            view["model_dimensions"]![part.ModelKey!]=dimensions;
+        }
         else if(part.ModelKey=="model" && ReferenceEquals(view,part.ModelOwner)) view["dimensions"]=dimensions;
     }
+
+    internal void ImportModel(string era,AssemblyPart part,string path)
+    {
+        var model=ReadModel(part,path);
+        string name=AssetName(model.Bytes,".nmf");
+        Stage(name,model.Bytes);
+        SetModel(Appearance(era),part,name,model.Size);
+    }
+
+    // Models, MTL and DDS files enter the draft together after every dependency has
+    // been read and every scratch write has completed. Each pair gets two bare,
+    // matching filenames, including in bridge catalogues that forbid subfolders.
+    internal void ImportReplacement(string era,AssemblyPart part,string modelPath,string materialPath)
+    {
+        var model=ReadModel(part,modelPath);
+        var assets=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
+        var material=ReadMaterial(materialPath,assets);
+        string stem=Path.GetFileNameWithoutExtension(modelPath);
+        bool InUse(string name) => pending.ContainsKey(name) || OriginalFiles.ContainsKey(name);
+        string candidate=stem;
+        for(int suffix=2;InUse(candidate+".nmf")||InUse(candidate+".mtl");suffix++)
+            candidate=stem+"_"+suffix;
+        assets[candidate+".nmf"]=model.Bytes;
+        assets[candidate+".mtl"]=material.Bytes;
+        foreach(var asset in assets) WriteStaged(asset.Key,asset.Value);
+        foreach(var asset in assets) pending[asset.Key]=asset.Value;
+        replacements.Track(assets.Keys);
+        replacements.Pair(candidate+".mtl");
+        var view=Appearance(era);
+        SetModel(view,part,candidate+".nmf",model.Size);
+        BindMaterial(view,part,candidate+".mtl",material);
+        CatalogueMaterialTuning.Clear(view,part.Role(view));
+    }
+
     internal void ImportMaterial(string era,AssemblyPart part,string path)
+    {
+        var view=Appearance(era);
+        var assets=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
+        var material=ReadMaterial(path,assets);
+        string name=AssetName(material.Bytes,".mtl");
+        assets[name]=material.Bytes;
+        foreach(var asset in assets) WriteStaged(asset.Key,asset.Value);
+        foreach(var asset in assets) pending[asset.Key]=asset.Value;
+        replacements.Track(assets.Keys);
+        BindMaterial(view,part,name,material);
+        CatalogueMaterialTuning.Clear(view,part.Role(view));
+    }
+
+    MaterialPackage ReadMaterial(string path,Dictionary<string,byte[]> assets)
     {
         string text=Encoding.UTF8.GetString(ReadAsset(path,".mtl")).TrimStart('\uFEFF');
         ElectricityContentLibrary.ValidateMaterialText(text);
-        var view=Appearance(era);
-        var assets=new Dictionary<string,byte[]>();
-        Package(view,part,path,text,null,(name,bytes)=>assets[name]=bytes);
-        foreach(var asset in assets) Stage(asset.Key,asset.Value);
-        CatalogueMaterialTuning.Clear(view,part.Role(view));
+        return Package(path,text,null,(name,bytes)=>assets[name]=bytes);
     }
+
     internal void SetPreview(string era,byte[] bytes)
     {
         if(bytes.Length<24 || !bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}))
@@ -217,7 +276,9 @@ internal sealed class AssemblyDraft : IDisposable
 
     // Keep imported/tuned files local and give each distinct material its own path.
     // Some bridge definitions only accept bare filenames; DDS references stay portable too.
-    void Package(JsonObject view,AssemblyPart part,string path,string text,JsonObject? settings,Action<string,byte[]> store)
+    sealed record MaterialPackage(string Text,byte[] Bytes,HashSet<string> Textures);
+
+    MaterialPackage Package(string path,string text,JsonObject? settings,Action<string,byte[]> store)
     {
         var textures=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         text=CatalogueMaterialBlocks.Map(CatalogueMaterialBlocks.ApplyColours(text,settings),(name,body)=>
@@ -231,13 +292,15 @@ internal sealed class AssemblyDraft : IDisposable
                 string token=line.Groups["kind"].Value.Contains("NOMIP",StringComparison.OrdinalIgnoreCase)?"$TEXTURE_NOMIP_MTL":"$TEXTURE_MTL";
                 return line.Groups["indent"].Value+token+" "+line.Groups["slot"].Value+" "+file+line.Groups["tail"].Value;
             }));
-        var material=new UTF8Encoding(false).GetBytes(text);
-        string materialName=AssetName(material,".mtl");
-        store(materialName,material); part.MaterialOwner[part.MaterialKey]=materialName;
-        if(part.MaterialOwner.ContainsKey("material_definition")) CatalogueMaterial.Set(part.MaterialOwner,text);
-        // A junction sign assembly lists the pole, sign and emissive maps together.
+        return new(text,new UTF8Encoding(false).GetBytes(text),textures);
+    }
+
+    static void BindMaterial(JsonObject view,AssemblyPart part,string materialName,MaterialPackage material)
+    {
+        part.MaterialOwner[part.MaterialKey]=materialName;
+        if(part.MaterialOwner.ContainsKey("material_definition")) CatalogueMaterial.Set(part.MaterialOwner,material.Text);
         foreach(var all in new[]{part.MaterialOwner["textures"],view["textures"]}.OfType<JsonArray>().Distinct())
-            foreach(string file in textures) if(!all.Any(node=>node?.GetValue<string>()==file)) all.Add(file);
+            foreach(string file in material.Textures) if(!all.Any(node=>node?.ToString()==file)) all.Add(file);
     }
 
     internal void CheckOriginalFiles()
@@ -285,7 +348,10 @@ internal sealed class AssemblyDraft : IDisposable
                 if(settings!=null && !JsonNode.DeepEquals(settings,CatalogueMaterialTuning.Records(before,role)))
                 {
                     string path=Resolve(part.Material);
-                    Package(view,part,path,RoadText.BoundedText(path),settings,Keep);
+                    var material=Package(path,RoadText.BoundedText(path),settings,Keep);
+                    string materialName=replacements.IsPaired(part.Material) ? part.Material : AssetName(material.Bytes,".mtl");
+                    Keep(materialName,material.Bytes);
+                    BindMaterial(view,part,materialName,material);
                 }
             }
         }
@@ -294,6 +360,7 @@ internal sealed class AssemblyDraft : IDisposable
             foreach(string era in useMid) eras[era]=eras["mid"]!.DeepClone();
             eras["default"]=eras["mid"]!.DeepClone();
         }
+        replacements.RemoveUnused(data,assets,OriginalFiles.Keys);
         if(Catalogue.Family=="road_bridges") AssemblySpecialParts.ValidateBridge(data,Folder,assets);
         Catalogue.Publish(this,data,assets);
     }

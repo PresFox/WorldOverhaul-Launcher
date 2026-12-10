@@ -23,6 +23,7 @@ internal sealed class ElectricityContentDraft
     internal Vector3? WireReference { get; set; }
     internal byte[]? PendingPreview { get; set; }
     internal Dictionary<string, byte[]> PendingAssets { get; } = new();
+    internal CatalogueReplacementAssets Replacements { get; } = new();
     internal Dictionary<string, string> ImportedModels { get; } = new();
     internal Dictionary<string, string> ImportedMaterials { get; } = new();
     internal Dictionary<string, string> ImportedMaterialTexts { get; } = new();
@@ -184,6 +185,7 @@ internal sealed class ElectricityContentDraft
 internal sealed class ElectricityContentLibrary
 {
     readonly string root, catalogue, media;
+    internal string GameRoot => Path.GetDirectoryName(media)!;
     internal ElectricityContentLibrary(string runtimeRoot)
     {
         root = Configuration.Within(runtimeRoot, "vfx/infrastructure/content/electricity");
@@ -247,25 +249,52 @@ internal sealed class ElectricityContentLibrary
         string folder = Configuration.Within(root, ".blank-" + Guid.NewGuid().ToString("N"));
         return new(new ElectricityContentEntry("", "", category, "Custom", folder, "", data), original, blank: true) { IsNew = true };
     }
-    internal void ImportModel(ElectricityContentDraft draft, string role, string path)
+    static (byte[] Bytes,JsonObject Dimensions) ReadModel(ElectricityContentDraft draft,string role,string path)
     {
         if (!draft.Roles.Contains(role) || !Path.GetExtension(path).Equals(".nmf", StringComparison.OrdinalIgnoreCase)) throw new IOException("Choose an NMF model for an existing model role.");
         byte[] bytes = ImportBytes(path);
         var model = WorldOverhaul.BuildingEditor.Formats.NmfReader.Read(bytes, path); var extent = model.Bounds.Extent;
         if (model.Bounds.IsEmpty || !float.IsFinite(extent.X) || !float.IsFinite(extent.Y) || !float.IsFinite(extent.Z)) throw new IOException("Invalid model bounds.");
-        if (draft.Data["model_dimensions"] is not JsonObject) draft.Data["model_dimensions"] = new JsonObject();
-        draft.Data["model_dimensions"]![role] = new JsonObject { ["width_m"] = extent.X, ["height_m"] = extent.Y, ["length_m"] = extent.Z };
-        string relative = "import_" + Guid.NewGuid().ToString("N") + "/" + Path.GetFileName(path);
-        draft.PendingAssets[relative] = bytes; draft.Data["models"]![role] = relative; draft.ImportedModels[role] = Path.GetFullPath(path);
+        return (bytes,new JsonObject { ["width_m"] = extent.X, ["height_m"] = extent.Y, ["length_m"] = extent.Z });
     }
-    internal void ImportMaterial(ElectricityContentDraft draft, string role, string path, string? variantId = null)
+
+    static void SetModel(ElectricityContentDraft draft,string role,string path,string relative,(byte[] Bytes,JsonObject Dimensions) model)
+    {
+        if (draft.Data["model_dimensions"] is not JsonObject) draft.Data["model_dimensions"] = new JsonObject();
+        draft.Data["model_dimensions"]![role] = model.Dimensions;
+        draft.PendingAssets[relative] = model.Bytes;
+        draft.Data["models"]![role] = relative;
+        draft.ImportedModels[role] = path;
+    }
+
+    internal void ImportModel(ElectricityContentDraft draft, string role, string path)
+    {
+        string relative = "import_" + Guid.NewGuid().ToString("N") + "/" + Path.GetFileName(path);
+        SetModel(draft,role,Path.GetFullPath(path),relative,ReadModel(draft,role,path));
+    }
+
+    internal void ImportReplacement(ElectricityContentDraft draft,string role,string modelPath,string materialPath,string? variantId)
+    {
+        var model = ReadModel(draft,role,modelPath);
+        string absolute = Path.GetFullPath(modelPath);
+        string relative = "import_" + Guid.NewGuid().ToString("N") + "/" + Path.GetFileName(absolute);
+        // All model bytes and metadata are ready. The material importer validates its
+        // full DDS set before committing the paired files to this detached draft.
+        ImportMaterial(draft,role,materialPath,variantId,Path.ChangeExtension(relative,".mtl"));
+        SetModel(draft,role,absolute,relative,model);
+        draft.Replacements.Track([relative]);
+        draft.Replacements.Pair(Path.ChangeExtension(relative,".mtl"));
+    }
+
+    internal void ImportMaterial(ElectricityContentDraft draft, string role, string path, string? variantId = null, string? relativePath = null)
     {
         var owner = draft.Owner(variantId);
         if (owner["materials"]?[role] is not JsonObject || !Path.GetExtension(path).Equals(".mtl", StringComparison.OrdinalIgnoreCase)) throw new IOException("Choose an MTL for an existing material role.");
         string originalText = Encoding.UTF8.GetString(ImportBytes(path)).TrimStart('\uFEFF');
         _ = NormalizeMaterial(originalText);
         string text = originalText;
-        string folder = "import_" + Guid.NewGuid().ToString("N");
+        relativePath ??= "import_" + Guid.NewGuid().ToString("N") + "/" + Path.GetFileName(path);
+        string folder = relativePath[..relativePath.LastIndexOf('/')];
         var assets = new Dictionary<string, byte[]>();
         var textures = new List<string>();
         int textureIndex = 0;
@@ -283,40 +312,22 @@ internal sealed class ElectricityContentLibrary
         });
         if (textures.Count == 0) throw new IOException("The material must reference a local DDS texture.");
         var material = (JsonObject)owner["materials"]![role]!.DeepClone();
-        material["material"] = folder + "/" + Path.GetFileName(path);
+        material["material"] = relativePath;
         material.Remove("file"); material.Remove("material_definition");
         assets[material["material"]!.GetValue<string>()] = new UTF8Encoding(false).GetBytes(text);
         foreach (var asset in assets) draft.PendingAssets[asset.Key] = asset.Value;
+        draft.Replacements.Track(assets.Keys);
         owner["materials"]![role] = material; draft.ImportedMaterials[ElectricityContentDraft.MaterialKey(role, variantId)] = Path.GetFullPath(path);
         draft.ImportedMaterialTexts[ElectricityContentDraft.MaterialKey(role, variantId)] = originalText;
         CatalogueMaterialTuning.Clear(owner, role);
         var list = owner["textures"] as JsonArray ?? new JsonArray();
         if (list.Parent == null) owner["textures"] = list;
-        foreach (string texture in textures) if (!list.Any(n => n?.GetValue<string>() == texture)) list.Add(texture);
+        foreach (string texture in textures) if (!list.Any(n => n?.ToString() == texture)) list.Add(texture);
     }
     internal static void ValidateTexture(byte[] bytes, string name)
     {
-        if (bytes.Length < 128 || !bytes.AsSpan(0, 4).SequenceEqual(new byte[] { 68, 68, 83, 32 })) throw new IOException("Invalid DDS texture: " + name);
-        uint width = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(16));
-        uint height = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12));
-        if (width == 0 || height == 0 || width > 4096 || height > 4096) throw new IOException("DDS dimensions must be 1-4096: " + name);
-        uint U32(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset));
-        if (U32(4) != 124 || U32(76) != 32) throw new IOException("Invalid DDS header sizes: " + name);
-        if (U32(84) == 0x30315844) {
-            // Authored catalogue pylons include BC7. The legacy CPU preview decoder
-            // does not support it; validate its actual 2D block payload without conversion.
-            if (bytes.Length < 148 || U32(132) != 3 || U32(136) != 0 || U32(140) != 1)
-                throw new IOException("Only a single 2D DX10 DDS texture is supported: " + name);
-            int block = U32(128) switch { 71 or 72 or 80 or 81 => 8, 74 or 75 or 77 or 78 or 83 or 84 or 95 or 96 or 98 or 99 => 16, _ => throw new IOException("Unsupported DX10 DDS block format: " + name) };
-            uint levels = Math.Max(1, U32(28)), maximum = 1; uint largest = Math.Max(width, height);
-            while (largest > 1) { largest >>= 1; maximum++; }
-            if (levels > maximum) throw new IOException("Invalid DDS mip count: " + name);
-            long required = 148;
-            for (uint mip = 0, w = width, h = height; mip < levels; mip++, w = Math.Max(1, w / 2), h = Math.Max(1, h / 2)) required += (long)((w + 3) / 4) * ((h + 3) / 4) * block;
-            if (bytes.LongLength < required) throw new IOException("Truncated DX10 DDS texture: " + name);
-            return;
-        }
-        _ = WorldOverhaul.BuildingEditor.Formats.DdsImage.Decode(bytes, name);
+        try { ModelTextureImport.ValidateDds(bytes, name, checkAspect: false); }
+        catch (InvalidDataException ex) { throw new IOException(ex.Message, ex); }
     }
     internal static void ValidateMaterialText(string text) => _ = NormalizeMaterial(text);
     static string NormalizeMaterial(string text)
@@ -403,7 +414,8 @@ internal sealed class ElectricityContentLibrary
                     });
                 });
                 ValidateMaterialText(material);
-                binding["material"] = directory + Store(directory, "m_", ".mtl", Encoding.UTF8.GetBytes(material));
+                if (draft.Replacements.IsPaired(relative)) assets[relative] = Encoding.UTF8.GetBytes(material);
+                else binding["material"] = directory + Store(directory, "m_", ".mtl", Encoding.UTF8.GetBytes(material));
             }
         }
         PrepareOwner(data, draft.Entry.Data);
@@ -418,6 +430,7 @@ internal sealed class ElectricityContentLibrary
 
     internal ElectricityContentEntry Save(ElectricityContentDraft draft)
     {
+        using var writer=CatalogueIdentity.OpenWriter(root);
         Check(draft.OriginalCatalogue); draft.CheckAssets(); draft.ValidateAssets();
         var document = Parse(draft.OriginalCatalogue); var entries = Items(document);
         var data = draft.Prepared();
@@ -448,6 +461,7 @@ internal sealed class ElectricityContentLibrary
         }
         var assets = new Dictionary<string,byte[]>(draft.PendingAssets,StringComparer.OrdinalIgnoreCase);
         PrepareAdjustedMaterials(draft,data,assets);
+        draft.Replacements.RemoveUnused(data,assets,draft.OriginalAssets.Keys);
         string? stage = null; bool published = false;
         var written = new List<string>();
         try {
@@ -461,15 +475,16 @@ internal sealed class ElectricityContentLibrary
                     File.Copy(draft.Local(asset.Key), destination);
                 }
             }
-            foreach (var asset in assets) {
-                string target = Configuration.Within(writeFolder, asset.Key);
-                if (File.Exists(target)) throw new IOException("Imported asset destination already exists.");
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.WriteAllBytes(target, asset.Value); written.Add(target);
+            void WriteNew(string filename, byte[] bytes)
+            {
+                string path = Configuration.Within(writeFolder,filename);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                using var output = new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                written.Add(path);
+                output.Write(bytes);
             }
-            if (previewName != null) {
-                string path = Configuration.Within(writeFolder, previewName);
-                File.WriteAllBytes(path, preview!); written.Add(path);
-            }
+            foreach (var asset in assets) WriteNew(asset.Key,asset.Value);
+            if (previewName != null) WriteNew(previewName,preview!);
             if (draft.IsNew) entries.Add(data); else entries[index] = data;
             string text = document.ToJsonString(new JsonSerializerOptions(JsonSerializerOptions.Default) { WriteIndented = true });
             string old = Encoding.UTF8.GetString(draft.OriginalCatalogue);

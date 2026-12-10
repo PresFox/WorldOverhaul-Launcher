@@ -146,7 +146,14 @@ internal static class AssemblyCatalogueTests
         edit.Data["name"] = "Edited conveyor";
         var role = edit.Parts("old").Single(part => part.ModelKey == "secondary");
         var primary = edit.Parts("old").Single(part => part.ModelKey == "primary");
-        edit.ImportModel("old", role, edit.Resolve(primary.Model!));
+        var unchanged=edit.Data.DeepClone();
+        Reject(()=>edit.ImportReplacement("old",role,edit.Resolve(primary.Model!),Path.Combine(fixture,"missing.mtl")),
+            "A broken replacement was accepted");
+        Check(JsonNode.DeepEquals(unchanged,edit.Data),"An invalid material changed the assembly model");
+        edit.ImportReplacement("old",role,edit.Resolve(primary.Model!),edit.Resolve(primary.Material));
+        string previousModel=role.Model!,previousMaterial=role.Material;
+        edit.ImportReplacement("old",role,edit.Resolve(primary.Model!),edit.Resolve(primary.Material));
+        Check(Path.ChangeExtension(role.Model,".mtl")==role.Material,"Replacement NMF and MTL basenames differ");
         Check(role.Model != primary.Model && File.Exists(edit.Resolve(role.Model!)), "Model import was not staged");
         Check(JsonNode.DeepEquals(Read(file), document) && JsonNode.DeepEquals(entry, row) &&
             !File.Exists(Path.Combine(folder, role.Model!)), "Editing changed the source before Save");
@@ -155,6 +162,8 @@ internal static class AssemblyCatalogueTests
         edited["era"]!["default"] = edited["era"]!["mid"]!.DeepClone();
         expected[family]!.AsArray()[0] = edited;
         edit.Save();
+        Check(!File.Exists(Path.Combine(folder,previousModel)) && !File.Exists(Path.Combine(folder,previousMaterial)),
+            "A superseded assembly model or material was published");
         Check(JsonNode.DeepEquals(Read(file), expected), "Save changed a sibling, an untouched era, or unknown metadata");
         var reopened = new AssemblyCatalogue(fixture, family);
         using (var read = reopened.Edit(reopened.Entries.Single(item => reopened.Id(item) == id)))

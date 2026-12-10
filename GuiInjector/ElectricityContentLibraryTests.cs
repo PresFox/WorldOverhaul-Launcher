@@ -133,8 +133,13 @@ internal static class ElectricityContentLibraryTests
         var source = sourceLibrary.Edit(sourceLibrary.Load().First(e => e.Category == "overhead"));
         var imported = library.Edit(library.Load().Single(e => e.Id == source.Entry.Id));
         string importRole = source.Roles.First();
-        library.ImportModel(imported, importRole, source.Asset(importRole));
-        library.ImportMaterial(imported, importRole, source.MaterialPath(importRole));
+        var beforeReplacement=imported.Data.DeepClone();
+        Reject(()=>library.ImportReplacement(imported,importRole,source.Asset(importRole),Path.Combine(fixture,"missing.mtl"),null),
+            "Accepted a replacement missing its material");
+        Require(JsonNode.DeepEquals(beforeReplacement,imported.Data) && imported.PendingAssets.Count==0,
+            "An invalid replacement changed the draft or its files");
+        library.ImportReplacement(imported,importRole,source.Asset(importRole),source.MaterialPath(importRole),null);
+        string previousDirectory=Path.GetDirectoryName((string)imported.Data["models"]![importRole]!)!;
         string privateMedia=Path.Combine(Path.GetDirectoryName(fixture)!,"media_soviet");Directory.CreateDirectory(privateMedia);
         string sourceMedia=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(runtime))!,"media_soviet");
         File.Copy(Path.Combine(sourceMedia,"blankbump.dds"),Path.Combine(privateMedia,"blankbump.dds"));
@@ -146,7 +151,7 @@ internal static class ElectricityContentLibraryTests
         string mixedMaterial=Path.Combine(importFolder,"mixed.mtl");
         File.WriteAllText(mixedMaterial,"; preserve comment\n$SUBMATERIAL first\n$TEXTURE_MTL 0 blankbump.dds\n$TEXTURE 2 blankbump.dds\n$SPECULARPOWER 7\n$END\n");
         byte[] mixedSourceBefore=File.ReadAllBytes(mixedMaterial);
-        library.ImportMaterial(imported,importRole,mixedMaterial);
+        library.ImportReplacement(imported,importRole,source.Asset(importRole),mixedMaterial,null);
         CheckPreviewReferences(imported,importRole,privateMedia);
         Require(File.ReadAllBytes(mixedMaterial).AsSpan().SequenceEqual(mixedSourceBefore),"Preview import never rewrites source MTL");
         Require(File.ReadAllBytes(Path.Combine(privateMedia,"blankbump.dds")).AsSpan().SequenceEqual(nativeTexture)&&File.ReadAllBytes(Path.Combine(importFolder,"blankbump.dds")).AsSpan().SequenceEqual(localTexture),"Preview import never rewrites source textures");
@@ -156,6 +161,10 @@ internal static class ElectricityContentLibraryTests
         Require(imported.PendingAssets[storedDirectory+"/texture_0.dds"].AsSpan().SequenceEqual(localTexture),"MTL texture resolved beside selected material");
         Require(imported.PendingAssets[storedDirectory+"/texture_1.dds"].AsSpan().SequenceEqual(nativeTexture),"Native texture resolved from selected installation");
         var savedImport = library.Save(imported); var loadedImport = library.Edit(savedImport);
+        Require(!Directory.Exists(loadedImport.Local(previousDirectory)) && !loadedImport.Data.ToJsonString().Contains(previousDirectory,StringComparison.Ordinal),
+            "Unused model, material or textures from an earlier replacement were published");
+        Require(Path.ChangeExtension(loadedImport.Asset(importRole),".mtl")==loadedImport.MaterialPath(importRole),
+            "Replacement did not save its MTL beside the NMF with the same basename");
         CheckPreviewReferences(loadedImport,importRole,privateMedia);
         Require(File.Exists(loadedImport.Asset(importRole)) && File.Exists(loadedImport.MaterialPath(importRole)), "Imported assets committed");
         Require(loadedImport.MaterialText(importRole).Contains("_MTL"), "Imported material uses local textures");

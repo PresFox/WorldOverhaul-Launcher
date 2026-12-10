@@ -74,8 +74,11 @@ internal sealed partial class RoadContentLibrary
                     // A material or mesh can be shared by several placements within one definition.
                     // Give changed content an export-compatible alias if another placement still needs the original.
                     bool shared=InfrastructureDefinitions.Directives(outside).Any(d=>d.Value.Equals(oldPath,StringComparison.OrdinalIgnoreCase));
-                    string target=shared?Path.GetFileNameWithoutExtension(libraryName)+"_"+Convert.ToHexString(SHA256.HashData(bytes))[..12].ToLowerInvariant()+Path.GetExtension(libraryName):oldPath;
-                    WriteAsset(target,bytes,!shared);return target;
+                    if(!shared&&ExportName(libraryName,oldPath)){
+                        WriteAsset(oldPath,bytes,true);return oldPath;
+                    }
+                    string target=Path.GetFileNameWithoutExtension(libraryName)+"_"+Convert.ToHexString(SHA256.HashData(bytes))[..12].ToLowerInvariant()+Path.GetExtension(libraryName);
+                    WriteAsset(target,bytes,false);return target;
                 }
                 // A previous export or another placement may already use this texture name.
                 // Keep that copy intact and reference a content-addressed alias when needed.

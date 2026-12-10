@@ -7,7 +7,7 @@ namespace WorldOverhaul.Injector;
 internal static class CatalogueMaterialTuning
 {
     internal const string Key = "editor_material_adjustments";
-    internal static readonly Regex TextureLine = new(@"(?im)^(?<indent>[ \t]*)\$(?<kind>TEXTURE(?:_NOMIP_MTL|_MTL_NOMIP|_NOMIP|_MTL)?)[ \t]+(?<slot>\d+)[ \t]+(?<file>""[^""\r\n]+""|[^;#\r\n]+?)(?<tail>[ \t]*(?:[;#][^\r\n]*)?)(?=\r*$)");
+    internal static readonly Regex TextureLine = new(@"(?im)^(?<indent>[ \t]*)\$(?<kind>TEXTURE(?:_NOMIP_MTL|_MTL_NOMIP|_NOMIP|_MTL)?)[ \t]+(?<slot>\d+)[ \t]+(?<file>""[^""\r\n]+""|[^;#\r\n]+?)(?<tail>[ \t]*(?:(?:[;#]|//)[^\r\n]*)?)(?=\r*$)");
 
     internal static JsonObject? Records(JsonObject appearance, string role) => appearance[Key]?[role] as JsonObject;
 

@@ -1,5 +1,4 @@
-﻿using WorldOverhaul.BuildingEditor.Ui;
-using WorldOverhaul.BuildingEditor.Formats.Convert;
+﻿using WorldOverhaul.BuildingEditor.Formats.Convert;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -198,50 +197,23 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
     {
         ModelImportFiles? imported=null;
         try{
-            imported=await ModelImportDialog.PickAsync(this,allowAnimations:false);
+            imported=await CatalogueModelImportDialog.PickAsync(this,Path.GetDirectoryName(runtime)!);
             if(imported==null||closed)return;
-            string? companion=imported.MaterialPath;
-            if(draft.Kind==RoadContentKind.Lights&&companion==null){
-                companion=await LightModelMaterialAsync(imported.ModelPath);
-                if(companion==null||closed)return;
-            }
-            if(companion!=null&&!string.Equals(companion,AssetPath(material),StringComparison.OrdinalIgnoreCase)){
-                library.ValidateMaterial(companion);
-                CatalogueMaterialTuning.Clear(draft.ActiveData,draft.Active.MaterialRole);
-                draft.Active.MaterialImported=true;
-                SetAsset(material,companion);
-            }
+            string companion=imported.MaterialPath ?? throw new InvalidDataException("The imported model needs a material.");
+            library.ValidateMaterial(companion);
+            materialControls.FlushPending();
+            CatalogueMaterialTuning.Clear(draft.ActiveData,draft.Active.MaterialRole);
+            draft.Active.MaterialImported=true;
+            draft.Active.ImportedModelMaterial=companion;
+            SetAsset(material,companion);
             SetAsset(model,imported.ModelPath);
             modelImports.Add(imported);
             imported=null;
             RefreshModel();
-            if(modelPreviewIssue==null)notifications.Success("Model imported.");
+            if(modelPreviewIssue==null)notifications.Success("Model ready. Save the catalogue entry to keep it.");
         }
         catch(Exception ex){if(!closed)notifications.Error(ex.Message);}
         finally{imported?.Dispose();}
-    }
-
-    private async Task<string?> LightModelMaterialAsync(string modelPath)
-    {
-        // A catalogue NMF can share its material with other models. Its filename alone
-        // does not identify that material, so keep the selected appearance's pairing.
-        if(string.Equals(modelPath,draft.ModelPath,StringComparison.OrdinalIgnoreCase)&&File.Exists(draft.MaterialPath))
-            return draft.MaterialPath;
-        var known=Appearances.Where(a=>string.Equals(a.ModelPath,modelPath,StringComparison.OrdinalIgnoreCase))
-            .Select(a=>a.MaterialPath).Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
-        if(known.Length==1)return known[0];
-
-        string sibling=Path.ChangeExtension(modelPath,".mtl");
-        if(File.Exists(sibling))return sibling;
-        string directory=Path.GetDirectoryName(modelPath)!;
-        var candidates=Directory.EnumerateFiles(directory,"*.mtl").Take(2).ToArray();
-        if(candidates.Length==1)return candidates[0];
-        var files=await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {
-            Title="Choose the material for "+Path.GetFileName(modelPath),AllowMultiple=false,
-            SuggestedStartLocation=await StorageProvider.TryGetFolderFromPathAsync(directory),
-            FileTypeFilter=[new FilePickerFileType("Game material"){Patterns=["*.mtl"]}]
-        });
-        return files.Count==0?null:files[0].TryGetLocalPath()??throw new IOException("Choose a local MTL file.");
     }
 
     private static string AssetPath(TextBox box)=>box.Tag as string??"";

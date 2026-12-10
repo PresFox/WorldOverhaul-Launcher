@@ -1,4 +1,3 @@
-using WorldOverhaul.BuildingEditor.Ui;
 using WorldOverhaul.BuildingEditor.Formats.Convert;
 using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 using Avalonia;
@@ -226,11 +225,18 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         try{
             if(key=="model"){
                 if(top is not Window owner)return;
-                var imported=await ModelImportDialog.PickAsync(owner,allowAnimations:false);if(imported==null)return;
-                if(disposed){imported.Dispose();return;}modelImports.Add(imported);
-                if(imported.MaterialPath is string material){library.ImportAsset(draft,"material",material);ShowFilename("material");}
-                library.ImportAsset(draft,"model",imported.ModelPath);ShowFilename(key);
-                RefreshAssetIssues();RefreshNativePreview();notifications.Success("Model imported.");return;
+                var imported=await CatalogueModelImportDialog.PickAsync(owner,Path.GetDirectoryName(library.RuntimeRoot)!);
+                if(imported==null)return;
+                try {
+                    if(disposed)return;
+                    library.ImportModelPair(draft,imported.ModelPath,imported.MaterialPath
+                        ?? throw new InvalidDataException("The imported model needs a material."),selectedRole);
+                    modelImports.Add(imported);
+                    imported=null;
+                } finally { imported?.Dispose(); }
+                ShowFilename(key);ShowFilename(selectedRole);
+                RefreshAssetIssues();RefreshNativePreview();
+                notifications.Success("Model ready. Save the catalogue entry to keep it.");return;
             }
             string[] patterns=key.StartsWith("preview",StringComparison.Ordinal)?["*.png","*.dds"]:["*.mtl"];
             var result=await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions{Title="Choose tree "+key.Replace('_',' '),AllowMultiple=false,FileTypeFilter=[new FilePickerFileType("Tree asset"){Patterns=patterns}]});
