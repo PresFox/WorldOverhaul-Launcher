@@ -162,12 +162,13 @@ internal static class ConstructionCostPresentation
         }
         return result;
     }
-    private static Control ResourceHeader(string resource,string name,IReadOnlyDictionary<string,ConstructionResources.Resource> definitions,
+    internal static Control ResourceHeader(string resource,string name,IReadOnlyDictionary<string,ConstructionResources.Resource> definitions,
         string gameRoot,ICollection<Bitmap> images,bool compact)
     {
         var header=new StackPanel {Orientation=Orientation.Horizontal,Spacing=6};
         string iconPath=definitions.GetValueOrDefault(resource)?.IconPath??"";
-        if(iconPath.Length==0)iconPath=Path.Combine(gameRoot,"media_soviet/resources",resource+".png");
+        if(iconPath.Length==0 && gameRoot.Length>0 && Path.GetFileName(resource)==resource)
+            iconPath=Path.Combine(gameRoot,"media_soviet/resources",resource+".png");
         if(File.Exists(iconPath))try {
             var bitmap=new Bitmap(iconPath);images.Add(bitmap);
             header.Children.Add(new Image {Source=bitmap,Width=compact?16:22,Height=compact?16:22});

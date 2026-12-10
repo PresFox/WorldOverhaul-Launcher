@@ -118,10 +118,17 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         save = ActionButton("Save changes", "SaveAssembly", "saveAction", () => _ = Run(Save));
         var cancel = ActionButton("Cancel", "CancelAssembly", "secondaryAction", () => Close(false));
         var details = new StackPanel { Spacing = 8 };
+        if (IsRoadBridge)
+            details.Children.Add(new TextBlock { Text = "General", FontSize = 16, FontWeight = FontWeight.SemiBold });
         details.Children.Add(Pair(TextField("name", "Name"), SourceField("AssemblySource", CatalogueIdentity.Source(draft.Data))));
         details.Children.Add(TextField("description", "Description"));
         var classification = new List<Control>();
-        if (draft.Data["tags"] is JsonArray tags && tags.All(tag => tag is JsonValue value && value.TryGetValue<string>(out _)))
+        if (IsRoadBridge)
+        {
+            details.Children.Add(Pair(Limit("max_width_m", "Maximum combined lane width (m)", optional: true),
+                Limit("max_speed_kmh", "Maximum speed (km/h)", optional: true)));
+        }
+        else if (draft.Data["tags"] is JsonArray tags && tags.All(tag => tag is JsonValue value && value.TryGetValue<string>(out _)))
         {
             tagEditor = new CatalogueTagEditor("AssemblyTags", tags.Select(t => t!.GetValue<string>()), () =>
             {
@@ -199,8 +206,6 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             return CatalogueAppearanceTable.ScrollableSection("Catalogue preview", FileAction(thumbnail, generate));
 
         var body = new StackPanel { Spacing = 8, Margin = new(12, 0, 12, 8) };
-        body.Children.Add(Pair(Limit("max_width_m", "Maximum combined lane width (m)", optional: true),
-            Limit("max_speed_kmh", "Maximum speed (km/h)", optional: true)));
         var alignment = new ComboBox
         {
             Name = "AssemblyBridgeAlignment", ItemsSource = new[] { "Straight", "Curved" },

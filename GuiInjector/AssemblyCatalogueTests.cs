@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -107,13 +106,37 @@ internal static class AssemblyCatalogueTests
             var editor = new AssemblyEditorDialog(draft);
             _ = editor.ShowDialog<bool>(owner);
             CatalogueTabTests.Details(editor);
-            var grid = editor.GetVisualDescendants().OfType<UniformGrid>().First(g => g.Name == "CataloguePhaseResources");
-            Check(grid.Columns == 2 && grid.Children[0].Bounds.Y == grid.Children[1].Bounds.Y &&
-                grid.Children[0].Bounds.Right < grid.Children[1].Bounds.Left, family+" resources should share a row");
-            owner.Width = 560; Dispatcher.UIThread.RunJobs(); editor.UpdateLayout();
-            Check(grid.Columns == 1 && grid.Children[0].Bounds.Bottom <= grid.Children[1].Bounds.Top,
-                family+" resources should stack when narrow");
-            var amount = grid.GetVisualDescendants().OfType<NumericUpDown>().First();
+            editor.UpdateLayout();
+            var rows = editor.GetVisualDescendants().OfType<StackPanel>()
+                .Where(panel => panel.Name == "CataloguePhaseResources").ToArray();
+            var phases = row["construction_phases"]!.AsArray();
+            Check(rows.Length == phases.Count, family+" should have one resource row per phase");
+            ScrollViewer Scroller(StackPanel panel) => panel.GetVisualAncestors().OfType<ScrollViewer>().First();
+            void CheckSingleRows()
+            {
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    var resources = rows[i].Children;
+                    Check(resources.Count == phases[i]!["cost"]!.AsObject().Count,
+                        family+" phase lost a resource editor");
+                    for (int j = 1; j < resources.Count; j++)
+                        Check(resources[j].Bounds.Top == resources[0].Bounds.Top &&
+                            resources[j].Bounds.Left > resources[j - 1].Bounds.Right,
+                            family+" phase resources should share one row");
+                }
+            }
+            CheckSingleRows();
+            Check(rows.Select(Scroller).All(scroll => scroll.Viewport.Width > 0 && scroll.Extent.Width <= scroll.Viewport.Width + 1),
+                family+" installed recipes should fit at normal width");
+            var scroller = Scroller(rows[0]);
+            scroller.MaxWidth = 180;
+            editor.UpdateLayout();
+            CheckSingleRows();
+            double overflow = scroller.Extent.Width - scroller.Viewport.Width;
+            scroller.Offset = new Vector(overflow, 0);
+            Check(overflow > 0 && Math.Abs(scroller.Offset.X - overflow) < 1,
+                family+" resources beyond the narrow viewport should be reachable by scrolling");
+            var amount = rows[0].GetVisualDescendants().OfType<NumericUpDown>().First();
             decimal updated = amount.Value!.Value + .125m;
             string id = amount.Name!["ContentCost_".Length..];
             amount.Value = updated;

@@ -164,6 +164,10 @@ internal static class AssemblyRequiredFieldsTests
         deck.Text = "140"; Pump();
         Click(editor, "CatalogueNext");
         var save = Find<Button>(editor, "SaveAssembly");
+        var width = Find<TextBox>(editor, "AssemblyLimit_max_width_m");
+        var speed = Find<TextBox>(editor, "AssemblyLimit_max_speed_kmh");
+        Check(width.IsEffectivelyVisible && speed.IsEffectivelyVisible && !alignment.IsEffectivelyVisible,
+            "The bridge width and speed limits belong in General on Details; Alignment belongs on Appearance");
         Check(save.IsEffectivelyVisible && !save.IsEnabled && AutomationProperties.GetHelpText(save)?.Contains("100%") == true,
             "Save must be on Details and explain the invalid bridge limit");
         deck.Text = previous; Pump();
