@@ -85,7 +85,7 @@ RoadJunctionControls prepare_road_junction_controls(std::span<const managed::Man
                 if(control.signalGroup==0) {
                     const auto arm=std::find_if(junction.approaches.begin(),junction.approaches.end(),
                         [&](const auto& approach){return approach.id==control.approach;});
-                    if(arm!=junction.approaches.end())control.priority=arm->segmentId==preview_main_road_id?
+                    if(arm!=junction.approaches.end())control.priority=arm->segmentId==preview_cross_left_road_id?
                         traffic::PriorityRule::Priority:traffic::PriorityRule::Yield;
                 }
                 control.signalGroup=0;

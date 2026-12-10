@@ -6331,6 +6331,6 @@ The Windows x64 launcher and native viewer are installed in gameDev. The install
 
 ## Junction catalogue editor (10 December 2026)
 
-The editor shows one four-way crossing using the road editor’s geometry and control placement. Two approaches demonstrate traffic lights and the other two demonstrate the priority and give way signs. The optional pedestrian signals stand beside a zebra crossing. Selecting an element below the viewport filters the model table and its controls while preserving the overview. The draft uses a private cache on the game volume so C3D can resolve its files.
+The editor shows one four-way junction using the road editor’s geometry and control placement. Both directions of the through road have traffic lights. The side road shows the priority and give way signs, with a separate zebra crossing 13 m back from the corner on the left. Optional pedestrian signals stand at each end of that crossing. Selecting an element below the viewport filters the model table and its controls while preserving the overview. The draft uses a private cache on the game volume so C3D can resolve its files.
 
 The assembly catalogue suite and the native topology check passed. The installed Native junction set opened on Mid in gameDev with all four element types visible.

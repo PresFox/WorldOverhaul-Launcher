@@ -889,8 +889,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             auto fitted=controller;
             if(ground_mode||editor_mode)fitted.set_mode("center-orbit");
             const bool bridge_crossing=is_bridge&&scene.terrain_preset()==native_viewer::TerrainPreset::Bridge;
-            const auto junction_models=catalogue_junction?scene.model_instances_bounds():std::nullopt;
-            if(junction_models)fitted.set_junction_asset_view(*junction_models,float(width)/height);
+            auto junction_bounds=catalogue_junction?scene.model_instances_bounds():std::nullopt;
+            if(junction_bounds) {
+                // Include the painted crossing even for sets without pedestrian signals.
+                for(const auto& crossing:data.junction_crossings)for(const auto& point:crossing.triangles) {
+                    junction_bounds->minimum.x=std::min(junction_bounds->minimum.x,point[0]);
+                    junction_bounds->maximum.x=std::max(junction_bounds->maximum.x,point[0]);
+                    junction_bounds->minimum.z=std::min(junction_bounds->minimum.z,point[1]);
+                    junction_bounds->maximum.z=std::max(junction_bounds->maximum.z,point[1]);
+                }
+                fitted.set_junction_asset_view(*junction_bounds,float(width)/height);
+            }
             else if(bridge_crossing)fitted.set_bridge_view(float(width)/height);
             else fitted.set_model_bounds(low,high,float(width)/height,!initial_top,true,controller.mode()==native_viewer::CameraMode::CenterOrbit);
             if(initial_top&&!bridge_crossing&&!catalogue_junction){
@@ -899,7 +908,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 fitted.set_top_road_view(surface_low,surface_high);
             }
             reset_camera=fitted.camera();
-            if(junction_models){if(!preserve_current_view)controller=fitted;}
+            if(junction_bounds){if(!preserve_current_view)controller=fitted;}
             else if(bridge_crossing)controller.set_bridge_view(float(width)/height,true);
             else controller.set_model_bounds(low,high,float(width)/height,false,true,controller.mode()==native_viewer::CameraMode::CenterOrbit);
             road_surface_bounds=main_surface_bounds;footpath_loaded=data.footpath_scene;
@@ -923,8 +932,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             }
             try{show_edit_markers();}catch(...){clear_edit_targets();throw;}
             ++road_scene_revision;
-            if(junction_models){
-                junction_asset_bounds=junction_models;
+            if(junction_bounds){
+                junction_asset_bounds=junction_bounds;
                 junction_asset_revision=asset_preview_revision=road_scene_revision;
             }
         };

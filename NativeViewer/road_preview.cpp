@@ -323,7 +323,7 @@ void append_junction_controls(RoadPreviewData& result,const RoadJunctionControls
 
 void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology& topology,
     const std::shared_ptr<const reg::InfrastructureRegistry>& registry,const Descriptors& descriptors,
-    const reg::RoadDefinitionData* catalogue_road) {
+    bool catalogue_overview) {
     namespace so=wo_infrastructure::builder::segment_ownership;
     namespace cpu=wo_infrastructure::traffic::managed_network::preview_geometry;
     namespace paint=wo_infrastructure::rendering::road_markings;
@@ -379,7 +379,9 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
     const wchar_t* arrow_names[]{L"",L"arrow_straight",L"arrow_left",L"arrow_straight_left",L"arrow_right",
         L"arrow_straight_right",L"arrow_left_right",L"arrow_straight_left_right"};
     for(unsigned i=1;i<8;++i)if(const auto* marking=registry->FindRoadMarking(arrow_names[i],0))materials.arrows[i]=marking->material;
-    if(const auto* marking=registry->FindRoadMarking(L"pedestrian_crossing",0))materials.crossing=marking->material;
+    if(!catalogue_overview) {
+        if(const auto* marking=registry->FindRoadMarking(L"pedestrian_crossing",0))materials.crossing=marking->material;
+    }
     if(const auto* marking=registry->FindRoadMarking(L"one_way_marker_30",90)){materials.oneWay=marking->material;materials.interval=float(marking->repeated);}
     if(const auto* marking=registry->FindRoadMarking(L"intersection_stop_line",0))materials.stopLine=marking->material;
     materials.guidance.enabled=true;materials.guidance.laneEnd=materials.stopLine;
@@ -389,7 +391,7 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
     if(!paint::Build(sources,topology.junctions,materials,decals,nullptr,&failures))
         throw std::runtime_error("Production junction paint preparation failed.");
     const auto controls=prepare_road_junction_controls(sources,topology.junctions,decals,*registry,[&](void* mesh){
-        return junction_mesh_source(descriptors,mesh);},catalogue_road!=nullptr);
+        return junction_mesh_source(descriptors,mesh);},catalogue_overview);
     if(!paint::SuppressRepeatedOverlaps(decals,controls.priority_markings))throw std::runtime_error("Junction yield paint clearance failed.");
     decals.insert(decals.end(),controls.priority_markings.begin(),controls.priority_markings.end());
     for(std::size_t i=0;i<decals.size();++i) {
@@ -422,23 +424,67 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
     }
     std::sort(result.crossing_stations.begin(),result.crossing_stations.end());
     append_junction_controls(result,controls,descriptors);
-    if(catalogue_road) {
-        const auto catalogue=registry->CatalogueAssets();
-        if(const auto& crossing=catalogue->Junctions()->pedestrianCrossing;crossing) {
-            float low=1e6f,high=-1e6f;
-            for(const auto& decal:decals) {
-                if(decal.kind!=paint::Kind::Crossing||decal.segment!=preview_main_road_id||
-                    !std::all_of(decal.vertices.begin(),decal.vertices.end(),[](const auto& v){return v.position[2]>0;}))continue;
-                for(const auto& v:decal.vertices){low=std::min(low,v.position[2]);high=std::max(high,v.position[2]);}
-            }
-            if(low>=high)throw std::runtime_error("The junction catalogue fixture requires painted zebra geometry.");
-            append_junction_controls(result,prepare_road_pedestrian_signals(*crossing,*catalogue_road,
-                topology.pieces.front().probe,(low+high)*.5f,high-low,
-                [&](void* mesh){return junction_mesh_source(descriptors,mesh);}),descriptors);
+    if(!failures.empty())result.diagnostics.push_back(std::to_string(failures.size())+" production road markings were omitted (lane policy, material or geometry).");
+}
+
+void append_catalogue_crossing(RoadPreviewData& result,const RoadJunctionTopology& topology,
+    const reg::InfrastructureDefinition& definition,const reg::InfrastructureRegistry& registry,
+    const Descriptors& descriptors) {
+    const auto arm=std::find_if(topology.pieces.begin(),topology.pieces.end(),
+        [](const auto& piece){return piece.id==preview_cross_left_road_id;});
+    if(arm==topology.pieces.end())throw std::runtime_error("The junction catalogue fixture requires a left approach.");
+    const auto* marking=registry.FindRoadMarking(L"pedestrian_crossing",0);
+    if(!marking||!marking->material)throw std::runtime_error("The junction catalogue fixture requires a crossing material.");
+
+    // The painter uses straight local Z stations. The left arm travels along
+    // world +X, so local Z is world X and local X points towards world -Z.
+    std::vector<probe::RoadProbeSample> samples;
+    samples.reserve(arm->probe.samples.size());
+    const float arm_z=arm->probe.samples.front().z;
+    for(const auto& sample:arm->probe.samples)samples.push_back({0,sample.y,sample.x,1,0});
+    probe::RoadGeometryProbeBatch local;
+    if(!probe::BuildRoadGeometryProbeBatch(definition,samples,local))
+        throw std::runtime_error("The junction catalogue crossing approach could not be prepared.");
+
+    constexpr float distance_from_corner=13.f;
+    const std::array<float,1> stations{-result.width*.5f-distance_from_corner};
+    const auto& road=std::get<reg::RoadDefinitionData>(definition.domainData);
+    auto layers=build_crossing_preview(road,local,stations,descriptors.find(marking->material).absolutePath,
+        &result.junction_crossings);
+    if(layers.empty())throw std::runtime_error("The junction catalogue fixture requires painted zebra geometry.");
+    const auto turn_into_arm=[](float& x,float& z) { const float local_x=x; x=z; z=-local_x; };
+    const auto place_on_arm=[&](float& x,float& z) { turn_into_arm(x,z); z+=arm_z; };
+    for(auto& footprint:result.junction_crossings) {
+        footprint.road=arm->id;
+        place_on_arm(footprint.x,footprint.z);
+        for(auto& point:footprint.triangles)place_on_arm(point[0],point[1]);
+    }
+    float low=std::numeric_limits<float>::max(),high=-low;
+    for(auto& layer:layers) {
+        layer.id=scene_road_prefix(arm->id)+layer.id;
+        for(auto& vertex:layer.vertices) {
+            low=std::min(low,vertex.z);high=std::max(high,vertex.z);
+            place_on_arm(vertex.x,vertex.z);
+            turn_into_arm(vertex.normal_x,vertex.normal_z);
+            turn_into_arm(vertex.tangent_x,vertex.tangent_z);
         }
+        result.layers.push_back(std::move(layer));
     }
 
-    if(!failures.empty())result.diagnostics.push_back(std::to_string(failures.size())+" production road markings were omitted (lane policy, material or geometry).");
+    const auto catalogue=registry.CatalogueAssets();
+    if(const auto& crossing=catalogue->Junctions()->pedestrianCrossing;crossing) {
+        auto controls=prepare_road_pedestrian_signals(*crossing,road,local,(low+high)*.5f,high-low,
+            [&](void* mesh){return junction_mesh_source(descriptors,mesh);});
+        for(auto& model:controls.models) {
+            place_on_arm(model.position.x,model.position.z);
+            model.rotation_degrees.y+=90.f;
+        }
+        for(auto& glow:controls.glows) {
+            place_on_arm(glow.position.x,glow.position.z);
+            turn_into_arm(glow.forward.x,glow.forward.z);
+        }
+        append_junction_controls(result,controls,descriptors);
+    }
 }
 
 // These are editor aids, not registered road content or simulated traffic. Keep
@@ -980,9 +1026,12 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
         layer.set_probe_vertices(source);
         result.layers.push_back(std::move(layer));
     };
-    if(topology)append_junction_preview(result,*topology,profiles.registry,descriptors,catalogue_overview?road:nullptr);
+    if(topology)append_junction_preview(result,*topology,profiles.registry,descriptors,catalogue_overview);
     else for(const auto& source:batch.layers) append_surface(source,"road_layer_"+std::to_string(result.layers.size()));
-    if(catalogue_overview)return result;
+    if(catalogue_overview) {
+        append_catalogue_crossing(result,*topology,definition,*profiles.registry,descriptors);
+        return result;
+    }
     std::vector<RoadUserFootprint> connection_passages;
     std::optional<reg::InfrastructureDefinition> footpath_definition;
     std::vector<probe::RoadGeometryProbeBatch> footpath_connections;

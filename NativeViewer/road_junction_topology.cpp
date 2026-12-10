@@ -163,15 +163,16 @@ void controls_from_derived(rb::Junction& junction,const rb::derivation::DerivedJ
         if(port.kind!=rb::LaneKind::Vehicle ||
            (port.travel!=rb::LaneTravel::Arriving && port.travel!=rb::LaneTravel::Both))continue;
         const bool main=approach.road==preview_main_road_id;
-        // The catalogue fixture shows signals on two arms. The other arms
-        // are available for the independent priority placement pass.
-        const bool signalled=signals&&(!catalogue_overview||approach.road==preview_cross_right_road_id||
-            (main&&junction.arms.at(approach.arm).kind==rb::ArmKind::HostBefore));
+        // Both approaches of the through road share one signal phase in the catalogue.
+        const bool signalled=signals&&(!catalogue_overview||main);
         junction.controls.incoming.push_back({approach.arm,port.laneIndex,
             signals?traffic::PriorityRule::Uncontrolled:main?traffic::PriorityRule::Priority:traffic::PriorityRule::Yield,
             signalled?(main?1u:2u):0u});
     }
-    if(signals)junction.controls.phases={{{1},20,3,2},{{2},20,3,2}};
+    if(signals) {
+        junction.controls.phases={{{1},20,3,2}};
+        if(!catalogue_overview)junction.controls.phases.push_back({{2},20,3,2});
+    }
 }
 }
 
@@ -204,12 +205,13 @@ RoadJunctionTopology build_road_junction_topology(const reg::InfrastructureDefin
     };
     const float left_x=offset(left_lane),right_x=offset(right_lane);
     const float end_x=result.pieces.front().probe.declaredWidthMeters*.5f+(catalogue_overview?16.f:35.f);
+    const float left_end_x=end_x+(catalogue_overview?9.f:0.f);
     const float t_station=length/5.f,cross_station=catalogue_overview?length*.5f:length*4.f/5.f;
     const float t_z=t_station-length*.5f,cross_z=cross_station-length*.5f;
     if(!catalogue_overview)result.pieces.push_back(make_piece(preview_t_side_road_id,t_side,
         straight_samples({-end_x,0,t_z},{left_x,0,t_z},24),generation));
     result.pieces.push_back(make_piece(preview_cross_left_road_id,cross_side,
-        straight_samples({-end_x,0,cross_z},{left_x,0,cross_z},24),generation));
+        straight_samples({-left_end_x,0,cross_z},{left_x,0,cross_z},24),generation));
     result.pieces.push_back(make_piece(preview_cross_right_road_id,cross_side,
         straight_samples({right_x,0,cross_z},{end_x,0,cross_z},24),generation));
     result.decisions.revision=1;result.decisions.nextRoadKey=5;result.decisions.nextJunctionKey=206;
@@ -228,7 +230,7 @@ RoadJunctionTopology build_road_junction_topology(const reg::InfrastructureDefin
     add_dead_end(result,201,preview_main_road_id,true,{0,0,-length*.5f});
     add_dead_end(result,202,preview_main_road_id,false,{0,0,length*.5f});
     if(!catalogue_overview)add_dead_end(result,203,preview_t_side_road_id,true,{-end_x,0,t_z});
-    add_dead_end(result,204,preview_cross_left_road_id,true,{-end_x,0,cross_z});
+    add_dead_end(result,204,preview_cross_left_road_id,true,{-left_end_x,0,cross_z});
     add_dead_end(result,205,preview_cross_right_road_id,false,{end_x,0,cross_z});
     if(!catalogue_overview) {
         rb::Junction t;t.key=preview_t_junction_id;t.position={0,0,t_z};t.junctionClass=rb::JunctionClass::Side;t.revision=1;

@@ -413,13 +413,12 @@ void CameraController::set_bridge_asset_view(const ModelBounds& bounds,float asp
     apply_orbit(azimuth,elevation,std::max(2.f,-bounds_fit_inset(origin)*1.12f),false);
 }
 void CameraController::set_junction_asset_view(const ModelBounds& bounds,float aspect) {
-    // A diagonal view shows both approaches and keeps signal faces
-    // visible above the surrounding paving.
+    // Look along the signal-controlled street with the separate zebra on the left.
     const float low[]{bounds.minimum.x-3.f,bounds.minimum.y,bounds.minimum.z-4.f};
     const float high[]{bounds.maximum.x+3.f,bounds.maximum.y+2.f,bounds.maximum.z+4.f};
     set_model_bounds(low,high,aspect,false,false);
     const auto centre=orbit_pivot();
-    const float azimuth=128*pi/180,elevation=42*pi/180;
+    const float azimuth=193*pi/180,elevation=47*pi/180;
     const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
     apply_orbit(azimuth,elevation,std::max(2.f,-bounds_fit_inset(origin)*1.12f),false);
 }

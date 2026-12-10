@@ -203,8 +203,15 @@ int main() try {
     const auto& intersection=catalogue.junctions.junctions.front();
     assert(intersection.id==preview_cross_junction_id&&intersection.approaches.size()==4);
     assert(approximately(catalogue.decisions.junctions.at(intersection.id).position.z,0.f));
-    assert(std::count_if(intersection.controls.incoming.begin(),intersection.controls.incoming.end(),
-        [](const auto& control){return control.signalGroup!=0;})==2);
+    std::set<std::uint64_t> signalled_approaches;
+    for(const auto& control:intersection.controls.incoming) {
+        const auto arm=std::find_if(intersection.approaches.begin(),intersection.approaches.end(),
+            [&](const auto& approach){return approach.id==control.approach;});
+        assert(arm!=intersection.approaches.end());
+        assert(control.signalGroup==(arm->segmentId==preview_main_road_id?1u:0u));
+        if(control.signalGroup)signalled_approaches.insert(arm->id);
+    }
+    assert(signalled_approaches.size()==2&&intersection.controls.phases.size()==1);
     validate_render(catalogue,"catalogue overview",true);
     validate_paint(catalogue,true);
     const auto repeat=build_road_junction_topology(main,t,cross);validate(repeat);
