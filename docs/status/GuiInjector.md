@@ -6320,3 +6320,5 @@ The light editor opens the native viewer at 00:00. Other catalogue editors defau
 The shared Change model window starts empty and stages OBJ, GLB or NMF with an editable set of textures per submaterial. Use model transfers the replacement to the open entry. The entry’s Save publishes the selected files in the category and adds or updates its JSON record. Reopen, discard and superseded replacement checks passed on private catalogues, including new and existing lights, assemblies, electricity and trees.
 
 The Windows x64 Release build is installed in gameDev. The installed Moscow single editor opened the blank importer. Native preview and Windows file-picker checks used an isolated catalogue.
+
+The Model section explains supported formats and automatic conversion. Disabled actions expose their current reason on hover and through accessibility help. The catalogue import regression covered the empty window, embedded GLB materials and missing diffuse maps. Hovering over a disabled texture button in the installed launcher displayed its explanation.

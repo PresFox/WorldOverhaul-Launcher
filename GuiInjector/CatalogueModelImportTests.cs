@@ -67,8 +67,11 @@ internal static partial class CatalogueModelImportTests
             Pump();
             SelectFile(dialog,"ImportModelFile",model);
             if (material == null)
+            {
                 Check(!Button(dialog,"ImportMaterialFile").IsEffectivelyEnabled && Text(dialog,"ImportMaterialName") == "embedded.mtl",
                     "GLB supplies its own same-named material");
+                DisabledReason(Button(dialog,"ImportMaterialFile"),"GLB","material");
+            }
             else SelectFile(dialog,"ImportMaterialFile",material);
             Check(Button(dialog,"SaveModelImport").IsEffectivelyEnabled,"a complete material can be applied");
             Click(Button(dialog,"SaveModelImport"));
@@ -121,8 +124,12 @@ internal static partial class CatalogueModelImportTests
             Check(Text(dialog,"ImportModelName")=="No model selected" && !Button(dialog,"SaveModelImport").IsEffectivelyEnabled &&
                 Button(dialog,"ImportModelFile").IsEffectivelyEnabled && !dialog.GetVisualDescendants().OfType<Slider>().Any(),
                 "the replacement opens empty, without adjustment sliders");
-            foreach (string name in new[] {"ImportMaterialFile","ImportDiffuseFile","ImportSpecularFile","ImportBumpFile"})
-                Check(!Button(dialog,name).IsEffectivelyEnabled, name+" must be disabled until a model is present");
+            var help = Find<TextBlock>(dialog,"ImportFormatHelp");
+            Check(help.IsEffectivelyVisible && new[] {"NMF","OBJ","GLB","MTL","PNG","JPEG","DDS","convert"}
+                .All(word => help.Text?.Contains(word,StringComparison.OrdinalIgnoreCase)==true),
+                "visible import help explains conversion of source models, materials and textures");
+            foreach (string name in new[] {"ImportMaterialFile","ImportSubmaterial","ImportDiffuseFile","ImportSpecularFile","ImportBumpFile","SaveModelImport"})
+                DisabledReason(Find<Control>(dialog,name),"model");
             return dialog;
         }
         var cancelled = Open();
@@ -160,8 +167,11 @@ internal static partial class CatalogueModelImportTests
         selector.SelectedItem="glass"; Pump();
         Check(!Button(window,"SaveModelImport").IsEffectivelyEnabled && Text(window,"ImportDiffuseMap")!=diffuse,
             "a texture assigned to the pole did not fill the glass");
+        var apply = Button(window,"SaveModelImport");
+        string missing = DisabledReason(apply,"glass","diffuse");
         SelectFile(window,"ImportDiffuseFile",input.Specular);
-        Check(Button(window,"SaveModelImport").IsEffectivelyEnabled, "optional slots may be empty in the glass submaterial");
+        Check(apply.IsEffectivelyEnabled && ToolTip.GetTip(apply)?.ToString()!=missing,
+            "filling the missing diffuse enables Use model and clears its previous explanation");
         Click(Button(window,"SaveModelImport"));
         Wait(() => !window.IsVisible && draft.ModelPath!=originalModel, "the parent did not receive the staged model");
         Check(File.Exists(draft.ModelPath) && File.Exists(draft.MaterialPath) && File.ReadAllBytes(catalogue).SequenceEqual(before),
@@ -269,6 +279,15 @@ internal static partial class CatalogueModelImportTests
         var pixel = image.Pixel(image.Width/2,image.Height/2);
         Check(red ? pixel[0]>225 && pixel[1]<25 : pixel[1]>225 && pixel[0]<25, "wrong texture colour in "+path);
         return image;
+    }
+
+    static string DisabledReason(Control control,params string[] words)
+    {
+        string reason = ToolTip.GetTip(control)?.ToString() ?? "";
+        Check(!control.IsEffectivelyEnabled && ToolTip.GetShowOnDisabled(control) &&
+            words.All(word => reason.Contains(word,StringComparison.OrdinalIgnoreCase)),
+            control.Name+" must offer a disabled tooltip explaining "+string.Join(" and ",words));
+        return reason;
     }
 
     static void SelectFile(CatalogueModelImportDialog window,string action,string path,bool expectError=false)

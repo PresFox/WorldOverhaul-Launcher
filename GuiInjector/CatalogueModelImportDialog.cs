@@ -14,7 +14,6 @@ internal sealed class CatalogueModelImportDialog : Window
     readonly CatalogueModelImportSession session;
     readonly CancellationTokenSource lifetime = new();
     readonly CatalogueNotificationArea notice = new();
-    readonly Grid form = new() { RowDefinitions = new("Auto,Auto,*"), RowSpacing = 10 };
     readonly TextBlock modelName = Cell("ImportModelName", "No model selected");
     readonly TextBlock modelSize = Cell("ImportModelSize", "—");
     readonly TextBlock triangles = Cell("ImportModelTriangles", "—");
@@ -22,8 +21,7 @@ internal sealed class CatalogueModelImportDialog : Window
     readonly ComboBox submaterial = new() { Name = "ImportSubmaterial", MinWidth = 160, MaxWidth = 320,
         HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 28, Padding = new(7, 2) };
     readonly Dictionary<SurfaceTextureKind, (TextBlock File, Button Pick)> textureRows = new();
-    readonly Button pickMaterial, useModel;
-    readonly Border materialSection, textureSection;
+    readonly Button pickModel, pickMaterial, useModel;
     const string PublishHint = "Save the catalogue entry to publish these files.";
     readonly TextBlock footerHint = new() { Text = PublishHint, FontSize = 12,
         VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
@@ -42,14 +40,21 @@ internal sealed class CatalogueModelImportDialog : Window
         ShowInTaskbar = false;
         Background = Brush.Parse("#F0E9D8"); Foreground = Brush.Parse("#302D26"); FontSize = 14;
 
-        var pickModel = Action("ImportModelFile", "Import model", SelectModel);
+        var form = new Grid { RowDefinitions = new("Auto,Auto,*"), RowSpacing = 10 };
+        pickModel = Action("ImportModelFile", "Import model", SelectModel);
         var modelInfo = new CatalogueAppearanceTable(null, "1.2*,1.2*,*", "Filename", "Size (W × H × L)", "Triangles");
         modelInfo.AddRow(modelName, modelSize, triangles);
-        form.Children.Add(CatalogueAppearanceTable.ScrollableSection("Model", modelInfo, pickModel));
+        var formatHelp = new TextBlock {
+            Name = "ImportFormatHelp", Margin = new(12, 0, 12, 8), TextWrapping = TextWrapping.Wrap,
+            Text = "OBJ and GLB models convert to NMF automatically. GLB also generates its game material (MTL). " +
+                "For OBJ or native NMF, choose an MTL or assign textures below. PNG and JPEG textures convert to DDS."
+        };
+        form.Children.Add(CatalogueAppearanceTable.ScrollableSection("Model",
+            new StackPanel { Children = { formatHelp, modelInfo } }, pickModel));
 
         pickMaterial = Action("ImportMaterialFile", "Select material", SelectMaterial);
         materialName.Margin = new(12, 4, 12, 10);
-        materialSection = CatalogueAppearanceTable.ScrollableSection("Material", materialName, pickMaterial);
+        var materialSection = CatalogueAppearanceTable.ScrollableSection("Material", materialName, pickMaterial);
         Grid.SetRow(materialSection, 1); form.Children.Add(materialSection);
 
         var picker = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 8, Margin = new(12, 0, 12, 7),
@@ -57,12 +62,11 @@ internal sealed class CatalogueModelImportDialog : Window
         picker.Children.Add(Cell("ImportSubmaterialLabel", "Submaterial"));
         Grid.SetColumn(submaterial, 1); picker.Children.Add(submaterial);
         AutomationProperties.SetName(submaterial, "Submaterial");
-        submaterial.SelectionChanged += (_, _) => RefreshTextures();
         var textureTable = new CatalogueAppearanceTable(null, "Auto,*,Auto", "Map", "Texture file", "Action");
         AddTextureRow(textureTable, SurfaceTextureKind.Diffuse, "Diffuse");
         AddTextureRow(textureTable, SurfaceTextureKind.Specular, "Specular");
         AddTextureRow(textureTable, SurfaceTextureKind.Normal, "Bump");
-        textureSection = CatalogueAppearanceTable.ScrollableSection("Textures",
+        var textureSection = CatalogueAppearanceTable.ScrollableSection("Textures",
             new StackPanel { Children = { picker, textureTable } });
         Grid.SetRow(textureSection, 2); form.Children.Add(textureSection);
 
@@ -80,6 +84,7 @@ internal sealed class CatalogueModelImportDialog : Window
         Grid.SetRow(form, 1); layout.Children.Add(form);
         Grid.SetRow(footer, 2); layout.Children.Add(footer);
         Content = layout;
+        submaterial.SelectionChanged += (_, _) => { RefreshTextures(); RefreshAvailability(); };
         RefreshAvailability();
         Closed += (_, _) => {
             closed = true;
@@ -191,17 +196,28 @@ internal sealed class CatalogueModelImportDialog : Window
     {
         bool hasModel = sourceModel != null;
         bool embedded = string.Equals(Path.GetExtension(sourceModel), ".glb", StringComparison.OrdinalIgnoreCase);
-        materialSection.IsEnabled = hasModel;
-        textureSection.IsEnabled = hasModel && submaterial.SelectedIndex >= 0;
-        pickMaterial.IsEnabled = hasModel && !embedded;
         pickMaterial.Content = embedded ? "From GLB" : "Select material";
-        ToolTip.SetTip(pickMaterial, embedded ? "The material comes from this GLB model." : null);
-        ToolTip.SetShowOnDisabled(pickMaterial, true);
-        useModel.IsEnabled = !busy && hasModel && session.CanApply;
-        string? issue = hasModel ? session.FirstIssue : null;
-        notice.SetValidationWarning(issue);
-        ToolTip.SetTip(useModel, hasModel ? issue : "Choose a model to import.");
-        ToolTip.SetShowOnDisabled(useModel, true);
+        string? materialReason = !hasModel ? "Import a model before choosing its material."
+            : embedded ? "The game material is generated from this GLB. You can change its textures below." : null;
+        string? submaterialReason = !hasModel ? "Import a model to see its submaterials."
+            : session.Submaterials.Count == 0 ? "This model has no submaterials to select." : null;
+        string? textureReason = !hasModel ? "Import a model before assigning textures."
+            : submaterial.SelectedIndex < 0 ? "Select a submaterial to assign its textures." : null;
+        UpdateAction(pickModel, null);
+        UpdateAction(pickMaterial, materialReason);
+        UpdateAction(submaterial, submaterialReason);
+        foreach (var row in textureRows.Values) UpdateAction(row.Pick, textureReason);
+        UpdateAction(useModel, session.FirstIssue);
+        notice.SetValidationWarning(hasModel ? session.FirstIssue : null);
+    }
+
+    void UpdateAction(Control control, string? reason)
+    {
+        if (busy) reason = "Wait for the current import step to finish.";
+        control.IsEnabled = reason == null;
+        ToolTip.SetShowOnDisabled(control, true);
+        ToolTip.SetTip(control, reason);
+        AutomationProperties.SetHelpText(control, reason ?? "");
     }
 
     async Task Apply()
@@ -216,8 +232,7 @@ internal sealed class CatalogueModelImportDialog : Window
     {
         if (busy || closed) return;
         busy = true;
-        form.IsEnabled = false;
-        useModel.IsEnabled = false;
+        RefreshAvailability();
         try { await action(); }
         catch (OperationCanceledException) when (closed) { }
         catch (Exception ex) { if (!closed) notice.Error(ex.Message); }
@@ -226,7 +241,6 @@ internal sealed class CatalogueModelImportDialog : Window
             if (closed) DisposeSession();
             else {
                 footerHint.Text = PublishHint;
-                form.IsEnabled = true;
                 RefreshAvailability();
             }
         }
