@@ -2,14 +2,13 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using System.Globalization;
-using System.Text.RegularExpressions;
 namespace WorldOverhaul.Injector;
 
 public sealed partial class MainWindow
 {
     private sealed record CurrentSlider(int Minimum,int Maximum,int DefaultValue,string Unit);
     private sealed record CurrentField(string Key,string Label,string? Section=null,string[]? Choices=null,Func<string,bool>? Accept=null,string? Help=null,string? GroupName=null,CurrentSlider? Range=null,string? DefaultValue=null,bool SelectOnly=false,LauncherMode MinimumMode=LauncherMode.Player);
-    private void CurrentSettingsPage(string file,IEnumerable<CurrentField> fields,bool tokens=false,string returnPage="infrastructure",
+    private void CurrentSettingsPage(string file,IEnumerable<CurrentField> fields,string returnPage="infrastructure",
         StackPanel? target=null,bool showDefaults=true,bool corePage=false)
     {
         var destination=target??page;
@@ -19,8 +18,8 @@ public sealed partial class MainWindow
         if(corePage)(playerConfiguration,feedback)=AddCorePlayerConfiguration(destination);
         string original=BeginAdvancedSettings(file,out var attach,inline?null:returnPage,feedback);
         var edits=new Dictionary<CurrentField,string?>();
-        string? Read(CurrentField f)=>tokens?SettingsTokens.Read(original,f.Key):CurrentSettingsText.Read(original,f.Key,f.Section);
-        string Export(){string text=original;foreach(var pair in edits)text=tokens?(pair.Value==null?SettingsTokens.Remove(text,pair.Key.Key):SettingsTokens.Set(text,pair.Key.Key,pair.Value)):CurrentSettingsText.Set(text,pair.Key.Key,pair.Value,pair.Key.Section);return text;}
+        string? Read(CurrentField f)=>CurrentSettingsText.Read(original,f.Key,f.Section);
+        string Export(){string text=original;foreach(var pair in edits)text=CurrentSettingsText.Set(text,pair.Key.Key,pair.Value,pair.Key.Section);return text;}
         void Validate(){foreach(var pair in edits)if(pair.Value!=null&&pair.Key.Accept!=null&&!pair.Key.Accept(pair.Value))throw new InvalidDataException("Invalid value for "+pair.Key.Label+".");if(corePage&&edits.Keys.Any(f=>f.Key is "old" or "mid" or "late" or "eraOn")){string updated=Export();if(new[]{"old","mid","late"}.Any(k=>CurrentSettingsText.Read(updated,k)!=null)){var ranges=CoreEraRanges.Parse(updated);if(ranges.Error!=null)throw new InvalidDataException(ranges.Error);}}}
         var autosave=attach(Export,Validate);
         void ChangeField(CurrentField field,string? value)
@@ -181,21 +180,6 @@ public sealed partial class MainWindow
     private void RenderingSettings()=>CurrentSettingsPage("infrastructure/rendering.ini",new[]{
         new CurrentField("smooth_curves","Smooth curved bridge decks and walls","bridges",["1","0"],v=>v is "0" or "1", "Default: on."),
         new CurrentField("claim","Infrastructure reads road and footpath files (expert)","road_file",["1","0"],v=>v is "0" or "1","Default: on. Turning this off leaves road.bin and pedestrianway.bin to the game. Internal rendering switches are preserved.")});
-    private void RouteDebugSettings()
-    {
-        bool Positive(string v)=>double.TryParse(v,NumberStyles.Float,CultureInfo.InvariantCulture,out double n)&&double.IsFinite(n)&&n>0;
-        bool Nonnegative(string v)=>double.TryParse(v,NumberStyles.Float,CultureInfo.InvariantCulture,out double n)&&double.IsFinite(n)&&n>=0;
-        CurrentSettingsPage("infrastructure/route_debug.ini",new[]{
-            new CurrentField("ROUTE_DEBUG","Route overlay",Choices:["OFF","SELECTED","ALL"],Accept:v=>new[]{"OFF","SELECTED","ALL"}.Contains(v.ToUpperInvariant())),
-            new CurrentField("ROUTE_DEBUG_KEY","Cycle overlay key",Accept:v=>Regex.IsMatch(v,@"^(?:F(?:[1-9]|1[0-9]|2[0-4])|[A-Z0-9]|0x[0-9A-F]{1,2})$",RegexOptions.IgnoreCase)),
-            new CurrentField("ROUTE_DEBUG_RADIUS","Camera radius (m)",Accept:Positive),
-            new CurrentField("ROUTE_DEBUG_MAX_MARKERS","Maximum markers per frame",Accept:v=>int.TryParse(v,out int n)&&n>0),
-            new CurrentField("ROUTE_DEBUG_LOOKAHEAD","Route lookahead (m)",Accept:Positive),
-            new CurrentField("ROUTE_DEBUG_TRAIL","Travelled trail (m)",Accept:Nonnegative,Help:"Zero disables the trail."),
-            new CurrentField("ROUTE_DEBUG_MARKER_SIZE","Marker size",Accept:Positive),
-            new CurrentField("ROUTE_DEBUG_STANDSTILL","Show standing-time dots",Choices:["ON","OFF"],Accept:OnOff),
-            new CurrentField("ROUTE_DEBUG_STANDSTILL_STEP","Seconds per standing-time dot",Accept:Positive)},tokens:true);
-    }
     private void CoreSettings(StackPanel target)
     {
         CurrentSettingsPage("core/settings.ini",[

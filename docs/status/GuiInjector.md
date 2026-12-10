@@ -1,3 +1,9 @@
+## Road debug overlay and rail dynamics (10 December 2026)
+
+Infrastructure player settings expose rail dynamics under Rail and the road debug overlay under Traffic. The overlay's configuration button opens a separate page when enabled. Its eight numeric settings use bounded sliders. The startup overlays and panel shortcut use fixed choices. A sparse route_debug.ini retains its inherited light setting until the player changes it.
+
+The managed Windows x64 Release build and offline advanced-settings UI checks passed using a temporary game folder. Coverage includes conditional navigation, native limits, hotkeys, older INI files, autosave and preservation of unrelated settings.
+
 ## Model selection, materials and world coordinates (10 December 2026)
 
 In the light editor, Material settings and Lamps occupy the same lower row, with aligned borders and heading baselines. Their contents scroll independently below fixed headings. Verified in the native Moscow single editor with one and seven lamps and in the 780 × 580 layout. The light, electricity, assembly, surface and lane prop selector checks passed, and the launcher DLL was updated in `gameDev`.

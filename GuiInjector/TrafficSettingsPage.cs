@@ -129,6 +129,30 @@ public sealed partial class MainWindow
         section.Children.Add(ComponentSettingsRow(row));
     }
 
+    private static void AddSettingsSlider(StackPanel section, string name, string label, string help,
+        double minimum, double maximum, double step, double initial, Func<double, string> format, Action<double> change)
+    {
+        var value = new TextBlock { Text = format(initial), FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(value, 1);
+        var heading = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 12, Children = { TrafficLabel(label), value } };
+        var slider = new Slider
+        {
+            Name = name, Minimum = minimum, Maximum = maximum, TickFrequency = step, SmallChange = step,
+            LargeChange = step * 5, IsSnapToTickEnabled = true, Value = Math.Clamp(initial, minimum, maximum)
+        };
+        AutomationProperties.SetName(slider, label);
+        slider.PropertyChanged += (_, args) =>
+        {
+            if (args.Property != RangeBase.ValueProperty) return;
+            change(slider.Value);
+            value.Text = format(slider.Value);
+        };
+        if (initial < minimum || initial > maximum)
+            help += " The current value is outside the slider range and is preserved until you move it.";
+        var row = new StackPanel { Spacing = 6, Children = { heading, TrafficHelp(help), slider } };
+        section.Children.Add(ComponentSettingsRow(row));
+    }
+
     private sealed class TrafficSettingRows(TrafficSettingsDraft draft, SettingsAutosave autosave, Action<string>? onNumberChanged = null)
     {
         public void Toggle(StackPanel section, string key, string name, string label, string help)
@@ -144,27 +168,12 @@ public sealed partial class MainWindow
         public void SliderField(StackPanel section, string key, string label, string help, double minimum, double maximum,
             double step, double initial, Func<double, string> format, Action<double> edit)
         {
-            var value = new TextBlock { Text = format(initial), FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(value, 1);
-            var heading = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 12, Children = { TrafficLabel(label), value } };
-            var slider = new Slider
+            AddSettingsSlider(section, "Traffic_" + key, label, help, minimum, maximum, step, initial, format, value =>
             {
-                Name = "Traffic_" + key, Minimum = minimum, Maximum = maximum, TickFrequency = step, SmallChange = step,
-                LargeChange = step * 5, IsSnapToTickEnabled = true, Value = Math.Clamp(initial, minimum, maximum)
-            };
-            AutomationProperties.SetName(slider, label);
-            slider.PropertyChanged += (_, args) =>
-            {
-                if (args.Property != RangeBase.ValueProperty) return;
-                edit(slider.Value);
-                value.Text = format(slider.Value);
+                edit(value);
                 onNumberChanged?.Invoke(key);
                 autosave.Schedule();
-            };
-            if (initial < minimum || initial > maximum)
-                help += " The current value is outside the slider range and is preserved until you move it.";
-            var row = new StackPanel { Spacing = 6, Children = { heading, TrafficHelp(help), slider } };
-            section.Children.Add(ComponentSettingsRow(row));
+            });
         }
         public void NumberSlider(StackPanel section, string key, string label, string help, double minimum, double maximum,
             double step, string unit, double baseline = 0)

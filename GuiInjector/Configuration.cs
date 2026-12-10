@@ -55,14 +55,14 @@ internal static class Configuration
         SaveAtomicBytes(path, new UTF8Encoding(false).GetBytes(contents));
     }
 
-    internal static void SaveAtomicBytes(string path, byte[] contents)
+    internal static void SaveAtomicBytes(string path, byte[] contents, bool overwrite = true)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllBytes(temp, contents);
-            File.Move(temp, path, true);
+            File.Move(temp, path, overwrite);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

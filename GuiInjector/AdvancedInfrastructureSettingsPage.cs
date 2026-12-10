@@ -124,7 +124,6 @@ public sealed partial class MainWindow
         if(advanced){
             AddButton("OpenInfrastructureRendering","Rendering","infra_rendering","Adjust how infrastructure is drawn.");
             AddButton("OpenInfrastructureTools","Tool settings","infra_tools","Choose and customise construction tools.");
-            AddButton("OpenInfrastructureRouteDiagnostics","Route diagnostics","infra_route_debug","Inspect routes and routing diagnostics.");
             if(ComponentSettingsAction("infrastructure") is { } component){
                 StyleInfrastructureOverviewAction(component,"Component settings","Open the installed Infrastructure component’s settings.",[InfrastructureVectorTile("infra_component_settings")]);
                 buttons.Add(component);
@@ -139,7 +138,7 @@ public sealed partial class MainWindow
     }
     // Uses the same close/navigation guard as definition editors, including update restarts.
     private string BeginAdvancedSettings(string relative, out Func<Func<string>,Action,SettingsAutosave> attachSave,
-        string? returnPage=null, StackPanel? target=null, string errorName="AdvancedSettingsError")
+        string? returnPage=null, StackPanel? target=null, string errorName="AdvancedSettingsError", bool allowMissing=false)
     {
         var destination=target??page;
         if(returnPage!=null){
@@ -147,8 +146,9 @@ public sealed partial class MainWindow
             destination.Children.Add(Text("Changes save automatically and apply on the next game launch.",true));
         }
         string path=Configuration.Within(ConfigRoot,relative),runtime=RuntimeRoot;
-        if(!File.Exists(path)||new FileInfo(path).Length>1024*1024)throw new IOException("This settings file is missing or too large: "+relative);
-        byte[] latestBytes=File.ReadAllBytes(path);
+        bool exists=File.Exists(path);
+        if((!exists&&!allowMissing)||(exists&&new FileInfo(path).Length>1024*1024))throw new IOException("This settings file is missing or too large: "+relative);
+        byte[] latestBytes=exists?File.ReadAllBytes(path):[];
         bool bom=latestBytes.AsSpan().StartsWith(new byte[]{239,187,191});
         var encoding=new System.Text.UTF8Encoding(bom,true);
         int start=bom?3:0;
@@ -164,11 +164,13 @@ public sealed partial class MainWindow
                         if(busy)throw new IOException("Wait for installation preparation to finish.");
                         if(RuntimeRoot!=runtime)throw new IOException("The selected installation changed. Reopen this page.");
                         using var lease=RequiredPreparation.Acquire(runtime);
-                        if(Configuration.Within(ConfigRoot,relative)!=path||!File.ReadAllBytes(path).AsSpan().SequenceEqual(latestBytes))
+                        if(Configuration.Within(ConfigRoot,relative)!=path||File.Exists(path)!=exists||
+                            (exists&&!File.ReadAllBytes(path).AsSpan().SequenceEqual(latestBytes)))
                             throw new IOException("This file changed outside the launcher. Reopen this page before editing.");
                         validate();
                         byte[] bytes=[..encoding.GetPreamble(),..encoding.GetBytes(updated)];
-                        Configuration.SaveAtomicBytes(path,bytes);
+                        Configuration.SaveAtomicBytes(path,bytes,overwrite:exists);
+                        exists=true;
                         latestBytes=bytes;
                         latestSaved=updated;
                         SetStatus("Settings saved. Changes apply on the next game launch.");

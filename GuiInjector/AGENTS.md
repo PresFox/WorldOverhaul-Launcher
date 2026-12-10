@@ -318,8 +318,8 @@ workarounds to make injection succeed.
   behavior and Configure basic rail class settings. Rail class uses the existing
   editor through infra_rail_classes so
   navigation preserves autosave/leave guards. The Advanced Configuration grid in
-  Infrastructure creator configuration contains Rendering, Tool settings,
-  Route diagnostics and any optional component-menu button. Infrastructure
+  Infrastructure creator configuration contains Rendering, Tool settings
+  and any optional component-menu button. Infrastructure
   overview grids use compact paper-coloured cards based on Create content.
   Center the white pictograms on individual coloured squares with the dark
   caption on the line below. Content groups use the 18 authored colour tiles
@@ -353,6 +353,12 @@ workarounds to make injection succeed.
   original tokens until edited. Creator has the fleet
   speed cap. Developer switches, limits, and diagnostics stay in traffic.ini.
   Editing a visible option must preserve developer values.
+  Player configuration exposes rail_dynamics under Rail and traffic_overlay under Traffic.
+  An absent rail_dynamics means off. An absent traffic_overlay means on. Enabling the
+  road debug overlay reveals its configuration button. The submenu edits route_debug.ini
+  with bounded numeric sliders, startup switches and a panel shortcut picker. Changes
+  save automatically. Preserve older files in which traffic lights follow the startup
+  route mode until the player sets a separate preference.
   Required Workshop components display a managed-by-launcher label and count as
   required, without joining the optional whitelist or required content policy.
   Local WIP uses one independent on/off checkbox on Settings. Policy edits are

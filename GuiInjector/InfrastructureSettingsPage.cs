@@ -37,18 +37,34 @@ public sealed partial class MainWindow
                 section.Children.Add(ComponentSettingsRow(row));
                 return row;
             }
-            void Toggle(StackPanel section,string key,string name,string label,string help){
+            void Toggle(StackPanel section,string key,string name,string label,string help,Button? configure=null){
                 var row=Row(section,label,help);
                 var toggle=new CheckBox{Name=name,IsChecked=initial[key]==1,VerticalAlignment=VerticalAlignment.Center};
                 AutomationProperties.SetName(toggle,label);
-                toggle.IsCheckedChanged+=(_,_)=>{decimal value=toggle.IsChecked==true?1:0;if(value==initial[key])edits.Remove(key);else edits[key]=value;autosave.Schedule();};
+                toggle.IsCheckedChanged+=(_,_)=>{
+                    bool enabled=toggle.IsChecked==true;
+                    decimal value=enabled?1:0;
+                    if(value==initial[key])edits.Remove(key);else edits[key]=value;
+                    if(configure!=null)configure.IsVisible=enabled;
+                    autosave.Schedule();
+                };
                 Grid.SetColumn(toggle,1);row.Children.Add(toggle);
+                if(configure!=null){
+                    configure.IsVisible=toggle.IsChecked==true;
+                    configure.HorizontalAlignment=HorizontalAlignment.Right;
+                    configure.Margin=new(0,8,0,0);
+                    row.RowDefinitions=new("Auto,Auto");
+                    Grid.SetRow(configure,1);
+                    Grid.SetColumnSpan(configure,2);
+                    row.Children.Add(configure);
+                }
             }
             var general=AddConfigurationSection(target,"InfrastructureGeneralSettings","General settings");
             Toggle(general,"CLICK_TO_BUILD","ClickToBuild","Start builders in click-to-build mode","Click the start point, then each following point. The builder's Drag / Click buttons change this for the current game only.");
             var road=AddConfigurationSection(target,"InfrastructureRoadSettings","Road");
             Toggle(road,"DISABLE_ONE_WAY_ARROWS","DisableOneWayArrows","Hide painted one-way arrows","Hide direction arrows on roads and bridge decks. Turn arrows, crossings, stop lines and yield markings remain visible.");
             var rail=AddConfigurationSection(target,"InfrastructureRailSettings","Rail");
+            Toggle(rail,"RAIL_DYNAMICS","RailDynamics","Enable rail dynamics","Use each track's rail class settings for train acceleration, braking and climbing grades.");
             Toggle(rail,"TRACKBUILDERS_IGNORE_SIGNALS","TrackbuildersIgnoreSignals","Let track builders pass every signal","Railway construction vehicles ignore signal restrictions. Track occupancy and reservations still apply.");
             Toggle(rail,"DISABLE_RAIL_ROAD_CROSSING_CLEARANCE","DisableRoadEndCrossingCheck","Allow crossings near road endpoints","Remove the endpoint clearance check when placing rail across a road.");
             Toggle(rail,"DISABLE_RAIL_ROAD_CROSSING_ANGLE_CHECK","DisableRoadAngleCrossingCheck","Allow unrestricted crossing angles","Remove the crossing-angle restriction when placing rail across roads.");
@@ -64,6 +80,9 @@ public sealed partial class MainWindow
             capacityControls.Children.Add(new TextBlock {Text="MW",VerticalAlignment=VerticalAlignment.Center});
             Grid.SetColumn(capacityControls,1);capacityRow.Children.Add(capacityControls);
             traffic=AddConfigurationSection(target,"InfrastructureTrafficSettings","Traffic");
+            var configureOverlay=EditorActionButton("Configure road debug overlay",()=>Navigate("infra_route_debug"),"configurationAction");
+            configureOverlay.Name="OpenInfrastructureRouteDiagnostics";
+            Toggle(traffic,"TRAFFIC_OVERLAY","TrafficOverlay","Enable road debug overlay","Open the in-game Traffic overlays panel to see vehicle routes, traffic lights and where vehicles are waiting. The default shortcut is F9.",configureOverlay);
             var logging=AddConfigurationSection(target,"InfrastructureLoggingSettings","Logging");
             Toggle(logging,"PERFORMANCE_MONITOR_LOG","PerformanceMonitorLog","Log traffic performance","Write 10-second summaries, frames over 100 ms, slow routes and jobs, memory use and road draw timings to the log.");
             Toggle(logging,"PLACEMENT_TIMING_LOG","PlacementTimingLog","Log network placement timings","Record road placement stages and routing network preparation and publication times.");

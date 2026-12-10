@@ -211,6 +211,9 @@ internal static class AdvancedInfrastructureSettingsTests
             byte[] TrafficBytes(string content)=>trafficEncoding.GetPreamble().Concat(trafficEncoding.GetBytes(content)).ToArray();
             File.WriteAllText(trafficPath,SectionedTraffic,trafficEncoding);File.WriteAllText(toolPath,"$TOOL_DISABLE road_oneway\r\n"+Tool);
             File.WriteAllText(Path.Combine(config,"settings.ini"),"# Preserve this line\r\n");
+            string routeDebugPath=Path.Combine(config,"route_debug.ini");
+            const string initialRouteDebug="# Retain the route fixture\r\n$ROUTE_DEBUG OFF\r\n$ROUTE_DEBUG_RADIUS 300\r\n";
+            File.WriteAllText(routeDebugPath,initialRouteDebug,trafficEncoding);
             string runtimeRoot=Path.Combine(root,"WorldOverhaul");
             string launcherSettings=InjectorConfiguration.SettingsPath(runtimeRoot);
             Directory.CreateDirectory(Path.GetDirectoryName(launcherSettings)!);
@@ -240,7 +243,10 @@ internal static class AdvancedInfrastructureSettingsTests
                 foreach(string key in InfrastructureSettingsConfiguration.Keys)InfrastructureSettingsConfiguration.Read(File.ReadAllText(Path.Combine(runtime,"config/infrastructure/settings.ini")),key);
                 File.Copy(Path.Combine(runtime,"config/infrastructure/tooladditions.ini"),toolPath,true);
                 foreach(var tool in new ToolSettingsDraft(File.ReadAllText(toolPath)).Tools){string source=Path.Combine(runtime,"vfx/infrastructure/icons",tool.Read("ICON"));if(File.Exists(source))File.Copy(source,Path.Combine(icons,tool.Read("ICON")),true);}
-                string infrastructure=Path.Combine(root,"WorldOverhaul/config/infrastructure");Directory.CreateDirectory(infrastructure);File.Copy(Path.Combine(runtime,"config/infrastructure/settings.ini"),Path.Combine(infrastructure,"settings.ini"),true);
+                string installedSettings=File.ReadAllText(Path.Combine(runtime,"config/infrastructure/settings.ini"));
+                foreach(string key in new[]{"rail_dynamics","traffic_overlay"})
+                    installedSettings=CurrentSettingsText.Set(installedSettings,key,null);
+                File.WriteAllText(Path.Combine(config,"settings.ini"),installedSettings);
             }
             string componentBinaries = Directory.CreateDirectory(Path.Combine(root, "WorldOverhaul", "bin-exp")).FullName;
             File.WriteAllText(Path.Combine(componentBinaries, "wo_diagnostics.dll"), "inert component inventory fixture");
@@ -316,6 +322,8 @@ internal static class AdvancedInfrastructureSettingsTests
             var gameplay=Find<CheckBox>("ClickToBuild");
             var arrows=Find<CheckBox>("DisableOneWayArrows");
             var signals=Find<CheckBox>("TrackbuildersIgnoreSignals");
+            var railDynamics=Find<CheckBox>("RailDynamics");
+            var trafficOverlay=Find<CheckBox>("TrafficOverlay");
             var logging=Find<CheckBox>("PerformanceMonitorLog");
             var stuckWarning=Find<Slider>("Traffic_STUCK_WARNING_SECONDS");
             var stuckRecovery=Find<Slider>("Traffic_STUCK_VEHICLE_SECONDS");
@@ -324,9 +332,15 @@ internal static class AdvancedInfrastructureSettingsTests
             var playerTrafficControls=new Control[]{stuckWarning,stuckRecovery,snowSlowdown,surfaceWalking};
             CheckSection(playerBody,"InfrastructureGeneralSettings",gameplay);
             CheckSection(playerBody,"InfrastructureRoadSettings",arrows);
-            CheckSection(playerBody,"InfrastructureRailSettings",signals);
+            CheckSection(playerBody,"InfrastructureRailSettings",signals,railDynamics);
             CheckSection(playerBody,"InfrastructureElectricitySettings",capacity);
-            var trafficSection=CheckSection(playerBody,"InfrastructureTrafficSettings",playerTrafficControls);
+            var trafficSection=CheckSection(playerBody,"InfrastructureTrafficSettings",
+                playerTrafficControls.Append(trafficOverlay).ToArray());
+            const string routeDiagnosticsName="OpenInfrastructureRouteDiagnostics";
+            var diagnosticsButton=Find<Button>(routeDiagnosticsName);
+            Check(railDynamics.IsChecked==false&&trafficOverlay.IsChecked==true&&diagnosticsButton.IsEffectivelyVisible&&
+                diagnosticsButton.GetVisualAncestors().Contains(trafficSection),
+                "absent settings must leave rail dynamics off and show the Player Traffic overlay and its configuration");
             var loggingSection=CheckSection(playerBody,"InfrastructureLoggingSettings",logging);
             var trafficCard=trafficSection.GetVisualAncestors().OfType<Border>().First();
             var loggingCard=loggingSection.GetVisualAncestors().OfType<Border>().First();
@@ -337,7 +351,7 @@ internal static class AdvancedInfrastructureSettingsTests
                 "the Player Traffic section must be titled Traffic and appear immediately before Logging");
             Check(stuckWarning.Value==180&&stuckRecovery.Value==600&&snowSlowdown.Value==100&&surfaceWalking.IsChecked==false,
                 "Infrastructure must display saved values from traffic.ini");
-            foreach(var control in new Control[]{gameplay,arrows,signals,capacity,logging}.Concat(playerTrafficControls))
+            foreach(var control in new Control[]{gameplay,arrows,signals,railDynamics,trafficOverlay,capacity,logging}.Concat(playerTrafficControls))
                 Check(control.GetVisualAncestors().OfType<Border>().First().Background is ISolidColorBrush brush&&brush.Color==Colors.White,
                     control.Name+" must remain on a white setting row");
             trafficCard.BringIntoView();
@@ -400,9 +414,8 @@ internal static class AdvancedInfrastructureSettingsTests
             var assetIconCounts=new Dictionary<string,int>{[streetFurniture.Name!]=3,[transitPoles.Name!]=2};
             var toolsButton=Find<Button>("OpenInfrastructureTools");
             var renderingButton=Find<Button>("OpenInfrastructureRendering");
-            var diagnosticsButton=Find<Button>("OpenInfrastructureRouteDiagnostics");
-            CheckSection(creatorBody,"InfrastructureAdvancedConfiguration",toolsButton,renderingButton,diagnosticsButton);
-            var configurationButtons=new[]{trafficButton,railClassButton,toolsButton,renderingButton,diagnosticsButton};
+            CheckSection(creatorBody,"InfrastructureAdvancedConfiguration",toolsButton,renderingButton);
+            var configurationButtons=new[]{trafficButton,railClassButton,toolsButton,renderingButton};
             var actionButtons=contentEditors.Concat(assetEditors).Concat(configurationButtons).ToArray();
             var tileColours=new Dictionary<Button,Color[]>();
             foreach(var button in actionButtons){
@@ -542,6 +555,10 @@ internal static class AdvancedInfrastructureSettingsTests
             string originalInfrastructure=File.ReadAllText(infrastructurePath);
             Check(File.ReadAllBytes(trafficPath).SequenceEqual(TrafficBytes(SectionedTraffic)),
                 "opening Infrastructure and toggling disclosures must preserve traffic.ini");
+            Check(CurrentSettingsText.Read(originalInfrastructure,"rail_dynamics")==null&&
+                CurrentSettingsText.Read(originalInfrastructure,"traffic_overlay")==null&&
+                File.ReadAllBytes(routeDebugPath).SequenceEqual(TrafficBytes(initialRouteDebug)),
+                "opening Infrastructure must display switch defaults without writing the switch keys or route diagnostics");
             stuckWarning.Value=210;
             string savedWarningTraffic=SectionedTraffic.Replace("$STUCK_WARNING_SECONDS 180","$STUCK_WARNING_SECONDS 210");
             capacity.Text="NaN";Dispatcher.UIThread.RunJobs();
@@ -559,14 +576,26 @@ internal static class AdvancedInfrastructureSettingsTests
             stuckRecovery.Value=720;
             snowSlowdown.Value=130;
             surfaceWalking.IsChecked=true;
+            railDynamics.IsChecked=true;
+            trafficOverlay.IsChecked=false;
+            Dispatcher.UIThread.RunJobs();
+            Check(!window.GetVisualDescendants().OfType<Button>().Any(button=>
+                button.Name==routeDiagnosticsName&&button.IsEffectivelyVisible),
+                "disabling the traffic overlay must hide Route diagnostics");
             string expectedPlayerTraffic=savedWarningTraffic.Replace("$STUCK_VEHICLE_SECONDS 600","$STUCK_VEHICLE_SECONDS 720")
                 .Replace("$SNOW_SPEED_EFFECT 100%","$SNOW_SPEED_EFFECT 130%")
                 .Replace("$PEDESTRIAN_SURFACE_SPEED OFF","$PEDESTRIAN_SURFACE_SPEED ON");
             capacity.Text="36.5";Dispatcher.UIThread.RunJobs();
             Click("Toggle"+playerName);
             Click("SettingsBack");
-            string savedInfrastructure=CurrentSettingsText.Set(originalInfrastructure,"border_connection_capacity_mw","36.5");
-            Check(File.ReadAllText(infrastructurePath)==savedInfrastructure&&
+            string savedInfrastructure=File.ReadAllText(infrastructurePath);
+            Check(CurrentSettingsText.Read(savedInfrastructure,"rail_dynamics")=="on"&&
+                CurrentSettingsText.Read(savedInfrastructure,"traffic_overlay")=="off"&&
+                File.ReadAllBytes(routeDebugPath).SequenceEqual(TrafficBytes(initialRouteDebug)),
+                "saving the switches must write settings.ini and preserve route_debug.ini");
+            string settingsWithoutSwitches=CurrentSettingsText.Set(
+                CurrentSettingsText.Set(savedInfrastructure,"rail_dynamics",null),"traffic_overlay",null);
+            Check(settingsWithoutSwitches==CurrentSettingsText.Set(originalInfrastructure,"border_connection_capacity_mw","36.5")&&
                 File.ReadAllBytes(trafficPath).SequenceEqual(TrafficBytes(expectedPlayerTraffic)),
                 "Infrastructure Back must save both Player settings files losslessly with the Player block collapsed");
             window.Navigate("infrastructure");Dispatcher.UIThread.RunJobs();
@@ -577,6 +606,9 @@ internal static class AdvancedInfrastructureSettingsTests
             Check(Find<Slider>(stuckWarning.Name!).Value==210&&Find<Slider>(stuckRecovery.Name!).Value==720&&
                 Find<Slider>(snowSlowdown.Name!).Value==130&&Find<CheckBox>(surfaceWalking.Name!).IsChecked==true,
                 "reopening Infrastructure must show the saved traffic values");
+            Check(Find<CheckBox>("RailDynamics").IsChecked==true&&Find<CheckBox>("TrafficOverlay").IsChecked==false&&
+                !window.GetVisualDescendants().OfType<Button>().Any(button=>button.Name==routeDiagnosticsName&&button.IsEffectivelyVisible),
+                "reopening Infrastructure must restore both switches and keep Route diagnostics hidden");
             const string routeFixtureName="Catalogue routing fixture ";
             foreach(var family in InfrastructureDefinitions.Families){
                 string folder=Path.Combine(config,family.Id,"native","routing_fixture");
@@ -931,6 +963,18 @@ internal static class AdvancedInfrastructureSettingsTests
             custom.IsChecked=false;Click("SettingsBack");
             Check(!new ToolSettingsDraft(File.ReadAllText(toolPath)).Tools[0].Enabled,"tool disable not saved by Back");
             window.Navigate("infra_tools");Dispatcher.UIThread.RunJobs();window.Navigate("infrastructure");Dispatcher.UIThread.RunJobs();Check(!window.OwnedWindows.Any(),"unchanged tool page is dirty");
+            if(!Find<StackPanel>(playerName+"Body").IsEffectivelyVisible)Click("Toggle"+playerName);
+            Find<CheckBox>("TrafficOverlay").IsChecked=true;
+            Dispatcher.UIThread.RunJobs();
+            Check(Find<Button>(routeDiagnosticsName).IsEffectivelyVisible,"enabling the overlay must reveal Route diagnostics");
+            Click(routeDiagnosticsName);
+            Check(Find<Slider>("CurrentSetting_ROUTE_DEBUG_RADIUS").Value==300,"Route diagnostics must open the installed overlay settings");
+            Check(CurrentSettingsText.Read(File.ReadAllText(infrastructurePath),"traffic_overlay")=="on",
+                "opening Route diagnostics must flush the player switch");
+            Click("SettingsBack");
+            Check(Find<Button>(routeDiagnosticsName).IsEffectivelyVisible&&
+                File.ReadAllBytes(routeDebugPath).SequenceEqual(TrafficBytes(initialRouteDebug)),
+                "Route diagnostics Back must return to the Player shortcut and preserve an untouched file");
             CurrentComponentSettingsTests.RunPages(window,root,output);
             if (Program.Argument(args,"--catalogue-root") is string catalogueRoot) {
                 window.Navigate("home");Dispatcher.UIThread.RunJobs();

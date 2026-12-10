@@ -287,7 +287,7 @@ public sealed partial class MainWindow : Window
         RefreshComponentConfigMenus();
         foreach(var route in new[]{new MenuEntry("core_general","core","General settings"),
             new MenuEntry("infra_rendering","infrastructure","Rendering"),
-            new MenuEntry("infra_route_debug","infrastructure","Route diagnostics")})
+            new MenuEntry("infra_route_debug","infrastructure","Road debug overlay")})
             if(!menu.Any(entry=>entry.Id==route.Id))menu.Add(route);
         nav.Children.Clear(); navButtons.Clear();
         foreach (var item in new[] { new MenuEntry("screenshots", "root", "Screenshots"), new MenuEntry("create_content", "root", "Create content"), new MenuEntry("share_content", "root", "Share content"), new MenuEntry("building_editor", "root", "Building editor") })
@@ -398,7 +398,7 @@ public sealed partial class MainWindow : Window
         var editorGroup = InfrastructureDefinitions.EditorGroups.FirstOrDefault(group => "infra_edit_"+group.Id==id);
         bool directFamily = InfrastructureDefinitions.Families.Any(family => "infra_"+family.Id==id);
         // These pages provide their own headings and insets.
-        bool fullWidthPage = missingComponent == null && (id is "core" or "infrastructure" or "infra_traffic" or "infra_definitions" || editorGroup!=null || directFamily);
+        bool fullWidthPage = missingComponent == null && (id is "core" or "infrastructure" or "infra_traffic" or "infra_route_debug" or "infra_definitions" || editorGroup!=null || directFamily);
         SetPageContentLayout(fullWidthPage);
         if (entry.Parent != "root" && !id.StartsWith("infra_") && !id.StartsWith("core_")) page.Children.Add(Text(menu.First(x => x.Id == entry.Parent).Label, true));
         if (missingComponent == null && id != "home" && id != "screenshots" && !fullWidthPage && !id.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal)) page.Children.Add(new TextBlock { Text = entry.Label, Classes = { "heading" } });
