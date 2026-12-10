@@ -156,15 +156,20 @@ void add_dead_end(RoadJunctionTopology& out,std::uint64_t key,std::uint64_t road
     out.decisions.roads.at(road).endJunction[at_a?0:1]=key;
 }
 
-void controls_from_derived(rb::Junction& junction,const rb::derivation::DerivedJunction& derived,bool signals) {
+void controls_from_derived(rb::Junction& junction,const rb::derivation::DerivedJunction& derived,bool signals,
+    bool catalogue_overview) {
     junction.controls.revision=1;junction.controls.signalsEnabled=signals;
     for(const auto& approach:derived.approaches)for(const auto& port:approach.ports) {
         if(port.kind!=rb::LaneKind::Vehicle ||
            (port.travel!=rb::LaneTravel::Arriving && port.travel!=rb::LaneTravel::Both))continue;
         const bool main=approach.road==preview_main_road_id;
+        // The catalogue fixture shows signals on two arms. The other arms
+        // are available for the independent priority placement pass.
+        const bool signalled=signals&&(!catalogue_overview||approach.road==preview_cross_right_road_id||
+            (main&&junction.arms.at(approach.arm).kind==rb::ArmKind::HostBefore));
         junction.controls.incoming.push_back({approach.arm,port.laneIndex,
             signals?traffic::PriorityRule::Uncontrolled:main?traffic::PriorityRule::Priority:traffic::PriorityRule::Yield,
-            signals?(main?1u:2u):0u});
+            signalled?(main?1u:2u):0u});
     }
     if(signals)junction.controls.phases={{{1},20,3,2},{{2},20,3,2}};
 }
@@ -181,13 +186,14 @@ std::vector<so::ManagedSegmentSnapshot> RoadJunctionTopology::snapshots() const 
 
 RoadJunctionTopology build_road_junction_topology(const reg::InfrastructureDefinition& main,
     const reg::InfrastructureDefinition& t_side,const reg::InfrastructureDefinition& cross_side,
-    float length,std::uint64_t generation) {
-    if(!std::isfinite(length)||length<60.f||!generation)
-        throw std::invalid_argument("Junction preview requires a finite road of at least 60 metres and a registry generation.");
+    float length,std::uint64_t generation,bool catalogue_overview) {
+    if(!std::isfinite(length)||length<(catalogue_overview?40.f:60.f)||!generation)
+        throw std::invalid_argument("Junction preview requires a road long enough for the fixture and a registry generation.");
     road_data(t_side);road_data(cross_side);
     RoadJunctionTopology result;result.pieces.reserve(4);
-    // Multiples of five put an exact probe sample at both interior junctions.
-    const unsigned intervals=5u*static_cast<unsigned>(std::ceil(length/10.f));
+    // The sample grid includes the exact station of each fixture junction.
+    const unsigned intervals=catalogue_overview?2u*static_cast<unsigned>(std::ceil(length/4.f)):
+        5u*static_cast<unsigned>(std::ceil(length/10.f));
     result.pieces.push_back(make_piece(preview_main_road_id,main,
         straight_samples({0,0,-length*.5f},{0,0,length*.5f},intervals),generation));
     const auto& main_content=*result.pieces.front().content;
@@ -197,10 +203,10 @@ RoadJunctionTopology build_road_junction_topology(const reg::InfrastructureDefin
             [&](const auto& value){return value.definitionLaneIndex==lane;})->centerOffsetMeters;
     };
     const float left_x=offset(left_lane),right_x=offset(right_lane);
-    const float end_x=result.pieces.front().probe.declaredWidthMeters*.5f+35.f;
-    const float t_station=length/5.f,cross_station=length*4.f/5.f;
+    const float end_x=result.pieces.front().probe.declaredWidthMeters*.5f+(catalogue_overview?16.f:35.f);
+    const float t_station=length/5.f,cross_station=catalogue_overview?length*.5f:length*4.f/5.f;
     const float t_z=t_station-length*.5f,cross_z=cross_station-length*.5f;
-    result.pieces.push_back(make_piece(preview_t_side_road_id,t_side,
+    if(!catalogue_overview)result.pieces.push_back(make_piece(preview_t_side_road_id,t_side,
         straight_samples({-end_x,0,t_z},{left_x,0,t_z},24),generation));
     result.pieces.push_back(make_piece(preview_cross_left_road_id,cross_side,
         straight_samples({-end_x,0,cross_z},{left_x,0,cross_z},24),generation));
@@ -208,10 +214,9 @@ RoadJunctionTopology build_road_junction_topology(const reg::InfrastructureDefin
         straight_samples({right_x,0,cross_z},{end_x,0,cross_z},24),generation));
     result.decisions.revision=1;result.decisions.nextRoadKey=5;result.decisions.nextJunctionKey=206;
     rb::adapter::Bindings bindings;bindings.registryGeneration=generation;
-    const std::array<const reg::InfrastructureDefinition*,4> definitions{&main,&t_side,&cross_side,&cross_side};
-    for(std::size_t piece_index=0;piece_index<result.pieces.size();++piece_index) {
-        const auto& piece=result.pieces[piece_index];
-        auto profile=profile_of(piece,*definitions[piece_index]);
+    for(const auto& piece:result.pieces) {
+        const auto& definition=piece.id==preview_main_road_id?main:piece.id==preview_t_side_road_id?t_side:cross_side;
+        auto profile=profile_of(piece,definition);
         rb::Road road;road.key=piece.id;road.mainType=profile->identity.mainType;
         road.subType=profile->identity.subType;road.revision=1;road.nativeSegment=piece.id;
         result.decisions.roads.emplace(piece.id,std::move(road));
@@ -222,14 +227,16 @@ RoadJunctionTopology build_road_junction_topology(const reg::InfrastructureDefin
     }
     add_dead_end(result,201,preview_main_road_id,true,{0,0,-length*.5f});
     add_dead_end(result,202,preview_main_road_id,false,{0,0,length*.5f});
-    add_dead_end(result,203,preview_t_side_road_id,true,{-end_x,0,t_z});
+    if(!catalogue_overview)add_dead_end(result,203,preview_t_side_road_id,true,{-end_x,0,t_z});
     add_dead_end(result,204,preview_cross_left_road_id,true,{-end_x,0,cross_z});
     add_dead_end(result,205,preview_cross_right_road_id,false,{end_x,0,cross_z});
-    rb::Junction t;t.key=preview_t_junction_id;t.position={0,0,t_z};t.junctionClass=rb::JunctionClass::Side;t.revision=1;
-    t.arms={host_arm(t_station,false),host_arm(t_station,true),branch_arm(preview_t_side_road_id,false,left_lane,left_x)};
-    t.through=rb::ThroughPair{0,1,left_lane};
-    result.decisions.junctions.emplace(t.key,std::move(t));
-    result.decisions.roads.at(preview_t_side_road_id).endJunction[1]=preview_t_junction_id;
+    if(!catalogue_overview) {
+        rb::Junction t;t.key=preview_t_junction_id;t.position={0,0,t_z};t.junctionClass=rb::JunctionClass::Side;t.revision=1;
+        t.arms={host_arm(t_station,false),host_arm(t_station,true),branch_arm(preview_t_side_road_id,false,left_lane,left_x)};
+        t.through=rb::ThroughPair{0,1,left_lane};
+        result.decisions.junctions.emplace(t.key,std::move(t));
+        result.decisions.roads.at(preview_t_side_road_id).endJunction[1]=preview_t_junction_id;
+    }
     rb::Junction cross;cross.key=preview_cross_junction_id;cross.position={0,0,cross_z};
     cross.junctionClass=rb::JunctionClass::Intersection;cross.revision=1;
     cross.arms={host_arm(cross_station,false),host_arm(cross_station,true),
@@ -242,11 +249,12 @@ RoadJunctionTopology build_road_junction_topology(const reg::InfrastructureDefin
     // or direction, so a reordered/one-way main definition remains independent.
     result.derived=rb::derivation::DeriveNetwork(result.decisions,result.source_content);
     for(const auto key:{preview_t_junction_id,preview_cross_junction_id}) {
+        if(catalogue_overview&&key==preview_t_junction_id)continue;
         const auto it=result.derived.junctions.find(key);
         if(it==result.derived.junctions.end()||it->second.status==rb::derivation::DerivationStatus::DeadEndedByFailure)
             throw std::runtime_error("Production junction derivation rejected scene junction "+std::to_string(key)+
                 (it!=result.derived.junctions.end()&&it->second.reason?std::string(": ")+it->second.reason:"."));
-        controls_from_derived(result.decisions.junctions.at(key),it->second,key==preview_cross_junction_id);
+        controls_from_derived(result.decisions.junctions.at(key),it->second,key==preview_cross_junction_id,catalogue_overview);
     }
     result.derived=rb::derivation::DeriveNetwork(result.decisions,result.source_content);
     result.junctions=rb::adapter::BuildPlaceholders(result.decisions,result.source_content,result.derived,bindings);
@@ -254,7 +262,7 @@ RoadJunctionTopology build_road_junction_topology(const reg::InfrastructureDefin
     std::erase_if(result.junctions.junctions,[](const auto& junction) {
         return junction.id!=preview_t_junction_id&&junction.id!=preview_cross_junction_id;
     });
-    if(result.junctions.junctions.size()!=2)throw std::runtime_error("Production junction adapter omitted a scene junction.");
+    if(result.junctions.junctions.size()!=(catalogue_overview?1u:2u))throw std::runtime_error("Production junction adapter omitted a scene junction.");
     std::vector<so::ManagedJunctionPolicySegment> segments;
     for(const auto& piece:result.pieces)segments.push_back({piece.id,piece.content});
     for(auto& junction:result.junctions.junctions)

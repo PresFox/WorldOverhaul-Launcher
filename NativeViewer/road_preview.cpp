@@ -298,8 +298,32 @@ const char* edit_kind_name(reg::RepeatedObjectEditKind kind) {
     default:return nullptr;
     }
 }
+RoadJunctionMeshSource junction_mesh_source(const Descriptors& descriptors,void* mesh) {
+    const auto& asset=descriptors.find(mesh);
+    return {asset.absolutePath,asset.meshMirrorX};
+}
+void append_junction_controls(RoadPreviewData& result,const RoadJunctionControls& controls,
+    const Descriptors& descriptors) {
+    for(const auto& model:controls.models) {
+        const auto& asset=descriptors.find(model.mesh);
+        if(!asset.meshMaterialOverride)throw std::runtime_error("Junction control material descriptor unavailable.");
+        RoadPreviewAccessory accessory;accessory.id=model.id;accessory.mesh_path=asset.absolutePath;
+        accessory.material_path=descriptors.find(asset.meshMaterialOverride).absolutePath;accessory.mirror_x=asset.meshMirrorX;
+        accessory.mesh_part=model.mesh_part;accessory.axis_scale={model.scale.x,model.scale.y,model.scale.z};
+        accessory.x=model.position.x;accessory.y=model.position.y;accessory.z=model.position.z;
+        accessory.pitch_degrees=model.rotation_degrees.x;accessory.yaw_degrees=model.rotation_degrees.y;accessory.roll_degrees=model.rotation_degrees.z;
+        result.accessories.push_back(std::move(accessory));
+    }
+    for(const auto& glow:controls.glows) {
+        RoadPreviewLight light;light.x=glow.position.x;light.y=glow.position.y;light.z=glow.position.z;
+        light.signal_texture=descriptors.find(glow.texture).absolutePath;light.signal_size=glow.size;light.signal_strength=glow.strength;
+        light.signal_forward={glow.forward.x,glow.forward.y,glow.forward.z};result.lights.push_back(std::move(light));
+    }
+}
+
 void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology& topology,
-    const std::shared_ptr<const reg::InfrastructureRegistry>& registry,const Descriptors& descriptors) {
+    const std::shared_ptr<const reg::InfrastructureRegistry>& registry,const Descriptors& descriptors,
+    const reg::RoadDefinitionData* catalogue_road) {
     namespace so=wo_infrastructure::builder::segment_ownership;
     namespace cpu=wo_infrastructure::traffic::managed_network::preview_geometry;
     namespace paint=wo_infrastructure::rendering::road_markings;
@@ -365,7 +389,7 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
     if(!paint::Build(sources,topology.junctions,materials,decals,nullptr,&failures))
         throw std::runtime_error("Production junction paint preparation failed.");
     const auto controls=prepare_road_junction_controls(sources,topology.junctions,decals,*registry,[&](void* mesh){
-        const auto& asset=descriptors.find(mesh);return RoadJunctionMeshSource{asset.absolutePath,asset.meshMirrorX};});
+        return junction_mesh_source(descriptors,mesh);},catalogue_road!=nullptr);
     if(!paint::SuppressRepeatedOverlaps(decals,controls.priority_markings))throw std::runtime_error("Junction yield paint clearance failed.");
     decals.insert(decals.end(),controls.priority_markings.begin(),controls.priority_markings.end());
     for(std::size_t i=0;i<decals.size();++i) {
@@ -397,21 +421,23 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
         }
     }
     std::sort(result.crossing_stations.begin(),result.crossing_stations.end());
-    for(const auto& model:controls.models) {
-        const auto& asset=descriptors.find(model.mesh);
-        if(!asset.meshMaterialOverride)throw std::runtime_error("Junction control material descriptor unavailable.");
-        RoadPreviewAccessory accessory;accessory.id=model.id;accessory.mesh_path=asset.absolutePath;
-        accessory.material_path=descriptors.find(asset.meshMaterialOverride).absolutePath;accessory.mirror_x=asset.meshMirrorX;
-        accessory.mesh_part=model.mesh_part;accessory.axis_scale={model.scale.x,model.scale.y,model.scale.z};
-        accessory.x=model.position.x;accessory.y=model.position.y;accessory.z=model.position.z;
-        accessory.pitch_degrees=model.rotation_degrees.x;accessory.yaw_degrees=model.rotation_degrees.y;accessory.roll_degrees=model.rotation_degrees.z;
-        result.accessories.push_back(std::move(accessory));
+    append_junction_controls(result,controls,descriptors);
+    if(catalogue_road) {
+        const auto catalogue=registry->CatalogueAssets();
+        if(const auto& crossing=catalogue->Junctions()->pedestrianCrossing;crossing) {
+            float low=1e6f,high=-1e6f;
+            for(const auto& decal:decals) {
+                if(decal.kind!=paint::Kind::Crossing||decal.segment!=preview_main_road_id||
+                    !std::all_of(decal.vertices.begin(),decal.vertices.end(),[](const auto& v){return v.position[2]>0;}))continue;
+                for(const auto& v:decal.vertices){low=std::min(low,v.position[2]);high=std::max(high,v.position[2]);}
+            }
+            if(low>=high)throw std::runtime_error("The junction catalogue fixture requires painted zebra geometry.");
+            append_junction_controls(result,prepare_road_pedestrian_signals(*crossing,*catalogue_road,
+                topology.pieces.front().probe,(low+high)*.5f,high-low,
+                [&](void* mesh){return junction_mesh_source(descriptors,mesh);}),descriptors);
+        }
     }
-    for(const auto& glow:controls.glows) {
-        RoadPreviewLight light;light.x=glow.position.x;light.y=glow.position.y;light.z=glow.position.z;
-        light.signal_texture=descriptors.find(glow.texture).absolutePath;light.signal_size=glow.size;
-        light.signal_forward={glow.forward.x,glow.forward.y,glow.forward.z};result.lights.push_back(std::move(light));
-    }
+
     if(!failures.empty())result.diagnostics.push_back(std::to_string(failures.size())+" production road markings were omitted (lane policy, material or geometry).");
 }
 
@@ -873,7 +899,7 @@ RoadSheetFixture prepare_road_sheet_fixture(const std::filesystem::path& vfx_roo
 RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file,const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root,const std::wstring& era,float length,
-    const std::filesystem::path& source_definition,bool junction_scene) {
+    const std::filesystem::path& source_definition,bool junction_scene,const std::filesystem::path& staged_junction_catalogue) {
     if(era!=L"default" && era!=L"old" && era!=L"mid" && era!=L"late") throw std::runtime_error("Road era must be default, old, mid or late.");
     if(!std::isfinite(length)||length<1 || length>1000) throw std::runtime_error("Road length must be 1..1000 metres.");
     const std::lock_guard lock(preparation_mutex);
@@ -881,8 +907,20 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
         std::filesystem::absolute(vfx_root),std::filesystem::absolute(media_root),config_root.parent_path()/L"cache"};
     Descriptors descriptors;
     reg::RegistryNativeAssetLoader loader{}; loader.context=&descriptors; loader.loadDefinition=&Descriptors::load;
-    auto catalogue=reg::BuildCatalogueAssetRegistry(paths,loader,1,era);
+    const bool catalogue_overview=!staged_junction_catalogue.empty();
+    auto catalogue=reg::BuildCatalogueAssetRegistry(paths,loader,1,era,{},staged_junction_catalogue);
     if(!catalogue.registry) throw std::runtime_error("Road catalogue unavailable.");
+    if(catalogue_overview&&!catalogue.registry->Junctions()) {
+        const auto issue=std::find_if(catalogue.issues.begin(),catalogue.issues.end(),[&](const auto& entry) {
+            return entry.file==staged_junction_catalogue&&entry.severity==reg::RegistryIssueSeverity::Error;
+        });
+        if(issue!=catalogue.issues.end()) {
+            const auto utf8=std::filesystem::path(issue->message).u8string();
+            throw std::runtime_error("The staged junction appearance could not be loaded. "+
+                std::string(utf8.begin(),utf8.end()));
+        }
+        throw std::runtime_error("The staged junction appearance could not be loaded.");
+    }
     // Profile-owned markings need the same descriptor handles as catalogue assets.
     // A null loader leaves their material pointers empty, suppressing paint and
     // making the production yield-sign builder reject its required teeth material.
@@ -904,10 +942,11 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const auto& surroundings=surroundings_by_era[era==L"old"?1:era==L"mid"?2:era==L"late"?3:0];
     std::optional<reg::InfrastructureDefinition> t_definition,cross_definition;
     if(junction_scene) {
-        t_definition=reg::ReadRoadPreviewDefinition(paths,paths.configRoot/surroundings.t_road,{},
+        if(!catalogue_overview)t_definition=reg::ReadRoadPreviewDefinition(paths,paths.configRoot/surroundings.t_road,{},
             *catalogue.registry,*profiles.registry,loader);
-        cross_definition=reg::ReadRoadPreviewDefinition(paths,paths.configRoot/surroundings.x_road,{},
-            *catalogue.registry,*profiles.registry,loader);
+        if(!catalogue_overview)
+            cross_definition=reg::ReadRoadPreviewDefinition(paths,paths.configRoot/surroundings.x_road,{},
+                *catalogue.registry,*profiles.registry,loader);
     }
     auto values=constants::Defaults();
     for(std::size_t i=0;i<constants::KeyCount;++i) {
@@ -923,7 +962,8 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     if(!probe::BuildRoadGeometryProbeBatch(definition,samples,batch)) throw std::runtime_error("Production road geometry builder rejected the definition.");
     std::optional<RoadJunctionTopology> topology;
     if(junction_scene) {
-        topology=build_road_junction_topology(definition,*t_definition,*cross_definition,length,catalogue.registry->Generation());
+        topology=build_road_junction_topology(definition,catalogue_overview?definition:*t_definition,
+            catalogue_overview?definition:*cross_definition,length,catalogue.registry->Generation(),catalogue_overview);
         batch=topology->pieces.front().probe;
     }
     RoadPreviewData result; result.internal_name=definition.internalName; result.length=length; result.width=batch.declaredWidthMeters;
@@ -940,8 +980,9 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
         layer.set_probe_vertices(source);
         result.layers.push_back(std::move(layer));
     };
-    if(topology)append_junction_preview(result,*topology,profiles.registry,descriptors);
+    if(topology)append_junction_preview(result,*topology,profiles.registry,descriptors,catalogue_overview?road:nullptr);
     else for(const auto& source:batch.layers) append_surface(source,"road_layer_"+std::to_string(result.layers.size()));
+    if(catalogue_overview)return result;
     std::vector<RoadUserFootprint> connection_passages;
     std::optional<reg::InfrastructureDefinition> footpath_definition;
     std::vector<probe::RoadGeometryProbeBatch> footpath_connections;

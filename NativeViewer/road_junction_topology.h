@@ -41,5 +41,5 @@ struct RoadJunctionTopology {
     const wo_infrastructure::registry::InfrastructureDefinition& main,
     const wo_infrastructure::registry::InfrastructureDefinition& t_side,
     const wo_infrastructure::registry::InfrastructureDefinition& cross_side,
-    float length=200.0f,std::uint64_t generation=1);
+    float length=200.0f,std::uint64_t generation=1,bool catalogue_overview=false);
 }

@@ -324,6 +324,10 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<JsonElement> SetRoadSurfacePreviewAsync(string material, bool preserveView = true, CancellationToken token = default) =>
         SendAsync("setRoadSurfacePreview", new { material = Path.GetFullPath(material), preserveView }, token);
 
+    /// <summary>Shows the draft signal and sign assemblies on a road junction in the selected era.</summary>
+    public Task<JsonElement> SetJunctionPreviewAsync(string catalogue, string era, bool preserveView, CancellationToken token = default) =>
+        SendAsync("setJunctionPreview", new { catalogue = Path.GetFullPath(catalogue), era, preserveView }, token);
+
     /// <summary>Captures a square catalogue image of the specified road-surface revision at noon.</summary>
     public Task<byte[]> CaptureRoadSurfacePreviewAsync(long sceneRevision, CancellationToken token = default) =>
         CaptureCataloguePreviewAsync("captureRoadSurfacePreview",sceneRevision,token);

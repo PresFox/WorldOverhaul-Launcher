@@ -158,6 +158,7 @@ internal sealed partial class AssemblyDraft : IDisposable
     internal NativeAssetScene? Scene(string era,AssemblyPart part)
     {
         if (Catalogue.Family == "road_bridges") return BridgeScene(era);
+        if (Catalogue.Family == "junctions") return JunctionScene(era);
         if(Selection(era,part) is not {} selection) return null;
         var records=CatalogueMaterialTuning.Records(selection.Appearance,selection.Role);
         string mtl=CatalogueMaterialBlocks.ApplyColours(selection.Material,records);

@@ -15,9 +15,11 @@ internal sealed record NativeAssetModel(string Id, string Model, string Material
     IReadOnlyDictionary<string, CatalogueNormalAdjustment>? NormalMaps = null);
 internal sealed record NativeAssetSurface(NativeViewerSurfaceLayer Layer, string? MaterialText = null);
 internal sealed record NativeRoadSurfaceMaterial(string Path, string MaterialText, CatalogueNormalAdjustment? Normal = null);
+internal sealed record NativeJunctionPreview(string Era, JsonObject Appearance, IReadOnlyDictionary<string,string> Emissives);
 internal sealed record NativeAssetScene(IReadOnlyList<NativeAssetModel> Models,
     IReadOnlyList<NativeAssetSurface>? Surfaces = null, IReadOnlyList<NativeViewerPrimitive>? Markers = null,
-    IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null, bool BridgeWater = false);
+    IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null, bool BridgeWater = false,
+    NativeJunctionPreview? Junction = null);
 
 /// <summary>One private native process per editor. Draft files never replace catalogue assets.</summary>
 internal sealed class NativeAssetPreview : Border, IDisposable
@@ -77,7 +79,11 @@ internal sealed class NativeAssetPreview : Border, IDisposable
         requested = scene with { Models = scene.Models.ToArray(), Surfaces = scene.Surfaces?.Select(surface => surface with {
             Layer = surface.Layer with { Vertices = surface.Layer.Vertices.ToArray(), Indices = surface.Layer.Indices.ToArray() }
         }).ToArray(),
-            Markers = scene.Markers?.ToArray(), Lights = scene.Lights?.ToArray() };
+            Markers = scene.Markers?.ToArray(), Lights = scene.Lights?.ToArray(),
+            Junction = scene.Junction is {} junction ? junction with {
+                Appearance = (JsonObject)junction.Appearance.DeepClone(),
+                Emissives = new Dictionary<string,string>(junction.Emissives)
+            } : null };
         requestedTree = null;
         if (!preserveView) ++frameRequest;
         ++revision; debounce.Stop(); debounce.Start();
@@ -150,7 +156,10 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                         if (disposed) return;
                         if (current != revision) continue;
                         await SelectTerrain(next!.BridgeWater);
-                        if (staged.RoadSurfaceMaterial is {} material) {
+                        if (staged.JunctionCatalogue is {} catalogue) {
+                            var reply = await client!.SetJunctionPreviewAsync(catalogue, next.Junction!.Era, preserve);
+                            renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
+                        } else if (staged.RoadSurfaceMaterial is {} material) {
                             var reply = await client!.SetRoadSurfacePreviewAsync(material, preserve);
                             renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
                         } else {

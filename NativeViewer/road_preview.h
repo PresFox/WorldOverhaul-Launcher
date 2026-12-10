@@ -48,6 +48,7 @@ struct RoadPreviewLight {
     // by day. Ordinary roadside lamps keep their night-dependent behavior.
     std::filesystem::path signal_texture;
     float signal_size{};
+    float signal_strength{1};
     std::array<float,3> signal_forward{0,0,1};
     bool ground_patch{true};
     // Vehicle emitters provide an explicit display diameter. Catalogue lamps
@@ -113,7 +114,8 @@ void append_lane_direction_preview(RoadPreviewData& result,
 RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file, const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root, const std::wstring& era=L"default", float length=default_road_length_meters,
-    const std::filesystem::path& source_definition={}, bool junction_scene=false);
+    const std::filesystem::path& source_definition={}, bool junction_scene=false,
+    const std::filesystem::path& staged_junction_catalogue={});
 struct RoadSheetOptions {
     bool include_divider = true;
     bool include_streetlights = true;

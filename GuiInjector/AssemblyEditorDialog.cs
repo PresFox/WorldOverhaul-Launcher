@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -20,6 +21,15 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     readonly CatalogueEditorLayout layout;
     readonly StackPanel construction = new() { Spacing = 6 };
     readonly ContentControl junctionSettings = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+    readonly ComboBox junctionElement = new() { Name = "AssemblyJunctionElement", HorizontalAlignment = HorizontalAlignment.Stretch };
+    readonly TextBlock junctionHelp = Label("");
+    static readonly (string? Key, string Label, string Help)[] JunctionElements =
+    [
+        (null, "Traffic light", "The traffic light has its own pole and signal head. Select the head to edit its lamps."),
+        ("priority_main", "Priority road sign", "The priority road sign has its own signpost and sign face. Select the face to edit its offset and rotation."),
+        ("priority_giveway", "Give way sign", "The give way sign has its own signpost and sign face. Select the face to edit its offset and rotation."),
+        ("pedestrian_crossing", "Pedestrian crossing signals", "The optional pedestrian crossing has its own pole and signal head. Select the head to edit its lamps.")
+    ];
     readonly CatalogueModelTable models = new() { Name = "AssemblyModels" };
     readonly ComboBox parts = new() { Name = "AssemblyPart", HorizontalAlignment = HorizontalAlignment.Stretch };
     readonly Control materialPicker;
@@ -42,6 +52,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     string era;
     string EffectiveEra => draft.EffectiveEra(era);
     bool IsRoadBridge => draft.Catalogue.Family == "road_bridges";
+    bool IsJunction => draft.Catalogue.Family == "junctions";
     internal Func<NativeAssetScene,Task<byte[]>>? CaptureBridgeThumbnail { private get; init; }
     bool busy, approved, prompting, closed, populatingParts;
     AssemblyPart? selected;
@@ -87,7 +98,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         };
         changeModel = CatalogueAppearanceTable.ActionButton("ChooseAssemblyModel", "Choose model", () => _ = Run(PickModel));
         generate = CatalogueAppearanceTable.GeneratePreview("GenerateAssemblyPreview", () => _ = Run(Capture));
-        ToolTip.SetTip(generate, CaptureHelp);
+        ToolTip.SetTip(generate, IsJunction ? "Take a picture of the complete junction for this era." : CaptureHelp);
         string? ModelIssue() => selected?.ModelKey != null && !draft.Exists(selected.Model) ? "Choose the model for this part." : null;
         string? MaterialIssue() => selected != null && !draft.Exists(selected.Material) ? "Choose the material for this part." : null;
         Control? materialFiles = null;
@@ -111,7 +122,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             modelField = assetTable.AddRow(Required("Model", CatalogueAppearanceTable.AssetLabel("Model"), ModelIssue), modelName, changeModel);
             materialField = assetTable.AddRow(Required("Material", CatalogueAppearanceTable.AssetLabel("Material"), MaterialIssue), materialName, changeMaterial);
             assetTable.AddRow(CatalogueAppearanceTable.AssetLabel("Preview"), thumbnail, generate);
-            if (draft.Catalogue.Family == "junctions") settings = junctionSettings;
+            if (IsJunction) settings = JunctionSettings();
         }
         tuning = new(() => selected == null ? null : draft.Selection(EffectiveEra, selected), () => RefreshScene(true),
             modelHelp: modelEditor, materialFiles: materialFiles);
@@ -159,7 +170,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         }
         layout = new(Title, save, cancel, assets, viewer, details, adjustments: tuning,
             objectSettings: settings, eraSelector: appearanceChoices, status: notifications,
-            nextOnAppearance: modelEditor, alignSettings: modelEditor);
+            nextOnAppearance: modelEditor, alignSettings: modelEditor || IsJunction);
         Content = layout;
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this, () =>
         {
@@ -189,6 +200,25 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     }
 
     IReadOnlyList<AssemblyPart> available = [];
+
+    Control JunctionSettings()
+    {
+        AutomationProperties.SetName(junctionElement, "Junction element");
+        junctionElement.SelectionChanged += (_, _) =>
+        {
+            if (!populatingParts && junctionElement.SelectedIndex >= 0)
+                RefreshPartPicker(EffectiveEra, appearanceChanged: false);
+        };
+        var body = new StackPanel
+        {
+            Spacing = 8, Margin = new(12, 0, 12, 8),
+            Children = { Label("A junction is made of separate elements. Choose one to edit its models and settings."),
+                Field("Element", junctionElement), junctionHelp, junctionSettings }
+        };
+        var section = CatalogueAppearanceTable.ScrollableSection("Junction element settings", body);
+        section.Name = "AssemblyJunctionSettings";
+        return section;
+    }
 
     static Grid FileAction(Control value, Button action)
     {
@@ -264,10 +294,23 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         if (draft.Data["cost_unit"] is JsonValue unit) construction.Children.Add(Label(unit.GetValue<string>()));
     }
 
-    void RefreshPartPicker(string effective)
+    void RefreshPartPicker(string effective, bool appearanceChanged = true)
     {
-        available = draft.Parts(effective);
         populatingParts = true;
+        available = draft.Parts(effective);
+        if (IsJunction)
+        {
+            var appearance = draft.Appearance(effective);
+            int count = appearance["pedestrian_crossing"] is JsonObject ? JunctionElements.Length : JunctionElements.Length - 1;
+            int currentElement = junctionElement.SelectedIndex;
+            if (junctionElement.ItemCount != count)
+                junctionElement.ItemsSource = JunctionElements.Take(count).Select(element => element.Label).ToArray();
+            junctionElement.SelectedIndex = currentElement >= 0 && currentElement < count ? currentElement : 0;
+            var element = JunctionElements[junctionElement.SelectedIndex];
+            var owner = element.Key == null ? appearance : appearance[element.Key];
+            available = available.Where(part => ReferenceEquals(part.ModelOwner, owner)).ToArray();
+            junctionHelp.Text = element.Help;
+        }
         partChecks = new();
         bool hasModels = available.Any(item => item.ModelKey != null);
         models.ClearModels();
@@ -286,13 +329,15 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             }).ToArray() : available.Select(item => (object)item.Label).ToArray();
         }
         int index = available.ToList().FindIndex(item => item.Label == selected?.Label);
+        if (index < 0 && IsJunction)
+            index = available.ToList().FindIndex(item => item.ModelKey is "light_model" or "model");
         if (index < 0 && draft.Catalogue.Family == "factory_connections")
             index = available.ToList().FindIndex(item => item.Label.Equals("Surface", StringComparison.OrdinalIgnoreCase));
         var current = available.Count == 0 ? null : available[Math.Max(index, 0)];
         if (hasModels && current != null) models.Select(current.Label);
         else parts.SelectedIndex = current == null ? -1 : Math.Max(index, 0);
         populatingParts = false;
-        Select(current, appearanceChanged:true);
+        Select(current, appearanceChanged);
     }
 
     void AddModelRow(AssemblyPart item, int number, string effective)
@@ -313,7 +358,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
 
     void Select(AssemblyPart? item, bool appearanceChanged = false)
     {
-        if (IsRoadBridge) tuning.FlushPending();
+        if (IsRoadBridge || IsJunction) tuning.FlushPending();
         selected = item;
         if (modelField != null) modelField.IsVisible = item?.ModelKey != null;
         modelName.Text = FileLabel(item?.Model);
@@ -330,10 +375,11 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             CatalogueModelHelp.DisabledReason(changeModel, help);
         }
         tuning.RefreshSelection();
-        if (draft.Catalogue.Family == "junctions")
+        if (IsJunction)
             junctionSettings.Content = new JunctionSignalsEditor(this, draft.Appearance(EffectiveEra), selected,
                 draft.ImportTexture, RefreshAppearance, () => RefreshScene(true), draft.IsNew ? draft.Exists : null);
-        if (!IsRoadBridge || appearanceChanged || scene == null) RefreshScene(false);
+        if (appearanceChanged || scene == null || (!IsRoadBridge && !IsJunction))
+            RefreshScene(preserveView: IsJunction && scene != null);
     }
 
     void RefreshScene(bool preserveView)
@@ -344,6 +390,11 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         try
         {
             if (IsRoadBridge) scene = draft.BridgeScene(EffectiveEra);
+            else if (IsJunction)
+            {
+                scene = draft.JunctionScene(era);
+                if (scene == null) sceneError = draft.PartsIssue(EffectiveEra) ?? "Complete the junction elements to see the preview.";
+            }
             else if (selected != null) scene = draft.Scene(EffectiveEra, selected);
             if (scene != null) viewer.ShowScene(scene, preserveView);
         }

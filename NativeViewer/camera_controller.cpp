@@ -412,6 +412,17 @@ void CameraController::set_bridge_asset_view(const ModelBounds& bounds,float asp
     const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
     apply_orbit(azimuth,elevation,std::max(2.f,-bounds_fit_inset(origin)*1.12f),false);
 }
+void CameraController::set_junction_asset_view(const ModelBounds& bounds,float aspect) {
+    // A diagonal view shows both approaches and keeps signal faces
+    // visible above the surrounding paving.
+    const float low[]{bounds.minimum.x-3.f,bounds.minimum.y,bounds.minimum.z-4.f};
+    const float high[]{bounds.maximum.x+3.f,bounds.maximum.y+2.f,bounds.maximum.z+4.f};
+    set_model_bounds(low,high,aspect,false,false);
+    const auto centre=orbit_pivot();
+    const float azimuth=128*pi/180,elevation=42*pi/180;
+    const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
+    apply_orbit(azimuth,elevation,std::max(2.f,-bounds_fit_inset(origin)*1.12f),false);
+}
 void CameraController::set_top_road_view(const float* minimum,const float* maximum) {
     if(!minimum||!maximum)throw std::invalid_argument("Invalid road surface bounds");
     for(int i=0;i<3;++i)

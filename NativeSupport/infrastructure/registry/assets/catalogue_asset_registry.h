@@ -60,6 +60,16 @@ struct JunctionTrafficLight
     std::wstring lightOffsetOrigin;
     std::optional<Float3> lightModelCenter;
 };
+struct JunctionCrossingGroup
+{
+    float glow{};
+    std::optional<float> lensSize;
+    std::vector<std::size_t> lights;
+};
+struct JunctionPedestrianCrossing : JunctionTrafficLight
+{
+    std::array<JunctionCrossingGroup, 4> groups;
+};
 struct CatalogueSignAssembly
 {
     C3D_MESH *pole{};
@@ -150,6 +160,7 @@ struct CatalogueAssetEra
     std::vector<RepeatedObjectLightPoint> lamps;
     // junctions/traffic_light: resolved assembly and variable-length light list.
     std::optional<JunctionTrafficLight> trafficLight;
+    std::optional<JunctionPedestrianCrossing> pedestrianCrossing;
     std::optional<CatalogueSignAssembly> priorityMain;
     std::optional<CatalogueSignAssembly> priorityGiveway;
     // Selected transport-equipment row, with authored data and resolved assets.
@@ -308,7 +319,8 @@ CatalogueAssetBuildResult BuildCatalogueAssetRegistry(const RegistryBuildPaths &
                                                       const RegistryNativeAssetLoader &loader,
                                                       std::uint64_t generation,
                                                       std::wstring_view requestedEra = L"default",
-                                                      const CatalogueSetSelection &selectedSets = {});
+                                                      const CatalogueSetSelection &selectedSets = {},
+                                                      const std::filesystem::path &stagedJunctionCatalogue = {});
 std::shared_ptr<const CatalogueAssetRegistry> GetCatalogueAssetRegistry() noexcept;
 void PublishCatalogueAssetRegistry(std::shared_ptr<const CatalogueAssetRegistry> registry) noexcept;
 void ClearCatalogueAssetRegistry() noexcept;

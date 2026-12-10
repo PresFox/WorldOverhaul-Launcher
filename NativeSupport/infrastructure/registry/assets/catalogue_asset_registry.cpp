@@ -451,6 +451,7 @@ struct CatalogueRegistryBuilder
     const RegistryNativeAssetLoader &loader;
     std::wstring requestedEra;
     CatalogueSetSelection selectedSets;
+    fs::path stagedJunctionCatalogue;
     CatalogueAssetBuildResult result;
     std::shared_ptr<CatalogueAssetRegistry> registry = std::make_shared<CatalogueAssetRegistry>();
     std::set<std::pair<std::wstring, std::wstring>> declaredIds;
@@ -1017,18 +1018,13 @@ struct CatalogueRegistryBuilder
         }
         AuxiliaryResources(build, metadata, directory, L"");
     }
-    void JunctionResources(EraBuild &build, CatalogueAssetEra &era,
-                           const CatalogueAssetRecord &record, const Json &metadata)
+    std::vector<JunctionLightPoint> JunctionLights(EraBuild &build, const Json &metadata,
+                                                   const fs::path &directory, const std::wstring &prefix)
     {
-        const auto &directory = record.assetDirectory;
-        auto &traffic = era.trafficLight.emplace();
-        traffic.glow = EquipmentGlow(metadata);
-        traffic.lightOffsetOrigin = String(metadata, L"light_offset_origin");
-        if (const auto *center = metadata.Find(L"light_model_center"))
-            traffic.lightModelCenter = EquipmentVector(center, "light_model_center");
         const auto *lights = metadata.Find(L"lights");
         if (!lights || lights->kind != Json::Kind::Array || lights->array.empty())
             throw std::runtime_error("lights must be a nonempty array");
+        std::vector<JunctionLightPoint> points;
         for (std::size_t index = 0; index < lights->array.size(); ++index)
         {
             const auto &row = lights->array[index];
@@ -1043,9 +1039,84 @@ struct CatalogueRegistryBuilder
             if (Lower(fs::path(texture).extension().wstring()) != L".dds")
                 throw std::runtime_error("emissive requires a DDS file");
             // Index identity preserves every face and every repeated phase.
-            Texture(build, directory, L"lights/" + std::to_wstring(index) + L"/emissive", texture);
-            traffic.lights.push_back(std::move(point));
+            Texture(build, directory, Join(prefix, L"lights/" + std::to_wstring(index) + L"/emissive"), texture);
+            points.push_back(std::move(point));
         }
+        return points;
+    }
+    // Martijn 2026-11-18: pedestrian crossing signals are a sub entry of the junction
+    // design, one selected design supplies lights, priority signs and crossing signals.
+    // Strict when present: any failure rejects the era row (the default row is then tried).
+    void CrossingResources(EraBuild &build, CatalogueAssetEra &era, const fs::path &directory,
+                           const Json &metadata)
+    {
+        static const std::array<std::wstring_view, 4> groupNames{L"road_front", L"road_back", L"ped_left", L"ped_right"};
+        if (metadata.kind != Json::Kind::Object)
+            throw std::runtime_error("pedestrian_crossing must be an object");
+        auto &crossing = era.pedestrianCrossing.emplace();
+        crossing.glow = EquipmentGlow(metadata);
+        crossing.lightOffsetOrigin = String(metadata, L"light_offset_origin");
+        if (const auto *center = metadata.Find(L"light_model_center"))
+            crossing.lightModelCenter = EquipmentVector(center, "light_model_center");
+        const auto *groups = metadata.Find(L"lamp_groups");
+        if (!groups || groups->kind != Json::Kind::Object || groups->object.size() != groupNames.size())
+            throw std::runtime_error("lamp_groups must hold exactly road_front, road_back, ped_left and ped_right");
+        for (std::size_t g = 0; g < groupNames.size(); ++g)
+        {
+            const auto *group = groups->Find(groupNames[g]);
+            if (!group || group->kind != Json::Kind::Object)
+                throw std::runtime_error("lamp_groups requires an object for every group");
+            auto &out = crossing.groups[g];
+            out.glow = group->Find(L"glow") ? EquipmentGlow(*group) : crossing.glow;
+            if (const auto *size = group->Find(L"lens_size"))
+            {
+                const auto value = EquipmentNumber(size, "lens_size");
+                if (!(value > 0)) throw std::runtime_error("lens_size must be positive");
+                out.lensSize = value;
+            }
+        }
+        crossing.lights = JunctionLights(build, metadata, directory, L"pedestrian_crossing");
+        const auto &rows = metadata.Find(L"lights")->array;
+        std::set<std::wstring> ids;
+        std::array<std::set<std::wstring>, 4> phases;
+        for (std::size_t index = 0; index < crossing.lights.size(); ++index)
+        {
+            const auto &point = crossing.lights[index];
+            const auto name = RequiredString(rows[index], L"group");
+            std::size_t g = groupNames.size();
+            for (std::size_t k = 0; k < groupNames.size(); ++k)
+                if (name == groupNames[k]) g = k;
+            if (g == groupNames.size())
+                throw std::runtime_error("pedestrian_crossing light group must be road_front, road_back, ped_left or ped_right");
+            if (point.id.empty() || !ids.insert(point.id).second)
+                throw std::runtime_error("pedestrian_crossing light id must be nonempty and unique");
+            const bool pedestrian = g >= 2;
+            if (point.light != L"wait" && point.light != L"go" && (pedestrian || point.light != L"pause"))
+                throw std::runtime_error(pedestrian ? "pedestrian group light must be wait or go"
+                                                    : "pedestrian_crossing light must be wait, pause or go");
+            if (!phases[g].insert(point.light).second)
+                throw std::runtime_error("pedestrian_crossing group repeats a phase");
+            crossing.groups[g].lights.push_back(index);
+        }
+        for (std::size_t g = 0; g < groupNames.size(); ++g)
+            if (!phases[g].count(L"wait") || !phases[g].count(L"go"))
+                throw std::runtime_error("pedestrian_crossing group requires a wait and a go light");
+        Mesh(build, directory, L"pedestrian_crossing/pole", RequiredString(metadata, L"pole_model"),
+             RequiredString(metadata, L"pole_material"), Mirror(metadata));
+        Mesh(build, directory, L"pedestrian_crossing/light", RequiredString(metadata, L"light_model"),
+             RequiredString(metadata, L"light_material"), Mirror(metadata));
+        AuxiliaryResources(build, metadata, directory, L"pedestrian_crossing");
+    }
+    void JunctionResources(EraBuild &build, CatalogueAssetEra &era,
+                           const CatalogueAssetRecord &record, const Json &metadata)
+    {
+        const auto &directory = record.assetDirectory;
+        auto &traffic = era.trafficLight.emplace();
+        traffic.glow = EquipmentGlow(metadata);
+        traffic.lightOffsetOrigin = String(metadata, L"light_offset_origin");
+        if (const auto *center = metadata.Find(L"light_model_center"))
+            traffic.lightModelCenter = EquipmentVector(center, "light_model_center");
+        traffic.lights = JunctionLights(build, metadata, directory, {});
         Mesh(build, directory, L"pole", RequiredString(metadata, L"pole_model"),
              RequiredString(metadata, L"pole_material"), Mirror(metadata));
         Mesh(build, directory, L"light", RequiredString(metadata, L"light_model"),
@@ -1065,6 +1136,9 @@ struct CatalogueRegistryBuilder
                  RequiredString(*component, L"material"), Mirror(*component));
             AuxiliaryResources(build, *component, directory, name);
         }
+        if (stagedJunctionCatalogue.empty()) return;
+        if (const auto *crossing = metadata.Find(L"pedestrian_crossing"))
+            CrossingResources(build, era, directory, *crossing);
     }
     static bool NeedsMeshBounds(const CatalogueAssetRecord &record, const Json &metadata,
                                 std::wstring_view role)
@@ -1441,6 +1515,15 @@ struct CatalogueRegistryBuilder
         };
         bindSign(resultEra.priorityMain, L"priority_main");
         bindSign(resultEra.priorityGiveway, L"priority_giveway");
+        if (resultEra.pedestrianCrossing)
+        {
+            auto &crossing = *resultEra.pedestrianCrossing;
+            crossing.pole = resultEra.meshes.at(L"pedestrian_crossing/pole");
+            crossing.light = resultEra.meshes.at(L"pedestrian_crossing/light");
+            for (std::size_t index = 0; index < crossing.lights.size(); ++index)
+                crossing.lights[index].emissive = resultEra.textures.at(
+                    L"pedestrian_crossing/lights/" + std::to_wstring(index) + L"/emissive");
+        }
         if (resultEra.pole) resultEra.pole->model = resultEra.meshes.at(L"pole");
         const auto bindLights = [&](auto &lights, const std::wstring &prefix = {}) {
             for (std::size_t index = 0; index < lights.size(); ++index)
@@ -1783,7 +1866,8 @@ struct CatalogueRegistryBuilder
             const std::wstring family(familyView);
             const auto directory = IsRailAssetFamily(family) ? L"rails" :
                 IsPoleAssetFamily(family) ? L"poles" : family;
-            const auto file = content / directory / (family + L".json");
+            const bool staged = family == L"junctions" && !stagedJunctionCatalogue.empty();
+            const auto file = staged ? stagedJunctionCatalogue : content / directory / (family + L".json");
             if (!fs::is_regular_file(file))
             {
                 if (const auto *selected = SelectedIdentifier(family))
@@ -1792,7 +1876,7 @@ struct CatalogueRegistryBuilder
             }
             try
             {
-                if (!Within(content, fs::weakly_canonical(file)))
+                if (!staged && !Within(content, fs::weakly_canonical(file)))
                     throw std::runtime_error("catalogue path escapes content root");
                 auto document = JsonParser(Text(file)).Parse();
                 if (document.kind != Json::Kind::Object)
@@ -1833,7 +1917,7 @@ struct CatalogueRegistryBuilder
                     throw std::runtime_error("catalogue array missing: " + Encode(family));
                 auto group = document;
                 group.object.erase(family);
-                registry->documents_.emplace(file.lexically_relative(vfx).generic_wstring(), group);
+                registry->documents_.emplace((content / directory / (family + L".json")).lexically_relative(vfx).generic_wstring(), group);
                 registry->counts_.try_emplace(family);
                 if (auto *selected = SelectedIdentifier(family))
                     SelectedRecord(file, family, *entries, group, eraSupported, *selected);
@@ -1870,9 +1954,10 @@ CatalogueAssetBuildResult BuildCatalogueAssetRegistry(const RegistryBuildPaths &
                                                       const RegistryNativeAssetLoader &loader,
                                                       std::uint64_t generation,
                                                       std::wstring_view requestedEra,
-                                                      const CatalogueSetSelection &selectedSets)
+                                                      const CatalogueSetSelection &selectedSets,
+                                                      const fs::path &stagedJunctionCatalogue)
 {
-    return CatalogueRegistryBuilder{paths, loader, Lower(std::wstring(requestedEra)), selectedSets}.Build(generation);
+    return CatalogueRegistryBuilder{paths, loader, Lower(std::wstring(requestedEra)), selectedSets, stagedJunctionCatalogue}.Build(generation);
 }
 bool WriteCatalogueAssetDump(const CatalogueAssetRegistry &registry, const fs::path &path,
                              std::wstring &error)

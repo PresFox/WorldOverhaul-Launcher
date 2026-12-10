@@ -138,6 +138,7 @@ internal static class JunctionSignalsEditorTests
             !draft.UsesMid("old") && !draft.UsesMid("late"), "blank Old and Late must require an explicit choice");
         var oldCatalogue = File.ReadAllBytes(Path.Combine(catalogueFolder, "junctions.json"));
         draft.SetUseMid("old", true);
+        CheckPreviewStaging(draft, oldCatalogue, Path.Combine(catalogueFolder, "junctions.json"));
         bool missingLateRefused = false;
         try { draft.Save(); }
         catch (Exception ex) when (ex is IOException or InvalidDataException) { missingLateRefused = true; }
@@ -158,6 +159,69 @@ internal static class JunctionSignalsEditorTests
                 "reopened blank junction did not own all eight signal, pole, and sign assets");
             Check(JsonNode.DeepEquals(view, saved["era"]!["mid"]), "an explicitly inherited era did not receive the populated Mid appearance");
         }
+    }
+
+    static void CheckPreviewStaging(AssemblyDraft draft, byte[] original, string sourceCatalogue)
+    {
+        Check(draft.JunctionScene("late") == null, "an incomplete junction produced a full preview");
+        var mid = draft.Appearance("mid");
+        double glow = mid["glow"]!.GetValue<double>();
+        var pole = draft.Parts("mid")[0];
+        string role = pole.Role(mid);
+        string submaterial = CatalogueMaterialBlocks.Read(File.ReadAllText(draft.Resolve(pole.Material))).Keys.First();
+        var tuning = CatalogueMaterialTuning.Edit(mid, role, submaterial);
+        tuning["diffuse"] = new JsonObject { ["tint"] = new JsonArray(.5, 1.0, .25, 1.0), ["strength"] = .5 };
+        tuning["normal_strength"] = 0.0;
+        var first = draft.JunctionScene("old") ?? throw new InvalidOperationException("the inherited Mid draft has no preview");
+        Check(first.Models.Count == 8 && first.Models[0].NormalMaps is { Count: > 0 }, "draft preview missed parts or normal-map tuning");
+
+        // The outstanding request must retain its old metadata while edits proceed.
+        mid["glow"] = 2.5;
+        string game = Path.Combine(draft.Catalogue.GameRoot, new string('x', 100));
+        string media = Path.Combine(game, "media_soviet");
+        using var files = new NativeAssetPreviewFiles(media);
+        var staged = files.Stage(first);
+        string path = staged.JunctionCatalogue!;
+        string folder = Path.Combine(Path.GetDirectoryName(path)!, "native_1");
+        string cache = Path.Combine(game, "WorldOverhaul", "cache", "ap");
+        string engineModel = Path.GetRelativePath(media, staged.Models[0].Model);
+        Check(path.StartsWith(cache + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+            path.Length > 120 && !Path.IsPathRooted(engineModel) && engineModel.Length < 120,
+            "junction catalogue must stage on the game volume with short media-relative paths");
+        var entry = JsonNode.Parse(File.ReadAllText(path))!["junctions"]![0]!;
+        var old = entry["era"]!["old"]!.AsObject();
+        Check((string?)entry["asset_directory"] == "native_1" && JsonNode.DeepEquals(old, entry["era"]!["default"]) &&
+            (double?)old["glow"] == glow, "private catalogue did not preserve the inherited preview snapshot");
+        foreach (var part in AssemblySpecialParts.Read("junctions", old))
+        {
+            Check(File.Exists(Path.Combine(folder, part.Model!)) && File.Exists(Path.Combine(folder, part.Material)),
+                "private preview did not own a model and material pair");
+        }
+        foreach (var head in new[] { old, old["pedestrian_crossing"]!.AsObject() })
+        {
+            foreach (var (lamp, index) in head["lights"]!.AsArray().Select((lamp, index) => (lamp!, index)))
+            {
+                string stagedEmissive = Path.Combine(folder, (string)lamp["emissive"]!);
+                var authored = ReferenceEquals(head, old) ? mid : mid["pedestrian_crossing"]!.AsObject();
+                string draftEmissive = draft.Resolve((string)authored["lights"]![index]!["emissive"]!);
+                Check(File.ReadAllBytes(stagedEmissive).SequenceEqual(File.ReadAllBytes(draftEmissive)), "unsaved emissive was not copied");
+            }
+        }
+        string material = File.ReadAllText(staged.Models[0].Material);
+        Check(material.Contains("$DIFFUSECOLOR 0.25 0.5 0.125 1", StringComparison.Ordinal), "staged junction lost its unsaved diffuse adjustment");
+        var normal = CatalogueMaterialTuning.TextureLine.Matches(material).First(match => match.Groups["slot"].Value == "2");
+        string normalPath = Path.Combine(folder, normal.Groups["file"].Value);
+        Check(File.Exists(normalPath) && !File.ReadAllBytes(normalPath).SequenceEqual(File.ReadAllBytes(first.Models[0].NormalMaps!.Values.First().Source)),
+            "staged junction did not bake its unsaved normal adjustment");
+
+        var revised = files.Stage(draft.JunctionScene("old")!);
+        Check(revised.JunctionCatalogue != path && (double?)JsonNode.Parse(File.ReadAllText(revised.JunctionCatalogue!))!["junctions"]![0]!["era"]!["old"]!["glow"] == 2.5,
+            "lamp edit did not get a new private revision");
+        Check(original.SequenceEqual(File.ReadAllBytes(sourceCatalogue)), "preview staging rewrote the source catalogue");
+        files.Dispose();
+        Check(!File.Exists(path) && !File.Exists(revised.JunctionCatalogue), "junction staging survived its owner");
+        mid["glow"] = glow;
+        CatalogueMaterialTuning.Clear(mid, role);
     }
 
     static void Check(bool success, string message)

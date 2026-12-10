@@ -1,5 +1,6 @@
 #include "road_junction_controls.h"
 #include "road_junction_topology.h"
+#include "builder/core/builder_constants.h"
 #include "rendering/managed_junction_priority_visuals.h"
 #include "registry/infrastructure_registry.h"
 #include <algorithm>
@@ -67,14 +68,35 @@ Point light_origin(const reg::JunctionTrafficLight& light,Point bounds_center,bo
 
 RoadJunctionControls prepare_road_junction_controls(std::span<const managed::ManagedSegmentSnapshot> segments,
     const managed::ManagedJunctionNetwork& network,std::span<const render::road_markings::Decal> markings,
-    const reg::InfrastructureRegistry& registry,const RoadJunctionMeshResolver& resolve) {
+    const reg::InfrastructureRegistry& registry,const RoadJunctionMeshResolver& resolve,bool catalogue_overview) {
     const auto catalogue=registry.CatalogueAssets();
     const auto* selected=catalogue?catalogue->Junctions():nullptr;
     if(!selected)throw std::runtime_error("Selected junction catalogue set is unavailable.");
+    namespace traffic=wo_infrastructure::traffic;
+    // The catalogue fixture shows each assembly at one practical placement.
+    // Use independent renderer inputs so inspection never defines a game policy.
+    auto priority_fixture=managed::ManagedJunctionNetwork{};
+    if(catalogue_overview) {
+        priority_fixture=network;
+        for(auto& junction:priority_fixture.junctions) {
+            junction.controls.signalsEnabled=false;
+            junction.controls.phases.clear();
+            for(auto& control:junction.controls.incoming) {
+                if(control.signalGroup==0) {
+                    const auto arm=std::find_if(junction.approaches.begin(),junction.approaches.end(),
+                        [&](const auto& approach){return approach.id==control.approach;});
+                    if(arm!=junction.approaches.end())control.priority=arm->segmentId==preview_main_road_id?
+                        traffic::PriorityRule::Priority:traffic::PriorityRule::Yield;
+                }
+                control.signalGroup=0;
+            }
+        }
+    }
+    const auto& priority_network=catalogue_overview?priority_fixture:network;
     const bool needs_signals=std::any_of(network.junctions.begin(),network.junctions.end(),[](const auto& junction) {
         return junction.controls.signalsEnabled&&!managed::IsManagedRoadConnection(junction);
     });
-    const bool needs_priority=std::any_of(network.junctions.begin(),network.junctions.end(),[](const auto& junction) {
+    const bool needs_priority=std::any_of(priority_network.junctions.begin(),priority_network.junctions.end(),[](const auto& junction) {
         return !junction.controls.signalsEnabled&&!junction.controls.incoming.empty()&&!managed::IsManagedRoadConnection(junction);
     });
     RoadJunctionControls output;
@@ -86,7 +108,7 @@ RoadJunctionControls prepare_road_junction_controls(std::span<const managed::Man
         assets.priorityMesh=selected->priorityMain->sign;assets.giveWayMesh=selected->priorityGiveway->sign;
         if(const auto* material=registry.FindRoadMarking(L"intersection_shark_teeth",0))assets.sharkTeethMaterial=material->material;
         render::junction_priority_visuals::Output priority;
-        if(!render::junction_priority_visuals::Build(segments,network,markings,assets,priority,&network))
+        if(!render::junction_priority_visuals::Build(segments,priority_network,markings,assets,priority,&network))
             throw std::runtime_error("Production junction priority placement failed.");
         output.priority_markings=std::move(priority.markings);
         for(const auto& sign:priority.signs) {
@@ -114,14 +136,18 @@ RoadJunctionControls prepare_road_junction_controls(std::span<const managed::Man
         Point center{(assets.headMinimum.x+assets.headMaximum.x)*.5f,
             (assets.headMinimum.y+assets.headMaximum.y)*.5f,(assets.headMinimum.z+assets.headMaximum.z)*.5f};
         const auto origin=light_origin(light,center,head_source.mirror_x);
+        // The placement solver needs three texture handles. Legacy designs
+        // may omit a phase; use a placeholder handle for placement only.
+        const auto fallback=std::find_if(light.lights.begin(),light.lights.end(),
+            [](const auto& point){return point.emissive!=nullptr;});
+        if(fallback==light.lights.end())throw std::runtime_error("Junction has no emissive signal lamps.");
         for(unsigned index=0;index<3;++index) {
             auto found=std::find_if(light.lights.begin(),light.lights.end(),[&](const auto& point) {
                 return phase(point.light,index)&&(point.face.empty()||reg::NormalizeCatalogueKey(point.face)==L"front");
             });
             if(found==light.lights.end())found=std::find_if(light.lights.begin(),light.lights.end(),
                 [&](const auto& point){return phase(point.light,index);});
-            if(found==light.lights.end()||!found->emissive)
-                throw std::runtime_error("Junction signal requires wait/red, pause/amber and go/green lamps.");
+            if(found==light.lights.end()||!found->emissive)found=fallback;
             auto offset=from(found->offset);if(head_source.mirror_x)offset.x=-offset.x;
             // Production Build takes offsets from the bounds centre.
             assets.lights[index]={origin.x+offset.x-center.x,origin.y+offset.y-center.y,origin.z+offset.z-center.z};
@@ -148,6 +174,66 @@ RoadJunctionControls prepare_road_junction_controls(std::span<const managed::Man
                     output.glows.push_back({id+(active_phase==2u?"_green_":"_red_")+std::to_string(lens_index++),point.emissive,
                         add(signal.position,rotate_yaw(add(origin,offset),yaw)),rotate_yaw(forward,yaw),signal.glow});
                 }
+            }
+        }
+    }
+    return output;
+}
+
+RoadJunctionControls prepare_road_pedestrian_signals(const reg::JunctionPedestrianCrossing& crossing,
+    const reg::RoadDefinitionData& road,const wo_infrastructure::builder::geometry_probe::RoadGeometryProbeBatch& geometry,
+    float crossing_station,float crossing_width,const RoadJunctionMeshResolver& resolve) {
+    namespace constants=wo_infrastructure::builder::builder_core::constants;
+    namespace probe=wo_infrastructure::builder::geometry_probe;
+    const auto upstream=constants::RequireFloat(constants::Key::ROAD_SIGNAL_UPSTREAM_OF_CROSSING,"catalogue pedestrian preview");
+    const auto edge_offset=constants::RequireFloat(constants::Key::ROAD_SIGNAL_POLE_EDGE_OFFSET,"catalogue pedestrian preview");
+    if(!upstream||!edge_offset)throw std::runtime_error("Pedestrian signal placement constants are unavailable.");
+    const auto head_source=resolve(crossing.light);
+    const auto parts=read_road_junction_mesh_parts(head_source.path,head_source.mirror_x);
+    if(parts.empty())throw std::runtime_error("Pedestrian signal head has no geometric part.");
+    auto minimum=parts.front().minimum,maximum=parts.front().maximum;
+    for(const auto& part:parts) {
+        minimum={std::min(minimum.x,part.minimum.x),std::min(minimum.y,part.minimum.y),std::min(minimum.z,part.minimum.z)};
+        maximum={std::max(maximum.x,part.maximum.x),std::max(maximum.y,part.maximum.y),std::max(maximum.z,part.maximum.z)};
+    }
+    const auto origin=light_origin(crossing,multiply(add(minimum,maximum),{.5f,.5f,.5f}),head_source.mirror_x);
+    RoadJunctionControls output;
+    for(float side:{-1.f,1.f}) {
+        const probe::RoadProbeLayer* edge_lane=nullptr;
+        const probe::RoadProbeLayer* front_lane=nullptr;
+        float edge=-1e30f;
+        for(const auto& layer:geometry.layers) {
+            if(layer.kind!=probe::RoadProbeLayerKind::LaneSurface||layer.sourceIndex>=road.layout.lanes.size())continue;
+            const auto& lane=road.layout.lanes[layer.sourceIndex];
+            const auto direction=reg::LaneTravelDirection(lane);
+            if(std::find(lane.supports.begin(),lane.supports.end(),L"ROAD_VEHICLES")==lane.supports.end()||
+                (direction!=reg::LaneDirection::AToB&&direction!=reg::LaneDirection::BToA))continue;
+            const float outer=side*layer.centerOffsetMeters+layer.widthMeters*.5f;
+            if(outer>edge){edge=outer;edge_lane=&layer;}
+            if(!front_lane||side*layer.centerOffsetMeters>side*front_lane->centerOffsetMeters)front_lane=&layer;
+        }
+        if(!edge_lane||!front_lane)throw std::runtime_error("Pedestrian signal placement requires a traffic lane.");
+        const bool faces_positive=reg::LaneTravelDirection(road.layout.lanes[front_lane->sourceIndex])==reg::LaneDirection::BToA;
+        const float yaw=faces_positive?0.f:3.14159265358979323846f;
+        const float station=crossing_width*.5f+*upstream;
+        const Point base{side*(edge+*edge_offset+.65f),edge_lane->verticalOffsetMeters,
+            crossing_station+(faces_positive?station:-station)};
+        const auto id=std::string("road_junction_pedestrian_")+(side<0?"left":"right");
+        output.models.push_back({id+"_pole",crossing.pole,-1,base,{0,yaw/radians,0}});
+        output.models.push_back({id+"_signal",crossing.light,-1,base,{0,yaw/radians,0}});
+        for(std::size_t g=0;g<crossing.groups.size();++g) {
+            const auto& group=crossing.groups[g];
+            if(group.glow<=0)continue;
+            for(const auto index:group.lights) {
+                const auto& lens=crossing.lights.at(index);
+                if(!phase(lens.light,g<2?0u:2u))continue;
+                auto offset=from(lens.offset);
+                auto forward=rotate_xyz({0,0,1},from(lens.rotationDegrees));
+                if(head_source.mirror_x){offset.x=-offset.x;forward.x=-forward.x;}
+                const float size=group.lensSize.value_or(group.glow);
+                output.glows.push_back({id+"_lens_"+std::to_string(g),lens.emissive,
+                    add(base,rotate_yaw(add(origin,offset),yaw)),rotate_yaw(forward,yaw),size,
+                    group.lensSize?group.glow:1.f});
             }
         }
     }

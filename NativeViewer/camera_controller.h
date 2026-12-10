@@ -26,6 +26,7 @@ public:
     // when a draft has no lanes or its authored structure bounds change.
     void set_bridge_view(float aspect,bool preserve_camera=false);
     // A catalogue bridge shows only its authored spans and above-water supports.
+    void set_junction_asset_view(const ModelBounds& bounds,float aspect);
     void set_bridge_asset_view(const ModelBounds& bounds,float aspect,bool preserve_camera=false);
     void clear_model() noexcept { has_model_=false;has_point_orbit_pivot_=false;road_zoom_limit_=false; }
     bool set_point_orbit_pivot(const SceneVector& pivot);

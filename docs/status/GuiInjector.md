@@ -6328,3 +6328,9 @@ The Model section explains supported formats and automatic conversion. Disabled 
 The roadside, electricity, tree and model assembly catalogues share a selectable model table, native viewer, material panel and type-specific controls. Change model replaces the selected model and MTL together. Details holds Save. Road bridge types preview their joined decks, pillars and available railings over water. Their settings include Straight/Curved alignment, deck support depth, road surface offset and applicable railing offsets. Road and footbridge construction phases keep all resource counters on a single row, with horizontal scrolling for unusually long recipes. Road bridge types keep maximum combined lane width and maximum speed under Details / General.
 
 The Windows x64 launcher and native viewer are installed in gameDev. The installed steel truss editor displayed both decks and all three pillars. Isolated checks covered all five bridge types, signed offsets, alignment overrides, resource edits, model selection, material staging, cancellation and save/reopen. Two native saves of a private bridge generated the full-bridge thumbnail used by its chooser card.
+
+## Junction catalogue editor (10 December 2026)
+
+The editor shows one four-way crossing using the road editor’s geometry and control placement. Two approaches demonstrate traffic lights and the other two demonstrate the priority and give way signs. The optional pedestrian signals stand beside a zebra crossing. Selecting an element below the viewport filters the model table and its controls while preserving the overview. The draft uses a private cache on the game volume so C3D can resolve its files.
+
+The assembly catalogue suite and the native topology check passed. The installed Native junction set opened on Mid in gameDev with all four element types visible.

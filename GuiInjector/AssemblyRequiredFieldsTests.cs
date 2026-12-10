@@ -84,7 +84,38 @@ internal static class AssemblyRequiredFieldsTests
             _ = signals.ShowDialog<bool>(owner); Pump();
             CheckOriginalLayout(signals);
             var signalParts = junction.Parts("mid");
-            CheckRows(signals, signalParts).Select(signalParts.Single(p => p.ModelKey == "light_model").Label);
+            var element = Find<ComboBox>(signals, "AssemblyJunctionElement");
+            Check(element.GetVisualAncestors().Contains(Find<Border>(signals, "AssemblyJunctionSettings")) &&
+                element.ItemCount == 3 && element.SelectedIndex == 0,
+                "The element picker must open in the settings panel with the three required assemblies");
+            CheckRows(signals, signalParts.Take(2).ToArray()).Select(signalParts[0].Label);
+            Pump();
+            Check(!signals.GetVisualDescendants().OfType<TextBox>().Any(box => box.Name == "Junction_glow"),
+                "A signal pole must not show head lighting controls");
+            element.SelectedIndex = 1; Pump();
+            Check(CheckRows(signals, signalParts.Skip(2).Take(2).ToArray()).SelectedKey == "Priority road sign" &&
+                Find<TextBox>(signals, "Junction_rotationY").IsEffectivelyVisible,
+                "The priority road assembly must target its own sign face");
+            element.SelectedIndex = 2; Pump();
+            Click(signals, "CatalogueEraOld");
+            Check(element.SelectedIndex == 2 &&
+                CheckRows(signals, junction.Parts("old").Skip(4).Take(2).ToArray()).SelectedKey == "Give way sign",
+                "Changing eras must preserve the selected sign assembly and component");
+            Click(signals, "CatalogueEraMid");
+            var include = Find<CheckBox>(signals, "IncludeJunctionCrossing");
+            include.IsChecked = true;
+            include.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            Check(element.ItemCount == 4 && element.SelectedIndex == 2,
+                "Adding pedestrian signals must expose their own assembly and preserve the current selection");
+            element.SelectedIndex = 3; Pump();
+            Check(CheckRows(signals, junction.Parts("mid").Skip(6).ToArray()).SelectedKey == "Pedestrian crossing signal",
+                "The crossing assembly must target its own signal head");
+            include = Find<CheckBox>(signals, "IncludeJunctionCrossing");
+            include.IsChecked = false;
+            include.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            Check(element.ItemCount == 3 && element.SelectedIndex == 0,
+                "Removing pedestrian signals must return to the traffic light");
+            CheckRows(signals, signalParts.Take(2).ToArray()).Select(signalParts[1].Label);
             Pump();
             Check(Marked(signals, "Emissive texture") && Marked(signals, "Lamp"),
                 "A missing signal texture must be identified at the lamp picker and its texture field");

@@ -71,9 +71,12 @@ void validate_paint(const RoadJunctionTopology& scene,bool main_crossings_requir
         float low=std::numeric_limits<float>::infinity(),high=-low;
         for(const auto& vertex:decal.vertices){low=std::min(low,vertex.position[2]);high=std::max(high,vertex.position[2]);}
         const float junction_z=scene.decisions.junctions.at(decal.junction).position.z;
-        const auto& side=scene.pieces[decal.junction==preview_t_junction_id?1:2];
+        const auto side_id=decal.junction==preview_t_junction_id?preview_t_side_road_id:preview_cross_left_road_id;
+        const auto side=std::find_if(scene.pieces.begin(),scene.pieces.end(),
+            [&](const auto& piece){return piece.id==side_id;});
+        assert(side!=scene.pieces.end());
         float mouth_low=std::numeric_limits<float>::infinity(),mouth_high=-mouth_low;
-        for(const auto& lane:side.content->lanes) {
+        for(const auto& lane:side->content->lanes) {
             const auto capabilities=static_cast<so::ManagedLaneCapability>(lane.capabilityBits);
             if(!so::HasCapability(capabilities,so::ManagedLaneCapability::RoadVehicles)&&
                !so::HasCapability(capabilities,so::ManagedLaneCapability::Tram)&&
@@ -90,7 +93,7 @@ void validate_paint(const RoadJunctionTopology& scene,bool main_crossings_requir
     for(const auto& band:bands)std::cout<<"Main approach crossing junction="<<band.first<<" z="<<band.second/1000.f<<'\n';
 }
 
-void validate_render(const RoadJunctionTopology& scene,const char* label) {
+void validate_render(const RoadJunctionTopology& scene,const char* label,bool catalogue=false) {
     std::cout<<"Render case: "<<label<<'\n';
     namespace render=traffic::managed_network::preview_geometry;
     render::PreparedRenderContent prepared;render::RenderDiagnostics diagnostics;
@@ -99,10 +102,12 @@ void validate_render(const RoadJunctionTopology& scene,const char* label) {
         std::make_shared<const so::ManagedJunctionNetwork>(scene.junctions),prepared,{}, {},nullptr,nullptr,nullptr,&diagnostics));
     assert(!diagnostics.transient&&diagnostics.undrawn==0&&diagnostics.skippedFills==0&&diagnostics.skippedApproaches==0);
     assert(prepared.content&&prepared.meshes&&!prepared.uploads.empty());
-    assert(prepared.meshes->roadCuts.size()==4);
+    assert(prepared.meshes->roadCuts.size()==(catalogue?3u:4u));
     std::set<std::uint64_t> junctions;
     for(const auto& layer:prepared.meshes->renderLayers)junctions.insert(layer.junctionId);
-    assert(junctions==std::set<std::uint64_t>({preview_t_junction_id,preview_cross_junction_id}));
+    const auto expected=catalogue?std::set<std::uint64_t>{preview_cross_junction_id}:
+        std::set<std::uint64_t>{preview_t_junction_id,preview_cross_junction_id};
+    assert(junctions==expected);
     for(const auto& upload:prepared.uploads) {
         assert(upload.vertices.size()>=3);
         for(const auto& vertex:upload.vertices) {
@@ -159,7 +164,7 @@ void validate(const RoadJunctionTopology& scene) {
                 ++host_count;
                 assert(approach.kind==so::ManagedJunctionApproachKind::InteriorBefore ||
                        approach.kind==so::ManagedJunctionApproachKind::InteriorAfter);
-                assert(approximately(approach.interiorAnchor.z,t?-100.f/3:100.f/3));
+                assert(approximately(approach.interiorAnchor.z,t?-60.f:60.f));
                 assert(approach.hasInteriorAnchor);
             }
             if(approach.segmentId==preview_t_side_road_id)
@@ -193,6 +198,15 @@ int main() try {
     const auto initial=build_road_junction_topology(main,t,cross);validate(initial);
     validate_render(initial,"initial");
     validate_paint(initial,true);
+    const auto catalogue=build_road_junction_topology(main,t,cross,44.f,1,true);
+    assert(catalogue.pieces.size()==3&&catalogue.junctions.junctions.size()==1);
+    const auto& intersection=catalogue.junctions.junctions.front();
+    assert(intersection.id==preview_cross_junction_id&&intersection.approaches.size()==4);
+    assert(approximately(catalogue.decisions.junctions.at(intersection.id).position.z,0.f));
+    assert(std::count_if(intersection.controls.incoming.begin(),intersection.controls.incoming.end(),
+        [](const auto& control){return control.signalGroup!=0;})==2);
+    validate_render(catalogue,"catalogue overview",true);
+    validate_paint(catalogue,true);
     const auto repeat=build_road_junction_topology(main,t,cross);validate(repeat);
     assert(rb::derivation::NetworkFingerprint(initial.derived)==rb::derivation::NetworkFingerprint(repeat.derived));
     const auto side_before=initial.pieces[1].content->lanes;

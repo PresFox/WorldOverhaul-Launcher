@@ -1,6 +1,7 @@
 #pragma once
 
 #include "rendering/junction_signal_visuals.h"
+#include "builder/roads/road_geometry_probe.h"
 #include "registry/assets/catalogue_asset_registry.h"
 #include <filesystem>
 #include <functional>
@@ -33,6 +34,7 @@ struct RoadJunctionControlGlow {
     void* texture{};
     wo_infrastructure::builder::segment_ownership::ManagedFloat3 position,forward;
     float size{};
+    float strength{1};
 };
 struct RoadJunctionControls {
     std::vector<RoadJunctionControlModel> models;
@@ -49,6 +51,14 @@ RoadJunctionControls prepare_road_junction_controls(
     const wo_infrastructure::builder::segment_ownership::ManagedJunctionNetwork&,
     std::span<const wo_infrastructure::rendering::road_markings::Decal> markings,
     const wo_infrastructure::registry::InfrastructureRegistry&,
-    const RoadJunctionMeshResolver&);
+    const RoadJunctionMeshResolver&, bool catalogue_overview=false);
+
+// The catalogue fixture reuses the ordinary road preview's central zebra and
+// sidewalk approaches. Place the optional straight assemblies at that crossing.
+RoadJunctionControls prepare_road_pedestrian_signals(
+    const wo_infrastructure::registry::JunctionPedestrianCrossing&,
+    const wo_infrastructure::registry::RoadDefinitionData&,
+    const wo_infrastructure::builder::geometry_probe::RoadGeometryProbeBatch&,
+    float crossing_station,float crossing_width,const RoadJunctionMeshResolver&);
 
 } // namespace native_viewer

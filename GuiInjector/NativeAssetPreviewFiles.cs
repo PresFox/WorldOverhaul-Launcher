@@ -5,14 +5,15 @@ using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 namespace WorldOverhaul.Injector;
 
 internal sealed record NativeAssetStagedScene(NativeViewerModelInstance[] Models, NativeViewerSurfaceLayer[] Surfaces,
-    NativeViewerBillboard[] Lights, string? RoadSurfaceMaterial);
+    NativeViewerBillboard[] Lights, string? RoadSurfaceMaterial, string? JunctionCatalogue = null);
 
 /// <summary>Owns only a random temporary directory. Sources and catalogue files are read-only.</summary>
 internal sealed class NativeAssetPreviewFiles : IDisposable
 {
+    const string JunctionDirectory = "native_1";
     readonly string mediaRoot;
     internal string Root { get; }
-    readonly string treeRoot;
+    readonly string mediaRelativeRoot;
     // Keep only the previous revision's adjusted maps. Each scene still gets private
     // immutable files, while moving a lamp or editing its diffuse tint reuses the bake.
     Dictionary<(CatalogueNormalAdjustment Adjustment,long Length,long Modified),string> recentNormals=new();
@@ -29,24 +30,31 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
         this.mediaRoot = Path.GetFullPath(mediaRoot);
         string id = Guid.NewGuid().ToString("N")[..12];
         Root = Path.Combine(Path.GetTempPath(), "wo-ap", id);
-        // Forestry uses media-relative paths, so its private catalogue remains
-        // on the installation volume. Model/surface loaders accept absolute paths.
-        treeRoot = Path.Combine(Directory.GetParent(this.mediaRoot)!.FullName, "WorldOverhaul", "cache", "ap", id);
+        // The forestry and infrastructure catalogue readers require paths relative
+        // to the game's media folder. Keep their files on the installation volume.
+        mediaRelativeRoot = Path.Combine(Directory.GetParent(this.mediaRoot)!.FullName, "WorldOverhaul", "cache", "ap", id);
     }
 
     internal NativeAssetStagedScene Stage(NativeAssetScene scene)
     {
-        string folder = Path.Combine(Root, (++serial).ToString());
+        bool junctionPreview = scene.Junction != null;
+        string revision = Path.Combine(junctionPreview ? mediaRelativeRoot : Root, (++serial).ToString());
+        string folder = junctionPreview ? Path.Combine(revision, JunctionDirectory) : revision;
         Directory.CreateDirectory(folder);
         var copied = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var usedNormals = new Dictionary<(CatalogueNormalAdjustment,long,long),string>();
         int asset = 0;
+        string AssetPath(string extension) {
+            string path = Path.Combine(folder, (++asset).ToString() + extension);
+            string enginePath = junctionPreview ? Path.GetRelativePath(mediaRoot, path) : path;
+            if (Encoding.UTF8.GetByteCount(enginePath) >= 120) throw new IOException("Preview temporary path exceeds C3D's asset path limit.");
+            return path;
+        }
         string Copy(string source) {
             source = Path.GetFullPath(source);
             if (copied.TryGetValue(source, out var existing)) return existing;
             if (!File.Exists(source)) throw new FileNotFoundException("Preview asset is missing.", source);
-            string path = Path.Combine(folder, (++asset).ToString() + Path.GetExtension(source));
-            if (Encoding.UTF8.GetByteCount(path) >= 120) throw new IOException("Preview temporary path exceeds C3D's asset path limit.");
+            string path = AssetPath(Path.GetExtension(source));
             File.Copy(source, path); copied.Add(source, path); return path;
         }
         string Material(string source, string? text, IReadOnlyDictionary<string,CatalogueNormalAdjustment>? normals = null,
@@ -65,7 +73,7 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
                         var input=new FileInfo(normal.Source);
                         var key=(normal,input.Length,input.LastWriteTimeUtc.Ticks);
                         if (!usedNormals.TryGetValue(key,out var baked)) {
-                            baked=Path.Combine(folder,(++asset).ToString()+".dds");
+                            baked=AssetPath(".dds");
                             if (recentNormals.TryGetValue(key,out var previous)) File.Copy(previous,baked);
                             else File.WriteAllBytes(baked,CatalogueNormalMap.Bake(CatalogueNormalMap.ReadSource(normal.Source),normal.Strength));
                             usedNormals.Add(key,baked);
@@ -77,7 +85,7 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
             });
             text = normals is { Count: >0 } ? CatalogueMaterialBlocks.Map(text,
                 (name,body) => StageTextures(body,normals.GetValueOrDefault(name))) : StageTextures(text,surfaceNormal);
-            string result = Path.Combine(folder, (++asset).ToString() + ".mtl");
+            string result = AssetPath(".mtl");
             File.WriteAllText(result, text, new UTF8Encoding(false)); return result;
         }
         var models = scene.Models.Select(model => new NativeViewerModelInstance(model.Id, Copy(model.Model),
@@ -88,8 +96,50 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
         }).ToArray();
         var lights = (scene.Lights ?? []).Select(light => string.IsNullOrEmpty(light.Texture) ? light : light with { Texture = Copy(light.Texture) }).ToArray();
         string? roadMaterial = scene.RoadSurface is {} road ? Material(road.Path, road.MaterialText, surfaceNormal:road.Normal) : null;
+        string? junctionCatalogue = scene.Junction is {} junction ? StageJunction(revision, junction, models, Copy) : null;
         recentNormals=usedNormals;
-        return new(models, surfaces, lights, roadMaterial);
+        return new(models, surfaces, lights, roadMaterial, junctionCatalogue);
+    }
+
+    static string StageJunction(string revision, NativeJunctionPreview junction, NativeViewerModelInstance[] models, Func<string, string> copy)
+    {
+        var view = junction.Appearance.DeepClone().AsObject();
+        var staged = models.ToDictionary(model => model.Id, StringComparer.Ordinal);
+        var parts = AssemblySpecialParts.Read("junctions", view).ToArray();
+        foreach (var part in parts)
+        {
+            var model = staged[part.Role(view)];
+            part.ModelOwner![part.ModelKey!] = Path.GetFileName(model.Model);
+            part.MaterialOwner[part.MaterialKey] = Path.GetFileName(model.Material);
+        }
+        foreach (var owner in parts.Select(part => part.MaterialOwner).Distinct())
+        {
+            // Listing images and advisory dependency lists refer to the source catalogue.
+            // The staged materials contain the authoritative texture dependencies.
+            owner.Remove("preview");
+            owner.Remove("preview_top");
+            owner.Remove("textures");
+            owner.Remove("material_definition");
+            if (owner["lights"] is not JsonArray lamps) continue;
+            foreach (var lamp in lamps.OfType<JsonObject>())
+            {
+                string path = junction.Emissives[lamp["emissive"]!.GetValue<string>()];
+                lamp["emissive"] = Path.GetFileName(copy(path));
+            }
+        }
+        view.Remove(CatalogueMaterialTuning.Key);
+        view.Remove("construction_phases");
+
+        var eras = new JsonObject { ["default"] = view };
+        if (junction.Era != "default") eras[junction.Era] = view.DeepClone();
+        var entry = new JsonObject {
+            ["id"] = 1, ["internal_name"] = "native", ["name"] = "Junction preview",
+            ["asset_directory"] = JunctionDirectory, ["era"] = eras
+        };
+        var catalogue = new JsonObject { ["eraSupported"] = 1, ["junctions"] = new JsonArray(entry) };
+        string file = Path.Combine(revision, "junctions.json");
+        File.WriteAllText(file, catalogue.ToJsonString());
+        return file;
     }
 
     internal string StageTree(JsonObject data, IReadOnlyDictionary<string,string> assets)
@@ -98,7 +148,7 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
         var roles = seasons ? new[]{"material", "material_fall", "material_winter"} : new[]{"material"};
         var staged = Stage(new(roles.Select(role => new NativeAssetModel(role, assets["model"], assets[role])).ToArray()));
         string sourceFolder = Path.GetDirectoryName(staged.Models[0].Model)!;
-        string folder = Path.Combine(treeRoot, (++serial).ToString());
+        string folder = Path.Combine(mediaRelativeRoot, (++serial).ToString());
         string species = Path.Combine(folder, "preview_1");
         Directory.CreateDirectory(species);
         foreach (string file in Directory.GetFiles(sourceFolder)) File.Copy(file, Path.Combine(species, Path.GetFileName(file)));
@@ -114,7 +164,7 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
     }
 
     public void Dispose() {
-        foreach(string path in new[]{Root,treeRoot})
+        foreach(string path in new[]{Root,mediaRelativeRoot})
             try { if (Directory.Exists(path)) Directory.Delete(path, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 }
