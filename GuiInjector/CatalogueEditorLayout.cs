@@ -54,9 +54,19 @@ internal sealed class CatalogueEditorLayout : Grid
         }
 
         appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,*"), ColumnSpacing = 12, Margin = spacing };
-        var materials = new StackPanel { Spacing = 10, Children = { assets } };
-        if (adjustments != null) materials.Children.Add(adjustments);
-        appearance.Children.Add(Scroll(materials));
+        // Model roles stay at the top and the active material sits against the bottom.
+        // In a short window the spacer collapses and both sections scroll together.
+        var left = new Grid { RowDefinitions = new(adjustments is CatalogueModelMaterialControls ? "Auto,*,Auto" : "Auto,Auto") };
+        left.Children.Add(assets);
+        if (adjustments != null)
+        {
+            var material = new Border { Padding = new(0, 10, 0, 0), Child = adjustments };
+            SetRow(material, left.RowDefinitions.Count - 1);
+            left.Children.Add(material);
+        }
+        var leftScroll = Scroll(left);
+        leftScroll.VerticalContentAlignment = VerticalAlignment.Stretch;
+        appearance.Children.Add(leftScroll);
         // Half of the width and half of the height keep the preview in one quadrant
         // as the launcher resizes. The controls below it scroll independently.
         var scene = new Grid { RowDefinitions = new("*,*"), RowSpacing = 8 };

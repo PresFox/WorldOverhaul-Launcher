@@ -13,21 +13,35 @@ internal class CatalogueAppearanceTable : Border
         Header = Brush.Parse("#DFD8C6"), Paper = Brush.Parse("#FCF9F1");
     readonly Grid grid;
 
-    internal CatalogueAppearanceTable(string title, string columns, params string[] headings)
+    internal CatalogueAppearanceTable(string? title, string columns, params string[] headings)
     {
-        Background = Paper;
-        BorderBrush = Edge;
-        BorderThickness = new Thickness(1);
-        CornerRadius = new CornerRadius(4);
-        ClipToBounds = true;
-        AutomationProperties.SetName(this, title);
-        var heading = new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeight.SemiBold, Margin = new(12, 8) };
         grid = new Grid { ColumnDefinitions = new ColumnDefinitions(columns) };
-        var body = new StackPanel { Children = { heading, grid } };
-        Child = body;
+        if (title == null) Child = grid;
+        else FillSection(this, title, grid);
         AddRow(headings.Select(text => (Control)new TextBlock {
             Text = text, FontSize = 13, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center
         }).ToArray());
+    }
+
+    internal static Border Section(string title, params Control[] children)
+    {
+        var section = new Border();
+        FillSection(section, title, children);
+        return section;
+    }
+
+    static void FillSection(Border section, string title, params Control[] children)
+    {
+        section.Background = Paper;
+        section.BorderBrush = Edge;
+        section.BorderThickness = new Thickness(1);
+        section.CornerRadius = new CornerRadius(4);
+        section.ClipToBounds = true;
+        AutomationProperties.SetName(section, title);
+        var body = new StackPanel();
+        body.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeight.SemiBold, Margin = new(12, 8) });
+        foreach (var child in children) body.Children.Add(child);
+        section.Child = body;
     }
 
     internal static CatalogueAppearanceTable Assets()

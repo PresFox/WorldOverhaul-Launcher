@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 
 namespace WorldOverhaul.Injector;
 
@@ -42,6 +43,43 @@ internal static partial class RoadContentUiTests
             "submaterial dropdown shows every named MTL block, including a single choice");
         Check(choices.SelectedItem is string name && blocks.ContainsKey(name), "an existing submaterial is selected");
         CheckLightMaps(editor, blocks[(string)choices.SelectedItem!]);
+        if (draft.SelectedEra == "mid") CheckMaterialLayout(editor, choices);
+    }
+
+    static void CheckMaterialLayout(Window editor, ComboBox choices)
+    {
+        var host = (Window)editor.Owner!;
+        var material = choices.GetVisualAncestors().OfType<CatalogueModelMaterialControls>().Single();
+        var pane = material.GetVisualAncestors().OfType<ScrollViewer>().First();
+        var labels = material.GetVisualDescendants().OfType<TextBlock>();
+        var heading = labels.Single(text => text.Text == "Material settings");
+        var label = labels.Single(text => text.Text == "Submaterial");
+        var model = Find<CatalogueModelTable>(editor,"LightModelsTable");
+        var bump = Find<Slider>(editor,"CatalogueBumpStrength");
+        Rect Box(Control child) => new(child.TranslatePoint(default,pane)!.Value,child.Bounds.Size);
+        var menu = Box(choices);
+        var caption = Box(label);
+        Check(Box(heading).Bottom <= menu.Top && caption.Right <= menu.Left &&
+            Math.Abs(caption.Center.Y-menu.Center.Y) < 2 && menu.Width < material.Bounds.Width * .75,
+            "Submaterial and its compact dropdown share one row below Material settings");
+        Check(Math.Abs(Box(material).Bottom-pane.Bounds.Height) < 2 && Math.Abs(Box(material).Left-Box(model).Left) < 2 &&
+            Box(model).Bottom < Box(material).Top && Box(bump).Bottom <= Box(material).Bottom,
+            "the full material panel sits at the bottom of the tall left column");
+
+        double width = host.Width, height = host.Height;
+        try
+        {
+            host.Width=780; host.Height=580; Pump(); editor.UpdateLayout();
+            Check(Box(model).Bottom <= Box(material).Top, "the short layout keeps the model and material panels apart");
+            foreach (Control target in new Control[] { bump, Find<Button>(editor,"ChooseContentmodel") })
+            {
+                target.BringIntoView(); Pump(); editor.UpdateLayout();
+                var box = Box(target);
+                Check(box.Top >= -1 && box.Bottom <= pane.Bounds.Height + 1,
+                    target.Name + " is fully reachable in the compact editor");
+            }
+        }
+        finally { host.Width=width; host.Height=height; Pump(); editor.UpdateLayout(); }
     }
 
     static void CheckLightMaps(Window editor, string body)

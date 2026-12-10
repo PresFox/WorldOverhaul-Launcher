@@ -1,5 +1,7 @@
 ## Model selection, materials and world coordinates (10 December 2026)
 
+Material settings now sits at the lower left of the model editors, with the submaterial label and dropdown together beneath the heading. Verified in the native Moscow single editor and in the 780 × 580 layout, where the model and material sections share a scrollbar. The light, electricity, assembly and surface checks passed, and the launcher DLL was updated in `gameDev`.
+
 The light, electricity and assembly editors list model roles in a compact table. Selecting a model outlines its entry and switches the visible material settings. The dropdown lists the selected MTL's submaterials in file order. Each row shows the texture filename and adjustment for its slot.
 
 The light editor reads the first drawable NMF object's stored world origin. Editing XYZ translates the model and its lamps, and retains the independent road placement height. White world axes stay fixed at the preview origin and are omitted from saved catalogue pictures. Verification covered an installed Moscow single light and a private model with an authored nonzero origin and two submaterials. Moving the private model by two metres left the axes fixed to within one screen pixel. The light, multi-part assembly, electricity, native guide and photo tests passed. The launcher libraries and native viewer were installed in `gameDev`.

@@ -16,8 +16,8 @@ internal sealed class CatalogueMaterialSliders : CatalogueAppearanceTable
     internal Slider Bump { get; }
 
     internal CatalogueMaterialSliders(string idPrefix, double diffuse, double specular, double bump, Action changed,
-        IReadOnlyDictionary<int, string>? textureNames = null)
-        : base("Material settings", textureNames == null ? "Auto,*,Auto" : "Auto,*,1.25*,Auto",
+        IReadOnlyDictionary<int, string>? textureNames = null, string? title = "Material settings")
+        : base(title, textureNames == null ? "Auto,*,Auto" : "Auto,*,1.25*,Auto",
             textureNames == null ? ["Setting", "Adjustment", "Value"] : ["Setting", "Texture", "Adjustment", "Value"])
     {
         this.changed = changed;
