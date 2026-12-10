@@ -42,11 +42,15 @@ internal static class AssemblySpecialParts
         }
         if (appearance.ContainsKey("pedestrian_crossing"))
         {
-            var crossing = Object(appearance, "pedestrian_crossing");
-            yield return new("Pedestrian crossing pole", crossing, "pole_model", crossing, "pole_material");
-            yield return new("Pedestrian crossing signal", crossing, "light_model", crossing, "light_material");
+            foreach (var part in CrossingModels(Object(appearance, "pedestrian_crossing"))) yield return part;
         }
     }
+
+    internal static AssemblyPart[] CrossingModels(JsonObject crossing) =>
+    [
+        new("Pedestrian crossing pole", crossing, "pole_model", crossing, "pole_material"),
+        new("Pedestrian crossing signal", crossing, "light_model", crossing, "light_material")
+    ];
 
     // Validate effective paths against the pending transaction. Blank bridge INIs can
     // supply missing requiredToken fields. BridgePresetCatalogue resolves both sources

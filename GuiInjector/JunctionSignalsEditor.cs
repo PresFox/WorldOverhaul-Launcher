@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Automation;
@@ -13,9 +12,6 @@ namespace WorldOverhaul.Injector;
 
 internal sealed partial class JunctionSignalsEditor : StackPanel
 {
-    // Keep an unchecked crossing recoverable while this draft is open. Rebuilding
-    // the part list recreates the controls but keeps the same detached JSON draft.
-    static readonly ConditionalWeakTable<JsonObject, JsonObject> RemovedCrossings = new();
     readonly Window owner;
     readonly Func<string, string> importTexture;
     readonly Action changed;
@@ -25,7 +21,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
     readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#9C352A") };
 
     internal JunctionSignalsEditor(Window owner, JsonObject appearance, AssemblyPart? part, Func<string, string> importTexture,
-        Action structureChanged, Action changed, Func<string,bool>? assetExists = null)
+        Action changed, Func<string,bool>? assetExists = null)
     {
         this.owner = owner;
         this.importTexture = importTexture;
@@ -33,23 +29,6 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
         if (assetExists != null) headChecks = new();
         this.changed = () => { headChecks?.Refresh(); lampChecks?.Refresh(); changed(); };
         Spacing = 6;
-        var include = new CheckBox { Name = "IncludeJunctionCrossing", Content = "Include pedestrian crossing signals", IsChecked = appearance["pedestrian_crossing"] != null };
-        include.Click += (_, _) =>
-        {
-            if (include.IsChecked == true)
-            {
-                appearance["pedestrian_crossing"] = RemovedCrossings.TryGetValue(appearance, out var previous) ? previous : BlankCrossing();
-                RemovedCrossings.Remove(appearance);
-            }
-            else if (appearance["pedestrian_crossing"] is JsonObject crossing)
-            {
-                appearance.Remove("pedestrian_crossing");
-                RemovedCrossings.Remove(appearance);
-                RemovedCrossings.Add(appearance, crossing);
-            }
-            structureChanged();
-        };
-        Children.Add(include);
         if (part?.ModelKey == "light_model")
             EditHead(part.MaterialOwner, !ReferenceEquals(part.MaterialOwner, appearance));
         else if (part?.ModelKey == "model")

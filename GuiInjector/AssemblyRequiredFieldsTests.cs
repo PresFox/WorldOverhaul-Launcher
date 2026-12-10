@@ -82,18 +82,23 @@ internal static class AssemblyRequiredFieldsTests
             using var junction = junctions.Blank(junctions.Entries.First());
             var signals = new AssemblyEditorDialog(junction);
             _ = signals.ShowDialog<bool>(owner); Pump();
-            CheckOriginalLayout(signals);
             var signalParts = junction.Parts("mid");
             var element = Find<ComboBox>(signals, "AssemblyJunctionElement");
             var chooser = Find<Border>(signals, "AssemblyJunctionElementPicker");
             var settings = Find<Border>(signals, "AssemblyJunctionSettings");
+            var appearanceGrid = Find<Grid>(signals, "CatalogueAppearance");
+            var left = (Grid)chooser.Parent!;
+            var rows = Find<CatalogueModelTable>(signals, "AssemblyModels");
             Check(element.GetVisualAncestors().Contains(chooser) && element.FindAncestorOfType<ScrollViewer>() == null &&
-                chooser.GetVisualParent() == settings.GetVisualParent() && Grid.GetRow(chooser) < Grid.GetRow(settings) &&
-                element.MinHeight >= 40 && element.ItemCount == 3 && element.SelectedIndex == 0,
-                "The element picker must stay above the separate settings panel and show all three required assemblies");
-            var settingsScroll = Find<CheckBox>(signals, "IncludeJunctionCrossing").FindAncestorOfType<ScrollViewer>();
-            Check(settingsScroll != null && settingsScroll.GetVisualAncestors().Contains(settings),
-                "The selected element settings must scroll independently of the picker");
+                left.Parent == appearanceGrid && Grid.GetColumn(left) == 0 && Grid.GetRow(chooser) == 0 &&
+                rows.GetVisualAncestors().OfType<ScrollViewer>().Any(scroll => scroll.Parent == left && Grid.GetRow(scroll) == 1) &&
+                settings.Parent == appearanceGrid && Grid.GetRow(settings) == 1 && Grid.GetColumn(settings) == 1 &&
+                element.ItemCount == 4 && element.SelectedIndex == 0,
+                "The four-element selector belongs above Models on the left, with settings in the lower right");
+            Check(Find<Button>(signals, "CatalogueNext").IsEffectivelyVisible &&
+                !signals.GetVisualDescendants().OfType<Control>().Any(c => c.Name is "IncludeJunctionCrossing" or
+                "ChooseAssemblyMaterial" or "GenerateAssemblyPreview"),
+                "Junctions must use the shared model workflow and independent signal parts");
             CheckRows(signals, signalParts.Take(2).ToArray()).Select(signalParts[0].Label);
             Pump();
             Check(!signals.GetVisualDescendants().OfType<TextBox>().Any(box => box.Name == "Junction_glow"),
@@ -108,19 +113,27 @@ internal static class AssemblyRequiredFieldsTests
                 CheckRows(signals, junction.Parts("old").Skip(4).Take(2).ToArray()).SelectedKey == "Give way sign",
                 "Changing eras must preserve the selected sign assembly and component");
             Click(signals, "CatalogueEraMid");
-            var include = Find<CheckBox>(signals, "IncludeJunctionCrossing");
-            include.IsChecked = true;
-            include.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
-            Check(element.ItemCount == 4 && element.SelectedIndex == 2,
-                "Adding pedestrian signals must expose their own assembly and preserve the current selection");
             element.SelectedIndex = 3; Pump();
-            Check(CheckRows(signals, junction.Parts("mid").Skip(6).ToArray()).SelectedKey == "Pedestrian crossing signal",
-                "The crossing assembly must target its own signal head");
-            include = Find<CheckBox>(signals, "IncludeJunctionCrossing");
-            include.IsChecked = false;
-            include.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
-            Check(element.ItemCount == 3 && element.SelectedIndex == 0,
-                "Removing pedestrian signals must return to the traffic light");
+            var crossing = JunctionSignalsEditor.BlankCrossing();
+            var crossingParts = AssemblySpecialParts.CrossingModels(crossing);
+            Check(CheckRows(signals, crossingParts).SelectedKey == "Pedestrian crossing signal" &&
+                Equals(Find<Button>(signals, "ChooseAssemblyModel").Content, "Add model") &&
+                !junction.Appearance("mid").ContainsKey("pedestrian_crossing"),
+                "Browsing an empty crossing should offer its pole and head without adding it to the draft");
+            var nativeEntry = junctions.Entries.First();
+            var nativeCrossing = junctions.Parts(nativeEntry["era"]!["mid"]!.AsObject())
+                .Single(p => p.Label == "Pedestrian crossing signal");
+            string source = junctions.Folder(nativeEntry);
+            junction.ImportReplacement("mid", crossingParts[1], Path.Combine(source, nativeCrossing.Model!),
+                Path.Combine(source, nativeCrossing.Material), crossing);
+            element.SelectedIndex = 0; element.SelectedIndex = 3; Pump();
+            Check(ReferenceEquals(junction.Appearance("mid")["pedestrian_crossing"], crossing) &&
+                !junction.Appearance("old").ContainsKey("pedestrian_crossing") &&
+                Find<ComboBox>(signals, "JunctionGroup").IsEffectivelyVisible &&
+                Equals(Find<Button>(signals, "ChooseAssemblyModel").Content, "Change model"),
+                "Importing the first crossing model should expose its own signal controls only in the edited era");
+            junction.Appearance("mid").Remove("pedestrian_crossing");
+            element.SelectedIndex = 0; Pump();
             CheckRows(signals, signalParts.Take(2).ToArray()).Select(signalParts[1].Label);
             Pump();
             Check(Marked(signals, "Emissive texture") && Marked(signals, "Lamp"),

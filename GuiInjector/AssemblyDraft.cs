@@ -231,7 +231,7 @@ internal sealed partial class AssemblyDraft : IDisposable
     // Models, MTL and DDS files enter the draft together after every dependency has
     // been read and every scratch write has completed. Each pair gets two bare,
     // matching filenames, including in bridge catalogues that forbid subfolders.
-    internal void ImportReplacement(string era,AssemblyPart part,string modelPath,string materialPath)
+    internal void ImportReplacement(string era,AssemblyPart part,string modelPath,string materialPath,JsonObject? newCrossing=null)
     {
         var model=ReadModel(part,modelPath);
         var assets=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -248,6 +248,7 @@ internal sealed partial class AssemblyDraft : IDisposable
         replacements.Track(assets.Keys);
         replacements.Pair(candidate+".mtl");
         var view=Appearance(era);
+        if (newCrossing != null) view["pedestrian_crossing"] = newCrossing;
         SetModel(view,part,candidate+".nmf",model.Size);
         BindMaterial(view,part,candidate+".mtl",material);
         CatalogueMaterialTuning.Clear(view,part.Role(view));

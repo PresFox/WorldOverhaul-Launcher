@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -81,12 +82,79 @@ internal static class AssemblyCatalogueTests
         CatalogueEditorWindowTests.Run();
         CatalogueNotificationTests.Run();
         AssemblyRequiredFieldsTests.CheckBridgeThumbnail(fixture);
+        CheckJunctionThumbnails(runtimeRoot, fixture);
         CheckBridgeRecipes(runtimeRoot, Path.Combine(Path.GetDirectoryName(fixture)!,"bridge-recipes","WorldOverhaul"));
         AssemblyRequiredFieldsTests.Run(runtimeRoot);
         CheckMaterialSliders(runtimeRoot, fixture);
         JunctionSignalsEditorTests.Run(runtimeRoot, fixture);
         if (validator != null) CheckNative(runtimeRoot, fixture, validator);
         Console.WriteLine($"PASS: {Families.Length} assembly catalogues, {entries} installed entries, {appearances} appearances, explicit Use Mid, part completeness, draft saves, stale writers and material sliders.");
+    }
+
+    private static void CheckJunctionThumbnails(string runtimeRoot, string fixture)
+    {
+        const string family = "junctions";
+        var source = new AssemblyCatalogue(runtimeRoot, family);
+        var row = source.Entries.First().DeepClone().AsObject();
+        row["era"]!.AsObject().Remove("old");
+        string runtime = Path.Combine(Path.GetDirectoryName(fixture)!, "junction-thumbnails", "WorldOverhaul");
+        string folder = Path.Combine(runtime, "vfx", "infrastructure", "content", family);
+        CopyAssets(source.Folder(row), Path.Combine(folder, Path.GetFileName(source.Folder(row))));
+        File.WriteAllText(Path.Combine(folder, family + ".json"),
+            new JsonObject { ["eraSupported"] = 1, [family] = new JsonArray(row) }.ToJsonString());
+
+        var catalogue = new AssemblyCatalogue(runtime, family);
+        using var draft = catalogue.Edit(catalogue.Entries.Single());
+        var owner = new Window { Width = 1100, Height = 750 };
+        owner.Show();
+        try
+        {
+            using var bitmap = new SkiaSharp.SKBitmap(16, 16);
+            bitmap.Erase(new SkiaSharp.SKColor(80, 120, 70));
+            using var data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            byte[] png = data.ToArray();
+            var captures = new List<string>();
+            var editor = new AssemblyEditorDialog(draft)
+            {
+                CaptureJunctionThumbnail = scene =>
+                {
+                    var junction = scene.Junction ?? throw new IOException("A junction thumbnail must use the native junction scene.");
+                    Check(scene.Models.Count == draft.Parts(junction.Era).Count && scene.Models.Count >= 6,
+                        "A junction thumbnail lost parts from the complete assembly.");
+                    captures.Add(junction.Era);
+                    return Task.FromResult(png);
+                }
+            };
+            _ = editor.ShowDialog<bool>(owner);
+            Dispatcher.UIThread.RunJobs();
+            draft.Appearance("late")["glow"] = .375;
+            CatalogueTabTests.Details(editor);
+            Check(!editor.GetVisualDescendants().OfType<Button>().Any(button => button.Name == "GenerateAssemblyPreview"),
+                "The junction editor must offer automatic thumbnail capture on Save.");
+            var save = editor.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "SaveAssembly");
+            save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            var confirm = editor.OwnedWindows.Single().GetVisualDescendants().OfType<Button>()
+                .Single(button => button.Content?.ToString() == "Save changes");
+            confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            for (int i = 0; i < 1000 && editor.IsVisible; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                Thread.Sleep(10);
+            }
+            Check(!editor.IsVisible && captures.SequenceEqual(["mid", "late"]),
+                "Save must capture the active and changed junction eras and skip untouched fallbacks.");
+
+            var reopened = new AssemblyCatalogue(runtime, family);
+            var saved = reopened.Entries.Single();
+            Check(saved["era"]?["old"] == null, "Capturing a junction thumbnail must preserve the untouched Old fallback.");
+            foreach (string key in captures)
+            {
+                string path = Configuration.Within(reopened.Folder(saved), (string)saved["era"]![key]!["preview"]!);
+                Check(File.ReadAllBytes(path).SequenceEqual(png), "The saved junction must reopen with the captured " + key + " preview.");
+            }
+        }
+        finally { owner.Close(); Dispatcher.UIThread.RunJobs(); }
     }
 
     private static void CheckBridgeRecipes(string runtimeRoot, string fixture)

@@ -22,7 +22,8 @@ internal static class JunctionSignalsEditorTests
         var light = mid["lights"]!.AsArray()[0]!.AsObject();
         string emissive = light["emissive"]!.GetValue<string>();
         var blank = JunctionSignalsEditor.Blank();
-        Check(AssemblySpecialParts.Read("junctions", blank).Count() == 6, "a blank junction needs its traffic signal and two priority sign assemblies");
+        Check(AssemblySpecialParts.Read("junctions", blank).Count() == 6 && !blank.ContainsKey("pedestrian_crossing"),
+            "a blank junction should start with its traffic signals and priority signs");
         Reject(() => JunctionSignalsEditor.Validate(blank, AssetExists), "a blank junction accepted missing emissives");
         foreach (var item in blank["lights"]!.AsArray()) item!["emissive"] = emissive;
         JunctionSignalsEditor.Validate(blank, AssetExists);
@@ -52,12 +53,12 @@ internal static class JunctionSignalsEditorTests
             Reject(() => AssemblySpecialParts.ValidateBridge(bridge, folder, files), "missing bridge deck accepted");
         }
 
-        int updates = 0, rebuilds = 0;
+        int updates = 0;
         var window = new Window { Width = 620, Height = 720 };
         try
         {
             var head = AssemblySpecialParts.Read("junctions", mid).First(part => part.ModelKey == "light_model");
-            window.Content = new JunctionSignalsEditor(window, mid, head, _ => throw new InvalidOperationException(), () => rebuilds++, () => updates++);
+            window.Content = new JunctionSignalsEditor(window, mid, head, _ => throw new InvalidOperationException(), () => updates++);
             window.Show();
             Dispatcher.UIThread.RunJobs();
             T Find<T>(string name) where T : Control => window.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
@@ -77,13 +78,23 @@ internal static class JunctionSignalsEditorTests
             Find<Button>("RemoveJunctionLamp").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             Check(active.Count == count && updates >= 6, "lamp was not removed or the preview did not receive edits");
-            var include = Find<CheckBox>("IncludeJunctionCrossing");
-            include.IsChecked = false;
-            include.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(!mid.ContainsKey("pedestrian_crossing") && rebuilds == 1, "turning off a crossing did not refresh its visible parts");
-            include.IsChecked = true;
-            include.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(ReferenceEquals(mid["pedestrian_crossing"], crossing) && rebuilds == 2, "re-enabling the crossing lost its authored data");
+            Check(JsonNode.DeepEquals(crossing, copy["pedestrian_crossing"]), "traffic lamp edits modified the authored pedestrian crossing");
+
+            var crossingHead = AssemblySpecialParts.Read("junctions", mid).Single(part => part.ModelKey == "light_model" && ReferenceEquals(part.ModelOwner, crossing));
+            window.Content = new JunctionSignalsEditor(window, mid, crossingHead, _ => throw new InvalidOperationException(), () => updates++);
+            Dispatcher.UIThread.RunJobs();
+            Check(JsonNode.DeepEquals(crossing, copy["pedestrian_crossing"]), "opening the crossing controls rewrote authored fields");
+            Find<TextBox>("Junction_glow").Text = "3";
+            Dispatcher.UIThread.RunJobs();
+            Check((double?)crossing["glow"] == 3 && (double?)mid["glow"] == 2, "crossing glow did not edit the pedestrian head independently");
+
+            var legacy = copy.DeepClone().AsObject();
+            legacy.Remove("pedestrian_crossing");
+            JunctionSignalsEditor.Validate(legacy, AssetExists);
+            var legacyHead = AssemblySpecialParts.Read("junctions", legacy).Single(part => part.ModelKey == "light_model");
+            window.Content = new JunctionSignalsEditor(window, legacy, legacyHead, _ => throw new InvalidOperationException(), () => updates++);
+            Dispatcher.UIThread.RunJobs();
+            Check(!legacy.ContainsKey("pedestrian_crossing"), "opening a legacy junction added a pedestrian crossing");
         }
         finally { window.Close(); }
         BlankRoundTrip(junctions, row, fixture);
@@ -104,18 +115,14 @@ internal static class JunctionSignalsEditorTests
         string source = installed.Folder(example);
         var authored = example["era"]!["mid"]!.AsObject();
         var appearance = draft.Appearance("mid");
-        var window = new Window();
-        try
-        {
-            window.Content = new JunctionSignalsEditor(window, appearance, draft.Parts("mid")[0], draft.ImportTexture, () => {}, () => {});
-            window.Show(); Dispatcher.UIThread.RunJobs();
-            var include = window.GetVisualDescendants().OfType<CheckBox>().Single(check => check.Name == "IncludeJunctionCrossing");
-            include.IsChecked = true;
-            include.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        }
-        finally { window.Close(); }
+        var crossing = JunctionSignalsEditor.BlankCrossing();
+        appearance["pedestrian_crossing"] = crossing;
+        var partsWithCrossing = draft.Parts("mid");
+        Check(partsWithCrossing.Count == 8 && partsWithCrossing.Count(part => ReferenceEquals(part.ModelOwner, crossing)) == 2 &&
+            !draft.Appearance("old").ContainsKey("pedestrian_crossing") && !draft.Appearance("late").ContainsKey("pedestrian_crossing"),
+            "adding the pedestrian pole and signal parts to Mid edited another appearance");
         var authoredParts = AssemblySpecialParts.Read("junctions", authored).ToDictionary(part => part.Label);
-        foreach (var target in draft.Parts("mid"))
+        foreach (var target in partsWithCrossing)
         {
             var from = authoredParts[target.Label];
             draft.ImportModel("mid", target, Path.Combine(source, from.Model!));

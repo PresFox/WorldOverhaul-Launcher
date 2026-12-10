@@ -24,7 +24,7 @@ internal sealed partial class AssemblyCatalogue
     };
     internal readonly string Family, Root, GameRoot, RuntimeRoot;
     internal bool UsesModelEditor => Family is "road_bridges" or "foot_bridges" or "fences" or "heating"
-        or "industrial_pipes" or "plumbing" or "conveyors";
+        or "industrial_pipes" or "plumbing" or "conveyors" or "junctions";
     readonly string file, key, original;
     readonly JsonObject document;
     internal IEnumerable<JsonObject> Entries => document[key]!.AsArray().Select(node => node!.AsObject());

@@ -41,7 +41,7 @@ internal sealed partial class JunctionSignalsEditor
         return view;
     }
 
-    static JsonObject BlankCrossing()
+    internal static JsonObject BlankCrossing()
     {
         var crossing = Head();
         var groups = new JsonObject();
