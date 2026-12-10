@@ -344,12 +344,12 @@ workarounds to make injection succeed.
   Keep Infrastructure's existing always-enabled activation state;
   this layout does not implement enable/disable wiring.
   The Traffic subsection contains the Player controls for stuck vehicle warnings
-  and recovery, snow slowdown, and surface walking speeds.
-  They still use the Player directives in traffic.ini. Other Player controls
+  and recovery, snow slowdown, surface walking speeds, pedestrian speed and the
+  walking time budget. Edit existing traffic.ini directives in place. Other Player controls
   use settings.ini. Back, navigation, and close must flush both files independently.
   The Traffic submenu retains the Infrastructure title band and always-enabled
   indicator. It uses Editor and Creator blocks and returns to Infrastructure
-  with Back in the Editor header. Editor has walking, driving, lane changes,
+  with Back in the Editor header. Editor has driving, lane changes,
   overtaking, motorcycle overrides, and traffic lights. Each motorcycle row
   compares the shared road-vehicle value with the calculated motorcycle value
   using car and motorcycle icons. Use one -75% to +75% slider per setting.

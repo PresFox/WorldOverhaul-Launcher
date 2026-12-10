@@ -169,6 +169,14 @@ internal static class AdvancedInfrastructureSettingsTests
         Check(inserted>sectioned.Text.IndexOf("# EDITOR SETTINGS:",StringComparison.Ordinal)&&
             inserted<sectioned.Text.IndexOf("# CREATOR SETTINGS:",StringComparison.Ordinal),
             "adding a missing editor setting must keep it in the Editor section");
+        var sparseWalking = new TrafficSettingsDraft(SettingsTokens.Remove(SettingsTokens.Remove(SectionedTraffic, "PEDESTRIAN_SPEED"), "WALKING_TIME_BUDGET"));
+        sparseWalking.Number("PEDESTRIAN_SPEED", 1.75);
+        sparseWalking.Number("WALKING_TIME_BUDGET", 420);
+        int playerStart = sparseWalking.Text.IndexOf("# PLAYER SETTINGS:", StringComparison.Ordinal);
+        int editorStart = sparseWalking.Text.IndexOf("# EDITOR SETTINGS:", StringComparison.Ordinal);
+        string playerSettings = sparseWalking.Text[playerStart..editorStart];
+        Check(SettingsTokens.Read(playerSettings, "PEDESTRIAN_SPEED") == "1.75" && SettingsTokens.Read(playerSettings, "WALKING_TIME_BUDGET") == "420",
+            "new walking directives must be added to the Player section");
         string toolsText="# keep\r\n$TOOL_DISABLE road_oneway\r\n\r\n"+Tool+"\r\n"+Tool.Replace("$SUBTYPE 1","$SUBTYPE 2");
         var tools=new ToolSettingsDraft(toolsText);Check(tools.Export()==toolsText&&tools.Tools.Count==2,"tool opening changed content or duplicate names collapsed");
         tools.Tools[0].Enabled=false;string disabled=tools.Export();var reload=new ToolSettingsDraft(disabled);Check(!reload.Tools[0].Enabled&&reload.Tools[1].Enabled,"disabled tool was lost");
@@ -363,7 +371,9 @@ internal static class AdvancedInfrastructureSettingsTests
             var stuckRecovery=Find<Slider>("Traffic_STUCK_VEHICLE_SECONDS");
             var snowSlowdown=Find<Slider>("Traffic_SNOW_SPEED_EFFECT");
             var surfaceWalking=Find<CheckBox>("PedestrianSurfaceSpeed");
-            var playerTrafficControls=new Control[]{stuckWarning,stuckRecovery,snowSlowdown,surfaceWalking};
+            var pedestrianSpeed=Find<Slider>("Traffic_PEDESTRIAN_SPEED");
+            var walkingBudget=Find<Slider>("Traffic_WALKING_TIME_BUDGET");
+            var playerTrafficControls=new Control[]{stuckWarning,stuckRecovery,snowSlowdown,surfaceWalking,pedestrianSpeed,walkingBudget};
             CheckSection(playerBody,"InfrastructureGeneralSettings",gameplay);
             CheckSection(playerBody,"InfrastructureRoadSettings",arrows);
             CheckSection(playerBody,"InfrastructureRailSettings",signals,railDynamics);
@@ -383,7 +393,8 @@ internal static class AdvancedInfrastructureSettingsTests
                 trafficCard.Child is StackPanel sectionContent&&
                 sectionContent.Children.FirstOrDefault() is Border { Child: TextBlock { Text: "Traffic" } },
                 "the Player Traffic section must be titled Traffic and appear immediately before Logging");
-            Check(stuckWarning.Value==180&&stuckRecovery.Value==600&&snowSlowdown.Value==100&&surfaceWalking.IsChecked==false,
+            Check(stuckWarning.Value==180&&stuckRecovery.Value==600&&snowSlowdown.Value==100&&surfaceWalking.IsChecked==false&&
+                pedestrianSpeed.Value==100&&Math.Abs(walkingBudget.Value-342.857)<1e-6,
                 "Infrastructure must display saved values from traffic.ini");
             foreach(var control in new Control[]{gameplay,arrows,signals,railDynamics,trafficOverlay,capacity,logging}.Concat(playerTrafficControls))
                 Check(control.GetVisualAncestors().OfType<Border>().First().Background is ISolidColorBrush brush&&brush.Color==Colors.White,
@@ -778,7 +789,7 @@ internal static class AdvancedInfrastructureSettingsTests
             var trafficEditorBody=Find<StackPanel>(trafficEditorName+"Body");
             var trafficCreatorBody=Find<StackPanel>(trafficCreatorName+"Body");
             string[] editorSliders=[
-                "PEDESTRIAN_SPEED","WALKING_TIME_BUDGET","ACCELERATION","VEHICLE_ACCELERATION_PER_KW_PER_TON",
+                "ACCELERATION","VEHICLE_ACCELERATION_PER_KW_PER_TON",
                 "VEHICLE_ACCELERATION_MINIMUM","COMFORTABLE_BRAKING","EMERGENCY_BRAKING","TIME_HEADWAY","MINIMUM_GAP",
                 "POLITENESS","SAFE_LANE_CHANGE_BRAKING","LANE_CHANGE_THRESHOLD","KEEP_RIGHT_BIAS",
                 "KEEP_RIGHT_CLEAR_DISTANCE","KEEP_RIGHT_CLEAR_HEADWAY","LANE_CHANGE_SECONDS","LANE_CHANGE_COOLDOWN",
@@ -893,18 +904,20 @@ internal static class AdvancedInfrastructureSettingsTests
                 .Replace("$FLEET_SPEED_CAP 0","$FLEET_SPEED_CAP 18");
             Check(File.ReadAllText(trafficPath)==expectedTraffic&&Find<Border>(playerName)!=null,
                 "Traffic Back must save only the edited Editor and Creator values while both blocks are collapsed");
+            Find<Slider>("Traffic_PEDESTRIAN_SPEED").Value=125;
+            Find<Slider>("Traffic_WALKING_TIME_BUDGET").Value=420;
+            string expectedWalking=expectedTraffic.Replace("$PEDESTRIAN_SPEED 1.4","$PEDESTRIAN_SPEED 1.75")
+                .Replace("$WALKING_TIME_BUDGET 342.857","$WALKING_TIME_BUDGET 420");
+            WaitFor(()=>File.ReadAllBytes(trafficPath).SequenceEqual(TrafficBytes(expectedWalking)),
+                "Player walking sliders must autosave their original traffic.ini rows and preserve all other bytes");
+            Click("SettingsBack");
+            window.Navigate("infrastructure");Dispatcher.UIThread.RunJobs();
+            Check(Math.Abs(Find<Slider>("Traffic_PEDESTRIAN_SPEED").Value-125)<1e-8&&Find<Slider>("Traffic_WALKING_TIME_BUDGET").Value==420,
+                "reopening Player Traffic must restore the walking percentage and budget");
             window.Navigate("infra_traffic");Dispatcher.UIThread.RunJobs();
             Click("Toggle"+trafficEditorName);
-            Find<Slider>("Traffic_PEDESTRIAN_SPEED").Value=125;
-            WaitFor(()=>File.ReadAllText(trafficPath)!=expectedTraffic,"traffic slider did not autosave while open");
-            Check(Math.Abs(new TrafficSettingsDraft(File.ReadAllText(trafficPath)).Number("PEDESTRIAN_SPEED")/
-                TrafficSettingsDraft.PedestrianSpeedBaseline-1.25)<1e-9,"autosave did not write the walking slider value");
-            Check(File.ReadAllBytes(trafficPath)[0]==239,"BOM lost");
-            Click("SettingsBack");
-            window.Navigate("infra_traffic");Dispatcher.UIThread.RunJobs();
             CheckDisclosure(trafficEditorName,true);
             CheckDisclosure(trafficCreatorName,false);
-            Check(Math.Abs(Find<Slider>("Traffic_PEDESTRIAN_SPEED").Value-125)<1e-8,"reopened walking percentage baseline drift");
             string savedTraffic=File.ReadAllText(trafficPath);
             const string developerHeading="# DEVELOPER SETTINGS:";
             Check(savedTraffic[savedTraffic.IndexOf(developerHeading,StringComparison.Ordinal)..]==

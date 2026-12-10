@@ -127,7 +127,8 @@ internal sealed class TrafficSettingsDraft
     private void SetVisibleToken(string key,string value)
     {
         string? level=key switch {
-            "STUCK_WARNING_SECONDS" or "STUCK_VEHICLE_SECONDS" or SnowSpeedEffectKey or "PEDESTRIAN_SURFACE_SPEED"=>"PLAYER",
+            "STUCK_WARNING_SECONDS" or "STUCK_VEHICLE_SECONDS" or SnowSpeedEffectKey or
+                "PEDESTRIAN_SURFACE_SPEED" or "PEDESTRIAN_SPEED" or "WALKING_TIME_BUDGET"=>"PLAYER",
             "FLEET_SPEED_CAP"=>"CREATOR",
             "DESIRED_SPEED" or "MAX_APPROACH_DISTANCE"=>null,
             "SIGNAL_MODE" or "SIGNAL_SKIP_EMPTY_PHASES"=>"EDITOR",

@@ -40,6 +40,9 @@ public sealed partial class MainWindow
             draft.SetSnowSpeedEffectPercent);
         controls.Toggle(traffic, "PEDESTRIAN_SURFACE_SPEED", "PedestrianSurfaceSpeed", "Use surface walking speeds",
             "Adjust walking speed using each lane's surface factor.");
+        controls.NumberSlider(traffic, "PEDESTRIAN_SPEED", "Pedestrian speed", "Walking speed before any enabled surface adjustment. 100% is 1.4 m/s.",
+            50, 150, 1, "%", TrafficSettingsDraft.PedestrianSpeedBaseline);
+        controls.NumberSlider(traffic, "WALKING_TIME_BUDGET", "Walking time budget", "Maximum walking time considered by the route finder.", 10, 900, 1, " s");
     }
 
     private void TrafficSettings()
@@ -56,10 +59,6 @@ public sealed partial class MainWindow
         var autosave = attach(motorcycles.Export, draft.Validate);
         var controls = new TrafficSettingRows(draft, autosave, motorcycles.SharedValueChanged);
 
-        var walking = AddConfigurationSection(editor, "TrafficWalkingSettings", "Walking");
-        controls.NumberSlider(walking, "PEDESTRIAN_SPEED", "Pedestrian speed", "Walking speed before any enabled surface adjustment. 100% is 1.4 m/s.",
-            50, 150, 1, "%", TrafficSettingsDraft.PedestrianSpeedBaseline);
-        controls.NumberSlider(walking, "WALKING_TIME_BUDGET", "Walking time budget", "Maximum walking time considered by the route finder.", 10, 900, 1, " s");
         var following = AddConfigurationSection(editor, "TrafficFollowingSettings", "Following & braking");
         controls.NumberSlider(following, "ACCELERATION", "Acceleration", "How quickly vehicles gain speed.", .1, 5, .1, " m/s²");
         controls.NumberSlider(following, "VEHICLE_ACCELERATION_PER_KW_PER_TON", "Acceleration per engine power",

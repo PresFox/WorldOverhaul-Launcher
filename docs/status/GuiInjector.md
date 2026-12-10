@@ -1,3 +1,9 @@
+## Walking settings in Player Traffic (10 December 2026)
+
+Infrastructure’s player Traffic section places Pedestrian speed and Walking time budget directly below Use surface walking speeds. Existing traffic.ini entries are edited in place, including files with the two walking directives under the Editor heading.
+
+The Windows x64 Release build and the offline advanced settings suite passed in a temporary installation. The UI check saved 125% as 1.75 m/s and a walking time budget of 420 seconds, reopened both values and verified the remaining INI bytes. The two sliders are absent from the Traffic Editor page.
+
 ## Tutorial and hint switches (10 December 2026)
 
 Core, Infrastructure and droneCam have independent Enable tutorials and Enable hints checkboxes in General settings. Each writes `1` or `0` to its component’s settings.ini. All three default missing rows to enabled. Infrastructure uses numeric writes for all switches in its main settings.ini and still reads existing on/off rows. droneCam reads its switches at registration. Its activation switch continues to write to wo_packages.ini.
