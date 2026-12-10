@@ -85,9 +85,15 @@ internal static class AssemblyRequiredFieldsTests
             CheckOriginalLayout(signals);
             var signalParts = junction.Parts("mid");
             var element = Find<ComboBox>(signals, "AssemblyJunctionElement");
-            Check(element.GetVisualAncestors().Contains(Find<Border>(signals, "AssemblyJunctionSettings")) &&
-                element.ItemCount == 3 && element.SelectedIndex == 0,
-                "The element picker must open in the settings panel with the three required assemblies");
+            var chooser = Find<Border>(signals, "AssemblyJunctionElementPicker");
+            var settings = Find<Border>(signals, "AssemblyJunctionSettings");
+            Check(element.GetVisualAncestors().Contains(chooser) && element.FindAncestorOfType<ScrollViewer>() == null &&
+                chooser.GetVisualParent() == settings.GetVisualParent() && Grid.GetRow(chooser) < Grid.GetRow(settings) &&
+                element.MinHeight >= 40 && element.ItemCount == 3 && element.SelectedIndex == 0,
+                "The element picker must stay above the separate settings panel and show all three required assemblies");
+            var settingsScroll = Find<CheckBox>(signals, "IncludeJunctionCrossing").FindAncestorOfType<ScrollViewer>();
+            Check(settingsScroll != null && settingsScroll.GetVisualAncestors().Contains(settings),
+                "The selected element settings must scroll independently of the picker");
             CheckRows(signals, signalParts.Take(2).ToArray()).Select(signalParts[0].Label);
             Pump();
             Check(!signals.GetVisualDescendants().OfType<TextBox>().Any(box => box.Name == "Junction_glow"),

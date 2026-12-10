@@ -21,7 +21,12 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     readonly CatalogueEditorLayout layout;
     readonly StackPanel construction = new() { Spacing = 6 };
     readonly ContentControl junctionSettings = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-    readonly ComboBox junctionElement = new() { Name = "AssemblyJunctionElement", HorizontalAlignment = HorizontalAlignment.Stretch };
+    readonly ComboBox junctionElement = new()
+    {
+        Name = "AssemblyJunctionElement", HorizontalAlignment = HorizontalAlignment.Stretch,
+        MinHeight = 42, FontSize = 17, FontWeight = FontWeight.SemiBold, Background = Brushes.White,
+        Foreground = Brush.Parse("#17383E"), BorderBrush = Brush.Parse("#477D86"), BorderThickness = new(2)
+    };
     readonly TextBlock junctionHelp = Label("");
     static readonly (string? Key, string Label, string Help)[] JunctionElements =
     [
@@ -209,15 +214,31 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             if (!populatingParts && junctionElement.SelectedIndex >= 0)
                 RefreshPartPicker(EffectiveEra, appearanceChanged: false);
         };
+        var heading = Label("Choose a junction element");
+        heading.FontSize = 17;
+        heading.FontWeight = FontWeight.SemiBold;
+        heading.Foreground = Brushes.White;
+        var titleRow = new Border { Background = Brush.Parse("#326670"), Padding = new(12, 6), Child = heading };
+        var chooser = new Border
+        {
+            Name = "AssemblyJunctionElementPicker",
+            Background = Brush.Parse("#E1F0F1"), BorderBrush = Brush.Parse("#67929A"),
+            BorderThickness = new(1), CornerRadius = new(4), ClipToBounds = true,
+            Child = new StackPanel
+            {
+                Children = { titleRow, new StackPanel { Margin = new(12, 7, 12, 9), Spacing = 5,
+                    Children = { Label("Each element has its own models and settings."), junctionElement } } }
+            }
+        };
         var body = new StackPanel
         {
             Spacing = 8, Margin = new(12, 0, 12, 8),
-            Children = { Label("A junction is made of separate elements. Choose one to edit its models and settings."),
-                Field("Element", junctionElement), junctionHelp, junctionSettings }
+            Children = { junctionHelp, junctionSettings }
         };
-        var section = CatalogueAppearanceTable.ScrollableSection("Junction element settings", body);
+        var section = CatalogueAppearanceTable.ScrollableSection("Element settings", body);
         section.Name = "AssemblyJunctionSettings";
-        return section;
+        Grid.SetRow(section, 1);
+        return new Grid { RowDefinitions = new("Auto,*"), RowSpacing = 8, Children = { chooser, section } };
     }
 
     static Grid FileAction(Control value, Button action)
