@@ -38,7 +38,9 @@ int ValidateEditorCatalogues(const fs::path& config,const fs::path& vfx,const fs
         return 1;
     }
 }
-int ValidateEditorRailClasses(const fs::path& candidate, const fs::path& config, const std::wstring& changedClass) {
+int ValidateEditorRailClasses(const fs::path& candidate, const fs::path& config,
+    const std::wstring& changedClass, const CataloguePreviewFiles& draftFiles,
+    const std::vector<RailClassAssetValidation>& editedAssets) {
     std::vector<RegistryIssue> issues;
     std::vector<RailClassDefinition> classes;
     try {
@@ -46,8 +48,34 @@ int ValidateEditorRailClasses(const fs::path& candidate, const fs::path& config,
         const auto runtime=config.parent_path().parent_path();
         RegistryBuildPaths paths{fs::absolute(config), runtime/L"state",runtime/L"vfx/infrastructure",runtime.parent_path()/L"media_soviet",runtime/L"cache"};
         auto loader=OfflineCatalogueLoader();
-        auto catalogue=BuildCatalogueAssetRegistry(paths,loader,1);
+        auto catalogue=BuildCatalogueAssetRegistry(paths,loader,1,L"default",{}, {}, draftFiles);
         RequireCatalogue(catalogue,issues);
+        auto checks = editedAssets;
+        const auto changed = std::find_if(classes.begin(), classes.end(), [&](const auto& profile) {
+            return profile.internalName == Upper(changedClass);
+        });
+        if (changed != classes.end() && !changed->signalModel.empty())
+            checks.push_back({L"rail_signals", changed->signalModel, L"default"});
+        std::map<std::pair<std::wstring, std::wstring>, CatalogueAssetBuildResult> views;
+        for (const auto& asset : checks) {
+            const auto key = std::pair{asset.era, asset.family == L"rail_signals" ? asset.reference : std::wstring{}};
+            const auto* view = &catalogue;
+            if (key.first != L"default" || !key.second.empty()) {
+                auto [it, inserted] = views.try_emplace(key);
+                if (inserted) {
+                    CatalogueSetSelection selected;
+                    if (!key.second.empty()) selected.railSignalsId = key.second;
+                    it->second = BuildCatalogueAssetRegistry(paths, loader, 1, key.first, selected, {}, draftFiles);
+                }
+                view = &it->second;
+            }
+            RequireCatalogue(*view, issues);
+            const auto* record = view->registry->Find(asset.family, asset.reference);
+            if (record && record->selectedEra == asset.era) continue;
+            const auto reason = view->registry->UnavailableReason(asset.family, asset.reference);
+            throw std::runtime_error(ToUtf8(asset.family + L"/" + asset.reference + L"/" + asset.era +
+                L" is unavailable" + (reason.empty() ? L"." : L": " + reason)));
+        }
         std::size_t nativeLoaded=0;
         for(auto& profile:classes)if(!BindCatalogueRailClass(profile,paths,*catalogue.registry,nullptr,issues,nativeLoaded))throw std::runtime_error("Rail class catalogue binding failed.");
         // Definitions are read only. No assets, persistent IDs, hooks or runtime state are loaded.

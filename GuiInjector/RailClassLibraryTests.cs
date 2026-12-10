@@ -1,4 +1,7 @@
 using System.Text;
+using System.Text.Json.Nodes;
+using WorldOverhaul.BuildingEditor.Formats;
+using WorldOverhaul.BuildingEditor.Formats.Convert;
 namespace WorldOverhaul.Injector;
 internal static class RailClassLibraryTests
 {
@@ -43,6 +46,9 @@ internal static class RailClassLibraryTests
             var newDraft=library.NewDraft();
             Check(newDraft.Settings.Count==0 && newDraft.Block.Length==0 && newDraft.RequiredPhases.Count==0 && newDraft.Gauge==1.435,
                 "blank rail class must start with intrinsic dimensions and no template settings or phases");
+            Check(RailClassLibrary.Parse(RailClassLibrary.ExportPreview(newDraft,"PREVIEW")).Count==2,
+                "blank draft did not export a detached preview profile");
+            CheckAssetDraft(entry,Path.Combine(root,"asset-draft"));
             draft.Settings["MIN_BRIDGE_HEIGHT"]="7";draft.Settings.Remove("ALLOW_SPLIT_AND_MERGE");
             var settingsExport=RailClassLibrary.Export(draft,entry.Id);Check(settingsExport.Contains("$MIN_BRIDGE_HEIGHT 7")&&!settingsExport.Contains("$ALLOW_SPLIT_AND_MERGE")&&settingsExport.Contains("$FUTURE_SETTING keep_me"),"new settings edits and unknown-token preservation");
             draft.VehicleGroup="CONVENTIONAL METRO";draft.ServiceGroup="RAIL_SERVICE MAINTENANCE";
@@ -73,6 +79,7 @@ internal static class RailClassLibraryTests
             CopyTree("config/infrastructure/rails/profiles");
             CopyTree("vfx/infrastructure/content/rails");
             CopyTree("vfx/infrastructure/content/poles");
+            CopyTree("vfx/infrastructure/content/rail_signals");
             Directory.CreateDirectory(Path.Combine(root,"config/core"));
             foreach(string coreFile in new[]{"vehicle_skills.ini","construction_phases.ini","construction_routines.ini","native_vehicle_skills.ini","native_construction_phases.ini"}) {
                 string sourceFile=Path.Combine(runtimeRoot,"config/core",coreFile);
@@ -94,6 +101,29 @@ internal static class RailClassLibraryTests
                 fresh.Settings[key]=profiles[0].Settings[key];
             library.SaveAsync(fresh).GetAwaiter().GetResult();
             Check(System.Text.RegularExpressions.Regex.IsMatch(fresh.Id,@"^EXTRA_RAIL_\d{3}$"),"generated identity");Check(library.Load().Count==originalCount+1&&File.ReadAllBytes(file).AsSpan().StartsWith(new byte[]{239,187,191}),"atomic save or BOM preservation");
+            var signal = fresh.Assets.Targets("SIGNAL_MODEL", "", "old").First();
+            fresh.Assets.UpdateMetadata(signal,new() { ["glow"]=6.5 });
+            var ballast = fresh.Assets.Targets("BALLAST_MATERIAL",fresh.Settings["BALLAST_MATERIAL"],"default").Single();
+            string ballastText = RoadContentLibrary.ReadAuthoredMaterial(ballast.MaterialPath!);
+            var diffuse = CatalogueMaterialTuning.TextureLine.Matches(ballastText).First(match=>match.Groups["slot"].Value=="0");
+            string diffusePath = CatalogueMaterialTuning.TexturePath(diffuse,ballast.MaterialPath!,Path.Combine(root,"media_soviet"));
+            fresh.Assets.ReplaceTexture(ballast,CatalogueMaterialBlocks.Read(ballastText).Keys.First(),SurfaceTextureKind.Diffuse,diffusePath);
+            var tram = fresh.Assets.Targets("TRAM_POLES","","late").Single();
+            fresh.Assets.UpdateMetadata(tram,new() { ["wire_height"]=7.25 });
+            library.SaveAsync(fresh).GetAwaiter().GetResult();
+            using var reopenedAssets = library.Edit(library.Load().Single(e=>e.Id==fresh.Id));
+            string customSignal = reopenedAssets.Settings["SIGNAL_MODEL"];
+            Check(customSignal!=signal.Reference &&
+                reopenedAssets.Assets.Targets("SIGNAL_MODEL",customSignal,"old").First().Metadata["glow"]!.GetValue<double>()==6.5 &&
+                reopenedAssets.Assets.Targets("SIGNAL_MODEL",signal.Reference,"old").First().Metadata["glow"]!.GetValue<double>()!=6.5,
+                "native-validated signal edit did not reopen as an isolated class override");
+            Check(reopenedAssets.Settings["BALLAST_MATERIAL"]!=ballast.Reference &&
+                File.ReadAllText(reopenedAssets.Assets.Targets("BALLAST_MATERIAL",ballast.Reference,"default").Single().MaterialPath!)==ballastText,
+                "native-validated ballast edit changed the original material");
+            Check(!reopenedAssets.Settings.ContainsKey("TRAM_POLES") &&
+                reopenedAssets.Assets.Targets("TRAM_POLES",tram.Reference,"late").Single().Metadata["wire_height"]!.GetValue<double>()==7.25 &&
+                reopenedAssets.Assets.Targets("TRAM_POLES",tram.Reference,"mid").Single().Metadata["wire_height"]!.GetValue<double>()!=7.25,
+                "tram edit affected the class or another era");
             fresh.Name="Renamed rail";library.SaveAsync(fresh).GetAwaiter().GetResult();Check(library.Load().Count==originalCount+1&&library.Load().Single(e=>e.Id==fresh.Id).Name=="Renamed rail","repeat save changed identity or duplicated entry");
             foreach(string suffix in new[]{"# authored note", "; authored note", "// authored note"}) {
                 var saved=library.Load().Single(e=>e.Id==fresh.Id);
@@ -108,5 +138,57 @@ internal static class RailClassLibraryTests
             }
             var invalid=library.Edit(library.Load().First());invalid.RequiredPhases=["MISSING_PHASE"];Reject(()=>library.SaveAsync(invalid).GetAwaiter().GetResult(),"missing Core phase");
         }finally {Directory.Delete(root,true);}
+    }
+
+    private static void CheckAssetDraft(RailClassEntry entry, string root)
+    {
+        string rails = Path.Combine(root,"vfx/infrastructure/content/rails");
+        string asset = Path.Combine(rails,"ballast_material_1");
+        Directory.CreateDirectory(asset);
+        string document = Path.Combine(rails,"ballast.json");
+        const string catalogue = """
+            {"eraSupported":0,"fallback":"ballast_material_1","ballast":[
+              {"id":1,"internal_name":"material","category":"ballast","type":"material","name":"Gravel",
+               "asset_directory":"ballast_material_1","material":"ballast.mtl","textures":["old.dds"]}]}
+            """;
+        File.WriteAllText(document,catalogue,new UTF8Encoding(true));
+        byte[] original = File.ReadAllBytes(document);
+        string mtl = Path.Combine(asset,"ballast.mtl");
+        const string material = "$SUBMATERIAL ballast\n$TEXTURE_MTL 0 old.dds\n$END\n";
+        File.WriteAllText(mtl,material);
+        string replacement = Path.Combine(root,"new texture.dds");
+        byte[] makeTexture(byte color) => DdsWriter.EncodeDxt5(new RgbaImage(16,16,
+            Enumerable.Repeat(color,16*16*4).ToArray()));
+        File.WriteAllBytes(Path.Combine(asset,"old.dds"),makeTexture(80));
+        File.WriteAllBytes(replacement,makeTexture(155));
+
+        using var draft = new RailClassLibrary(root).Edit(entry);
+        var assets = draft.Assets;
+        var part = assets.Targets("BALLAST_MATERIAL","","default").Single();
+        Reject(()=>assets.ReplaceTexture(part,"missing",SurfaceTextureKind.Diffuse,replacement),"unknown material block");
+        Check(!assets.IsDirty,"invalid edit staged a catalogue item");
+        assets.ReplaceTexture(part,"ballast",SurfaceTextureKind.Diffuse,replacement);
+        string reference = draft.Settings["BALLAST_MATERIAL"];
+        var edited = assets.Targets("BALLAST_MATERIAL",reference,"default").Single();
+        string editedTexture = Path.Combine(Path.GetDirectoryName(edited.MaterialPath!)!,"new_texture.dds");
+        Check(File.Exists(editedTexture) && File.ReadAllBytes(editedTexture).SequenceEqual(File.ReadAllBytes(replacement)) &&
+            File.ReadAllText(edited.MaterialPath!).Contains("$TEXTURE_MTL 0 new_texture.dds"),"staged MTL lost its installed texture path");
+        Check(File.ReadAllBytes(document).SequenceEqual(original) && File.ReadAllText(mtl)==material,
+            "draft mutated a shared catalogue or asset");
+        var preview = assets.PreviewFiles(Path.Combine(root,"preview")).Single();
+        Check(preview.Source==Path.GetFullPath(document) && JsonNode.Parse(File.ReadAllText(preview.Draft))!["ballast"]!.AsArray().Count==2,
+            "detached preview did not mirror the published catalogue");
+        int rollbacks = 0;
+        try
+        {
+            assets.Publish(()=>{},()=>throw new IOException("injected fixture save failure"),()=>rollbacks++);
+            throw new Exception("Fixture save unexpectedly succeeded.");
+        }
+        catch(IOException error) when (error.Message.Contains("injected fixture save failure")) {}
+        Check(rollbacks==1 && File.ReadAllBytes(document).SequenceEqual(original) &&
+            !Directory.Exists(Path.Combine(rails,reference)) && assets.IsDirty,"failed publish did not roll back and retain the draft");
+        assets.Publish(()=>{},()=>{},()=>throw new Exception("Unexpected rollback."));
+        Check(!assets.IsDirty && File.ReadAllText(mtl)==material && Directory.Exists(Path.Combine(rails,reference)) &&
+            File.ReadAllBytes(document).AsSpan().StartsWith(Encoding.UTF8.Preamble),"publish changed the shared material or catalogue encoding");
     }
 }

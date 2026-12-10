@@ -479,6 +479,10 @@ struct RailClassDefinition {
     std::wstring internalName;
     // Optional authored builder label; distinct class IDs may share this label.
     std::wstring displayName;
+    std::wstring tutorialName;
+    std::optional<float> maxTrackSpeedKmh;
+    std::wstring signalModel;
+    std::optional<float> signalPostLateralMeters;
     float minBridgeHeight{};
     // Heights in metres above the shared base supplied by the builder.
     float ballastHeightMeters{0.26f};

@@ -42,6 +42,14 @@ In the light editor, XYZ shows the world position stored in the NMF. For a model
 
 In the light editor, **Next** opens Details. **Save** generates a side image and a scaled top image for each distinct era appearance and publishes them with the light. An era set to **Use Mid appearance** shares Mid's previews.
 
+## Rail classes
+
+Open **Infrastructure → Asset editors → Rail classes** and select a class. **Appearance** shows its track, regular and chain signals, and the equipment selected by the class. Select ballast, rails, sleeper model, sleeper material, overhead wires, catenary poles, signals or tram poles to inspect that part. **Overview** frames the full railway again. The era selector changes the appearance used for inspection and editing.
+
+The selected section exposes its catalogue choice and the controls for that asset. For example, the sleeper model has a model importer, ballast has texture slots, and catenary has mast placement and wire attachment coordinates. Changing a railway asset stages a class-specific catalogue copy. Tram poles belong to the shared road-tram catalogue. Selecting a tram pole displays it next to the track, and saving an edit updates its shared entry for the selected era.
+
+**Details** holds the class dimensions, operating limits, compatibility and required construction phases. **Save** validates the staged class and its edited assets together. To open a class directly, use `worldOverhaul.exe --edit-asset rail_classes CONVENTIONAL_WOOD`. Use the profile ID when two classes share a display name.
+
 ## Replace a catalogue model
 
 Choose **Edit texture** in **Material settings** to open the model dialog with the selected model, material and submaterial loaded. Pick the texture you want to change and apply it to the draft. Save the catalogue entry to publish the edit.

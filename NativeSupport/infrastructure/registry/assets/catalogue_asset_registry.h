@@ -325,12 +325,17 @@ struct CatalogueAssetBuildResult
     std::shared_ptr<const CatalogueAssetRegistry> registry;
     std::vector<RegistryIssue> issues;
 };
+// Logical family JSON path -> complete offline draft JSON. Resources may be
+// mirrored beside the draft; unchanged entries still resolve in the original group.
+using CataloguePreviewFiles = std::map<fs::path, fs::path>;
+
 CatalogueAssetBuildResult BuildCatalogueAssetRegistry(const RegistryBuildPaths &paths,
                                                       const RegistryNativeAssetLoader &loader,
                                                       std::uint64_t generation,
                                                       std::wstring_view requestedEra = L"default",
                                                       const CatalogueSetSelection &selectedSets = {},
-                                                      const std::filesystem::path &stagedJunctionCatalogue = {});
+                                                      const std::filesystem::path &stagedJunctionCatalogue = {},
+    const CataloguePreviewFiles &previewFiles = {});
 std::shared_ptr<const CatalogueAssetRegistry> GetCatalogueAssetRegistry() noexcept;
 void PublishCatalogueAssetRegistry(std::shared_ptr<const CatalogueAssetRegistry> registry) noexcept;
 void ClearCatalogueAssetRegistry() noexcept;

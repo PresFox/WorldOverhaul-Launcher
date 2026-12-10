@@ -28,12 +28,25 @@ InfrastructureDefinition ReadBridgePreviewDefinition(
     const fs::path& logicalFile, const CatalogueAssetRegistry& catalogue,
     const InfrastructureRegistry& profiles, const RegistryNativeAssetLoader& loader);
 
+RailClassDefinition ReadRailClassPreviewProfile(const fs::path& profileFile, std::wstring_view classId);
+void BindRailClassPreviewProfile(RailClassDefinition& profile, const RegistryBuildPaths& paths,
+    const CatalogueAssetRegistry& catalogue, const RegistryNativeAssetLoader& loader);
+InfrastructureDefinition ReadRailClassPreviewStructure(const RegistryBuildPaths& paths,
+    const fs::path& file, const CatalogueAssetRegistry& catalogue,
+    const RailClassDefinition& profile, const RegistryNativeAssetLoader& loader);
+
 std::string OfflineUtf8(const std::wstring& value);
 
 int ValidateEditorCatalogues(const fs::path& config, const fs::path& vfx,
     const fs::path& media, const std::wstring& era, const fs::path& report);
+struct RailClassAssetValidation {
+    std::wstring family;
+    std::wstring reference;
+    std::wstring era;
+};
 int ValidateEditorRailClasses(const fs::path& candidate, const fs::path& config,
-    const std::wstring& changedClass);
+    const std::wstring& changedClass, const CataloguePreviewFiles& draftFiles = {},
+    const std::vector<RailClassAssetValidation>& editedAssets = {});
 int ValidateEditorDefinition(const fs::path& config, const fs::path& file,
     const fs::path& vfx, const fs::path& media, const fs::path& report,
     const std::wstring& viewingEra = L"default", bool costs = false);

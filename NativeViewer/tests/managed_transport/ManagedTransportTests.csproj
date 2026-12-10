@@ -8,6 +8,6 @@
     <Optimize>true</Optimize>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../BuildingEditor/Editor/Viewport/NativeViewer/NativeViewerClient.cs" Link="NativeViewerClient.cs" />
+    <ProjectReference Include="../../../BuildingEditor/Editor/WorldOverhaul.BuildingEditor.csproj" />
   </ItemGroup>
 </Project>

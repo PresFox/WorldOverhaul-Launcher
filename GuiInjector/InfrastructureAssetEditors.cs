@@ -20,7 +20,7 @@ public sealed partial class MainWindow
         {
             string key = (folder + "/" + stem).ToLowerInvariant();
             if (key is "rails/ballast" or "markings/markings" or "overlays/overlays"
-                or "poles/rail_catenary" or "rails/rail_materials"
+                or "poles/rail_catenary" or "rails/rail_materials" or "rail_signals/rail_signals"
                 or "rails/rail_wires" or "rails/sleeper_materials" or "rails/sleeper_models") return;
 
             string parent = key switch
@@ -34,7 +34,7 @@ public sealed partial class MainWindow
                 "road_bridges/bridges" => "Road bridge types", "props/props" => "Street furniture",
                 "poles/tram_poles" => "Tram poles", "poles/trolley_poles" => "Trolley poles",
                 "electricity/electricity" => "Pylons & wires", "junctions/junctions" => "Junctions & traffic lights",
-                "rail_crossings/rail_crossings" => "Railway crossings", "rail_signals/rail_signals" => "Rail signals",
+                "rail_crossings/rail_crossings" => "Railway crossings",
                 "foot_bridges/foot_bridges" => "Footbridges", "tree_holes/tree_holes" => "Tree holes",
                 "core/trees" => "Trees", _ => AssemblyCatalogue.Families.GetValueOrDefault(folder) ?? CoreFriendly(stem)
             };
@@ -85,6 +85,8 @@ public sealed partial class MainWindow
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         { log.Write("Tree catalogue discovery unavailable: " + ex.Message); }
+        if (File.Exists(Configuration.Within(RuntimeRoot, "config/infrastructure/rails/profiles/rail_classes.ini")))
+            infrastructureAssetEditors.Add(new("infra_asset_rail_classes", "Rail classes", RailClassOverview, "infrastructure"));
         void AddGroup(string route, string label)
         {
             var members = infrastructureAssetEditors.Where(editor => editor.Parent == route)

@@ -95,10 +95,11 @@ InfrastructureDefinition ReadFootpathPreviewDefinition(
         loader, InfrastructureDomain::Footpaths, "Footpath");
 }
 
-InfrastructureDefinition ReadRailPreviewDefinition(
+static InfrastructureDefinition ReadRailPreviewDefinitionImpl(
     const RegistryBuildPaths& paths, const fs::path& inputFile,
     const fs::path& logicalFile, const CatalogueAssetRegistry& catalogue,
-    const InfrastructureRegistry& profiles, const RegistryNativeAssetLoader& loader) {
+    const InfrastructureRegistry* profiles, const RailClassDefinition* classOverride,
+    const RegistryNativeAssetLoader& loader) {
     std::vector<RegistryIssue> issues;
     auto parsed = ParseDirectiveFile(fs::absolute(inputFile), issues);
     const auto logical = fs::absolute(logicalFile.empty() ? inputFile : logicalFile).lexically_normal();
@@ -118,7 +119,7 @@ InfrastructureDefinition ReadRailPreviewDefinition(
     if (!parsed || !LowerCatalogueDefinition(*parsed, draft, paths, catalogue, issues) ||
         !ParseDefinition(*parsed, paths, draft, issues)) fail("Rail definition parsing failed.");
     if (!draft.domainData) fail("Rail definition has no domain data.");
-    const auto* railClass = profiles.FindRailClass(draft.railClassName);
+    const auto* railClass = classOverride ? classOverride : profiles->FindRailClass(draft.railClassName);
     if (!railClass) throw std::runtime_error("Rail class unavailable: " + ToUtf8(draft.railClassName));
     if (auto* rail = std::get_if<RailDefinitionData>(&*draft.domainData)) rail->railClass = railClass;
     else if (auto* bridge = std::get_if<RailBridgeDefinitionData>(&*draft.domainData)) {
@@ -162,6 +163,41 @@ InfrastructureDefinition ReadRailPreviewDefinition(
     definition.domainData = std::move(*draft.domainData);
     definition.directives = std::move(parsed->directives);
     return definition;
+}
+
+InfrastructureDefinition ReadRailPreviewDefinition(
+    const RegistryBuildPaths& paths, const fs::path& inputFile,
+    const fs::path& logicalFile, const CatalogueAssetRegistry& catalogue,
+    const InfrastructureRegistry& profiles, const RegistryNativeAssetLoader& loader) {
+    return ReadRailPreviewDefinitionImpl(paths, inputFile, logicalFile, catalogue, &profiles, nullptr, loader);
+}
+
+RailClassDefinition ReadRailClassPreviewProfile(const fs::path& profileFile, std::wstring_view classId) {
+    std::vector<RailClassDefinition> profiles;
+    std::vector<RegistryIssue> issues;
+    LoadRailClasses(profileFile, profiles, issues);
+    const auto id = Upper(std::wstring(classId));
+    for (auto& profile : profiles) if (profile.internalName == id) return std::move(profile);
+    std::string message = "Rail class draft unavailable: " + ToUtf8(id);
+    for (const auto& issue : issues) if (issue.severity == RegistryIssueSeverity::Error)
+        message += "\nLine " + std::to_string(issue.line) + ": " + ToUtf8(issue.message);
+    throw std::runtime_error(message);
+}
+
+void BindRailClassPreviewProfile(RailClassDefinition& profile, const RegistryBuildPaths& paths,
+    const CatalogueAssetRegistry& catalogue, const RegistryNativeAssetLoader& loader) {
+    std::vector<RegistryIssue> issues;
+    std::size_t loaded{};
+    if (BindCatalogueRailClass(profile, paths, catalogue, &loader, issues, loaded, true)) return;
+    std::string message = "Rail class draft asset binding failed.";
+    for (const auto& issue : issues) message += "\n" + ToUtf8(issue.message);
+    throw std::runtime_error(message);
+}
+
+InfrastructureDefinition ReadRailClassPreviewStructure(const RegistryBuildPaths& paths,
+    const fs::path& file, const CatalogueAssetRegistry& catalogue,
+    const RailClassDefinition& profile, const RegistryNativeAssetLoader& loader) {
+    return ReadRailPreviewDefinitionImpl(paths, file, file, catalogue, nullptr, &profile, loader);
 }
 
 InfrastructureDefinition ReadBridgePreviewDefinition(

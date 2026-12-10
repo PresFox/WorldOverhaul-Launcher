@@ -452,6 +452,8 @@ struct CatalogueRegistryBuilder
     std::wstring requestedEra;
     CatalogueSetSelection selectedSets;
     fs::path stagedJunctionCatalogue;
+    const CataloguePreviewFiles& previewFiles;
+    fs::path activeSourceGroup, activeDraftGroup;
     CatalogueAssetBuildResult result;
     std::shared_ptr<CatalogueAssetRegistry> registry = std::make_shared<CatalogueAssetRegistry>();
     std::set<std::pair<std::wstring, std::wstring>> declaredIds;
@@ -499,6 +501,23 @@ struct CatalogueRegistryBuilder
         AppendReason(registry->familyFailures_[Lower(family)], file, message);
         Issue(file, std::move(message));
     }
+    fs::path ResourcePath(const fs::path& directory, const std::wstring& name)
+    {
+        if (!activeDraftGroup.empty() && Within(activeSourceGroup, directory)) {
+            const auto draftDirectory = activeDraftGroup / directory.lexically_relative(activeSourceGroup);
+            const fs::path relative(name);
+            const auto draft = fs::weakly_canonical(draftDirectory / relative);
+            if (!relative.is_absolute() && !relative.has_root_name() &&
+                Within(fs::weakly_canonical(draftDirectory), draft) && fs::is_regular_file(draft))
+                return draft;
+        }
+        if (!activeDraftGroup.empty() && Within(activeDraftGroup, directory)) {
+            const auto relative = directory.lexically_relative(activeDraftGroup);
+            if (!fs::is_regular_file(directory / name))
+                return Scoped(activeSourceGroup / relative, name);
+        }
+        return Scoped(directory, name);
+    }
     LoadedAsset Asset(AssetKind kind, std::wstring role, const fs::path &directory, const std::wstring &name,
                       bool create = true)
     {
@@ -514,7 +533,7 @@ struct CatalogueRegistryBuilder
     LoadedAsset CheckedAsset(AssetKind kind, std::wstring role, const fs::path &directory,
                              const std::wstring &name, bool create)
     {
-        const auto path = Scoped(directory, name);
+        const auto path = ResourcePath(directory, name);
         const auto ext = Lower(path.extension().wstring());
         const bool valid = kind == AssetKind::Mesh       ? ext == L".nmf"
                            : kind == AssetKind::Material ? ext == L".mtl"
@@ -523,8 +542,11 @@ struct CatalogueRegistryBuilder
         if (!valid)
             throw std::runtime_error("wrong asset extension: " + Encode(path.wstring()));
         auto relative = path.lexically_relative(fs::weakly_canonical(paths.mediaRoot));
-        if (relative.empty() || relative.is_absolute())
-            throw std::runtime_error("nonrelative C3D path");
+        if (relative.empty() || relative.is_absolute()) {
+            if (activeDraftGroup.empty() || !Within(activeDraftGroup, path))
+                throw std::runtime_error("nonrelative C3D path");
+            relative = path; // Offline C3D descriptors use the absolute path.
+        }
         LoadedAsset asset{kind, std::move(role), name, path, relative, Bytes(path), true, create, nullptr};
         if (ext == L".dds")
             TextureDimensions(asset);
@@ -676,7 +698,7 @@ struct CatalogueRegistryBuilder
             for (std::size_t i = 0; i < 3; ++i)
             {
                 auto texture = Asset(AssetKind::Texture, rotated + L"/slot" + std::to_wstring(i),
-                                     Scoped(directory, file).parent_path(), textures[i]);
+                                     ResourcePath(directory, file).parent_path(), textures[i]);
                 texture.textureRotationDegrees = std::uint16_t{180};
                 texture.textureMaterialOwnerRole = rotated;
                 texture.textureMaterialSlot = static_cast<std::uint32_t>(i);
@@ -716,7 +738,7 @@ struct CatalogueRegistryBuilder
         // Listing images are validated filenames, never model decodes or GPU uploads.
         for (const auto *key : {L"preview", L"preview_top"})
             if (const auto value = String(node, key); !value.empty())
-                Scoped(directory, value);
+                ResourcePath(directory, value);
         const auto *textures = node.Find(L"textures");
         if (!textures) return;
         const auto dependency = [&](const Json &value, const std::wstring &role) {
@@ -1767,7 +1789,10 @@ struct CatalogueRegistryBuilder
                 const auto directory = RequiredString(entry, L"asset_directory");
                 if (Lower(directory) != record.identifier)
                     throw std::runtime_error("asset_directory must match combined identifier: " + Encode(record.identifier));
-                record.assetDirectory = Scoped(file.parent_path(), directory, true);
+                if (!activeDraftGroup.empty() && fs::is_directory(activeDraftGroup / directory))
+                    record.assetDirectory = fs::weakly_canonical(file.parent_path() / directory);
+                else
+                    record.assetDirectory = Scoped(file.parent_path(), directory, true);
             }
             record.metadata = entry;
             record.metadata.object.erase(L"era");
@@ -1912,6 +1937,7 @@ struct CatalogueRegistryBuilder
             L"tram_poles", L"trolley_poles", L"rail_catenary", L"junctions", L"rail_signals", L"rail_crossings"};
         if (!fs::is_directory(content))
             RejectFamily(content, L"", L"catalogue content directory missing");
+        std::size_t draftsRead{};
         for (const auto familyView : families)
         {
             const std::wstring family(familyView);
@@ -1919,7 +1945,13 @@ struct CatalogueRegistryBuilder
                 IsPoleAssetFamily(family) ? L"poles" : family;
             const bool staged = family == L"junctions" && !stagedJunctionCatalogue.empty();
             const auto file = staged ? stagedJunctionCatalogue : content / directory / (family + L".json");
-            if (!fs::is_regular_file(file))
+            const auto replacement = previewFiles.find(file.lexically_normal());
+            const bool hasDraft = replacement != previewFiles.end();
+            const auto& input = hasDraft ? replacement->second : file;
+            activeDraftGroup = hasDraft ? fs::weakly_canonical(input.parent_path()) : fs::path{};
+            activeSourceGroup = file.parent_path();
+            if (hasDraft) ++draftsRead;
+            if (!fs::is_regular_file(input))
             {
                 if (const auto *selected = SelectedIdentifier(family))
                     RejectFamily(file, family, L"selected set " + *selected + L" unavailable: catalogue file missing");
@@ -1929,7 +1961,7 @@ struct CatalogueRegistryBuilder
             {
                 if (!staged && !Within(content, fs::weakly_canonical(file)))
                     throw std::runtime_error("catalogue path escapes content root");
-                auto document = JsonParser(Text(file)).Parse();
+                auto document = JsonParser(Text(input)).Parse();
                 if (document.kind != Json::Kind::Object)
                     throw std::runtime_error("catalogue root must be object");
                 const auto *supported = document.Find(L"eraSupported");
@@ -1980,6 +2012,7 @@ struct CatalogueRegistryBuilder
                 RejectFamily(file, family, Decode(error.what()));
             }
         }
+        if (draftsRead != previewFiles.size()) throw std::runtime_error("Unknown logical catalogue draft path.");
         // Index only accepted records after duplicate-ID/appearance rejection,
         // so a failed or withdrawn record cannot leak bounds into this snapshot.
         for (std::size_t index = 0; index < registry->records_.size(); ++index)
@@ -2006,9 +2039,10 @@ CatalogueAssetBuildResult BuildCatalogueAssetRegistry(const RegistryBuildPaths &
                                                       std::uint64_t generation,
                                                       std::wstring_view requestedEra,
                                                       const CatalogueSetSelection &selectedSets,
-                                                      const fs::path &stagedJunctionCatalogue)
+                                                      const fs::path &stagedJunctionCatalogue,
+                                                      const CataloguePreviewFiles &previewFiles)
 {
-    return CatalogueRegistryBuilder{paths, loader, Lower(std::wstring(requestedEra)), selectedSets, stagedJunctionCatalogue}.Build(generation);
+    return CatalogueRegistryBuilder{paths, loader, Lower(std::wstring(requestedEra)), selectedSets, stagedJunctionCatalogue, previewFiles}.Build(generation);
 }
 bool WriteCatalogueAssetDump(const CatalogueAssetRegistry &registry, const fs::path &path,
                              std::wstring &error)

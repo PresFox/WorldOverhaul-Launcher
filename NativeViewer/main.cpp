@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <vector>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cwchar>
 #include <filesystem>
@@ -604,6 +605,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::vector<native_viewer::BillboardState> road_light_states;float road_light_factor=-1;
         std::vector<native_viewer::BillboardState> asset_light_states;float asset_light_factor=-1;
         std::uint64_t road_scene_revision{};
+        std::optional<std::uint64_t> rail_class_preview_revision;
+        std::map<std::string,native_viewer::ModelBounds> rail_class_focus;
         std::optional<std::uint64_t> surface_preview_revision,asset_preview_revision;
         std::optional<native_viewer::ModelBounds> bridge_asset_bounds;
         std::optional<std::uint64_t> bridge_asset_revision;
@@ -809,15 +812,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             return hit.position?hit.position:hit.occluder_position;
         };
         const auto load_road=[&](const std::filesystem::path& file,const std::wstring& era,float length,bool preserve_view=false,const std::filesystem::path& source_file=std::filesystem::path{},bool junction_scene=false,bool is_rail=false,std::string_view form="auto",bool is_bridge=false,float requested_bridge_height=6.f,const std::filesystem::path& staged_junction_catalogue=std::filesystem::path{},
-            const std::optional<native_viewer::JunctionSignalSelection>& initial_signal={}){
+            const std::optional<native_viewer::JunctionSignalSelection>& initial_signal={},
+            native_viewer::RoadPreviewData* class_preview=nullptr){
             const auto runtime=content_root.empty()?root/"WorldOverhaul":content_root;
             const bool catalogue_junction=!staged_junction_catalogue.empty();
             const bool preserve_current_view=(preserve_view||editor_mode)&&
-                (catalogue_junction?junction_asset_active():!road_path.empty());
+                (class_preview ? rail_class_preview_revision==road_scene_revision :
+                    catalogue_junction?junction_asset_active():!road_path.empty());
             // A rejected draft must not retain selectable targets from the
             // preceding draft even when the old geometry remains visible.
             clear_edit_targets();footpath_loaded=false;
-            auto data=is_bridge?native_viewer::prepare_bridge_preview(runtime/"config/infrastructure",file,runtime/"vfx/infrastructure",root/"media_soviet",era,length,source_file,requested_bridge_height,scene.terrain_preset())
+            auto data=class_preview?std::move(*class_preview):is_bridge?native_viewer::prepare_bridge_preview(runtime/"config/infrastructure",file,runtime/"vfx/infrastructure",root/"media_soviet",era,length,source_file,requested_bridge_height,scene.terrain_preset())
                 :is_rail?native_viewer::prepare_rail_preview(runtime/"config/infrastructure",file,runtime/"vfx/infrastructure",root/"media_soviet",era,length,source_file,form)
                 :native_viewer::prepare_road_preview(runtime/"config/infrastructure",file,runtime/"vfx/infrastructure",root/"media_soviet",era,length,source_file,junction_scene,staged_junction_catalogue);
             const bool rail_geometry=is_rail||data.rail_scene;
@@ -834,11 +839,32 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 {-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max()}};
             auto main_surface_bounds=surface_bounds;
             std::optional<native_viewer::ModelBounds> marking_bounds;
+            std::map<std::string,native_viewer::ModelBounds> class_focus;
+            const auto merge_focus=[&](const std::string& section,const native_viewer::ModelBounds& bounds){
+                auto [it,inserted]=class_focus.try_emplace(section,bounds);
+                if(inserted)return;
+                auto& b=it->second;
+                b.minimum={std::min(b.minimum.x,bounds.minimum.x),std::min(b.minimum.y,bounds.minimum.y),std::min(b.minimum.z,bounds.minimum.z)};
+                b.maximum={std::max(b.maximum.x,bounds.maximum.x),std::max(b.maximum.y,bounds.maximum.y),std::max(b.maximum.z,bounds.maximum.z)};
+            };
+            const auto layer_section=[](std::string_view id)->const char*{
+                if(id.starts_with("rail_profile_")||id.starts_with("rail_metro_"))return "rail";
+                if(id.starts_with("rail_ballast_"))return "ballast";
+                if(id=="rail_catenary_wire")return "wire";
+                return nullptr;
+            };
             std::size_t surface_vertices=0,main_surface_vertices=0;
             for(const auto& layer:data.layers)for(const auto& vertex:layer.vertices){
                 surface_bounds.minimum.x=std::min(surface_bounds.minimum.x,vertex.x);surface_bounds.maximum.x=std::max(surface_bounds.maximum.x,vertex.x);
                 surface_bounds.minimum.y=std::min(surface_bounds.minimum.y,vertex.y);surface_bounds.maximum.y=std::max(surface_bounds.maximum.y,vertex.y);
                 surface_bounds.minimum.z=std::min(surface_bounds.minimum.z,vertex.z);surface_bounds.maximum.z=std::max(surface_bounds.maximum.z,vertex.z);
+                if(class_preview)if(const auto section=layer_section(layer.id)) {
+                    const float crop=layer.id=="rail_catenary_wire"?15.f:2.5f;
+                    if(std::abs(vertex.z)<=crop) {
+                        const native_viewer::SceneVector point{vertex.x,vertex.y,vertex.z};
+                        merge_focus(section,{point,point});
+                    }
+                }
                 if(layer.catalogue_junction_marking) {
                     const native_viewer::SceneVector point{vertex.x,vertex.y,vertex.z};
                     if(!marking_bounds)marking_bounds=native_viewer::ModelBounds{point,point};
@@ -869,7 +895,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             auto instances=base_instances;
             const auto& selected_citizens=citizen_instances[static_cast<std::size_t>(selected_season)];
             instances.insert(instances.end(),selected_citizens.begin(),selected_citizens.end());
-            if(!surface_vertices&&instances.empty())throw std::runtime_error("Preview has no renderable surfaces or models.");
+            if(!surface_vertices&&instances.empty()){
+                if(!class_preview)throw std::runtime_error("Preview has no renderable surfaces or models.");
+                main_surface_bounds=surface_bounds={{-2.f,ground_base,-8.f},{2.f,ground_base+.1f,8.f}};
+            }
             // The model/forest owners both stage and roll back their own loads.
             // Keep their cross-owner publication atomic as well: a bad tree type
             // must not leave the newly selected surround/models on the old road.
@@ -881,6 +910,26 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 if(!surface_vertices)surface_bounds=*extras;
                 else{surface_bounds.minimum.x=std::min(surface_bounds.minimum.x,extras->minimum.x);surface_bounds.minimum.y=std::min(surface_bounds.minimum.y,extras->minimum.y);surface_bounds.minimum.z=std::min(surface_bounds.minimum.z,extras->minimum.z);surface_bounds.maximum.x=std::max(surface_bounds.maximum.x,extras->maximum.x);surface_bounds.maximum.y=std::max(surface_bounds.maximum.y,extras->maximum.y);surface_bounds.maximum.z=std::max(surface_bounds.maximum.z,extras->maximum.z);}
                 main_surface_bounds=surface_bounds;
+            }
+            if(class_preview) {
+                std::vector<std::string> signal_ids,tram_ids,sleeper_ids;
+                const native_viewer::RoadPreviewAccessory* nearest_mast=nullptr;
+                for(const auto& item:data.accessories) {
+                    if(item.id.starts_with("rail_signal_"))signal_ids.push_back(item.id);
+                    else if(item.id.starts_with("rail_tram_"))tram_ids.push_back(item.id);
+                    else if(item.id.starts_with("rail_sleeper_")&&std::abs(item.z)<2.5f)sleeper_ids.push_back(item.id);
+                    else if(item.id.starts_with("rail_mast_")||item.id.starts_with("rail_holder_")) {
+                        if(!nearest_mast||std::abs(item.z)<std::abs(nearest_mast->z))nearest_mast=&item;
+                    }
+                }
+                if(const auto b=scene.model_instances_bounds(signal_ids);!signal_ids.empty()&&b)merge_focus("signals",*b);
+                if(const auto b=scene.model_instances_bounds(tram_ids);!tram_ids.empty()&&b)merge_focus("tram",*b);
+                if(const auto b=scene.model_instances_bounds(sleeper_ids);!sleeper_ids.empty()&&b)merge_focus("sleepers",*b);
+                if(nearest_mast)if(const auto b=scene.model_instances_bounds(std::span(&nearest_mast->id,1)))merge_focus("catenary",*b);
+                if(!class_focus.contains("rail")&&data.bridge_scene) {
+                    const float y=ground_base+data.bridge_height;
+                    merge_focus("rail",{{-data.width*.5f,y-2.f,-5.f},{data.width*.5f,y+2.f,5.f}});
+                }
             }
             try{if(forest||!next_trees.empty())replace_forest_instances(combined_trees(next_trees),!next_trees.empty());}
             catch(...){const auto failure=std::current_exception();scene.replace_model_instances(prior_instances);std::rethrow_exception(failure);}
@@ -971,6 +1020,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             }
             try{show_edit_markers();}catch(...){clear_edit_targets();throw;}
             ++road_scene_revision;
+            if(class_preview) {
+                rail_class_preview_revision=road_scene_revision;
+                rail_class_focus=std::move(class_focus);
+            }
             if(junction_bounds){
                 junction_asset_bounds=junction_bounds;
                 junction_marking_bounds=marking_bounds;
@@ -1249,6 +1302,28 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             try{restore();}catch(...){running=false;throw std::runtime_error("Could not restore the editor after the catalogue photo");}
             if(failure)std::rethrow_exception(failure);
         };
+        const auto focus_rail_class=[&](std::string_view raw_section){
+            std::string section(raw_section);
+            std::transform(section.begin(),section.end(),section.begin(),[](unsigned char ch){return static_cast<char>(std::tolower(ch));});
+            if(section=="rail_material"||section=="rail_texture")section="rail";
+            if(section=="ballast_material")section="ballast";
+            if(section=="sleeper_model"||section=="sleeper_material")section="sleepers";
+            if(section=="wire_material")section="wire";
+            if(section=="catanary_set")section="catenary";
+            if(section=="signal_model")section="signals";
+            if(section=="tram_pole")section="tram";
+            if(section=="overview"||section.empty()) {
+                controller.set_camera(reset_camera);
+            } else {
+                const auto focus=rail_class_focus.find(section);
+                if(focus==rail_class_focus.end())return false;
+                const auto forward=section=="signals"?native_viewer::SceneVector{0,0,1}:native_viewer::SceneVector{1,0,1};
+                if(!controller.set_junction_element_view(focus->second,forward,float(width)/height))return false;
+            }
+            scene.set_camera(controller.camera());
+            explicit_camera=false;reset_input();
+            return true;
+        };
         const auto set_junction_overview=[&]{
             if(ground_mode||editor_mode)change_camera_mode("center-orbit");
             controller.set_junction_asset_view(*junction_asset_bounds,float(width)/height);
@@ -1432,6 +1507,42 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     load_surface_preview(std::filesystem::u8path(request.string_at("material")),preserve);
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));reset_input();
                 }
+                else if(command=="setRailClassPreview"){
+                    const auto runtime=content_root.empty()?root/"WorldOverhaul":content_root;
+                    native_viewer::RailClassPreviewRequest preview;
+                    preview.profile_file=std::filesystem::u8path(request.string_at("profileFile"));
+                    if(!preview.profile_file.is_absolute())throw std::invalid_argument("Rail class preview draft must use an absolute path.");
+                    preview.class_id=std::filesystem::u8path(request.string_at("classId")).wstring();
+                    if(request.find("era"))preview.era=std::filesystem::u8path(request.string_at("era")).wstring();
+                    if(request.find("tramPoleId"))preview.tram_pole_id=std::filesystem::u8path(request.string_at("tramPoleId")).wstring();
+                    if(const auto* values=request.find("catalogueDrafts")){
+                        if(!values->is_array()||values->items().size()>12)throw std::invalid_argument("Expected at most 12 catalogue draft files.");
+                        for(const auto& value:values->items()){
+                            const auto source=std::filesystem::u8path(value.string_at("source"));
+                            const auto draft=std::filesystem::u8path(value.string_at("draft"));
+                            if(!source.is_absolute()||!draft.is_absolute()||!std::filesystem::is_regular_file(draft)||
+                                !preview.catalogue_drafts.emplace(std::filesystem::weakly_canonical(source),draft).second)
+                                throw std::invalid_argument("Invalid or repeated rail catalogue draft.");
+                        }
+                    }
+                    const bool preserve=request.find("preserveView")&&request.at("preserveView").as_bool()
+                        &&rail_class_preview_revision==road_scene_revision;
+                    auto data=native_viewer::prepare_rail_class_preview(runtime/"config/infrastructure",
+                        runtime/"vfx/infrastructure",root/"media_soviet",preview);
+                    const bool empty=data.layers.empty()&&data.accessories.empty();
+                    load_road(preview.profile_file,preview.era,data.length,preserve,{},false,true,"auto",false,6.f,{}, {},&data);
+                    if(!preserve)focus_rail_class(request.find("section")?request.string_at("section"):"overview");
+                    response.set("sceneRevision",Json::Integer(road_scene_revision));
+                    response.set("empty",Json::Bool(empty));
+                    reset_input();
+                }
+                else if(command=="focusRailClassSection"){
+                    const auto* expected=request.find("sceneRevision");
+                    const bool current=rail_class_preview_revision==road_scene_revision &&
+                        (!expected||expected->as_int64()==static_cast<std::int64_t>(road_scene_revision));
+                    response.set("focused",Json::Bool(current&&focus_rail_class(request.string_at("section"))));
+                    response.set("sceneRevision",Json::Integer(road_scene_revision));
+                }
                 else if(command=="loadRail"){
                     const auto era=request.find("era")?request.string_at("era"):"default";
                     const auto source=request.find("sourceDefinition")?std::filesystem::u8path(request.string_at("sourceDefinition")):std::filesystem::path{};
@@ -1440,7 +1551,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 else if(command=="setRailEra"){
                     const auto era=request.string_at("era");
-                    if(road_path.empty()||!rail_loaded||bridge_loaded)throw std::runtime_error("No rail is loaded");
+                    if(road_path.empty()||!rail_loaded||bridge_loaded||rail_class_preview_revision==road_scene_revision)
+                        throw std::runtime_error("No standalone rail definition is loaded");
                     load_road(std::filesystem::u8path(road_path),std::wstring(era.begin(),era.end()),rail_length,true,road_source_path,false,true,rail_form);reset_input();
                 }
                 else if(command=="loadBridge"){
@@ -1776,7 +1888,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(commands && running){
             auto ready=Json::Object();ready.set("event",Json::String("ready"));ready.set("protocol",Json::Integer(1));
             ready.set("hwnd",Json::String(std::to_string(reinterpret_cast<std::uintptr_t>(window.value))));
-            auto capabilities=Json::Array();for(auto name:{"ping","getState","setCamera","moveCamera","resetView","setEnvironment","resize","setInput","shutdown","setCameraMode","loadModel","clearModel","replaceModelInstances","clearModelInstances","replaceSurfaceLayers","clearSurfaceLayers","setTerrainPreset","setWater","setUnderground","setDaylight","setTime","setSeason","setPreviewFog","setInteractive","setVisible","renderFrame","addPrimitive","updatePrimitive","removePrimitive","addBillboard","updateBillboard","removeBillboard","loadRoad","setRoadEra","clearRoad","loadRail","setRailEra","clearRail","loadBridge","setBridgeEra","clearBridge","replaceAssetScene","refreshTrees","listTreeTypes","replaceTrees","clearTrees"})capabilities.push(Json::String(name));
+            auto capabilities=Json::Array();for(auto name:{"ping","getState","setCamera","moveCamera","resetView","setEnvironment","resize","setInput","shutdown","setCameraMode","loadModel","clearModel","replaceModelInstances","clearModelInstances","replaceSurfaceLayers","clearSurfaceLayers","setTerrainPreset","setWater","setUnderground","setDaylight","setTime","setSeason","setPreviewFog","setInteractive","setVisible","renderFrame","addPrimitive","updatePrimitive","removePrimitive","addBillboard","updateBillboard","removeBillboard","loadRoad","setRoadEra","clearRoad","loadRail","setRailClassPreview","focusRailClassSection","setRailEra","clearRail","loadBridge","setBridgeEra","clearBridge","replaceAssetScene","refreshTrees","listTreeTypes","replaceTrees","clearTrees"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setPhase"));
             capabilities.push(Json::String("setEditorCamera"));
             capabilities.push(Json::String("setFrameStream"));

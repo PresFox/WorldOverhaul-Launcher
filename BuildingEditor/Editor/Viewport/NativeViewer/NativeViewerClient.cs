@@ -44,6 +44,7 @@ public sealed record NativeViewerBillboard(string Id, string Texture, NativeView
     NativeViewerBillboardStyle Style = NativeViewerBillboardStyle.Sprite, float Strength = 1);
 public sealed record NativeViewerRoadEditTarget(int LaneIndex, string Kind);
 public sealed record NativeViewerJunctionSignal(string Element, string Family, string Phase);
+public sealed record NativeViewerRailCatalogueDraft(string Source, string Draft);
 public sealed record NativeViewerClick(string Button, float X, float Y, string HitKind, string? ObjectId, NativeViewerVector? WorldPosition,
     NativeViewerRoadEditTarget? EditTarget = null, long SceneRevision = 0);
 public sealed record NativeViewerHover(float X, float Y, string HitKind, string? ObjectId, NativeViewerVector? WorldPosition,
@@ -466,6 +467,16 @@ public sealed class NativeViewerClient : IAsyncDisposable
         return SendAsync("loadRail", values, token);
     }
     public Task<JsonElement> ClearRailAsync(CancellationToken token = default) => SendAsync("clearRail", cancellationToken: token);
+    public Task<JsonElement> SetRailClassPreviewAsync(string profileFile, string classId, string era,
+        IReadOnlyList<NativeViewerRailCatalogueDraft> catalogueDrafts, string section, bool preserveView, string? tramPoleId,
+        CancellationToken token = default) =>
+        SendAsync("setRailClassPreview", new {
+            profileFile = Path.GetFullPath(profileFile), classId, era = RailEraToken(era),
+            catalogueDrafts = catalogueDrafts.Select(file => new { source = Path.GetFullPath(file.Source), draft = Path.GetFullPath(file.Draft) }).ToArray(),
+            section, preserveView, tramPoleId = tramPoleId ?? ""
+        }, token);
+    public Task<JsonElement> FocusRailClassSectionAsync(string section, long sceneRevision, CancellationToken token = default) =>
+        SendAsync("focusRailClassSection", new { section, sceneRevision }, token);
     public Task<JsonElement> SetRailEraAsync(NativeViewerEra era, CancellationToken token = default) =>
         SetRailEraAsync(era.ToString().ToLowerInvariant(), token);
     public Task<JsonElement> SetRailEraAsync(string era, CancellationToken token = default) =>
@@ -552,7 +563,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
 
     static TimeSpan CommandTimeout(string command) => command switch {
         "loadRoad" or "setRoadEra" or "loadRail" or "setRailEra" or "loadBridge" or "setBridgeEra" or "loadModel" or "replaceModelInstances" or
-        "replaceAssetScene" or "setJunctionPreview" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or
+        "replaceAssetScene" or "setJunctionPreview" or "setRailClassPreview" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or
         "setSeason" or "setTerrainPreset" or "digTerrain" or "resetTerrainEdits" or "resize" or "addBillboard" or "updateBillboard" or
         "clearRoad" or "clearRail" or "clearTrees" or "setEnvironment" or "setUnderground"
             => TimeSpan.FromSeconds(120),

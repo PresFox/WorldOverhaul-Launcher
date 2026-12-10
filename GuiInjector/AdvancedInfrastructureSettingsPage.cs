@@ -130,7 +130,7 @@ public sealed partial class MainWindow
             }
         }else{
             AddButton("OpenInfrastructureTraffic","Configure basic traffic behavior","infra_traffic","Adjust speeds, following distances and lane changes.");
-            AddButton("OpenInfrastructureRailClasses","Configure basic rail class settings","infra_rail_classes","Configure track dimensions, curve and slope limits, and vehicle compatibility.");
+            AddButton("OpenInfrastructureRailClasses","Edit rail classes","infra_rail_classes","Edit the track, signals and operating limits of each rail class.");
         }
         var grid=ComponentActionGrid(buttons);
         grid.Name=sectionName+"Grid";

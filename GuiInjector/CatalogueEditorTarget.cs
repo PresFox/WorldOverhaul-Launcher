@@ -29,6 +29,12 @@ internal static class CatalogueEditorTarget
             var entry = Find(library.Load(kind), family, asset, e => e.Id, e => e.Name);
             await Show(new RoadContentEditorDialog(library, library.Edit(entry), runtimeRoot));
         }
+        else if (family == "rail_classes")
+        {
+            var library = new RailClassLibrary(runtimeRoot);
+            var entry = Find(library.Load(), family, asset, e => e.Id, e => e.Name);
+            await owner.OpenRailClassEditor(library, library.Edit(entry));
+        }
         else if (family == "trees")
         {
             var library = new TreeContentLibrary(runtimeRoot);
@@ -52,7 +58,7 @@ internal static class CatalogueEditorTarget
         else
         {
             var names = RoadCatalogues.Keys.Concat(AssemblyCatalogue.Families.Keys)
-                .Concat(["surfaces", "trees", "electricity"]).Order(StringComparer.Ordinal);
+                .Concat(["surfaces", "trees", "electricity", "rail_classes"]).Order(StringComparer.Ordinal);
             throw new InvalidDataException($"Unknown asset catalogue '{catalogue}'. Choose from {string.Join(", ", names)}.");
         }
 

@@ -490,7 +490,7 @@ bool LowerCatalogueDefinition(ParsedFile& parsed, DefinitionDraft& draft,
 
 bool BindCatalogueRailClass(RailClassDefinition& railClass, const RegistryBuildPaths& paths,
     const CatalogueAssetRegistry& catalogue, const RegistryNativeAssetLoader* loader,
-    std::vector<RegistryIssue>& issues, std::size_t& loaded) {
+    std::vector<RegistryIssue>& issues, std::size_t& loaded, bool allowIncomplete = false) {
     DefinitionDraft draft;
     draft.internalName = L"rail_class/" + railClass.internalName;
     draft.directory = paths.configRoot / L"rails/profiles";
@@ -525,50 +525,57 @@ bool BindCatalogueRailClass(RailClassDefinition& railClass, const RegistryBuildP
         return true;
     };
     const auto flat = railClass.assetSelectors.find(L"RAIL_TEXTURE");
-    if (flat == railClass.assetSelectors.end()) return fail(L"$RAIL_TEXTURE -> missing class-local flat rail DDS");
-    // Unlike ordinary fallback lookup, this texture is explicitly class-local.
-    if (!fs::is_regular_file(draft.directory / flat->second)) return fail(L"$RAIL_TEXTURE -> missing " + flat->second);
-    if (!AppendAsset(draft, paths, L"RAIL_TEXTURE", flat->second, assets, issues, 0)) return false;
+    if (!allowIncomplete && flat == railClass.assetSelectors.end()) return fail(L"$RAIL_TEXTURE -> missing class-local flat rail DDS");
+    if (flat != railClass.assetSelectors.end()) {
+        // Unlike ordinary fallback lookup, this texture is explicitly class-local.
+        if (!fs::is_regular_file(draft.directory / flat->second)) return fail(L"$RAIL_TEXTURE -> missing " + flat->second);
+        if (!AppendAsset(draft, paths, L"RAIL_TEXTURE", flat->second, assets, issues, 0)) return false;
+    }
+    const auto has = [&](const wchar_t* key) { return !allowIncomplete || railClass.assetSelectors.contains(key); };
     const CatalogueAssetRecord* record{}; const CatalogueAssetEra* era{};
-    if (!selection(L"BALLAST_MATERIAL", L"ballast", record, era, L"ballast") ||
-        !borrow(*record, *era, L"surface", AssetKind::Material, L"BALLAST_TEXTURE")) return false;
-    if (!selection(L"RAIL_MATERIAL", L"rail_materials", record, era, L"rails") ||
-        !borrow(*record, *era, L"surface", AssetKind::Material, L"RAIL_PROFILE_MATERIAL")) return false;
-    if (!selection(L"SLEEPER_MATERIAL", L"sleeper_materials", record, era, L"sleepers") ||
-        !borrow(*record, *era, L"flat", AssetKind::Material, L"SLEEPER_TEXTURE")) return false;
-    const auto sleeperMaterial = era->materials.find(L"surface");
-    if (sleeperMaterial == era->materials.end() || !sleeperMaterial->second)
-        return fail(record->identifier + L" -> surface -> missing 3D sleeper material");
-    C3D_MATERIAL* selectedSleeperMaterial = sleeperMaterial->second;
-    const auto* selectedMaterialDescriptor = CatalogueDescriptor(*era, L"surface", AssetKind::Material);
-    if (!selectedMaterialDescriptor) return fail(record->identifier + L" -> surface -> missing descriptor");
-    const auto selectedMaterialHandle = selectedMaterialDescriptor->coreAsset;
-    auto materialReference = CatalogueReference(*record, L"surface");
-    materialReference.bindingRole = L"SLEEPER_MODEL_MATERIAL";
-    railClass.catalogueBindings.push_back(std::move(materialReference));
-    if (!selection(L"SLEEPER_MODEL", L"sleeper_models", record, era, L"sleepers")) return false;
-    const auto* sleeper = CatalogueDescriptor(*era, L"model_MODEL", AssetKind::Mesh);
-    if (!sleeper) return fail(record->identifier + L" -> model -> missing sleeper model");
-    auto composite = *sleeper;
-    composite.role = L"SLEEPER_MODEL";
-    composite.nativeObject = nullptr;
-    composite.coreAsset = {};
-    composite.coreGeneration = 0;
-    composite.createNativeObject = true;
-    composite.meshMaterialObjectRole.clear();
-    composite.meshMaterialOverride = selectedSleeperMaterial;
-    composite.meshMaterialHandle = selectedMaterialHandle;
-    composite.queryMeshLocalBounds = false;
-    assets.push_back(std::move(composite));
-    auto sleeperReference = CatalogueReference(*record, L"model_MODEL");
-    sleeperReference.bindingRole = L"SLEEPER_MODEL";
-    railClass.catalogueBindings.push_back(std::move(sleeperReference));
-    if (!selection(L"WIRE_MATERIAL", L"rail_wires", record, era, L"wires") ||
-        !borrow(*record, *era, L"surface", AssetKind::Material, L"WIRE_TEXTURE")) return false;
-    if (!selection(L"CATANARY_SET", L"rail_catenary", record, era, L"rail_catenary") ||
-        !borrow(*record, *era, L"pole_MODEL", AssetKind::Mesh, L"POLE_MODEL")) return false;
+    if (has(L"BALLAST_MATERIAL") && (!selection(L"BALLAST_MATERIAL", L"ballast", record, era, L"ballast") ||
+        !borrow(*record, *era, L"surface", AssetKind::Material, L"BALLAST_TEXTURE"))) return false;
+    if (has(L"RAIL_MATERIAL") && (!selection(L"RAIL_MATERIAL", L"rail_materials", record, era, L"rails") ||
+        !borrow(*record, *era, L"surface", AssetKind::Material, L"RAIL_PROFILE_MATERIAL"))) return false;
+    if (has(L"SLEEPER_MATERIAL") && (!selection(L"SLEEPER_MATERIAL", L"sleeper_materials", record, era, L"sleepers") ||
+        !borrow(*record, *era, L"flat", AssetKind::Material, L"SLEEPER_TEXTURE"))) return false;
+    if (has(L"SLEEPER_MATERIAL")) {
+        const auto sleeperMaterial = era->materials.find(L"surface");
+        if (sleeperMaterial == era->materials.end() || !sleeperMaterial->second)
+            return fail(record->identifier + L" -> surface -> missing 3D sleeper material");
+        C3D_MATERIAL* selectedSleeperMaterial = sleeperMaterial->second;
+        const auto* selectedMaterialDescriptor = CatalogueDescriptor(*era, L"surface", AssetKind::Material);
+        if (!selectedMaterialDescriptor) return fail(record->identifier + L" -> surface -> missing descriptor");
+        const auto selectedMaterialHandle = selectedMaterialDescriptor->coreAsset;
+        auto materialReference = CatalogueReference(*record, L"surface");
+        materialReference.bindingRole = L"SLEEPER_MODEL_MATERIAL";
+        railClass.catalogueBindings.push_back(std::move(materialReference));
+        if (has(L"SLEEPER_MODEL")) {
+            if (!selection(L"SLEEPER_MODEL", L"sleeper_models", record, era, L"sleepers")) return false;
+            const auto* sleeper = CatalogueDescriptor(*era, L"model_MODEL", AssetKind::Mesh);
+            if (!sleeper) return fail(record->identifier + L" -> model -> missing sleeper model");
+            auto composite = *sleeper;
+            composite.role = L"SLEEPER_MODEL";
+            composite.nativeObject = nullptr;
+            composite.coreAsset = {};
+            composite.coreGeneration = 0;
+            composite.createNativeObject = true;
+            composite.meshMaterialObjectRole.clear();
+            composite.meshMaterialOverride = selectedSleeperMaterial;
+            composite.meshMaterialHandle = selectedMaterialHandle;
+            composite.queryMeshLocalBounds = false;
+            assets.push_back(std::move(composite));
+            auto sleeperReference = CatalogueReference(*record, L"model_MODEL");
+            sleeperReference.bindingRole = L"SLEEPER_MODEL";
+            railClass.catalogueBindings.push_back(std::move(sleeperReference));
+        }
+    }
+    if (has(L"WIRE_MATERIAL") && (!selection(L"WIRE_MATERIAL", L"rail_wires", record, era, L"wires") ||
+        !borrow(*record, *era, L"surface", AssetKind::Material, L"WIRE_TEXTURE"))) return false;
+    if (has(L"CATANARY_SET") && (!selection(L"CATANARY_SET", L"rail_catenary", record, era, L"rail_catenary") ||
+        !borrow(*record, *era, L"pole_MODEL", AssetKind::Mesh, L"POLE_MODEL"))) return false;
     std::wstring constructionError;
-    if (!AppendCatalogueConstruction(*record, *era, L"CATANARY_SET", railClass.catalogueConstruction, constructionError))
+    if (has(L"CATANARY_SET") && !AppendCatalogueConstruction(*record, *era, L"CATANARY_SET", railClass.catalogueConstruction, constructionError))
         return fail(constructionError);
     if (loader && loader->loadDefinition) {
         std::wstring error;
@@ -580,6 +587,7 @@ bool BindCatalogueRailClass(RailClassDefinition& railClass, const RegistryBuildP
     const bool native = loader && loader->loadDefinition;
     const auto material = [&](std::wstring_view role, MaterialVariants& destination) {
         const auto* asset = FindAsset(assets, role);
+        if (!asset && allowIncomplete) return true;
         if (!asset || (native && !asset->nativeObject)) return fail(std::wstring(role) + L" -> native material unavailable");
         destination = {static_cast<C3D_MATERIAL*>(asset->nativeObject), static_cast<C3D_MATERIAL*>(asset->blueprintNativeObject)};
         return true;
@@ -588,11 +596,13 @@ bool BindCatalogueRailClass(RailClassDefinition& railClass, const RegistryBuildP
         !material(L"BALLAST_TEXTURE", railClass.surfaces.ballast) ||
         !material(L"SLEEPER_TEXTURE", railClass.surfaces.sleepers) ||
         !material(L"WIRE_TEXTURE", railClass.surfaces.wire)) return false;
-    if (!BindRequiredNative(draft, assets, L"RAIL_PROFILE_MATERIAL", railClass.railProfileMaterial, native, issues) ||
-        !BindRequiredNative(draft, assets, L"POLE_MODEL", railClass.surfaces.pole, native, issues)) return false;
+    if ((has(L"RAIL_MATERIAL") && !BindRequiredNative(draft, assets, L"RAIL_PROFILE_MATERIAL", railClass.railProfileMaterial, native, issues)) ||
+        (has(L"CATANARY_SET") && !BindRequiredNative(draft, assets, L"POLE_MODEL", railClass.surfaces.pole, native, issues))) return false;
     C3D_MESH* mesh{};
-    if (!BindRequiredNative(draft, assets, L"SLEEPER_MODEL", mesh, native, issues)) return false;
-    railClass.surfaces.sleeperMeshes = {mesh};
+    if (has(L"SLEEPER_MODEL") && has(L"SLEEPER_MATERIAL")) {
+        if (!BindRequiredNative(draft, assets, L"SLEEPER_MODEL", mesh, native, issues)) return false;
+        railClass.surfaces.sleeperMeshes = {mesh};
+    }
     loaded += std::count_if(assets.begin(), assets.end(), [](const auto& asset) { return asset.createNativeObject && asset.nativeObject; });
     return true;
 }

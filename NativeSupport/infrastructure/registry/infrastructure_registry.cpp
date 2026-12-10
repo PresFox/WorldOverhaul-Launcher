@@ -1060,6 +1060,46 @@ bool LoadRailClasses(const fs::path& path, std::vector<RailClassDefinition>& out
             }
             continue;
         }
+        if (active && directive.token == L"TUTORIAL_NAME") {
+            const bool single = active->optionalFields.insert(directive.token).second &&
+                directive.arguments.size() == 1;
+            const auto name = single ? directive.arguments.front() : L"";
+            if (name.empty() || name.size() > 63 || name.find_first_not_of(
+                L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") != std::wstring::npos) {
+                Issue(issues, path, directive.line, active->value.internalName + L" -> invalid $TUTORIAL_NAME");
+                active->invalid = true;
+            } else active->value.tutorialName = name;
+            continue;
+        }
+        if (active && directive.token == L"MAX_TRACK_SPEED") {
+            const auto speed = directive.arguments.size() == 1
+                ? ParseFloat(directive.arguments.front()) : std::nullopt;
+            if (active->value.maxTrackSpeedKmh || !speed || *speed <= 0.0f) {
+                Issue(issues, path, directive.line, active->value.internalName + L" -> invalid $MAX_TRACK_SPEED");
+                active->invalid = true;
+            } else active->value.maxTrackSpeedKmh = *speed;
+            continue;
+        }
+        if (active && (directive.token == L"SIGNAL_MODEL" || directive.token == L"SIGNAL_POST_LATERAL")) {
+            const bool single = active->optionalFields.insert(directive.token).second &&
+                directive.arguments.size() == 1;
+            bool valid = single;
+            if (single && directive.token == L"SIGNAL_MODEL") {
+                const auto& id = directive.arguments.front();
+                valid = !id.empty() && id.find_first_not_of(
+                    L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::wstring::npos;
+                if (valid) active->value.signalModel = Lower(id);
+            } else if (single) {
+                const auto offset = ParseFloat(directive.arguments.front());
+                valid = offset && *offset >= 0.0f;
+                if (valid) active->value.signalPostLateralMeters = *offset;
+            }
+            if (!valid) {
+                Issue(issues, path, directive.line, active->value.internalName + L" -> invalid $" + directive.token);
+                active->invalid = true;
+            }
+            continue;
+        }
         if (active && (directive.token == L"RAIL_TEXTURE" ||
                 directive.token == L"BALLAST_MATERIAL" || directive.token == L"RAIL_MATERIAL" ||
                 directive.token == L"SLEEPER_MODEL" || directive.token == L"SLEEPER_MATERIAL" ||

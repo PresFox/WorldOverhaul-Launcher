@@ -1,5 +1,6 @@
 #include "rail_preview.h"
 #include "rail_preview_descriptors.h"
+#include "rail_class_equipment.h"
 #include "rail_structure_preview.h"
 #include "registry/offline_content.h"
 #include "builder/core/builder_constants.h"
@@ -8,6 +9,7 @@
 #include "builder/families/rail/rail_metro_walls.h"
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <mutex>
 #include <stdexcept>
 
@@ -130,24 +132,10 @@ RoadPreviewAccessory RailPreviewAssetLookup::model(void* handle,std::string id,f
     return result;
 }
 
-RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
-    const std::filesystem::path& definition_file,const std::filesystem::path& vfx_root,
-    const std::filesystem::path& media_root,const std::wstring& era,float length,
-    const std::filesystem::path& source_definition,std::string_view requested_form, float requested_bridge_height) {
-    if (!std::isfinite(length)||length<1||length>1000) throw std::runtime_error("Rail length must be 1..1000 metres.");
-    if (era!=L"default"&&era!=L"old"&&era!=L"mid"&&era!=L"late") throw std::runtime_error("Rail era must be default, old, mid or late.");
-    if (requested_form!="auto"&&requested_form!="ground"&&requested_form!="surface"&&requested_form!="bridge"&&requested_form!="tunnel")
-        throw std::runtime_error("Rail form must be auto, ground, bridge or tunnel.");
-    const std::lock_guard lock(prepare_mutex);
-    reg::RegistryBuildPaths paths{std::filesystem::absolute(config_root),config_root.parent_path()/L"state",
-        std::filesystem::absolute(vfx_root),std::filesystem::absolute(media_root),config_root.parent_path()/L"cache"};
-    RailDescriptors descriptors;
-    reg::RegistryNativeAssetLoader loader{};loader.context=&descriptors;loader.loadDefinition=&RailDescriptors::load;
-    auto catalogue=reg::BuildCatalogueAssetRegistry(paths,loader,1,era);
-    if (!catalogue.registry) throw std::runtime_error("Rail catalogue unavailable.");
-    auto profiles=reg::BuildInfrastructureRegistry(paths,false,&loader,catalogue.registry);
-    if (!profiles.registry) throw std::runtime_error("Rail profiles unavailable.");
-    const auto definition=reg::ReadRailPreviewDefinition(paths,definition_file,source_definition,*catalogue.registry,*profiles.registry,loader);
+static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition& definition,
+    const std::filesystem::path& config_root, const reg::CatalogueAssetRegistry& catalogue,
+    const RailDescriptors& descriptors, const std::filesystem::path& media_root, float length,
+    std::string_view requested_form, float requested_bridge_height, bool class_preview = false) {
     const auto* rail=std::get_if<reg::RailDefinitionData>(&definition.domainData);
     const auto* bridge=std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
     const auto& profile=*(rail?rail->railClass:bridge->railClass);
@@ -157,13 +145,12 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     if (requested_form=="surface") requested_form="ground";
     if (requested_form!="auto"&&requested_form!=form_name) throw std::runtime_error("Requested rail form does not match the definition.");
     const auto supported=form==geo::Form::Bridge?reg::RailForm::Bridge:form==geo::Form::Tunnel?reg::RailForm::Tunnel:reg::RailForm::Surface;
-    if (std::find(profile.formSupport.begin(),profile.formSupport.end(),supported)==profile.formSupport.end())
+    if (!class_preview && std::find(profile.formSupport.begin(),profile.formSupport.end(),supported)==profile.formSupport.end())
         throw std::runtime_error("Rail class does not support this form.");
     auto tuning_values=constants::Defaults();
-    for (std::size_t i=0;i<constants::KeyCount;++i) {
-        const auto key=static_cast<constants::Key>(i);const auto name=constants::Name(key);
-        if (auto value=profiles.registry->GetBuilderConstant(std::wstring(name.begin(),name.end()))) tuning_values.Set(key,*value);
-    }
+    std::vector<reg::RegistryIssue> constant_issues;
+    for (const auto& entry:reg::ReadBuilderConstantOverrides(config_root/"builder_constants.ini",constant_issues))
+        if (const auto key=constants::Find(reg::OfflineUtf8(entry.key))) tuning_values.Set(*key,entry.value);
     active_constants=&tuning_values;constants::SetProvider(&current_constants,nullptr);
     struct Reset {~Reset(){constants::SetProvider(nullptr,nullptr);active_constants=nullptr;}} reset;
     const auto tuning=geo::LoadTuning("viewer.rail");
@@ -180,15 +167,16 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     const float track_height=course_height+(bridge?bridge->trackOffset:0);
     const float half_width=profile.trackWidthMeters*.5f;
     if (!(profile.sampleDistanceMeters>0)||!(half_width>0)||!(profile.gaugeMeters>0)) throw std::runtime_error("Invalid rail profile dimensions.");
-    const auto interval_count=static_cast<unsigned>(std::ceil(length/profile.sampleDistanceMeters));
-    if (interval_count>10000) throw std::runtime_error("Rail sample count exceeds the preview limit.");
+    const auto intervals=std::ceil(length/profile.sampleDistanceMeters);
+    if (intervals>10000) throw std::runtime_error("Rail sample count exceeds the preview limit.");
+    const auto interval_count=std::max(class_preview?2u:1u,static_cast<unsigned>(intervals));
     std::vector<float> stations;
     for (unsigned i=0;i<=interval_count;++i) stations.push_back(-length*.5f+length*i/interval_count);
     RoadPreviewData result;result.internal_name=definition.internalName;result.length=length;result.width=profile.trackWidthMeters;
     result.rail_scene=true;result.bridge_scene=bridge!=nullptr;result.bridge_height=bridge_height;
-    const bool rails_on=!disabled(*catalogue.registry,profile,L"RAIL_MATERIAL",L"rail_materials");
-    const bool sleepers_on=!disabled(*catalogue.registry,profile,L"SLEEPER_MODEL",L"sleeper_models");
-    const bool ballast_on=!disabled(*catalogue.registry,profile,L"BALLAST_MATERIAL",L"ballast");
+    const bool rails_on=profile.railProfileMaterial&&!disabled(catalogue,profile,L"RAIL_MATERIAL",L"rail_materials");
+    const bool sleepers_on=!surfaces.sleeperMeshes.empty()&&!disabled(catalogue,profile,L"SLEEPER_MODEL",L"sleeper_models");
+    const bool ballast_on=surfaces.ballast.normal&&!disabled(catalogue,profile,L"BALLAST_MATERIAL",L"ballast");
     if (rails_on) {
         const auto section=geo::RailProfile(profile.railProfileHalfWidthMeters,profile.railProfileHeightMeters,tuning->profileU);
         for (std::size_t side=0;side<2;++side) for (unsigned face=0;face<3;++face) {
@@ -225,21 +213,22 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
                 join_strip(output,ribbon!=0);
             }
             if (ribbon==0) {
-                if (sleepers_on) {auto flat=output;flat.id="rail_sleeper_ribbon";flat.material_path=descriptors.asset(surfaces.sleepers.normal).absolutePath;
+                if (sleepers_on && surfaces.sleepers.normal) {auto flat=output;flat.id="rail_sleeper_ribbon";flat.material_path=descriptors.asset(surfaces.sleepers.normal).absolutePath;
                     flat.material_is_texture=descriptors.asset(surfaces.sleepers.normal).kind==reg::AssetKind::Texture;flat.shader_profile=SurfaceShaderProfile::RailRibbon;result.layers.push_back(std::move(flat));}
-                if (rails_on) {auto flat=output;flat.id="rail_flat_ribbon";flat.material_path=descriptors.asset(surfaces.rail.normal).absolutePath;
+                if (rails_on && surfaces.rail.normal) {auto flat=output;flat.id="rail_flat_ribbon";flat.material_path=descriptors.asset(surfaces.rail.normal).absolutePath;
                     flat.material_is_texture=descriptors.asset(surfaces.rail.normal).kind==reg::AssetKind::Texture;flat.shader_profile=SurfaceShaderProfile::RailRibbon;result.layers.push_back(std::move(flat));}
             }
             result.layers.push_back(std::move(output));
         }
     }
-    if (sleepers_on) {
+    if (sleepers_on && (!class_preview || profile.sleeperDistanceMeters)) {
         const auto spacing=geo::SleeperSpacing((rail?rail->sleeperDistanceMeters:bridge->sleeperDistanceMeters).value_or(profile.sleeperDistanceMeters.value_or(0)));
         if (!spacing||surfaces.sleeperMeshes.empty()) throw std::runtime_error("Rail sleeper model or spacing unavailable.");
         float carry=tuning->sleeperStart;std::size_t index=0;
         for (std::size_t i=1;i+1<stations.size();++i) {
             auto walk=geo::BeginSleepers(carry,stations[i+1]-stations[i],*spacing);float station{};
             while (geo::NextSleeper(walk,station)) {
+                if (index>=4096) throw std::runtime_error("Rail sleeper count exceeds the viewer limit.");
                 const auto mesh=surfaces.sleeperMeshes[geo::SleeperVariant(index,surfaces.sleeperMeshes.size())];
                 auto instance=descriptors.model(mesh,"rail_sleeper_"+std::to_string(index++),0,track_height-height_offset+profile.sleeperHeightMeters,stations[i]+station);
                 instance.shader_profile=ModelShaderProfile::Sleeper;
@@ -257,7 +246,7 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
         for (const float z:stations) samples.push_back({0,course_height,z});
         const auto masts=structures::PlanMasts({samples,cadence->everySamples,cadence->firstSample,*profile.catenaryOffsetMeters},{});
         const auto selector=profile.assetSelectors.find(L"CATANARY_SET");
-        const auto* record=selector==profile.assetSelectors.end()?nullptr:catalogue.registry->Find(L"rail_catenary",selector->second);
+        const auto* record=selector==profile.assetSelectors.end()?nullptr:catalogue.Find(L"rail_catenary",selector->second);
         const auto* appearance=record?record->ResolveAppearance():nullptr;
         const auto* pole=appearance&&appearance->pole?&*appearance->pole:nullptr;
         const auto attachment=[&](const wchar_t* name)->std::optional<geo::V3>{
@@ -265,11 +254,11 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
             return std::nullopt;
         };
         const auto lower=attachment(L"lower"),upper=attachment(L"upper");
-        const bool wire_on=structures::WantsWire(power,form)&&lower&&upper&&!disabled(*catalogue.registry,profile,L"WIRE_MATERIAL",L"rail_wires");
+        const bool wire_on=surfaces.wire.normal&&structures::WantsWire(power,form)&&lower&&upper&&!disabled(catalogue,profile,L"WIRE_MATERIAL",L"rail_wires");
         auto wire=wire_on?layer(descriptors,surfaces.wire.normal,"rail_catenary_wire",SurfaceShaderProfile::RailWire,false):RoadPreviewLayer{};
         for (std::size_t i=0;i<masts.size();++i) {
             const auto& mast=masts[i];const float yaw=geo::MastRecordYaw(mast.yaw,mast.side,mast_tuning->rightYawAdd);
-            if (structures::WantsMasts(power,form)) result.accessories.push_back(descriptors.model(surfaces.pole,"rail_mast_"+std::to_string(i),mast.position.x,mast.position.y,mast.position.z,yaw*180/pi));
+            if (surfaces.pole&&structures::WantsMasts(power,form)) result.accessories.push_back(descriptors.model(surfaces.pole,"rail_mast_"+std::to_string(i),mast.position.x,mast.position.y,mast.position.z,yaw*180/pi));
             if (wire_on) {
                 for (const auto& v:geo::WireStrip(static_cast<std::uint32_t>(i),*lower,*upper))
                     wire.vertices.push_back(vertex(mast.position.x+std::cos(yaw)*v.local.x+std::sin(yaw)*v.local.z,
@@ -279,7 +268,7 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
         }
         if (!wire.indices.empty()) result.layers.push_back(std::move(wire));
     }
-    if (profile.placementMode==reg::RailPlacementMode::Metro) {
+    if (profile.placementMode==reg::RailPlacementMode::Metro && profile.railProfileMaterial) {
         append_metro(result,descriptors,profile,form,course_height,stations,media_root);
         if (!structures::WantsMasts(power,form)&&!structures::WantsWire(power,form))
             for (const auto index:geo::HolderSamples(static_cast<std::int32_t>(stations.size()-2),tuning->holderFirstSample,tuning->holderStep))
@@ -287,8 +276,103 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     }
     if (rail&&rail->tunnel) append_tube(result,descriptors,*rail,course_height,stations,profile.sampleDistanceMeters);
     append_rail_structures(result,definition,profile,descriptors,course_height,length);
-    if (result.layers.empty()&&result.accessories.empty()) throw std::runtime_error("Rail definition has no enabled geometry.");
+    if (!class_preview&&result.layers.empty()&&result.accessories.empty()) throw std::runtime_error("Rail definition has no enabled geometry.");
     if (result.accessories.size()>4096) throw std::runtime_error("Rail model count exceeds the viewer limit.");
     return result;
+}
+RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
+    const std::filesystem::path& definition_file,const std::filesystem::path& vfx_root,
+    const std::filesystem::path& media_root,const std::wstring& era,float length,
+    const std::filesystem::path& source_definition,std::string_view requested_form, float requested_bridge_height) {
+    if (!std::isfinite(length)||length<1||length>1000) throw std::runtime_error("Rail length must be 1..1000 metres.");
+    if (era!=L"default"&&era!=L"old"&&era!=L"mid"&&era!=L"late") throw std::runtime_error("Rail era must be default, old, mid or late.");
+    if (requested_form!="auto"&&requested_form!="ground"&&requested_form!="surface"&&requested_form!="bridge"&&requested_form!="tunnel")
+        throw std::runtime_error("Rail form must be auto, ground, bridge or tunnel.");
+    const std::lock_guard lock(prepare_mutex);
+    reg::RegistryBuildPaths paths{std::filesystem::absolute(config_root),config_root.parent_path()/L"state",
+        std::filesystem::absolute(vfx_root),std::filesystem::absolute(media_root),config_root.parent_path()/L"cache"};
+    RailDescriptors descriptors;
+    reg::RegistryNativeAssetLoader loader{};loader.context=&descriptors;loader.loadDefinition=&RailDescriptors::load;
+    auto catalogue=reg::BuildCatalogueAssetRegistry(paths,loader,1,era);
+    if (!catalogue.registry) throw std::runtime_error("Rail catalogue unavailable.");
+    auto profiles=reg::BuildInfrastructureRegistry(paths,false,&loader,catalogue.registry);
+    if (!profiles.registry) throw std::runtime_error("Rail profiles unavailable.");
+    const auto definition=reg::ReadRailPreviewDefinition(paths,definition_file,source_definition,*catalogue.registry,*profiles.registry,loader);
+    return assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
+        media_root, length, requested_form, requested_bridge_height);
+}
+
+static std::wstring configured_rail_signal_set(const std::filesystem::path& root) {
+    std::ifstream settings(root / "settings.ini");
+    for (std::string line; std::getline(settings,line);) {
+        const auto comment = line.find_first_of("#;");
+        if (comment != std::string::npos) line.resize(comment);
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) continue;
+        auto key = line.substr(0,equals), value = line.substr(equals+1);
+        std::erase_if(key,[](unsigned char ch){ return std::isspace(ch); });
+        std::erase_if(value,[](unsigned char ch){ return std::isspace(ch); });
+        if (key == "rail_signals_id" && !value.empty()) return std::wstring(value.begin(),value.end());
+    }
+    return L"native_1";
+}
+
+RoadPreviewData prepare_rail_class_preview(const std::filesystem::path& config_root,
+    const std::filesystem::path& vfx_root, const std::filesystem::path& media_root,
+    const RailClassPreviewRequest& request) {
+    const std::lock_guard lock(prepare_mutex);
+    const reg::RegistryBuildPaths paths{std::filesystem::absolute(config_root),config_root.parent_path()/L"state",
+        std::filesystem::absolute(vfx_root),std::filesystem::absolute(media_root),config_root.parent_path()/L"cache"};
+    auto profile = reg::ReadRailClassPreviewProfile(request.profile_file, request.class_id);
+    RailDescriptors descriptors;
+    reg::RegistryNativeAssetLoader loader{};
+    loader.context=&descriptors;
+    loader.loadDefinition=&RailDescriptors::load;
+    reg::CatalogueSetSelection sets;
+    const auto default_signals = configured_rail_signal_set(config_root);
+    sets.railSignalsId = profile.signalModel.empty() ? default_signals : profile.signalModel;
+    auto catalogue = reg::BuildCatalogueAssetRegistry(paths,loader,1,request.era,sets,{},request.catalogue_drafts);
+    if (!catalogue.registry) throw std::runtime_error("Rail class preview catalogue unavailable.");
+    if (!catalogue.registry->RailSignals() && sets.railSignalsId != default_signals) {
+        sets.railSignalsId = default_signals;
+        catalogue = reg::BuildCatalogueAssetRegistry(paths,loader,1,request.era,sets,{},request.catalogue_drafts);
+    }
+    reg::BindRailClassPreviewProfile(profile,paths,*catalogue.registry,loader);
+
+    float height = profile.railBaseHeightMeters + profile.railProfileHeightMeters;
+    reg::InfrastructureDefinition definition;
+    const auto has_vehicle_group = [&](std::wstring_view group) {
+        return std::find(profile.vehicleGroups.begin(),profile.vehicleGroups.end(),group) != profile.vehicleGroups.end();
+    };
+    const bool bridge_only = std::find(profile.formSupport.begin(),profile.formSupport.end(),reg::RailForm::Surface)
+        == profile.formSupport.end();
+    const auto* guideway = has_vehicle_group(L"MAGLEV") ? "rail_bridge_maglev_basic" :
+        has_vehicle_group(L"MONORAIL") ? "rail_bridge_monorail" : nullptr;
+    float bridge_height = 0.f;
+    if (bridge_only && guideway) {
+        const auto file = paths.configRoot/"rail_bridges/custom"/guideway/(std::string(guideway)+".ini");
+        if (std::filesystem::is_regular_file(file)) {
+            definition = reg::ReadRailClassPreviewStructure(paths,file,*catalogue.registry,profile,loader);
+            bridge_height = std::max(6.f,definition.structure.minHeight);
+            height += bridge_height;
+        }
+    }
+    if (bridge_height == 0) {
+        reg::RailDefinitionData rail;
+        rail.railClass = &profile;
+        rail.surfaces = profile.surfaces;
+        rail.powerMode = profile.placementMode == reg::RailPlacementMode::Metro ?
+            reg::RailPowerMode::None : profile.surfaces.pole ? reg::RailPowerMode::Overhead : reg::RailPowerMode::None;
+        definition.internalName = profile.internalName;
+        definition.domainData = std::move(rail);
+    }
+    // Keep three ordinary mast stations readable in the compact editor.
+    // Guideways need a longer fixture to show adjacent full spans and supports.
+    const float length = bridge_height > 0.f ? 80.f : 48.f;
+    auto data = assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
+        media_root, length, "auto", bridge_height, true);
+    append_rail_class_equipment(data,descriptors,profile,*catalogue.registry,request.tram_pole_id,height,
+        !data.layers.empty() || !data.accessories.empty());
+    return data;
 }
 }

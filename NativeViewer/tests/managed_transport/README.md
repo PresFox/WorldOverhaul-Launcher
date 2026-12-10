@@ -1,6 +1,6 @@
 # Managed native-viewer transport regressions
 
-This standalone .NET 8 console app source-links the production
+This .NET 8 console app references the Building Editor's production
 `BuildingEditor/Editor/Viewport/NativeViewer/NativeViewerClient.cs`. Its own
 apphost acts as a sequential newline-JSON child renderer. It never loads C3D,
 opens a window, reads game assets or writes an installed configuration.
@@ -24,7 +24,8 @@ commands for inspection.
 Coverage: slow road load with queued ping/resize, pre-send and queued caller
 cancellation, immediate in-flight caller cancellation while retaining native
 completion ordering, late reply identity, terminal ordinary timeout, process
-exit with queued work, and retry after a native `ok:false` rejection.
+exit with queued work, retry after a native `ok:false` rejection, and the assembled
+rail-class draft and revision-checked focus request payloads.
 
 This is managed transport evidence only. It does not verify native rendering or
 claim that a particular installed road loads within the extended deadline.

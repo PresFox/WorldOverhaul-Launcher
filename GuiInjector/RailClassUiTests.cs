@@ -1,4 +1,3 @@
-using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -12,7 +11,18 @@ namespace WorldOverhaul.Injector;
 internal static class RailClassUiTests
 {
     private static void Check(bool value,string message){if(!value)throw new Exception(message);}
-    private static void Pump(Task task){var timer=System.Diagnostics.Stopwatch.StartNew();while(!task.IsCompleted&&timer.Elapsed.TotalSeconds<30){Dispatcher.UIThread.RunJobs();Thread.Sleep(5);}Check(task.IsCompleted,"Timed out waiting for rail-class UI.");task.GetAwaiter().GetResult();Dispatcher.UIThread.RunJobs();}
+    private static void PumpUntil(Func<bool> ready)
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        while (!ready() && timer.Elapsed.TotalSeconds < 30)
+        {
+            Dispatcher.UIThread.RunJobs();
+            Thread.Sleep(5);
+        }
+        Check(ready(), "Timed out waiting for rail-class UI.");
+        Dispatcher.UIThread.RunJobs();
+    }
+
     internal static int Run(string[] args)
     {
         try {
@@ -20,11 +30,11 @@ internal static class RailClassUiTests
             string runtime=Path.GetFullPath(Program.Argument(args,"--runtime-root")??throw new ArgumentException("--runtime-root required"));
             Directory.CreateDirectory(output);
             string game=Path.Combine(output,"fixture-"+Guid.NewGuid().ToString("N")),root=Path.Combine(game,"WorldOverhaul");
-            foreach(string file in new[]{"config/core/vehicle_skills.ini","config/core/construction_phases.ini","config/core/construction_routines.ini","config/core/native_vehicle_skills.ini","config/core/native_construction_phases.ini","config/infrastructure/rails/profiles/rail_classes.ini","config/launcher/settings.ini","configuration.ini",ExperimentalPackages.FileName}){
+            foreach(string file in new[]{"config/core/vehicle_skills.ini","config/core/construction_phases.ini","config/core/construction_routines.ini","config/core/native_vehicle_skills.ini","config/core/native_construction_phases.ini","config/infrastructure/rails/profiles/rail_classes.ini","config/infrastructure/settings.ini","config/launcher/settings.ini","configuration.ini",ExperimentalPackages.FileName}){
                 if(!File.Exists(Path.Combine(runtime,file)))continue;
                 string target=Path.Combine(root,file);Directory.CreateDirectory(Path.GetDirectoryName(target)!);File.Copy(Path.Combine(runtime,file),target);
             }
-            foreach(string group in new[]{"rails","poles"}) {
+            foreach(string group in new[]{"rails","poles","rail_signals"}) {
                 string sourceFolder=Path.Combine(runtime,"vfx/infrastructure/content",group);
                 foreach(string sourceFile in Directory.EnumerateFiles(sourceFolder,"*",SearchOption.AllDirectories)) {
                     string target=Path.Combine(root,"vfx/infrastructure/content",group,Path.GetRelativePath(sourceFolder,sourceFile));
@@ -36,8 +46,6 @@ internal static class RailClassUiTests
             SelfTests.SuppressRemoteFeeds=true;SelfTests.SuppressSteamRefresh=true;
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
             var window=new MainWindow(game);window.Show();Dispatcher.UIThread.RunJobs();
-            const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
-            object? Call(string method,params object[] values)=>typeof(MainWindow).GetMethod(method,flags)!.Invoke(window,values);
             void Capture(string name){Dispatcher.UIThread.RunJobs();using var image=new RenderTargetBitmap(new PixelSize(1200,900),new Vector(96,96));image.Render(window);image.Save(Path.Combine(output,name));}
             IEnumerable<T> Controls<T>() where T:Control=>window.GetVisualDescendants().OfType<T>();
             window.Navigate("create_content");Dispatcher.UIThread.RunJobs();
@@ -45,23 +53,79 @@ internal static class RailClassUiTests
             Check(Controls<Button>().Count(b=>b.Name?.StartsWith("EditRailClass_")==true)==entries.Count,"Rail class tile did not show the catalogue.");
             foreach(var entry in entries)Check(Controls<Control>().Any(c=>Equals(ToolTip.GetTip(c),entry.Id)),"Shared labels must retain visible profile identity: "+entry.Id);
             Capture("rail-classes.png");
-            Pump((Task)Call("OpenRailClassEditor",library,library.Edit(entries[0]))!);
-            Check(Controls<TextBox>().Single(c=>c.Name=="RailClassName").Text==entries[0].Name,"Authored NAME not shown in editor");
-            Check(Controls<NumericUpDown>().Count(n=>n.Name?.StartsWith("RailClass_")==true)==6+RailClassLibrary.NumericSettings.Length,"Dimension/limit controls missing.");
-            Check(Controls<NumericUpDown>().Any(c=>c.Name=="RailClass_MIN_BRIDGE_HEIGHT")&&Controls<ComboBox>().Any(c=>c.Name=="RailClass_SLEEPER_MODEL"),"New geometry and catalogue controls missing.");
-            Check(Controls<TextBox>().Any(c=>c.Name=="RailClass_COMPATIBLE_CONNECTION")&&Controls<ComboBox>().Any(c=>c.Name=="RailClass_CATANARY_SET"),"Connection and catenary controls missing.");
-            foreach(string key in new[]{"BALLAST_MATERIAL","RAIL_MATERIAL","SLEEPER_MODEL","SLEEPER_MATERIAL","WIRE_MATERIAL","CATANARY_SET"}) {
-                var combo=Controls<ComboBox>().Single(c=>c.Name=="RailClass_"+key);
-                Check(library.Choices(key).Count>0&&combo.Items.Cast<string>().Any(value=>value.Length>0),"Empty current asset choices: "+key);
-                if(entries[0].Settings.TryGetValue(key,out string? expected))Check(combo.SelectedItem as string==expected,"Lost current catalogue selection: "+key);
+            var editDraft = library.Edit(entries[0]);
+            var editorTask = window.OpenRailClassEditor(library, editDraft, headless: true);
+            PumpUntil(() => Controls<RailClassEditorLayout>().Any() || editorTask.IsCompleted);
+            if (editorTask.IsCompleted) editorTask.GetAwaiter().GetResult();
+            var preview = Controls<RailClassAssetPreview>().Single();
+            var element = Controls<ComboBox>().Single(c => c.Name == "RailClassSection");
+            var choicesByKey = element.Items.OfType<ComboBoxItem>().ToDictionary(c => (string)c.Tag!);
+            Check(choicesByKey.Keys.ToHashSet().SetEquals(new[]
+            {
+                "ballast", "rail", "sleeper_model", "sleeper_material", "wire", "catenary", "signals", "tram"
+            }), "Rail class element list is incomplete.");
+            var settingBySection = new Dictionary<string, string>
+            {
+                ["ballast"] = "BALLAST_MATERIAL", ["rail"] = "RAIL_MATERIAL",
+                ["sleeper_model"] = "SLEEPER_MODEL", ["sleeper_material"] = "SLEEPER_MATERIAL",
+                ["wire"] = "WIRE_MATERIAL", ["catenary"] = "CATANARY_SET",
+                ["signals"] = "SIGNAL_MODEL", ["tram"] = "TRAM_POLES"
+            };
+            foreach (var (key, setting) in settingBySection)
+            {
+                element.SelectedItem = choicesByKey[key];
+                Dispatcher.UIThread.RunJobs();
+                Check(Controls<ComboBox>().Any(c => c.Name == "RailClass_" + setting && c.IsEffectivelyVisible),
+                    "Missing controls for " + key + ".");
+                Check(ReferenceEquals(preview, Controls<RailClassAssetPreview>().Single()),
+                    "Changing element detached the assembled preview.");
             }
-            Check(Controls<ComboBox>().Single(c=>c.Name=="RailClass_PlacementMode").ItemCount==2,"Placement modes incorrect.");Capture("rail-class-editor.png");
-            Controls<NumericUpDown>().Single(n=>n.Name=="RailClass_Gauge").Value=0.9m;
-            Controls<TextBox>().Single(n=>n.Name=="RailClassName").Text="Edited class";
+            Controls<Button>().Single(b => b.Name == "RailClassPreviewOverview").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            element.SelectedItem = choicesByKey["rail"];
+            Dispatcher.UIThread.RunJobs();
+            Controls<ComboBox>().Single(c => c.Name == "RailClassPreviewEra").SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            Check(preview.ViewingEra == "old" && element.SelectedItem == choicesByKey["rail"],
+                "Preview era changed the active element.");
+            var railHeight = Controls<NumericUpDown>().Single(n => n.Name == "RailClass_RAIL_PROFILE_HEIGHT");
+            railHeight.Value = 0.175m;
+            Dispatcher.UIThread.RunJobs();
+            Check(editDraft.Settings.GetValueOrDefault("RAIL_PROFILE_HEIGHT") == "0.175",
+                "Rail element geometry edit failed to reach the draft.");
+            Capture("rail-class-editor.png");
+
+            element.SelectedItem = choicesByKey["signals"];
+            Dispatcher.UIThread.RunJobs();
+            var lampPosition = Controls<NumericUpDown>().Single(n => n.Name == "RailClassSignalPosition0X");
+            lampPosition.Value = 0.2m;
+            element.SelectedItem = choicesByKey["rail"];
+            Dispatcher.UIThread.RunJobs();
+            string signal = editDraft.Settings["SIGNAL_MODEL"];
+            var lamp = editDraft.Assets.Targets("SIGNAL_MODEL", signal, preview.ViewingEra)[0].Metadata["lights"]?[0];
+            Check(lamp?["offset"]?[0]?.GetValue<decimal>() == 0.2m,
+                "Switching elements lost the pending signal edit.");
+
+            var tabs = Controls<TabControl>().Single(c => c.Name == "RailClassTabs");
+            tabs.SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            Check(ReferenceEquals(preview, Controls<RailClassAssetPreview>().Single()) && preview.IsEffectivelyVisible,
+                "Details must keep the assembled preview visible.");
+            Check(Controls<TextBox>().Single(c => c.Name == "RailClassName").Text == entries[0].Name,
+                "Authored name missing in Details.");
+            Check(Controls<NumericUpDown>().Any(c => c.Name == "RailClass_MIN_BRIDGE_HEIGHT") &&
+                Controls<TextBox>().Any(c => c.Name == "RailClass_COMPATIBLE_CONNECTION") &&
+                Controls<ComboBox>().Single(c => c.Name == "RailClass_PlacementMode").ItemCount == 2,
+                "General class controls missing from Details.");
+            Capture("rail-class-details.png");
+            Controls<NumericUpDown>().Single(n => n.Name == "RailClass_Gauge").Value = 0.9m;
+            Controls<TextBox>().Single(n => n.Name == "RailClassName").Text = "Edited class";
+            Dispatcher.UIThread.RunJobs();
             Check(File.ReadAllText(path)==original,"Editing wrote to the live fixture before Save.");
-            Controls<Button>().Single(b=>b.Content as string=="Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+            Controls<Button>().Single(b=>b.Name=="CancelRailClass").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
             var confirm=window.OwnedWindows.Single(w=>w.Title=="Unsaved changes");
             confirm.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="Discard changes").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+            PumpUntil(() => editorTask.IsCompleted);
+            editorTask.GetAwaiter().GetResult();
             Check(File.ReadAllText(path)==original&&Controls<Button>().Any(b=>b.Name=="AddRailClass"),"Cancel did not preserve the catalogue and return to overview.");
             Controls<Button>().Single(b=>b.Name=="AddRailClass").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
             var newDialog=window.OwnedWindows.Single(w=>w.Name=="NewContentDialog");
@@ -75,7 +139,7 @@ internal static class RailClassUiTests
             cards.Single(card => Equals(card.Tag,entries[0].Id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(copy.IsEnabled,"Selecting a rail class must enable Copy definition.");
             newDialog.Close();Dispatcher.UIThread.RunJobs();
-            window.Close();Console.WriteLine("PASS: rail-class navigation, catalogue cards, geometry numeric fields and catalogue selectors, placement modes, draft-only edits, cancel/discard preservation, blank/copy choice and overview/editor renders. No live files or Steam/game calls.");return 0;
+            window.Close();Console.WriteLine("PASS: rail-class navigation, catalogue cards, combined section changes, persistent assembled preview, class Details, draft-only edits, cancel/discard preservation, blank/copy choice and overview/editor renders. No live files or Steam/game calls.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
     }
 }

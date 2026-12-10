@@ -4,7 +4,7 @@ using System.Text.Json;
 using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 // This apphost is both the test runner and a fake, sequential stdio renderer.
-// The linked production client starts it normally; no C3D, UI or game is loaded.
+// The production client starts it normally; no C3D, UI or game is loaded.
 internal static class Program
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
@@ -18,7 +18,7 @@ internal static class Program
         Console.InputEncoding = new UTF8Encoding(false);
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args.Contains("--stdio")) return await FakeAsync(Argument(args, "--startup"));
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The linked production client requires Windows.");
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("The production client requires Windows.");
         string output = Path.GetFullPath(Argument(args, "--output"));
         Directory.CreateDirectory(output);
         var cases = new (string Name, Func<string, Task> Run)[] {
@@ -28,7 +28,8 @@ internal static class Program
             ("in-flight-cancellation-and-late-reply", InFlightCancellationAsync),
             ("ordinary-timeout-is-terminal", RoutineTimeoutAsync),
             ("process-exit-unblocks-queued-commands", ProcessExitAsync),
-            ("native-command-rejection-is-retryable", NativeRejectionAsync)
+            ("native-command-rejection-is-retryable", NativeRejectionAsync),
+            ("draft-rail-class-and-section-focus", RailClassDraftAsync)
         };
         // Independent fake processes overlap the two real 15+ second checks.
         var results = await Task.WhenAll(cases.Select(async test => {
@@ -43,7 +44,7 @@ internal static class Program
         await File.WriteAllTextAsync(Path.Combine(output, "results.json"), JsonSerializer.Serialize(new {
             recordedUtc = DateTime.UtcNow, passed = results.All(result => result.Passed),
             executable = Environment.ProcessPath,
-            scope = "Source-linked managed NativeViewerClient with fake stdio child processes; no native renderer, UI or installed writes.",
+            scope = "Production managed NativeViewerClient with fake stdio child processes; no native renderer, UI or installed writes.",
             results
         }, Json));
         foreach (var result in results) {
@@ -76,6 +77,10 @@ internal static class Program
                 }
             }
             if (command == "ping" && scenario.IgnorePing) continue;
+            if (command is "setRailClassPreview" or "focusRailClassSection") {
+                Console.WriteLine(JsonSerializer.Serialize(new { id, ok = true, request, sceneRevision = 42 }));
+                continue;
+            }
             Console.WriteLine(JsonSerializer.Serialize(new { id, ok = true, command }));
         }
         return 0;
@@ -126,6 +131,32 @@ internal static class Program
         Check(replies[1].GetProperty("command").GetString() == "ping", "Queued ping did not receive its own reply.");
         Check(replies[2].GetProperty("command").GetString() == "resize", "Queued resize did not receive its own reply.");
         Check(fixture.Commands.SequenceEqual(new[] { "loadRoad", "ping", "resize" }), "Commands bypassed the serial completion gate.");
+    }
+
+    private static async Task RailClassDraftAsync(string folder)
+    {
+        await using var fixture = await StartAsync(folder);
+        string profile = Path.Combine(folder, "rail_classes.ini");
+        string source = Path.Combine(folder, "VFX", "rail_catenary", "fixture.json");
+        string draft = Path.Combine(folder, "scratch", "fixture.json");
+        var reply = await fixture.Client.SetRailClassPreviewAsync(
+            profile, "TEST_CLASS", "late", [new(source, draft)], "tram", true, "fixture:tram_pole");
+        var request = reply.GetProperty("request");
+        Check(request.GetProperty("profileFile").GetString() == profile &&
+            request.GetProperty("classId").GetString() == "TEST_CLASS" &&
+            request.GetProperty("era").GetString() == "late" &&
+            request.GetProperty("section").GetString() == "tram" &&
+            request.GetProperty("preserveView").GetBoolean() &&
+            request.GetProperty("tramPoleId").GetString() == "fixture:tram_pole",
+            "The assembled rail request lost draft or viewport preferences.");
+        var alias = request.GetProperty("catalogueDrafts").EnumerateArray().Single();
+        Check(alias.GetProperty("source").GetString() == source && alias.GetProperty("draft").GetString() == draft,
+            "The assembled rail request lost the catalogue file alias.");
+
+        long scene = reply.GetProperty("sceneRevision").GetInt64();
+        var focus = (await fixture.Client.FocusRailClassSectionAsync("signals", scene)).GetProperty("request");
+        Check(focus.GetProperty("section").GetString() == "signals" && focus.GetProperty("sceneRevision").GetInt64() == scene,
+            "Rail focus did not identify the loaded scene and selected section.");
     }
 
     private static async Task PreCanceledAsync(string folder)

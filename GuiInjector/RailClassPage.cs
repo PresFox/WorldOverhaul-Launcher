@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using System.Globalization;
-using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.Injector;
 
@@ -60,38 +59,95 @@ public sealed partial class MainWindow
         page.Children.Add(cards);
     }
 
-    private async Task OpenRailClassEditor(RailClassLibrary library,RailClassDraft draft)
+    internal async Task OpenRailClassEditor(RailClassLibrary library, RailClassDraft draft, bool headless = false)
     {
-        var openingPage=page.Children.FirstOrDefault();
-        // Load production phase identities rather than maintaining a second list.
-        var catalogue=await Task.Run(()=>CoreCatalogueValidation.Parse(
-            CoreCatalogueValidation.Read(ConfigRoot,"core/vehicle_skills.ini"),
-            CoreCatalogueValidation.Read(ConfigRoot,"core/construction_phases.ini"),ConfigRoot));
-        if(lifetime.IsCancellationRequested||page.Children.FirstOrDefault()!=openingPage)return;
+        using var editDraft = draft;
+        var openingPage = page.Children.FirstOrDefault();
+        var openingContent = Content;
+        var catalogue = await Task.Run(() => CoreCatalogueValidation.Parse(
+            CoreCatalogueValidation.Read(ConfigRoot, "core/vehicle_skills.ini"),
+            CoreCatalogueValidation.Read(ConfigRoot, "core/construction_phases.ini"), ConfigRoot));
+        if (lifetime.IsCancellationRequested || page.Children.FirstOrDefault() != openingPage ||
+            !ReferenceEquals(Content, openingContent)) return;
+
+        bool dirty = false;
+        await ShowCatalogueWorkspace(CreateEditor, editor => dirty || editor.HasPendingChanges,
+            _ => savingDefinition, RailClassOverview);
+
+        RailClassEditorLayout CreateEditor(Action saved, Action cancel)
+        {
+            var preview = new RailClassAssetPreview(draft, gameRoot, headless, log: message => log.Write(message));
+            var notifications = new CatalogueNotificationArea { Name = "RailClassEditorError" };
+            void Report(string message)
+            {
+                if (string.IsNullOrEmpty(message)) notifications.Clear();
+                else notifications.Error(message);
+            }
+            void Changed()
+            {
+                dirty = true;
+                preview.Refresh();
+            }
+
+            var details = BuildRailClassDetails(library, draft, catalogue, Changed, out var numbers);
+            var sectionControls = new RailClassSectionControls(this, library, draft, gameRoot, Changed, Report, preview.SetTramPole);
+            var save = EditorAsyncButton("Save", async () =>
+            {
+                if (busy || savingDefinition)
+                {
+                    Report("Wait for the current operation to finish.");
+                    return;
+                }
+                RailClassEditorLayout editor = (RailClassEditorLayout)Content!;
+                try
+                {
+                    if (!sectionControls.FlushPending()) return;
+                    if (numbers.Any(input => input.Value == null))
+                        throw new IOException("Fill in all dimensions and limits under Details before saving.");
+                    RailClassLibrary.Validate(draft);
+                    if (draft.Existing != null && !await ConfirmCoreAction(this, "Save rail class",
+                        "Saving this rail class will update every railway and rail bridge using it on the next game launch. Continue?",
+                        "Save", "saveAction")) return;
+
+                    savingDefinition = true;
+                    editor.IsEnabled = false;
+                    Report("");
+                    await library.SaveAsync(draft);
+                    saved();
+                    SetStatus("Rail class saved. Changes apply on the next game launch.");
+                }
+                catch (Exception ex)
+                {
+                    Report(ex.Message);
+                    log.WriteException("Rail class save failed", ex);
+                }
+                finally
+                {
+                    savingDefinition = false;
+                    editor.IsEnabled = true;
+                }
+            });
+            save.Name = "SaveRailClass";
+            var cancelButton = EditorActionButton("Cancel", cancel);
+            cancelButton.Name = "CancelRailClass";
+            return new RailClassEditorLayout(draft, save, cancelButton, details.General, details.Requirements,
+                preview, sectionControls, notifications);
+        }
+    }
+
+    private (Control General, Control Requirements) BuildRailClassDetails(RailClassLibrary library, RailClassDraft draft,
+        IReadOnlyList<CoreCatalogueItem> catalogue, Action changed, out List<NumericUpDown> requiredNumbers)
+    {
         StackPanel Field(string label,Control input)=>new(){Spacing=4,Children={new TextBlock{Text=label,FontSize=14},input}};
         Grid Pair(Control a,Control b){var row=new Grid{ColumnDefinitions=new("*,*"),ColumnSpacing=12};row.Children.Add(a);Grid.SetColumn(b,1);row.Children.Add(b);return row;}
         var phases=catalogue.Where(p=>p.Kind=="PHASE").ToArray();
-        bool dirty=false;
-        var assetPreview=new RailClassAssetPreview(draft,gameRoot,log:message=>log.Write(message));
-        void Changed(){dirty=true;assetPreview.Refresh();}
-        definitionDirty=()=>dirty;
-        leaveDefinitionEditor=()=>{assetPreview.Dispose();definitionDirty=null;EditorFooter(false);};
-        page.Children.Clear();EditorFooter(true);
-        var header=new Grid {ColumnDefinitions=new("*,Auto"),ColumnSpacing=12};
-        header.Children.Add(new TextBlock {Text=draft.Existing==null?"Add rail class":"Edit rail class",Classes={"heading"},Margin=new(0)});
-        var actions=new StackPanel {Orientation=Orientation.Horizontal,Spacing=10};Grid.SetColumn(actions,1);header.Children.Add(actions);page.Children.Add(header);
-        var error=new TextBlock {Name="RailClassEditorError",Foreground=Brush.Parse("#9C352A"),TextWrapping=TextWrapping.Wrap};
-        void Done(){assetPreview.Dispose();definitionDirty=null;leaveDefinitionEditor=null;RailClassOverview();}
-        NativeViewerViewport.SetCloseEditorOnInitializationFailure(assetPreview,Done);
-        actions.Children.Add(EditorActionButton("Cancel",()=>{if(dirty)_=ConfirmDefinitionLeave(Done);else Done();}));
-        var name=new TextBox {Name="RailClassName",Text=draft.Name,HorizontalAlignment=HorizontalAlignment.Stretch};
-        name.TextChanged+=(_,_)=>{draft.Name=name.Text??"";Changed();};
-        page.Children.Add(Field("Name",name));
-        error.IsVisible=false;error.PropertyChanged+=(_,e)=>{if(e.Property==TextBlock.TextProperty)error.IsVisible=!string.IsNullOrEmpty(error.Text);};
-        page.Children.Add(error);
-        var columns=new Grid {ColumnDefinitions=new("*,*"),ColumnSpacing=14};page.Children.Add(columns);
-        var left=new StackPanel {Spacing=10};var right=new StackPanel {Spacing=10};columns.Children.Add(left);Grid.SetColumn(right,1);columns.Children.Add(right);
-        var numbers=new List<NumericUpDown>();
+        var details = new StackPanel { Name = "RailClassDetailsFields", Spacing = 10 };
+        var requirements = new StackPanel { Name = "RailClassDetailsRequirements", Spacing = 10 };
+        var name = new TextBox { Name = "RailClassName", Text = draft.Name, HorizontalAlignment = HorizontalAlignment.Stretch };
+        name.TextChanged += (_, _) => { draft.Name = name.Text ?? ""; changed(); };
+        details.Children.Add(Field("Name", name));
+        var numbers = new List<NumericUpDown>();
+        requiredNumbers = numbers;
         StackPanel Section(StackPanel parent,string title,string? help=null){
             var content=new StackPanel {Spacing=10};content.Children.Add(new TextBlock {Text=title,FontSize=19,FontWeight=FontWeight.SemiBold});
             if(help!=null)content.Children.Add(new TextBlock {Text=help,FontSize=13,TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#514633")});
@@ -100,55 +156,59 @@ public sealed partial class MainWindow
         void NumberPair(StackPanel target,(string Key,string Label,double Value,Action<double> Set) a,(string Key,string Label,double Value,Action<double> Set) b){
             Control Make((string Key,string Label,double Value,Action<double> Set) f){
                 var input=new NumericUpDown {Name="RailClass_"+f.Key,Value=(decimal)f.Value,Increment=0.1m,FormatString="0.###",HorizontalAlignment=HorizontalAlignment.Stretch};numbers.Add(input);
-                input.ValueChanged+=(_,_)=>{if(input.Value is {} v)f.Set((double)v);Changed();};return Field(f.Label,input);
+                input.ValueChanged+=(_,_)=>{if(input.Value is {} v)f.Set((double)v);changed();};return Field(f.Label,input);
             }
             target.Children.Add(Pair(Make(a),Make(b)));
         }
-        var dimensions=Section(left,"Track dimensions");
+        var dimensions=Section(details,"Track dimensions");
         NumberPair(dimensions,("Gauge","Gauge (m)",draft.Gauge,v=>draft.Gauge=v),("TrackWidth","Track width (m)",draft.TrackWidth,v=>draft.TrackWidth=v));
-        var track=Section(left,"Track limits");
+        var track=Section(details,"Track limits");
         NumberPair(track,("MinimumRadius","Minimum curve radius (m)",draft.MinimumRadius,v=>draft.MinimumRadius=v),("MaximumGrade","Maximum slope (%)",draft.MaximumGrade,v=>draft.MaximumGrade=v));
-        var bridge=Section(left,"Bridge limits","Separate limits for rail bridges using this class.");
+        var bridge=Section(details,"Bridge limits","Separate limits for rail bridges using this class.");
         NumberPair(bridge,("BridgeMinimumRadius","Minimum curve radius (m)",draft.BridgeMinimumRadius,v=>draft.BridgeMinimumRadius=v),("BridgeMaximumGrade","Maximum slope (%)",draft.BridgeMaximumGrade,v=>draft.BridgeMaximumGrade=v));
-        var geometry=Section(left,"Geometry and placement","Heights are relative to the builder-provided base. Existing optional settings are preserved until edited.");
-        foreach(string key in RailClassLibrary.NumericSettings) {
+        var geometry=Section(details,"Geometry and placement","Heights are relative to the builder-provided base. Existing optional settings are preserved until edited.");
+        foreach(string key in RailClassLibrary.NumericSettings.Except(new[]
+        {
+            "SLEEPER_DISTANCE", "SLEEPER_HEIGHT", "BALLAST_HEIGHT", "BALLAST_EDGE_HEIGHT",
+            "RAIL_BASE_HEIGHT", "RAIL_PROFILE_HEIGHT", "RAIL_PROFILE_HALF_WIDTH",
+            "CATANARY_DISTANCE", "CATENARY_OFFSET"
+        })) {
             string value=draft.Settings.GetValueOrDefault(key,"");
             var input=new NumericUpDown {Name="RailClass_"+key,Value=decimal.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out var number)?number:null,Increment=0.01m,FormatString="0.###",HorizontalAlignment=HorizontalAlignment.Stretch};
             ToolTip.SetTip(input,"An empty value uses the native default. Heights and distances are in metres.");
-            input.ValueChanged+=(_,_)=>{if(input.Value is decimal entered)draft.Settings[key]=entered.ToString(CultureInfo.InvariantCulture);else draft.Settings.Remove(key);Changed();};
+            input.ValueChanged+=(_,_)=>{if(input.Value is decimal entered)draft.Settings[key]=entered.ToString(CultureInfo.InvariantCulture);else draft.Settings.Remove(key);changed();};
             geometry.Children.Add(Field(CoreFriendly(key),input));
         }
-        var assets=Section(right,"Catalogue and rendering","Select the catalogue assets used by this rail class.");
-        foreach(string key in RailClassLibrary.AssetSettings.Where(k=>k!="COMPATIBLE_CONNECTION")) {
+        var assets=Section(details,"Class options");
+        foreach(string key in new[] { "BADGE", "UPGRADE_CATEGORY", "FORM_SUPPORT" }) {
             string current=draft.Settings.GetValueOrDefault(key,"");
             var options=library.Choices(key).Prepend(current).Distinct().ToArray();
             var input=new ComboBox {Name="RailClass_"+key,ItemsSource=options,SelectedItem=current,HorizontalAlignment=HorizontalAlignment.Stretch};
-            input.SelectionChanged+=(_,_)=>{if(input.SelectedItem is string value){draft.Settings[key]=value;Changed();}};
+            input.SelectionChanged+=(_,_)=>{if(input.SelectedItem is string value){draft.Settings[key]=value;changed();}};
             assets.Children.Add(Field(CoreFriendly(key),input));
         }
         foreach(string key in RailClassLibrary.BooleanSettings) {
             var input=new CheckBox {Name="RailClass_"+key,Content=CoreFriendly(key),IsThreeState=true,IsChecked=draft.Settings.TryGetValue(key,out var value)?value=="1":null};
-            input.IsCheckedChanged+=(_,_)=>{if(input.IsChecked is bool enabled)draft.Settings[key]=enabled?"1":"0";else draft.Settings.Remove(key);Changed();};assets.Children.Add(input);
+            input.IsCheckedChanged+=(_,_)=>{if(input.IsChecked is bool enabled)draft.Settings[key]=enabled?"1":"0";else draft.Settings.Remove(key);changed();};assets.Children.Add(input);
         }
-        right.Children.Add(Panel(assetPreview));
-        var compatibility=Section(right,"Compatibility","Classes with the same vehicle group can share ordinary trains. The service group controls construction and maintenance vehicle compatibility.");
+        var compatibility=Section(requirements,"Compatibility","Classes with the same vehicle group can share ordinary trains. The service group controls construction and maintenance vehicle compatibility.");
         TextBox Group(string key,string value,Action<string> set){
             var field=new TextBox {Name="RailClass_"+key,Text=value,HorizontalAlignment=HorizontalAlignment.Stretch};
-            field.TextChanged+=(_,_)=>{set(field.Text??"");Changed();};return field;
+            field.TextChanged+=(_,_)=>{set(field.Text??"");changed();};return field;
         }
         compatibility.Children.Add(Field("Vehicle groups (space separated)",Group("VehicleGroup",draft.VehicleGroup,v=>draft.VehicleGroup=v)));
         compatibility.Children.Add(Field("Service groups (space separated)",Group("ServiceGroup",draft.ServiceGroup,v=>draft.ServiceGroup=v)));
         compatibility.Children.Add(Field("Compatible connections (space separated)",Group("COMPATIBLE_CONNECTION",draft.Settings.GetValueOrDefault("COMPATIBLE_CONNECTION",""),v=>{if(string.IsNullOrWhiteSpace(v))draft.Settings.Remove("COMPATIBLE_CONNECTION");else draft.Settings["COMPATIBLE_CONNECTION"]=v;})));
         var mode=new ComboBox {Name="RailClass_PlacementMode",ItemsSource=new[]{"Standard","Metro"},SelectedIndex=draft.PlacementMode=="METRO"?1:0,HorizontalAlignment=HorizontalAlignment.Stretch};
-        mode.SelectionChanged+=(_,_)=>{draft.PlacementMode=mode.SelectedIndex==1?"METRO":"STANDARD";Changed();};compatibility.Children.Add(Field("Placement mode",mode));
-        var construction=Section(right,"Required construction phases","Every railway recipe using this class must include these phases. Materials and amounts are set in the railway editor.");
+        mode.SelectionChanged+=(_,_)=>{draft.PlacementMode=mode.SelectedIndex==1?"METRO":"STANDARD";changed();};compatibility.Children.Add(Field("Placement mode",mode));
+        var construction=Section(requirements,"Required construction phases","Every railway recipe using this class must include these phases. Materials and amounts are set in the railway editor.");
         var rows=new StackPanel {Spacing=6};construction.Children.Add(rows);
         string PhaseName(string token){var item=phases.FirstOrDefault(p=>p.Token.TrimStart('$')==token.TrimStart('$'));return item==null?CoreFriendly(token):CoreFriendly(item.Name);}
         void RefreshPhases(){
             rows.Children.Clear();
             foreach(string token in draft.RequiredPhases.ToArray()) {
                 var row=new Grid {ColumnDefinitions=new("*,Auto"),ColumnSpacing=8};row.Children.Add(new TextBlock {Text=PhaseName(token),TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center});
-                var remove=EditorActionButton("×",()=>{draft.RequiredPhases.Remove(token);Changed();RefreshPhases();});remove.Classes.Add("dangerAction");Avalonia.Automation.AutomationProperties.SetName(remove,"Remove "+PhaseName(token));Grid.SetColumn(remove,1);row.Children.Add(remove);rows.Children.Add(row);
+                var remove=EditorActionButton("×",()=>{draft.RequiredPhases.Remove(token);changed();RefreshPhases();});remove.Classes.Add("dangerAction");Avalonia.Automation.AutomationProperties.SetName(remove,"Remove "+PhaseName(token));Grid.SetColumn(remove,1);row.Children.Add(remove);rows.Children.Add(row);
             }
         }
         RefreshPhases();
@@ -162,22 +222,12 @@ public sealed partial class MainWindow
             }
             else {
                 var choices=new ComboBox {ItemsSource=available.Select(p=>CoreFriendly(p.Name)).ToArray(),SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};body.Children.Add(choices);
-                var confirm=EditorActionButton("Add",()=>{draft.RequiredPhases.Add(available[choices.SelectedIndex].Token.TrimStart('$'));Changed();RefreshPhases();picker.Close();});
+                var confirm=EditorActionButton("Add",()=>{draft.RequiredPhases.Add(available[choices.SelectedIndex].Token.TrimStart('$'));changed();RefreshPhases();picker.Close();});
                 confirm.Classes.Add("saveAction");body.Children.Add(confirm);
                 body.Children.Add(EditorActionButton("Cancel",picker.Close));
             }
             await picker.ShowDialog(this);
         });addPhase.Classes.Add("saveAction");construction.Children.Add(addPhase);
-        var save=EditorAsyncButton("Save",async()=>{
-            try {
-                if(busy||savingDefinition)throw new IOException("Wait for the current operation to finish.");
-                if(numbers.Any(n=>n.Value==null))throw new IOException("Fill in all dimensions and limits before saving.");
-                if(draft.Existing!=null&&!await ConfirmCoreAction(this,"Save rail class","Saving this rail class will update every railway and rail bridge using it on the next game launch. Continue?","Save","saveAction"))return;
-                savingDefinition=true;IsEnabled=false;error.Text="";
-                await library.SaveAsync(draft);
-                Done();SetStatus("Rail class saved. Changes apply on the next game launch.");
-            }catch(Exception ex){error.Text=ex.Message;log.WriteException("Rail class save failed",ex);}
-            finally{savingDefinition=false;IsEnabled=true;}
-        });save.Classes.Add("saveAction");actions.Children.Add(save);
+        return (details, requirements);
     }
 }

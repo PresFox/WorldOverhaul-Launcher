@@ -246,6 +246,9 @@ internal static class AdvancedInfrastructureSettingsTests
             const string initialRouteDebug="# Retain the route fixture\r\n$ROUTE_DEBUG OFF\r\n$ROUTE_DEBUG_RADIUS 300\r\n";
             File.WriteAllText(routeDebugPath,initialRouteDebug,trafficEncoding);
             string runtimeRoot=Path.Combine(root,"WorldOverhaul");
+            string profiles=Path.Combine(config,"rails","profiles");
+            Directory.CreateDirectory(profiles);
+            File.WriteAllText(Path.Combine(profiles,"rail_classes.ini"),"");
             string launcherSettings=InjectorConfiguration.SettingsPath(runtimeRoot);
             Directory.CreateDirectory(Path.GetDirectoryName(launcherSettings)!);
             File.WriteAllText(launcherSettings,"ui_mode=asset_creator\nsteam_auto_refresh=0\n");
@@ -413,7 +416,7 @@ internal static class AdvancedInfrastructureSettingsTests
             var trafficButton=Find<Button>("OpenInfrastructureTraffic");
             var railClassButton=Find<Button>("OpenInfrastructureRailClasses");
             Check(AutomationProperties.GetName(trafficButton)=="Configure basic traffic behavior"&&
-                AutomationProperties.GetName(railClassButton)=="Configure basic rail class settings",
+                AutomationProperties.GetName(railClassButton)=="Edit rail classes",
                 "basic configuration buttons must describe the settings they open");
             CheckSection(editorBody,"InfrastructureConfiguration",trafficButton,railClassButton);
             const string assetButtonPrefix="OpenAssetEditor_infra_asset_";
@@ -423,7 +426,7 @@ internal static class AdvancedInfrastructureSettingsTests
             ];
             string[] rootAssetIds=[
                 ..assemblyAssetIds,"core_trees","electricity_electricity","group_street_furniture","group_transit_poles",
-                "lights_lights","rail_crossings_rail_crossings","rail_signals_rail_signals","surfaces_surfaces"
+                "lights_lights","rail_crossings_rail_crossings","rail_classes","surfaces_surfaces"
             ];
             var assetGrid=Find<Grid>("InfrastructureAssetEditorsGrid");
             var assetEditors=assetGrid.Children.OfType<Button>().ToArray();

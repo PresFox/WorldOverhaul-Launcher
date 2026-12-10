@@ -36,7 +36,7 @@ internal static class InfrastructureOverviewIcons
         "roads" or "road_bridges" or "road_tunnels" or "footpaths" or "foot_bridges" or "foot_tunnels"
             or "infra_asset_road_bridges_bridges" or "infra_asset_foot_bridges_foot_bridges"
             or "infra_asset_surfaces_surfaces" => RoadGreen,
-        "rails" or "rail_bridges" or "infra_asset_rail_signals_rail_signals" or "infra_asset_rail_crossings_rail_crossings"
+        "rails" or "rail_bridges" or "infra_asset_rail_classes" or "infra_asset_rail_crossings_rail_crossings"
             or "infra_asset_rails_ballast" or "infra_asset_rails_rail_materials"
             or "infra_asset_rails_sleeper_materials" or "infra_asset_rails_sleeper_models" => RailViolet,
         "electricity" or "infra_asset_electricity_electricity" or "infra_asset_rails_rail_wires"
@@ -62,7 +62,7 @@ internal static class InfrastructureOverviewIcons
         "road_bridges" or "infra_asset_road_bridges_bridges" => RoadBridge,
         "foot_bridges" or "infra_asset_foot_bridges_foot_bridges" => FootBridge,
         "rail_bridges" => "M2 8H22 M2 12H22 M5 5V8 M10 5V8 M14 5V8 M19 5V8 M4 12V21 M20 12V21 M4 20Q12 9 20 20",
-        "rails" or "infra_asset_rails_rail_materials" or "infra_asset_rails_sleeper_materials" or "infra_asset_rails_sleeper_models" => Rail,
+        "rails" or "infra_asset_rail_classes" or "infra_asset_rails_rail_materials" or "infra_asset_rails_sleeper_materials" or "infra_asset_rails_sleeper_models" => Rail,
         "electricity" or "infra_asset_electricity_electricity" or "infra_asset_poles_rail_catenary" or "infra_asset_rails_rail_wires" => Pylon,
         "pipes" or "infra_asset_plumbing_plumbing" => Pipe,
         "heating" or "infra_asset_heating_heating" => Heating,
@@ -80,7 +80,7 @@ internal static class InfrastructureOverviewIcons
         "infra_component_settings" => "M3 6H21 M3 12H21 M3 18H21 M8 3V9 M16 9V15 M10 15V21",
         "infra_asset_poles_tram_poles" => "M4 22H10 M7 22V6Q7 4 9 4H19 M18 4V9.2 M12 13L23 6",
         "infra_asset_poles_trolley_poles" => "M4 22H10 M7 22V6Q7 4 9 4H21 M16 4V9.1 M21 4V11.2 M11 12L23 5 M11 17L23 10",
-        "infra_asset_junctions_junctions" or "infra_asset_rail_signals_rail_signals" => Signal,
+        "infra_asset_junctions_junctions" => Signal,
         "infra_asset_rails_ballast" => "M3 20L6 16L9 19L12 15L15 19L18 16L21 20 M5 12L8 8L11 12 M13 10L16 6L19 10",
         "infra_asset_rail_crossings_rail_crossings" => "M6 3L18 13 M18 3L6 13 M12 13V20 M4 20H20",
         "infra_asset_barriers_barriers" => "M2 7H22V14H2V7Z M5 14V21 M19 14V21 M4 7L10 14 M11 7L17 14 M18 7L22 11",
