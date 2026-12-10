@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -17,7 +18,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
     readonly Action changed;
     readonly Func<string,bool>? assetExists;
     readonly CatalogueCompletion? headChecks;
-    CatalogueCompletion? lampChecks;
+    internal Func<Task<string?>>? PickEmissiveFile { get; init; }
     readonly TextBlock error = new() { IsVisible = false, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#9C352A") };
 
     internal JunctionSignalsEditor(Window owner, JsonObject appearance, AssemblyPart? part, Func<string, string> importTexture,
@@ -27,7 +28,7 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
         this.importTexture = importTexture;
         this.assetExists = assetExists;
         if (assetExists != null) headChecks = new();
-        this.changed = () => { headChecks?.Refresh(); lampChecks?.Refresh(); changed(); };
+        this.changed = () => { headChecks?.Refresh(); changed(); };
         Spacing = 4;
         if (part?.ModelKey == "light_model")
             EditHead(part.MaterialOwner, !ReferenceEquals(part.MaterialOwner, appearance));
@@ -41,132 +42,207 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
 
     void EditHead(JsonObject head, bool crossing)
     {
-        var lights = head["lights"]!.AsArray();
-        var picker = new ComboBox { Name = "JunctionLamp", HorizontalAlignment = HorizontalAlignment.Stretch,
-            MinHeight = 28, FontSize = 12, Padding = new(6, 2) };
-        AutomationProperties.SetName(picker, "Lamp");
-        var fields = new StackPanel { Spacing = 4 };
-        var add = Button("Add lamp", "AddJunctionLamp", "saveAction");
-        var remove = Button("Remove lamp", "RemoveJunctionLamp", "dangerAction");
-        var actions = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 6 };
-        actions.Children.Add(picker);
-        Grid.SetColumn(add, 1); actions.Children.Add(add);
-        Grid.SetColumn(remove, 2); actions.Children.Add(remove);
+        var tabs = DefinitionEditorHeader.TabStrip("JunctionPhaseTabs", Phases.Select(phase =>
+        {
+            string caption = DefinitionDraft.Label(phase);
+            var tab = DefinitionEditorHeader.Tab(phase == "pause" ? "Pause (optional)" : caption, "JunctionPhase" + caption);
+            tab.Height = 36;
+            tab.Content = PhasePanel(head, phase, crossing);
+            return tab;
+        }).ToArray());
+        Children.Add(headChecks?.Field("Lamp", tabs,
+            () => Issue(() => ValidateHead(head, assetExists!, crossing))) ?? (Control)tabs);
         Children.Add(Scalar(head, "glow", "Signal glow", headChecks));
-        var lampField = CompactField("Lamp", actions, alignLabel: true);
-        Children.Add(headChecks?.Field("Lamp", lampField,
-            () => Issue(() => ValidateHead(head, assetExists!, crossing))) ?? (Control)lampField);
-        Children.Add(fields);
-
-        (string Group, string Phase)? NextCrossingLamp()
-        {
-            foreach (string group in Groups)
-                foreach (string phase in Phases.Where(p => p != "pause" || !group.StartsWith("ped_", StringComparison.Ordinal)))
-                    if (!lights.OfType<JsonObject>().Any(l => Text(l["group"]) == group && Text(l["light"]).Equals(phase, StringComparison.OrdinalIgnoreCase)))
-                        return (group, phase);
-            return null;
-        }
-        bool updating = false;
-        void SelectLamp()
-        {
-            if (updating) return;
-            fields.Children.Clear();
-            if (assetExists != null) lampChecks = new();
-            int i = picker.SelectedIndex;
-            remove.IsEnabled = i >= 0;
-            add.IsEnabled = !crossing || NextCrossingLamp() != null;
-            if (i < 0 || lights[i] is not JsonObject lamp) return;
-            var option = (ComboBoxItem)picker.SelectedItem!;
-            var group = crossing ? Text(lamp["group"]) : "";
-            void RefreshLabel() => option.Content = LampName(lamp, i);
-            var phase = Choice("JunctionPhase", Text(lamp["light"]), Phases.Where(p => p != "pause" || !group.StartsWith("ped_", StringComparison.Ordinal)),
-                PhaseName, value => { lamp["light"] = value; RefreshLabel(); add.IsEnabled = !crossing || NextCrossingLamp() != null; changed(); });
-            var face = Choice("JunctionFace", Text(lamp["face"]), Faces, DefinitionDraft.Label,
-                value => { lamp["face"] = value; RefreshLabel(); changed(); });
-            fields.Children.Add(Pair(CompactField("Phase", phase), CompactField("Face", face)));
-            var id = Input("JunctionLampId", Text(lamp["id"]), value => { lamp["id"] = value; RefreshLabel(); changed(); });
-            Control? groupLighting = null;
-            if (crossing)
-            {
-                var groupPicker = Choice("JunctionGroup", group, Groups, DefinitionDraft.Label,
-                    value => { lamp["group"] = value; SelectLamp(); changed(); });
-                var idField = CompactField("Lamp ID", id);
-                var requiredId = lampChecks?.Field("Lamp ID", idField, () =>
-                    string.IsNullOrEmpty(Text(lamp["id"])) || lights.OfType<JsonObject>().Count(l => Text(l["id"]) == Text(lamp["id"])) != 1
-                        ? "Enter a unique ID for this crossing lamp." : null) ?? (Control)idField;
-                fields.Children.Add(Pair(requiredId, CompactField("Group", groupPicker)));
-                if (head["lamp_groups"]?[group] is JsonObject groupSettings)
-                {
-                    var advanced = Advanced("Signal group lighting", new StackPanel { Spacing = 4, Children = {
-                        Scalar(groupSettings, "glow", "Group glow", lampChecks, "Use signal glow"),
-                        Scalar(groupSettings, "lens_size", "Group lens size (m)", lampChecks, "Game default") } });
-                    advanced.FontSize = 12;
-                    advanced.Padding = new Thickness(6, 2);
-                    advanced.Name = "JunctionGroupLighting";
-                    groupLighting = lampChecks?.Field("Signal group lighting", advanced,
-                        () => advanced.IsExpanded ? null : Issue(() => ValidateGroupLighting(groupSettings, "Group"))) ?? (Control)advanced;
-                    advanced.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty) lampChecks?.Refresh(); };
-                }
-            }
-            else fields.Children.Add(CompactField("Lamp ID", id, alignLabel: true));
-            fields.Children.Add(Coordinates(lamp, "offset", "Lamp offset (m)", lampChecks));
-            fields.Children.Add(Coordinates(lamp, "rotation", "Lamp rotation (degrees)", lampChecks, optional: true));
-            var filename = new TextBlock { Text = FileLabel(lamp), FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis };
-            var choose = Button("Choose DDS", "ChooseJunctionEmissive", "secondaryAction");
-            choose.Click += async (_, _) =>
-            {
-                try
-                {
-                    var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-                    {
-                        Title = "Choose an emissive DDS texture", FileTypeFilter = [new FilePickerFileType("DDS textures") { Patterns = ["*.dds"] }]
-                    });
-                    if (files.FirstOrDefault()?.TryGetLocalPath() is not {} path || !owner.IsVisible) return;
-                    lamp["emissive"] = importTexture(path); filename.Text = FileLabel(lamp);
-                    error.Text = ""; error.IsVisible = false; changed();
-                }
-                catch (Exception ex) { error.Text = ex.Message; error.IsVisible = true; }
-            };
-            var asset = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6 };
-            asset.Children.Add(filename); Grid.SetColumn(choose, 1); asset.Children.Add(choose);
-            var textureField = CompactField("Emissive texture", asset, alignLabel: true);
-            fields.Children.Add(lampChecks?.Field("Emissive texture", textureField,
-                () => HasEmissive(lamp, assetExists!) ? null : "Choose the DDS that glows when this lamp is lit.") ?? (Control)textureField);
-            if (groupLighting != null) fields.Children.Add(groupLighting);
-            lampChecks?.Refresh();
-        }
-        void Refresh(int index)
-        {
-            updating = true;
-            picker.ItemsSource = lights.Select((node, i) => new ComboBoxItem { Content = LampName(node!.AsObject(), i) }).ToArray();
-            picker.SelectedIndex = lights.Count == 0 ? -1 : Math.Clamp(index, 0, lights.Count - 1);
-            updating = false;
-            SelectLamp();
-        }
-        picker.SelectionChanged += (_, _) => SelectLamp();
-        add.Click += (_, _) =>
-        {
-            var next = crossing ? NextCrossingLamp() : null;
-            if (crossing && next == null) return;
-            int suffix = 1;
-            while (lights.OfType<JsonObject>().Any(row => Text(row["id"]) == "lamp_" + suffix)) suffix++;
-            lights.Add(Lamp("lamp_" + suffix, next?.Phase ?? "wait", next?.Group.Split('_')[1] ?? "front", next?.Group));
-            Refresh(lights.Count - 1); changed();
-        };
-        remove.Click += (_, _) =>
-        {
-            int i = picker.SelectedIndex;
-            if (i < 0) return;
-            lights.RemoveAt(i); Refresh(i); changed();
-        };
-        Refresh(0);
+        if (crossing && head["lamp_groups"] is JsonObject groups)
+            Children.Add(GroupLighting(groups));
     }
 
-    static string LampName(JsonObject lamp, int index) =>
-        $"{index + 1}. {(string.IsNullOrEmpty(Text(lamp["id"])) ? "Lamp" : Text(lamp["id"]))} · {PhaseName(Text(lamp["light"]))}";
-    static string PhaseName(string phase) => phase switch { "wait" => "Red (stop)", "pause" => "Amber", "go" => "Green (go)", _ => phase };
-    static string FileLabel(JsonObject lamp) => string.IsNullOrEmpty(Text(lamp["emissive"])) ? "No texture selected" : Path.GetFileName(Text(lamp["emissive"]));
+    Control PhasePanel(JsonObject head, string phase, bool crossing)
+    {
+        var panel = new StackPanel { Spacing = 5, Margin = new(0, 5, 0, 0) };
+        var filename = new TextBlock { Name = "JunctionPhaseTexture", FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        var choose = Button("Choose DDS", "ChooseJunctionEmissive", "secondaryAction");
+        var asset = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6, Children = { filename, choose } };
+        Grid.SetColumn(choose, 1);
+        var textureField = CompactField("Emissive texture", asset, alignLabel: true);
+        panel.Children.Add(headChecks?.Field("Emissive texture", textureField,
+            () => PhaseLamps(head, phase).Any(lamp => !HasEmissive(lamp, assetExists!))
+                ? "Choose an emissive DDS for the lamps in this phase." : null) ?? textureField);
+
+        var table = new Grid
+        {
+            Name = "JunctionPhaseLampTable", RowSpacing = 4, ColumnSpacing = 4,
+            MinWidth = crossing ? 376 : 286,
+            ColumnDefinitions = new(crossing ? "*,Auto,Auto,Auto,Auto,Auto,Auto" : "*,Auto,Auto,Auto,Auto,Auto")
+        };
+        var tableBorder = new Border
+        {
+            Background = Brush.Parse("#FCF9F1"), BorderBrush = Brush.Parse("#C3BAA5"),
+            BorderThickness = new(1), CornerRadius = new(4), Padding = new(5),
+            Child = new ScrollViewer
+            {
+                Content = table, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+            }
+        };
+        var empty = new TextBlock
+        {
+            Text = phase == "pause" ? "Pause is optional. Add a lamp to use it." : "No lamps in this phase.",
+            FontSize = 12, TextWrapping = TextWrapping.Wrap
+        };
+        var add = Button("Add lamp", "AddJunctionLamp", "saveAction");
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        panel.Children.Add(tableBorder);
+        panel.Children.Add(empty);
+        panel.Children.Add(add);
+
+        void RefreshActions()
+        {
+            var lamps = PhaseLamps(head, phase);
+            var textures = lamps.Select(lamp => Text(lamp["emissive"])).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            filename.Text = textures.Length switch
+            {
+                > 1 => "Multiple textures",
+                1 when textures[0].Length > 0 => Path.GetFileName(textures[0]),
+                _ => "No texture selected"
+            };
+            add.IsEnabled = !crossing || NextLampGroup(head, phase) != null;
+            choose.IsEnabled = lamps.Length > 0 || add.IsEnabled;
+            ToolTip.SetTip(choose, lamps.Length == 0 ? "Choose a DDS and add the first lamp to this phase."
+                : "Apply this DDS to every lamp in this phase.");
+            tableBorder.IsVisible = lamps.Length > 0;
+            empty.IsVisible = lamps.Length == 0;
+        }
+
+        void RefreshTable()
+        {
+            table.Children.Clear();
+            table.RowDefinitions.Clear();
+            table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            string[] headings = crossing ? ["Lamp ID", "Face", "Group", "X (m)", "Y (m)", "Z (m)"] :
+                ["Lamp ID", "Face", "X (m)", "Y (m)", "Z (m)"];
+            for (int i = 0; i < headings.Length; i++)
+            {
+                var caption = new TextBlock { Text = headings[i], FontWeight = FontWeight.SemiBold, FontSize = 12 };
+                Grid.SetColumn(caption, i);
+                table.Children.Add(caption);
+            }
+            foreach (var lamp in PhaseLamps(head, phase))
+            {
+                int row = table.RowDefinitions.Count;
+                table.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                var id = Input("JunctionLampId", Text(lamp["id"]), value => { lamp["id"] = value; changed(); });
+                AutomationProperties.SetName(id, $"Lamp {row} ID");
+                var face = Choice("JunctionFace", Text(lamp["face"]), Faces, DefinitionDraft.Label,
+                    value => { SetLampFace(lamp, value); changed(); });
+                AutomationProperties.SetName(face, $"Lamp {row} face");
+                var cells = new List<Control> { id, face };
+                if (crossing)
+                {
+                    var groups = phase == "pause" ? Groups.Where(group => group.StartsWith("road_", StringComparison.Ordinal)) : Groups;
+                    var group = Choice("JunctionGroup", Text(lamp["group"]), groups, DefinitionDraft.Label, value =>
+                    {
+                        lamp["group"] = value;
+                        RefreshActions();
+                        changed();
+                    });
+                    AutomationProperties.SetName(group, $"Lamp {row} crossing group");
+                    cells.Add(group);
+                }
+                for (int axis = 0; axis < 3; axis++)
+                {
+                    var offset = CoordinateInput(lamp, "offset", axis, $"Lamp {row} offset");
+                    offset.Width = 44;
+                    cells.Add(offset);
+                }
+                var remove = Button("×", "RemoveJunctionLamp", "dangerAction");
+                AutomationProperties.SetName(remove, $"Remove lamp {row}");
+                ToolTip.SetTip(remove, "Remove lamp");
+                remove.Click += (_, _) =>
+                {
+                    head["lights"]!.AsArray().Remove(lamp);
+                    RefreshTable();
+                    add.Focus();
+                    changed();
+                };
+                cells.Add(remove);
+                for (int i = 0; i < cells.Count; i++)
+                {
+                    Grid.SetRow(cells[i], row);
+                    Grid.SetColumn(cells[i], i);
+                    table.Children.Add(cells[i]);
+                }
+            }
+            RefreshActions();
+        }
+
+        add.Click += (_, _) =>
+        {
+            if (AddPhaseLamp(head, phase, crossing, null) == null) return;
+            RefreshTable();
+            changed();
+        };
+        choose.Click += async (_, _) =>
+        {
+            try
+            {
+                string? path = PickEmissiveFile is {} pick ? await pick() : await ChooseEmissiveFile();
+                if (path == null || !owner.IsVisible) return;
+                string texture = importTexture(path);
+                if (PhaseLamps(head, phase).Length == 0)
+                {
+                    if (AddPhaseLamp(head, phase, crossing, texture) == null) return;
+                    RefreshTable();
+                }
+                else
+                {
+                    SetPhaseTexture(head, phase, texture);
+                    RefreshActions();
+                }
+                error.Text = "";
+                error.IsVisible = false;
+                changed();
+            }
+            catch (Exception ex) { error.Text = ex.Message; error.IsVisible = true; }
+        };
+        RefreshTable();
+        return panel;
+    }
+
+    async Task<string?> ChooseEmissiveFile()
+    {
+        var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Choose an emissive DDS texture",
+            FileTypeFilter = [new FilePickerFileType("DDS textures") { Patterns = ["*.dds"] }]
+        });
+        return files.FirstOrDefault()?.TryGetLocalPath();
+    }
+
+    Control GroupLighting(JsonObject groups)
+    {
+        var body = new StackPanel { Spacing = 4 };
+        foreach (var name in Groups)
+        {
+            if (groups[name] is not JsonObject group) continue;
+            body.Children.Add(new TextBlock { Text = DefinitionDraft.Label(name), FontSize = 12, FontWeight = FontWeight.SemiBold });
+            body.Children.Add(Scalar(group, "glow", "Group glow", headChecks, "Use signal glow"));
+            body.Children.Add(Scalar(group, "lens_size", "Group lens size (m)", headChecks, "Game default"));
+        }
+        var advanced = Advanced("Signal group lighting", body);
+        advanced.FontSize = 12;
+        advanced.Padding = new Thickness(6, 2);
+        advanced.Name = "JunctionGroupLighting";
+        advanced.PropertyChanged += (_, e) => { if (e.Property == Expander.IsExpandedProperty) headChecks?.Refresh(); };
+        return headChecks?.Field("Signal group lighting", advanced,
+            () => advanced.IsExpanded ? null : Issue(() =>
+            {
+                foreach (var name in Groups)
+                    if (groups[name] is JsonObject group) ValidateGroupLighting(group, DefinitionDraft.Label(name));
+            })) ?? (Control)advanced;
+    }
     static Button Button(string label, string name, string style) => new()
     {
         Name = name, Content = label, Classes = { "editorAction", style }, FontSize = 12,
@@ -228,20 +304,28 @@ internal sealed partial class JunctionSignalsEditor : StackPanel
         var grid = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 6 };
         for (int i = 0; i < 3; i++)
         {
-            int index = i; string axis = "XYZ"[i].ToString();
-            var current = row[key] as JsonArray;
-            string value = current != null && current.Count > i ? NumericDisplay(current[i]) : "0";
-            var input = Input("Junction_" + key + axis, value, text =>
-            {
-                var coords = row[key] as JsonArray;
-                if (coords == null || coords.Count != 3) row[key] = coords = Vector();
-                coords[index] = NumericText(text); changed();
-            });
-            AutomationProperties.SetName(input, label + " " + axis);
+            var input = CoordinateInput(row, key, i, label);
+            string axis = "XYZ"[i].ToString();
             var field = CompactField(axis, input); Grid.SetColumn(field, i); grid.Children.Add(field);
         }
         var group = CompactField(label, grid, alignLabel: true);
         return (checks ?? headChecks)?.Field(label, group, () => optional && !row.ContainsKey(key) ? null
             : Issue(() => CheckVector(row[key], label))) ?? (Control)group;
+    }
+
+    TextBox CoordinateInput(JsonObject row, string key, int index, string label)
+    {
+        string axis = "XYZ"[index].ToString();
+        var current = row[key] as JsonArray;
+        string value = current != null && current.Count > index ? NumericDisplay(current[index]) : "0";
+        var input = Input("Junction_" + key + axis, value, text =>
+        {
+            var coords = row[key] as JsonArray;
+            if (coords == null || coords.Count != 3) row[key] = coords = Vector();
+            coords[index] = NumericText(text);
+            changed();
+        });
+        AutomationProperties.SetName(input, label + " " + axis);
+        return input;
     }
 }

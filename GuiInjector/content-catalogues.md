@@ -20,6 +20,8 @@ The file table aligns each asset role with its file and action. Import results a
 | `junctions/junctions.json` | Select a traffic light, priority road sign, give way sign or pedestrian crossing signal to see it close up. **Reset view** shows the full junction. Each model row has X, Y and Z placement controls in metres. Moving a signal head carries its lamps with it. For an era without crossing signals, select the pedestrian pole or head and add its model to begin one. Saving captures the full junction from the overview. |
 | Core `trees.json` | Tree model, seasonal materials and forestry settings. Seasonal species offer Grow, Fall and Winter in the preview. |
 
+For a junction signal head, choose **Wait**, **Pause (optional)** or **Go** under **Element settings**. The table shows every lamp in that phase with its face and local X, Y and Z offsets in metres. Choosing a face sets the lamp’s horizontal direction. **Choose DDS** applies the emissive texture to every lamp in the selected phase of that head and era. Choosing a texture in an empty phase adds its first lamp. At a pedestrian crossing, Pause lamps can belong to the two road-facing groups.
+
 ## Open an existing asset from the command line
 
 Run the installed launcher with `--edit-asset <catalogue> <asset>`. For example, from the WorldOverhaul folder:

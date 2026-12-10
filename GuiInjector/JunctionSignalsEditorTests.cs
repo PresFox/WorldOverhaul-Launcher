@@ -53,52 +53,150 @@ internal static class JunctionSignalsEditorTests
             Reject(() => AssemblySpecialParts.ValidateBridge(bridge, folder, files), "missing bridge deck accepted");
         }
 
-        int updates = 0;
+        TestPhaseControls(mid, AssetExists);
+        BlankRoundTrip(junctions, row, fixture);
+        Console.WriteLine("PASS junction signal controls, blank junction publication and reopen, native signal validation and installed road bridge roles.");
+    }
+
+    static void TestPhaseControls(JsonObject mid, Func<string, bool> assetExists)
+    {
+        var legacy = mid.DeepClone().AsObject();
+        legacy.Remove("pedestrian_crossing");
+        JunctionSignalsEditor.Validate(legacy, assetExists);
+        var active = mid["lights"]!.AsArray();
+        IEnumerable<JsonObject> Lamps(JsonObject head, string phase) => head["lights"]!.AsArray().OfType<JsonObject>()
+            .Where(lamp => (string?)lamp["light"] == phase);
+        var waits = Lamps(mid, "wait").ToArray();
+        var light = waits[0];
+        light["rotation"] = new JsonArray(4.0, 27.0, 8.0);
+        waits[1]["emissive"] = "mid/custom_wait_mask.dds";
+        var original = mid.DeepClone().AsObject();
+        int updates = 0, imports = 0;
+        const string replacement = "phase.dds", selectedFile = "selected_mask.dds";
         var window = new Window { Width = 620, Height = 720 };
         try
         {
-            var head = AssemblySpecialParts.Read("junctions", mid).First(part => part.ModelKey == "light_model");
-            window.Content = new JunctionSignalsEditor(window, mid, head, _ => throw new InvalidOperationException(), () => updates++);
+            void ShowHead(JsonObject view, JsonObject head) =>
+                window.Content = new JunctionSignalsEditor(window, view,
+                    AssemblySpecialParts.Read("junctions", view).Single(part => part.ModelKey == "light_model" && ReferenceEquals(part.ModelOwner, head)),
+                    path =>
+                    {
+                        Check(path == selectedFile, "the phase imported a different DDS from the one selected");
+                        imports++;
+                        return replacement;
+                    }, () => updates++)
+                {
+                    PickEmissiveFile = () => Task.FromResult<string?>(selectedFile)
+                };
+            static void Pump() => Dispatcher.UIThread.RunJobs();
+            T[] Controls<T>(string name) where T : Control => window.GetVisualDescendants().OfType<T>()
+                .Where(control => control.Name == name && control.IsEffectivelyVisible).ToArray();
+            T Find<T>(string name) where T : Control => Controls<T>(name).Single();
+            void Click(Button button)
+            {
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Pump();
+            }
+            void SelectPhase(string phase)
+            {
+                var tabs = Find<TabControl>("JunctionPhaseTabs");
+                tabs.SelectedItem = tabs.Items.OfType<TabItem>().Single(tab => tab.Name == "JunctionPhase" + phase);
+                Pump();
+            }
+            void CheckRows(JsonObject head, string phase)
+            {
+                var ids = Controls<TextBox>("JunctionLampId");
+                Check(ids.Select(box => box.Text).SequenceEqual(Lamps(head, phase).Select(lamp => (string?)lamp["id"])),
+                    "the selected phase must show all and only its authored lamps");
+                Check(Controls<Button>("ChooseJunctionEmissive").Length == 1, "the phase must share one DDS picker");
+                if (ids.Length == 0) return;
+                var table = Find<Grid>("JunctionPhaseLampTable");
+                Control[][] columns = [ids, Controls<ComboBox>("JunctionFace"), Controls<TextBox>("Junction_offsetX"),
+                    Controls<TextBox>("Junction_offsetY"), Controls<TextBox>("Junction_offsetZ"), Controls<Button>("RemoveJunctionLamp")];
+                foreach (var column in columns)
+                {
+                    Check(column.Length == ids.Length && column.Select((field, i) => field.Parent == table && Grid.GetRow(field) == i + 1).All(aligned => aligned),
+                        "one lamp's controls must share a compact table row");
+                }
+            }
+
+            ShowHead(mid, mid);
             window.Show();
-            Dispatcher.UIThread.RunJobs();
-            T Find<T>(string name) where T : Control => window.GetVisualDescendants().OfType<T>().Single(control => control.Name == name);
-            Check(JsonNode.DeepEquals(mid, copy), "opening the signal controls rewrote authored fields");
-            var active = mid["lights"]!.AsArray();
-            int count = active.Count;
-            Find<ComboBox>("JunctionPhase").SelectedIndex = 2;
-            Find<TextBox>("Junction_offsetX").Text = "3";
-            Find<TextBox>("Junction_rotationY").Text = "90";
+            Pump();
+            var phases = Find<TabControl>("JunctionPhaseTabs").Items.OfType<TabItem>().ToArray();
+            Check(phases.Select(tab => tab.Header as string).SequenceEqual(["Wait", "Pause (optional)", "Go"]) &&
+                phases.Select(phase => phase.Name).SequenceEqual(new[] { "JunctionPhaseWait", "JunctionPhasePause", "JunctionPhaseGo" }),
+                "signal phase tabs must show Wait, Pause, and Go in order");
+            CheckRows(mid, "wait");
+            SelectPhase("Pause"); CheckRows(mid, "pause");
+            SelectPhase("Go"); CheckRows(mid, "go");
+            SelectPhase("Wait"); CheckRows(mid, "wait");
+            Check(Find<TextBlock>("JunctionPhaseTexture").Text == "Multiple textures", "a mixed phase DDS needs a clear readout");
+            Check(updates == 0 && JsonNode.DeepEquals(mid, original),
+                "browsing phase tabs changed authored DDS paths or rotations");
+
+            Controls<TextBox>("JunctionLampId")[0].Text = "edited_lamp";
+            Controls<TextBox>("Junction_offsetX")[0].Text = "3";
             Find<TextBox>("Junction_glow").Text = "2";
-            Dispatcher.UIThread.RunJobs();
-            Check((string?)light["light"] == "go" && (double?)light["offset"]?[0] == 3 && (double?)light["rotation"]?[1] == 90 && (double?)mid["glow"] == 2,
-                "signal phase, offset, rotation or glow was not updated");
-            Find<Button>("AddJunctionLamp").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Dispatcher.UIThread.RunJobs();
-            Check(active.Count == count + 1, "lamp wasn't added");
-            Find<Button>("RemoveJunctionLamp").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Dispatcher.UIThread.RunJobs();
-            Check(active.Count == count && updates >= 6, "lamp was not removed or the preview did not receive edits");
-            Check(JsonNode.DeepEquals(crossing, copy["pedestrian_crossing"]), "traffic lamp edits modified the authored pedestrian crossing");
+            Pump();
+            Check((string?)light["id"] == "edited_lamp" && (double?)light["offset"]?[0] == 3 &&
+                (double?)light["rotation"]?[1] == 27 && (double?)mid["glow"] == 2,
+                "lamp ID, offset or signal glow did not update independently of the authored rotation");
+            var face = Controls<ComboBox>("JunctionFace")[0];
+            face.SelectedItem = face.Items.OfType<string>().Single(item => item == "Right");
+            Pump();
+            Check((string?)light["face"] == "right" && JsonNode.DeepEquals(light["rotation"], new JsonArray(4.0, 90.0, 8.0)),
+                "an explicit face change must update yaw while preserving pitch and roll");
 
-            var crossingHead = AssemblySpecialParts.Read("junctions", mid).Single(part => part.ModelKey == "light_model" && ReferenceEquals(part.ModelOwner, crossing));
-            window.Content = new JunctionSignalsEditor(window, mid, crossingHead, _ => throw new InvalidOperationException(), () => updates++);
-            Dispatcher.UIThread.RunJobs();
-            Check(JsonNode.DeepEquals(crossing, copy["pedestrian_crossing"]), "opening the crossing controls rewrote authored fields");
+            var expected = mid.DeepClone().AsObject();
+            foreach (var lamp in Lamps(expected, "wait")) lamp["emissive"] = replacement;
+            Click(Find<Button>("ChooseJunctionEmissive"));
+            Check(imports == 1 && JsonNode.DeepEquals(mid, expected),
+                "the phase DDS picker must update only the lamps on that signal and phase");
+
+            SelectPhase("Go");
+            int count = active.Count;
+            Click(Find<Button>("AddJunctionLamp"));
+            Check(active.Count == count + 1 && (string?)active[^1]!["light"] == "go",
+                "new lamp should be added to the selected phase");
+            Click(Controls<Button>("RemoveJunctionLamp")[^1]);
+            Check(JsonNode.DeepEquals(mid, expected) && updates >= 7, "remove must target its row and notify the preview");
+
+            var crossing = JunctionSignalsEditor.BlankCrossing();
+            foreach (var lamp in crossing["lights"]!.AsArray().OfType<JsonObject>())
+            {
+                double yaw = (string?)lamp["face"] switch { "right" => 90, "back" => 180, "left" => 270, _ => 0 };
+                Check((double?)lamp["rotation"]?[1] == yaw, "blank crossing lamp yaw must match its face");
+            }
+            mid["pedestrian_crossing"] = crossing;
+            ShowHead(mid, crossing);
+            Pump();
             Find<TextBox>("Junction_glow").Text = "3";
-            Dispatcher.UIThread.RunJobs();
+            Pump();
             Check((double?)crossing["glow"] == 3 && (double?)mid["glow"] == 2, "crossing glow did not edit the pedestrian head independently");
+            SelectPhase("Pause"); CheckRows(crossing, "pause");
+            Click(Find<Button>("AddJunctionLamp"));
+            var group = Find<ComboBox>("JunctionGroup");
+            group.SelectedItem = group.Items.OfType<string>().Single(item => item == "Road Back");
+            Pump();
+            Check((string?)Lamps(crossing, "pause").Single()["group"] == "road_back",
+                "a crossing lamp should support an explicit group edit");
+            Click(Find<Button>("AddJunctionLamp"));
+            Check(Lamps(crossing, "pause").Select(lamp => (string?)lamp["group"]).ToHashSet().SetEquals(new[] { "road_front", "road_back" }) &&
+                !Find<Button>("AddJunctionLamp").IsEnabled, "optional Pause lamps belong only to the two crossing road groups");
+            Click(Controls<Button>("RemoveJunctionLamp")[^1]);
+            Click(Find<Button>("RemoveJunctionLamp"));
+            CheckRows(crossing, "pause");
+            Click(Find<Button>("ChooseJunctionEmissive"));
+            Check(imports == 2 && (string?)Lamps(crossing, "pause").Single()["emissive"] == replacement,
+                "selecting a DDS on empty Pause must seed its first lamp");
+            Click(Find<Button>("RemoveJunctionLamp"));
 
-            var legacy = copy.DeepClone().AsObject();
-            legacy.Remove("pedestrian_crossing");
-            JunctionSignalsEditor.Validate(legacy, AssetExists);
-            var legacyHead = AssemblySpecialParts.Read("junctions", legacy).Single(part => part.ModelKey == "light_model");
-            window.Content = new JunctionSignalsEditor(window, legacy, legacyHead, _ => throw new InvalidOperationException(), () => updates++);
-            Dispatcher.UIThread.RunJobs();
+            ShowHead(legacy, legacy);
+            Pump();
             Check(!legacy.ContainsKey("pedestrian_crossing"), "opening a legacy junction added a pedestrian crossing");
         }
         finally { window.Close(); }
-        BlankRoundTrip(junctions, row, fixture);
-        Console.WriteLine("PASS junction signal controls, blank junction publication and reopen, native signal validation and installed road bridge roles.");
     }
 
     static void BlankRoundTrip(AssemblyCatalogue installed, JsonObject example, string fixture)

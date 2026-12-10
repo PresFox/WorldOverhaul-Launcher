@@ -97,7 +97,7 @@ internal static class AssemblyRequiredFieldsTests
                 "The four-element selector belongs above Models on the left, with settings in the lower right");
             Check(Find<Button>(signals, "CatalogueNext").IsEffectivelyVisible &&
                 !signals.GetVisualDescendants().OfType<Control>().Any(c => c.Name is "IncludeJunctionCrossing" or
-                "ChooseAssemblyMaterial" or "GenerateAssemblyPreview"),
+                "ChooseAssemblyMaterial" or "GenerateAssemblyPreview" or "ImportFormatHelp"),
                 "Junctions must use the shared model workflow and independent signal parts");
             CheckRows(signals, signalParts.Take(2).ToArray()).Select(signalParts[0].Label);
             Pump();
@@ -129,7 +129,8 @@ internal static class AssemblyRequiredFieldsTests
             element.SelectedIndex = 0; element.SelectedIndex = 3; Pump();
             Check(ReferenceEquals(junction.Appearance("mid")["pedestrian_crossing"], crossing) &&
                 !junction.Appearance("old").ContainsKey("pedestrian_crossing") &&
-                Find<ComboBox>(signals, "JunctionGroup").IsEffectivelyVisible &&
+                Find<TabControl>(signals, "JunctionPhaseTabs").IsEffectivelyVisible &&
+                signals.GetVisualDescendants().OfType<ComboBox>().Count(control => control.Name == "JunctionGroup" && control.IsEffectivelyVisible) == 4 &&
                 Equals(Find<Button>(signals, "ChooseAssemblyModel").Content, "Change pedestrian crossing signal model"),
                 "Importing the first crossing model should expose its own signal controls only in the edited era");
             junction.Appearance("mid").Remove("pedestrian_crossing");
@@ -137,7 +138,7 @@ internal static class AssemblyRequiredFieldsTests
             CheckRows(signals, signalParts.Take(2).ToArray()).Select(signalParts[1].Label);
             Pump();
             Check(Marked(signals, "Emissive texture") && Marked(signals, "Lamp"),
-                "A missing signal texture must be identified at the lamp picker and its texture field");
+                "A missing signal texture must be identified at the phase's DDS field and in the head's lamp status");
             var glow = Find<TextBox>(signals, "Junction_glow");
             string originalGlow = glow.Text!;
             glow.Text = "-1"; Pump();

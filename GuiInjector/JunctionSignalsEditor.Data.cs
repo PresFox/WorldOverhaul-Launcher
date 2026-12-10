@@ -14,11 +14,56 @@ internal sealed partial class JunctionSignalsEditor
     {
         var lamp = new JsonObject
         {
-            ["id"] = id, ["light"] = phase, ["face"] = face, ["emissive"] = "",
-            ["offset"] = Vector(0, phase == "wait" ? .2 : -.2, 0), ["rotation"] = Vector()
+            ["id"] = id, ["light"] = phase, ["emissive"] = "",
+            ["offset"] = Vector(0, phase == "wait" ? .2 : phase == "go" ? -.2 : 0, 0)
         };
+        SetLampFace(lamp, face);
         if (group != null) lamp["group"] = group;
         return lamp;
+    }
+
+    internal static JsonObject[] PhaseLamps(JsonObject head, string phase) =>
+        head["lights"]!.AsArray().OfType<JsonObject>()
+            .Where(lamp => Text(lamp["light"]).Equals(phase, StringComparison.OrdinalIgnoreCase)).ToArray();
+
+    internal static void SetLampFace(JsonObject lamp, string face)
+    {
+        lamp["face"] = face;
+        int side = Array.FindIndex(Faces, sideName => sideName.Equals(face, StringComparison.OrdinalIgnoreCase));
+        if (side < 0) return;
+        // The game aims a lens using its yaw. Preserve the other authored angles.
+        if (lamp["rotation"] is not JsonArray { Count: 3 } rotation)
+            lamp["rotation"] = rotation = Vector();
+        rotation[1] = side * 90.0;
+    }
+
+    internal static string? NextLampGroup(JsonObject head, string phase)
+    {
+        var existing = PhaseLamps(head, phase);
+        return Groups.FirstOrDefault(group => (phase != "pause" || !group.StartsWith("ped_", StringComparison.Ordinal)) &&
+            !existing.Any(lamp => Text(lamp["group"]) == group));
+    }
+
+    internal static JsonObject? AddPhaseLamp(JsonObject head, string phase, bool crossing, string? texture)
+    {
+        string? group = crossing ? NextLampGroup(head, phase) : null;
+        if (crossing && group == null) return null;
+        var existing = PhaseLamps(head, phase);
+        string face = group?.Split('_')[1] ?? Faces.FirstOrDefault(side => !existing.Any(lamp => Text(lamp["face"]) == side)) ?? "front";
+        string stem = phase + "_" + face, id = stem;
+        var lights = head["lights"]!.AsArray();
+        for (int suffix = 2; lights.OfType<JsonObject>().Any(lamp => Text(lamp["id"]) == id); suffix++)
+            id = stem + "_" + suffix;
+        var lamp = Lamp(id, phase, face, group);
+        string[] textures = existing.Select(row => Text(row["emissive"])).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        lamp["emissive"] = texture ?? (textures.Length == 1 ? textures[0] : "");
+        lights.Add(lamp);
+        return lamp;
+    }
+
+    internal static void SetPhaseTexture(JsonObject head, string phase, string texture)
+    {
+        foreach (var lamp in PhaseLamps(head, phase)) lamp["emissive"] = texture;
     }
 
     static JsonObject Head() => new()
