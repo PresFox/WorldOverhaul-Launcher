@@ -5,6 +5,9 @@
 
 namespace native_viewer {
 enum class CameraMode { Free, Off, Orbit, ZoomOnly, PointOrbit, CenterOrbit, Ground, FirstPersonEditor };
+// Signed travel along the camera's forward axis until the bounds fill the viewport.
+float bounds_fit_inset(const ModelBounds& bounds, const CameraState& camera, float aspect,
+                       float viewport_fraction, float near_clearance);
 // Input policy only; the scene remains responsible for the native C3D camera.
 class CameraController {
 public:

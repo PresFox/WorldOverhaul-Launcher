@@ -17,7 +17,6 @@ ROWS, COLUMNS = len(PHASES), 3
 DAY_ROW, NIGHT_ROW = PHASES.index("day"), PHASES.index("night")
 MIN_SHEET_WIDTH = 3680
 ROAD_POSES = ("Plan view", "Three-quarter view", "Grazing detail")
-CUBE_POSES = ("Top view", "Three-quarter view", "Low rear three-quarter")
 LANE_WIDTH, DIVIDER_WIDTH = 4.6, 0.5
 ROAD_HALF_WIDTH = LANE_WIDTH + DIVIDER_WIDTH / 2
 
@@ -67,10 +66,10 @@ def verify_frame_metadata(frame, phase):
     assert graphics["sceneColorSampleCount"] >= 1, graphics
 
 
-def verify_material(material, source):
+def verify_material(material, source, submaterials=1, *, required_slots=(0, 1, 2)):
     assert Path(material["sourceFile"]).resolve() == source.resolve(), (material["sourceFile"], source)
     assert material["nativeFileName"] and material["submaterialName"], material
-    assert material["submaterialIndex"] == 0 and material["submaterialCount"] == 1, material
+    assert material["submaterialIndex"] == 0 and material["submaterialCount"] == submaterials, material
     for key in ("diffuseColor", "specularColor", "ambientColor"):
         assert len(material[key]) == 4 and all(math.isfinite(x) for x in material[key]), material[key]
     assert math.isfinite(material["specularPower"]), material
@@ -81,7 +80,8 @@ def verify_material(material, source):
         if slot["bound"]:
             assert slot["nativeFileName"] and isinstance(slot["fallback"], bool), slot
             assert slot["c3dWidthInMemory"] is None and slot["c3dHeightInMemory"] is None, slot
-    for slot in slots[:3]:
+    for index in required_slots:
+        slot = slots[index]
         assert slot["bound"] and Path(slot["sourceFile"]).is_file(), slot
         assert slot["width"] > 0 and slot["height"] > 0 and slot["mipLevels"] > 0, slot
         assert slot["dxgiFormat"] > 0 and slot["formatName"] and slot["cube"] is False, slot
@@ -213,10 +213,11 @@ def verify_road_layout(manifest, source, root, *, divided=True):
             assert math.isclose(strip[key], value, abs_tol=1e-5), (index, key, strip[key], value)
 
 
-def verify_sheet_metadata(image, poses, source, root, *, divided=True, lights_enabled=True):
+def verify_sheet_metadata(image, poses, source, root, *, divided=True, lights_enabled=True, submaterials=1):
     manifest = read_metadata(image)
     assert manifest["schemaVersion"] == 1 and manifest["image"] == image.name, image
-    verify_material(manifest["material"], source)
+    verify_material(manifest["material"], source, submaterials,
+                    required_slots=(0, 1, 2) if poses == ROAD_POSES else (0,))
     frames = manifest["frames"]
     assert len(frames) == ROWS * COLUMNS, (image, len(frames))
     if poses == ROAD_POSES:
@@ -349,7 +350,7 @@ def run(viewer, root, output):
     target = work / "native asphalt.png"
     first = invoke(viewer, ["--road", asphalt, "--output", target.name, "--game-root", root], work, env)
     assert first == target, (first, target)
-    second = invoke(viewer, ["--road", timber], work, env)
+    second = invoke(viewer, ["--road", timber, "--game-root", root], work, env)
     assert second != first
     native, mod = samples(first, asphalt, root), samples(second, timber, root)
     for name, rows in (("asphalt", native), ("timber", mod)):
@@ -388,7 +389,7 @@ def run(viewer, root, output):
     ambiguous = work / "unspecified-mode.png"
     reason = invoke(viewer, ["--surface-sheet", asphalt, "--output", ambiguous, "--game-root", root],
                     work, env, success=False)
-    assert "--road" in reason and "--cube" in reason and not ambiguous.exists(), reason
+    assert "--road" in reason and "--model" in reason and not ambiguous.exists(), reason
     print(f"PASS surface-sheet paths, exit, 3 angles x 4 lighting setups, visible native and external materials\n{first}\n{second}")
 
 

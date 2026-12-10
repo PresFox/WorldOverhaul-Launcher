@@ -8,7 +8,7 @@ class EngineHost;
 class TerrainScene;
 class SurfaceSheetImage;
 
-// Material is the same one-submaterial C3D object used for the source map strip.
+// The mesh uses the full C3D material. The sheet identifies its first submaterial above the views.
 updater::Json capture_surface_sheet_model(const std::filesystem::path& model, void* material,
     EngineHost& engine, TerrainScene& scene, const std::function<void(float)>& draw_scene,
     SurfaceSheetImage& sheet);

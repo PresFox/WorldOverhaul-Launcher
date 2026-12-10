@@ -14,9 +14,11 @@ class SurfaceSheetImage {
 public:
     SurfaceSheetImage(unsigned width, unsigned height, ID3D11Resource* resource,
                       std::wstring_view title, const std::array<std::wstring, 4>& material_settings,
-                      bool comparison = false);
+                      bool comparison = false, bool model_sheet = false);
     ~SurfaceSheetImage();
-    // Zero-based row and column. Call after rendering and before presenting.
+    float frame_aspect() const noexcept;
+    // Zero-based render row and column, independent of the source map row.
+    // Model sheets reserve the last cell for capture luminance.
     void add_render(unsigned row, unsigned col, std::wstring_view time_label, std::wstring_view angle_label,
                     const std::filesystem::path& screenshot = {});
     void add_source_maps(const std::array<std::filesystem::path, 3>& paths,

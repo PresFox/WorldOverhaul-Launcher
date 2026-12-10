@@ -22,7 +22,7 @@ target. On this D3D11 backend, requests for multisampling (2 or higher) also
 use FXAA so HDR readback and depth-based effects remain available. The viewer
 records that fallback in its engine log.
 
-## Preview a material on a road or cube
+## Generate a road or model sheet
 
 Run the installed viewer from PowerShell in the game directory. It prints the
 absolute path of the completed sheet and exits.
@@ -34,7 +34,8 @@ $mtl = '.\media_soviet\paths\road1_nolines.mtl'
 & $viewer --road $mtl | Write-Output
 & $viewer --road $mtl --no-divider --name asphalt_undivided | Write-Output
 & $viewer --road $mtl --no-lights --output .\asphalt_without_lamps.png | Write-Output
-& $viewer --cube $mtl | Write-Output
+$building = '.\media_soviet\buildings'
+& $viewer --model "$building\firestation.nmf" "$building\firestation.mtl" --output ".\previews\Fire station.png" | Write-Output
 ```
 
 For a named road comparison, the viewer saves twelve 2560 × 1600 lossless PNGs in
@@ -53,16 +54,26 @@ fields and uninitialized texture memory dimensions are JSON null.
 A rerun replaces both reports and all thirteen image and metadata pairs together.
 The folder can also contain `game_*.jpg` reference shots and older viewer JPEGs.
 
-Without `--name`, the road and cube commands write one PNG and its JSON sidecar.
+For a model sheet, pass the NMF and its game MTL as two adjacent filenames.
+The viewer takes eight ground-level views in daylight, one from each corner,
+side and end. Front is local +Z and right is local +X. Two roof views look
+down at 45° and 90°. The eleventh picture uses the same right-side camera at
+night. Each pose fits the model's bounds. The viewer applies the named
+submaterials in the supplied MTL. To open the interactive viewer, use
+`--model <file.nmf> --material <file.mtl>`.
+
+Model sheets and unnamed road sheets write one PNG and a matching JSON file.
 Pass `--output "D:\previews\asphalt.png"` to choose a new PNG filename,
 or use the default unique file in `%TEMP%\WorldOverhaul\surface-previews`.
-Relative paths are resolved from the calling directory. The installed viewer finds
+For a model, `--output ".\previews"` writes `<model-name>_sheet.png` in that
+folder. The viewer creates missing parent directories. Choose a new filename for each
+capture. Relative paths are resolved from the calling directory. The installed viewer finds
 the game automatically. For a separate build, pass `--game-root <game directory>`.
 On failure the command writes the reason to standard error and exits with code 1.
 
 For a single frame, open the JSON with the same filename stem as the PNG.
 For a sheet, its JSON contains the loaded `material` and one record per
-rendered camera view in `frames`.
+rendered camera view in `frames`. Model sheets also record the absolute NMF path in `model`.
 `sheetRow` and `sheetColumn` start at zero, with the DDS thumbnails in row zero.
 Road frames include `roadLayout` with the sample dimensions and all strips in
 definition order. Each strip records its kind, width, lateral centre offset,
@@ -91,7 +102,7 @@ The frame reports `post.adaptedLuminanceCorrectionStatus` as `applied` after
 verifying the corrected input on the GPU. If the native backend cannot apply
 the correction, the frame records the reason, the requested factor and an
 applied multiplier of 1.
-Warmup, live previews and cube sheets use native adaptation. The engine
+Warmup, live previews and model sheets use native adaptation. The engine
 continues to derive exposure from the measured luminance.
 
 For an in-memory editor capture, pass `"includeLighting": true` to
@@ -101,8 +112,9 @@ For an in-memory editor capture, pass `"includeLighting": true` to
 The black header lists the first submaterial’s diffuse, specular and ambient RGBA
 values and its specular power as written in the MTL. An omitted setting reads
 `Not set`. The first row shows the diffuse, specular and normal maps used by the first
-submaterial, with their filenames and original aspect ratios. Omitted specular
-and normal slots show the native fallback textures. Both commands support native
+submaterial, with their filenames and original aspect ratios. On model sheets,
+an empty slot reads `Unassigned`. Road sheets show the native fallback textures
+for omitted specular and normal slots. Both commands support native
 texture paths and paths relative to the MTL.
 
 The top-right panel shows the submaterial used for the render. It reports the
@@ -114,7 +126,7 @@ fixed while it renders each camera in sequence. Measured scene luminance
 depends on what the camera sees, and adapted luminance also depends on previous
 frames, so both readings are listed by pose.
 
-Road and cube sheets use the mid era and grow season for every view, including warmup.
+Road and model sheets use the mid era and grow season for every view, including warmup.
 Their flat terrain uses the RoadShots save's exposed-soil layer across the full
 ground plane. The native terrain material pairs `tiles_normal/burma_dirt2.dds`
 with `tiles_normal/grass1bump.dds` in Grow. C3D draws it through
@@ -129,7 +141,7 @@ That date also controls the clear-weather preset and streetlight darkness.
 | Dusk | 6.50 | Sun | (−0.68089, 0.19078, 0.70711) |
 | Night | 8.25 | Moon | (0.00000, 0.70711, 0.70711) |
 
-Road and cube sheets render five frames after each lighting change and ten
+Road and model sheets render five frames after each lighting change and ten
 after each camera move, then capture the next frame. The in-game comparison tool
 requests the same waits. C3D meters the entire view and adapts over elapsed frame
 time. The surrounding terrain, sky, lights and preceding camera view can all
@@ -140,7 +152,7 @@ normal viewer command. For an open viewer, send a JSONL request such as
 `SetPhaseAsync(NativeViewerDayPhase.Dawn)`. The reply to `getState` includes the
 selected name in `lighting.phase` and the exact position in `lighting.cycleDate`.
 
-The bundled cube uses its authored UVs and scene lighting. The road cameras show
+Model sheets use the mesh's authored UVs and scene lighting. The road cameras show
 plan, three-quarter and grazing views. By default, every road phase shows the mid-era Moscow
 single streetlights from the road editor’s lights catalog. The 120 m road has
 six opposing pairs on the outer lane edges, spaced 20 m apart. The poles are

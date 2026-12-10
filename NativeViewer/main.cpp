@@ -3,7 +3,6 @@
 #include "footpath_photo.h"
 #include "road_comparison.h"
 #include "surface_sheet_capture.h"
-#include "surface_sheet_cube_asset.h"
 #include "surface_sheet_image.h"
 #include "surface_sheet_model.h"
 #include "terrain_scene.h"
@@ -330,14 +329,20 @@ void write_cli_line(DWORD stream, std::string line) {
     }
 }
 
-std::filesystem::path surface_sheet_destination(const std::filesystem::path& requested, bool cube) {
+std::filesystem::path surface_sheet_destination(const std::filesystem::path& requested,
+                                                const std::filesystem::path& model) {
     auto path=requested;
     if(path.empty()){
         const auto stamp=std::chrono::system_clock::now().time_since_epoch().count();
         path=std::filesystem::temp_directory_path()/L"WorldOverhaul/surface-previews"/
-             ((cube ? L"cube-" : L"road-")+std::to_wstring(stamp)+L"-"+std::to_wstring(GetCurrentProcessId())+L".png");
+             ((model.empty() ? L"road-" : L"model-")+std::to_wstring(stamp)+L"-"+std::to_wstring(GetCurrentProcessId())+L".png");
+    }else if(!model.empty() && (std::filesystem::is_directory(path) ||
+             (path.extension().empty() && !std::filesystem::exists(path)))){
+        path/=model.stem().wstring()+L"_sheet.png";
     }
-    if(_wcsicmp(path.extension().c_str(),L".png")!=0)throw std::invalid_argument("--output requires a PNG filename");
+    if(_wcsicmp(path.extension().c_str(),L".png")!=0)
+        throw std::invalid_argument(model.empty() ? "--output requires a PNG filename" :
+            "--output requires a PNG filename or a folder (use a trailing slash for a new folder with a dot in its name)");
     if(std::filesystem::exists(path))throw std::invalid_argument("The output file already exists. Choose a new PNG filename.");
     std::filesystem::create_directories(path.parent_path());
     return path.lexically_normal();
@@ -345,7 +350,8 @@ std::filesystem::path surface_sheet_destination(const std::filesystem::path& req
 
 constexpr auto sheet_usage =
     "Use --road <material.mtl> --name <comparison> for road comparison shots, "
-    "or --road/--cube <material.mtl> [--output <sheet.png>] [--game-root <directory>]. "
+    "or --road <material.mtl> [--output <sheet.png>] or --model <file.nmf> <file.mtl> "
+    "[--output <sheet.png or folder>] [--game-root <directory>]. "
     "Road sheets accept --road-heading <degrees>, --no-divider for adjoining lanes, and --no-lights to omit streetlights.";
 }
 
@@ -367,11 +373,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     bool height_explicit=false;
     std::filesystem::path capture_frame_path;
     std::filesystem::path surface_preview_material;
-    std::filesystem::path sheet_material,sheet_output;
+    std::filesystem::path sheet_model,sheet_material,sheet_output;
     std::optional<std::wstring> comparison_name;
     std::optional<float> road_sheet_heading;
     std::optional<native_viewer::RoadComparison> comparison;
-    bool sheet_mode=false,cube_sheet=false;
+    bool sheet_mode=false;
     native_viewer::RoadSheetOptions road_sheet_options;
     HWND parent=nullptr;
     bool automatic=false,stdio_mode=false,initial_underground=false,initial_top=false,initial_night=false,trees_enabled=false,preview_fog=false;
@@ -383,6 +389,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(!GetModuleFileNameW(nullptr,executable_name,32768))throw std::runtime_error("Cannot locate viewer executable.");
         const auto executable_directory=std::filesystem::path(executable_name).parent_path();
         diagnostic_path=executable_directory/"native-viewer-error.log";
+        const auto has_operand=[&](int i) {
+            return i<argc && argv[i][0] && !std::wstring_view(argv[i]).starts_with(L"--");
+        };
         // Recognize automation before parsing so malformed API arguments never show a modal dialog.
         for(int i=1;i<argc;++i){
             const std::wstring_view arg=argv[i];
@@ -391,26 +400,35 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             // --road <definition.ini> is also the interactive editor's entry point.
             const bool road_mtl = arg==L"--road" && i+1<argc &&
                 _wcsicmp(std::filesystem::path(argv[i+1]).extension().c_str(),L".mtl")==0;
-            if(arg==L"--surface-sheet" || arg==L"--cube" || arg==L"--output" || arg==L"--name" || arg==L"--road-heading" || arg==L"--no-divider" || arg==L"--no-lights" || road_mtl)
+            // The adjacent two-path form is a sheet. The explicit --material
+            // option stays on the ordinary model/API path.
+            const bool positional_model = arg==L"--model" && has_operand(i+1) && has_operand(i+2);
+            if(arg==L"--surface-sheet" || arg==L"--cube" || arg==L"--output" || arg==L"--name" || arg==L"--road-heading" || arg==L"--no-divider" || arg==L"--no-lights" || road_mtl || positional_model)
                 sheet_mode=automatic=hidden=true;
         }
         if(sheet_mode && stdio_mode)throw std::invalid_argument("A material sheet is a standalone command and cannot use --stdio");
         if(stdio_mode)commands=std::make_unique<native_viewer::CommandServer>();
         for(int i=1;i<argc;++i){
             const std::wstring arg=argv[i];
-            if(sheet_mode && arg!=L"--road" && arg!=L"--cube" && arg!=L"--output" && arg!=L"--name" && arg!=L"--road-heading" && arg!=L"--no-divider" && arg!=L"--no-lights" && arg!=L"--game-root" && arg!=L"--hidden")
+            if(arg==L"--cube")throw std::invalid_argument("Use --model <file.nmf> <file.mtl> for model sheets.");
+            if(sheet_mode && arg!=L"--road" && arg!=L"--model" && arg!=L"--output" && arg!=L"--name" && arg!=L"--road-heading" && arg!=L"--no-divider" && arg!=L"--no-lights" && arg!=L"--game-root" && arg!=L"--hidden")
                 throw std::invalid_argument(sheet_usage);
             if(arg==L"--stdio")continue;
-            if(arg==L"--game-root" && i+1<argc)root=argv[++i];
-            else if(sheet_mode && (arg==L"--road" || arg==L"--cube")){
-                if(!sheet_material.empty())throw std::invalid_argument("Choose exactly one material sheet mode: --road or --cube");
-                if(i+1>=argc || std::wstring_view(argv[i+1]).starts_with(L"--"))
-                    throw std::invalid_argument("Pass a game MTL filename after --road or --cube");
-                cube_sheet=arg==L"--cube";
+            if(arg==L"--game-root" && has_operand(i+1))root=argv[++i];
+            else if(sheet_mode && (arg==L"--road" || arg==L"--model")){
+                if(!sheet_material.empty())
+                    throw std::invalid_argument("Choose one surface sheet: --road <file.mtl> or --model <file.nmf> <file.mtl>.");
+                if(arg==L"--model"){
+                    if(!has_operand(i+1) || !has_operand(i+2))
+                        throw std::invalid_argument("Pass an NMF and an MTL after --model to capture a sheet.");
+                    sheet_model=std::filesystem::absolute(argv[++i]);
+                }else if(!has_operand(i+1)){
+                    throw std::invalid_argument("Pass an MTL after --road to capture a sheet.");
+                }
                 sheet_material=std::filesystem::absolute(argv[++i]);
             }
             else if(sheet_mode && arg==L"--output"){
-                if(i+1>=argc)throw std::invalid_argument("--output requires a PNG filename");
+                if(!sheet_output.empty() || !has_operand(i+1))throw std::invalid_argument("Pass one output path after --output");
                 sheet_output=std::filesystem::absolute(argv[++i]);
             }
             else if(sheet_mode && arg==L"--name"){
@@ -425,8 +443,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             }
             else if(sheet_mode && arg==L"--no-divider")road_sheet_options.include_divider=false;
             else if(sheet_mode && arg==L"--no-lights")road_sheet_options.include_streetlights=false;
-            else if(arg==L"--model" && i+1<argc)model=std::filesystem::absolute(argv[++i]);
-            else if(arg==L"--material" && i+1<argc)material=std::filesystem::absolute(argv[++i]);
+            else if(arg==L"--model" && has_operand(i+1))model=std::filesystem::absolute(argv[++i]);
+            else if(arg==L"--material" && has_operand(i+1))material=std::filesystem::absolute(argv[++i]);
             else if(arg==L"--model-shader" && i+1<argc){const std::wstring value=argv[++i];initial_model_shader=native_viewer::parse_model_shader_profile(std::string(value.begin(),value.end()));}
             else if(arg==L"--terrain" && i+1<argc){const std::wstring value=argv[++i];initial_terrain=native_viewer::parse_terrain_preset(std::string(value.begin(),value.end()));}
             else if(arg==L"--water"){if(!initial_water)initial_water=native_viewer::WaterState{};initial_water->enabled=true;}
@@ -471,22 +489,28 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 if(end!=text.size() || !parent || !IsWindow(parent))throw std::runtime_error("--parent-hwnd must identify a live window");
                 embedded=true;automatic=true;
             }
-            else throw std::runtime_error("Usage: NativeViewer [--game-root path] [--stdio] [--parent-hwnd decimal] [--width n --height n] [--startup jsonl] [--frames n], or choose --road <material.mtl> or --cube <material.mtl> [--output <sheet.png>]");
+            else throw std::runtime_error(std::string("Usage: NativeViewer [--game-root path] [--stdio] [--parent-hwnd decimal] [--width n --height n] [--startup jsonl] [--frames n]. ")+sheet_usage);
         }
         LocalFree(argv);argv=nullptr;
         if(initial_phase && initial_time)throw std::invalid_argument("Choose either --phase or --time");
         if(sheet_mode){
-            if(!road_sheet_options.include_streetlights && (cube_sheet || _wcsicmp(sheet_material.extension().c_str(),L".mtl")!=0))
+            const bool model_sheet=!sheet_model.empty();
+            const bool road_sheet=!model_sheet && _wcsicmp(sheet_material.extension().c_str(),L".mtl")==0;
+            if(!road_sheet_options.include_streetlights && !road_sheet)
                 throw std::invalid_argument("--no-lights requires --road <material.mtl>");
-            if(!road_sheet_options.include_divider && (cube_sheet || _wcsicmp(sheet_material.extension().c_str(),L".mtl")!=0))
+            if(!road_sheet_options.include_divider && !road_sheet)
                 throw std::invalid_argument("--no-divider requires --road <material.mtl>");
-            if(road_sheet_heading && (cube_sheet || _wcsicmp(sheet_material.extension().c_str(),L".mtl")!=0))
+            if(road_sheet_heading && !road_sheet)
                 throw std::invalid_argument("--road-heading requires --road <material.mtl>");
+            if(sheet_material.empty())throw std::invalid_argument(sheet_usage);
             if(_wcsicmp(sheet_material.extension().c_str(),L".mtl")!=0 || !std::filesystem::is_regular_file(sheet_material))
-                throw std::invalid_argument("Use --road or --cube with an existing game MTL file");
-            if(comparison_name && (cube_sheet || !sheet_output.empty()))
+                throw std::invalid_argument("A surface sheet requires an existing .mtl file.");
+            if(model_sheet && (_wcsicmp(sheet_model.extension().c_str(),L".nmf")!=0 ||
+                !std::filesystem::is_regular_file(sheet_model)))
+                throw std::invalid_argument("A model sheet requires an existing .nmf file.");
+            if(comparison_name && (model_sheet || !sheet_output.empty()))
                 throw std::invalid_argument("--name requires a road material and writes viewer_sheet.png automatically. Omit --output.");
-            if(!comparison_name)sheet_output=surface_sheet_destination(sheet_output,cube_sheet);
+            if(!comparison_name)sheet_output=surface_sheet_destination(sheet_output,sheet_model);
             if(!root.empty())root=std::filesystem::absolute(root);
             width=comparison_name?2560:640;
             height=comparison_name?1600:400;
@@ -1168,13 +1192,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(sheet_mode){
             {
                 const auto runtime=content_root.empty()?root/L"WorldOverhaul":content_root;
-                const auto title=sheet_material.filename().wstring()+(cube_sheet?L"  ·  Cube":L"  ·  Road");
-                const auto prepared=roads->load_sheet_material(sheet_material);
-                native_viewer::SurfaceSheetImage sheet(width,height,scene.frame_device_resource(),title,prepared.settings,comparison.has_value());
+                const bool model_sheet=!sheet_model.empty();
+                const auto title=model_sheet?sheet_model.filename().wstring()+L"  \u00b7  "+sheet_material.filename().wstring():
+                    sheet_material.filename().wstring()+L"  \u00b7  Road";
+                const auto prepared=roads->load_sheet_material(sheet_material,model_sheet);
+                native_viewer::SurfaceSheetImage sheet(width,height,scene.frame_device_resource(),title,prepared.settings,comparison.has_value(),model_sheet);
                 Json frames;
-                if(cube_sheet)
-                    frames=native_viewer::capture_surface_sheet_model(native_viewer::stage_surface_sheet_cube(terrain_cache.directory()),
-                        prepared.native,engine,scene,draw_scene,sheet);
+                if(model_sheet)
+                    frames=native_viewer::capture_surface_sheet_model(sheet_model,prepared.native,engine,scene,draw_scene,sheet);
                 else
                     frames=native_viewer::capture_surface_sheet_road(sheet_material,prepared,runtime,
                         root/L"media_soviet",engine,scene,*roads,billboards,draw_scene,sheet,
@@ -1184,7 +1209,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 sheet.add_details(prepared.material_data,frames);
                 const auto output=comparison?comparison->staging_directory()/sheet_output.filename():sheet_output;
                 if(comparison)comparison->write_reports(prepared.material_data,frames,runtime,width,height);
-                native_viewer::save_sheet_with_metadata(output,prepared.material_data,std::move(frames),[&]{sheet.save(output);});
+                native_viewer::save_sheet_with_metadata(output,prepared.material_data,std::move(frames),[&]{sheet.save(output);},sheet_model);
                 if(comparison)comparison->publish();
             }
             release_renderer();

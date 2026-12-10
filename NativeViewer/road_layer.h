@@ -26,7 +26,7 @@ public:
     void initialize(EngineHost& host);
     // Releases native resources; CPU layers survive a device/window rebuild.
     void shutdown() noexcept;
-    SheetMaterial load_sheet_material(const std::filesystem::path& material);
+    SheetMaterial load_sheet_material(const std::filesystem::path& material, bool model_sheet = false);
     void replace(const std::vector<RoadPreviewLayer>& layers,
                  const std::map<std::filesystem::path, void*>& loaded_materials = {});
     void clear();

@@ -61,6 +61,7 @@ struct MaterialTexture {
 struct SheetLoad {
     SheetMaterial material;
     MaterialCaptureSources sources;
+    bool model_sheet{};
 };
 
 void read_sheet_setting(const std::string& token, std::istream& row, SheetMaterial& sheet) {
@@ -134,28 +135,33 @@ struct RoadLayer::Impl {
         const auto target=directory/("road-material-"+std::to_string(++serial)+".mtl");material_copies.push_back(target);
         std::ifstream input(source);if(!input)throw std::runtime_error("Cannot read road material");
         const auto media = media_root();
-        bool submaterial = false;
+        bool seen_submaterial = false;
+        bool capture_submaterial = false;
         std::ostringstream output;std::string line;
         while(std::getline(input,line)){
             if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
             std::istringstream row(line);std::string token;row>>token;
-            // A sheet compares one surface. A single native submaterial also
-            // applies to every part of the cube regardless of its NMF slot name.
+            // Road sheets compare a single surface. Model sheets retain the
+            // entire native material, while diagnostics describe slot group 0.
             if (sheet && token == "$SUBMATERIAL") {
-                if (submaterial) { output << "$END\n"; break; }
-                submaterial = true;
+                if (seen_submaterial && !sheet->model_sheet) { output << "$END\n"; break; }
+                capture_submaterial = !seen_submaterial;
+                seen_submaterial = true;
             }
-            if (sheet && submaterial && token == "$END") { output << line << "\n"; break; }
+            if (sheet && token == "$END") {
+                if (seen_submaterial && !sheet->model_sheet) { output << line << "\n"; break; }
+                capture_submaterial = false;
+            }
             if (const auto reference = read_texture_reference(token, row, source, media, visuals)) {
                 const auto resolved=material_texture_path(reference->path,directory,material_copies,staged_textures,native_asset_path);
-                if (sheet && submaterial) {
+                if (sheet && capture_submaterial) {
                     sheet->sources.slots[reference->slot] = {reference->path, token, reference->reference, resolved};
                     if (reference->slot < static_cast<int>(sheet->material.paths.size()))
                         sheet->material.paths[reference->slot] = reference->path;
                 }
                 if(token=="$TEXTURE_MTL")token="$TEXTURE";if(token=="$TEXTURE_NOMIP_MTL")token="$TEXTURE_NOMIP";output<<token<<" "<<reference->slot<<" "<<resolved<<"\n";
             } else {
-                if (sheet && submaterial) {
+                if (sheet && capture_submaterial) {
                     if (token == "$CUSTOMFLOAT" || token == "$CUSTOMVECTOR") {
                         std::string name;
                         if (row >> name) {
@@ -211,6 +217,9 @@ struct RoadLayer::Impl {
         }else if(fn<int(*)(void*,const char*,int,int)>("?Load@C3D_MATERIAL@@QEAAHPEBDW4_C3DFORMAT@@H@Z")(material,resolved_material(layer.material_path,sheet).c_str(),0,0)!=0)throw std::runtime_error("Cannot load road material");
         if(!fn<unsigned(*)(void*)>("?GetNumSubMaterials@C3D_MATERIAL@@QEAAIXZ")(material))throw std::invalid_argument("Road material contains no submaterials");
         fn<void(*)(void*,int)>("?SelectSubMaterial@C3D_MATERIAL@@QEAAXH@Z")(material,0);
+        // Model rendering owns its texture-slot behavior. A sheet must not add
+        // road fallback maps to the very material it will bind to the model.
+        if (sheet && sheet->model_sheet) return material;
         if(!fn<void*(*)(void*,unsigned)>("?TextureGet@C3D_MATERIAL@@QEAAPEAVC3DAPI_TEXTURE@@I@Z")(material,0))throw std::invalid_argument("Road material has no diffuse texture");
         for (unsigned index : {1u, 2u}) {
             const bool default_slot = sheet && sheet->material.paths[index].empty();
@@ -253,7 +262,7 @@ struct RoadLayer::Impl {
 RoadLayer::RoadLayer(const std::filesystem::path& staging_directory, const EnhancedVisuals& visuals)
     : impl_(std::make_unique<Impl>(staging_directory, visuals)) {}
 RoadLayer::~RoadLayer(){shutdown();}
-SheetMaterial RoadLayer::load_sheet_material(const std::filesystem::path& material) {
+SheetMaterial RoadLayer::load_sheet_material(const std::filesystem::path& material, bool model_sheet) {
     // C3D can create a material and texture handle even when decoding failed.
     // A batch capture must report that failure before publishing the sheet.
     auto& s = *impl_;
@@ -261,18 +270,20 @@ SheetMaterial RoadLayer::load_sheet_material(const std::filesystem::path& materi
     RoadPreviewLayer source;
     source.material_path = material;
     SheetLoad sheet;
+    sheet.model_sheet = model_sheet;
     auto& result = sheet.material;
     result.native = s.make_material(source, &sheet);
     const auto get_texture = s.fn<void*(*)(void*, unsigned)>("?TextureGet@C3D_MATERIAL@@QEAAPEAVC3DAPI_TEXTURE@@I@Z");
     const auto get_resource = s.fn<ID3D11Resource*(*)(void*)>("?GetTextureResource@C3DAPI_D3D11_TEXTURE@@QEAAPEAUID3D11Resource@@XZ");
     constexpr std::array names{"diffuse", "specular", "normal"};
     for (unsigned i = 0; i < result.textures.size(); ++i) {
+        if (model_sheet && result.paths[i].empty()) continue;
         auto* texture = get_texture(result.native, i);
         auto* resource = texture ? get_resource(texture) : nullptr;
         D3D11_RESOURCE_DIMENSION dimension{};
         if (resource) resource->GetType(&dimension);
         if (dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D)
-            throw std::invalid_argument(std::string("Road ") + names[i] + " map is not a loaded 2D texture");
+            throw std::invalid_argument(std::string(model_sheet ? "Model " : "Road ") + names[i] + " map is not a loaded 2D texture");
         result.textures[i] = static_cast<ID3D11Texture2D*>(resource);
     }
     result.material_data = capture_material(*s.host, result.native, material, sheet.sources);

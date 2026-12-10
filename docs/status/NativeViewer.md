@@ -1,5 +1,19 @@
 # NativeViewer status
 
+## Model sheets (2026-12-10)
+
+The installed viewer accepts `--model <file.nmf> <file.mtl>` for a sheet of
+eight daytime ground views, two daytime roof views and one right-side night
+view. The night view uses the same camera as the daytime right view.
+`--output` accepts a PNG filename or a folder and the viewer prints the
+completed PNG path. A JSON beside it records the material and all eleven poses.
+
+The Release model and road sheet smoke tests and the junction mesh test passed.
+The installed gameDev viewer rendered the fire station into a new output folder.
+Its sheet and camera records were checked. The separate camera policy test
+still fails its road top-view assertion at line 75, also reproduced on the
+unmodified parent revision `d4efca9`.
+
 ## Bridge type catalogue preview (2026-12-10)
 
 The asset editor can place a complete bridge specimen in the native bridge channel. The orbit camera frames the visible decks and supports above the waterline. The 512 × 512 catalogue capture uses its own fitted camera and restores the editing view. The installed steel truss editor and an isolated capture verified both deck sections, the three pillars and water reflections.

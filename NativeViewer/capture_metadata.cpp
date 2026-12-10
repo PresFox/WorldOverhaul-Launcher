@@ -160,7 +160,8 @@ void save_capture_with_metadata(const fs::path& image, const Json& metadata, con
     }
 }
 
-void save_sheet_with_metadata(const fs::path& sheet, const Json& material, Json frames, const std::function<void()>& save_images) {
+void save_sheet_with_metadata(const fs::path& sheet, const Json& material, Json frames,
+                              const std::function<void()>& save_images, const fs::path& model) {
     for (const auto& frame : frames.items()) {
         // Only named comparisons have separate full-resolution images. These
         // sidecars are still inside the comparison's private staging directory.
@@ -172,6 +173,10 @@ void save_sheet_with_metadata(const fs::path& sheet, const Json& material, Json 
     auto metadata = Json::Object();
     metadata.set("schemaVersion", Json::Integer(1));
     metadata.set("image", Json::String(filename_utf8(sheet)));
+    if (!model.empty()) {
+        const auto path = model.u8string();
+        metadata.set("model", Json::String(std::string(path.begin(), path.end())));
+    }
     metadata.set("material", material);
     metadata.set("frames", std::move(frames));
     save_capture_with_metadata(sheet, metadata, save_images);

@@ -324,6 +324,42 @@ Groups compare_poses(const std::array<const Json*,3>& frames) {
 }
 }
 
+ModelSheetDetails model_sheet_details(const updater::Json& material, const updater::Json& frames) {
+    ModelSheetDetails details;
+    material_groups(details.material,material);
+
+    std::array<const Json*,11> captures{};
+    for (const auto& frame : frames.items()) {
+        const auto row=frame.at("sheetRow").as_int64(), col=frame.at("sheetColumn").as_int64();
+        if (row<1 || row>4 || col<0 || col>2 || (row==4 && col==2))
+            throw std::invalid_argument("Invalid model sheet coordinates in frame metadata");
+        const auto index=static_cast<size_t>((row-1)*3+col);
+        if (captures[index]) throw std::invalid_argument("Duplicate camera pose in model sheet metadata");
+        captures[index]=&frame;
+    }
+
+    constexpr std::array phase_labels{L"Day",L"Night"};
+    for (auto label:phase_labels) details.luminance.push_back({label,{}});
+    for (size_t index=0; index<captures.size(); ++index) {
+        const auto* frame=captures[index];
+        const size_t phase=index==captures.size()-1?1:0;
+        if (!frame || frame->string_at("phase")!=(phase==0?"day":"night"))
+            throw std::invalid_argument("Model sheet frame has an unexpected lighting phase");
+        const auto pose=display(frame->find("pose"));
+        const auto& post=frame->at("post");
+        details.luminance[phase].lines.push_back({pose,
+            display(post.find("measuredLuminance"))+L" / "+display(post.find("adaptedLuminance"))});
+        if (details.lighting[phase].empty()) {
+            details.lighting_titles[phase]=std::wstring(phase_labels[phase])+L" lighting ("+pose+L")";
+            details.lighting[phase]=phase_facts(*frame);
+            std::erase_if(details.lighting[phase],[](const SheetDetailGroup& facts){
+                return facts.title.starts_with(L"Luminance");
+            });
+        }
+    }
+    return details;
+}
+
 SheetDetailPanels sheet_detail_panels(const updater::Json& material, const updater::Json& frames) {
     SheetDetailPanels panels;
     material_groups(panels[0],material);

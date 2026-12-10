@@ -93,9 +93,10 @@ SceneVector CameraController::orbit_pivot() const {
 float CameraController::orbit_elevation_limit() const noexcept {
     return mode_==CameraMode::CenterOrbit?pi/2:max_elevation;
 }
-float CameraController::bounds_fit_inset(const CameraState& state) const {
-    const float vertical_tangent=std::tan(viewer_vertical_fov_radians*.5f);
-    const float tangent=vertical_tangent*aspect_;
+float bounds_fit_inset(const ModelBounds& bounds, const CameraState& state, float aspect,
+                       float viewport_fraction, float near_clearance) {
+    const float vertical_tangent=std::tan(viewer_vertical_fov_radians*.5f)*viewport_fraction;
+    const float tangent=vertical_tangent*aspect;
     const SceneVector forward{std::sin(state.yaw)*std::cos(state.pitch),std::sin(state.pitch),std::cos(state.yaw)*std::cos(state.pitch)};
     const SceneVector right{std::cos(state.yaw),0,-std::sin(state.yaw)};
     const SceneVector up{-std::sin(state.yaw)*std::sin(state.pitch),std::cos(state.pitch),-std::cos(state.yaw)*std::sin(state.pitch)};
@@ -104,15 +105,18 @@ float CameraController::bounds_fit_inset(const CameraState& state) const {
     // viewport edge. Perspective depth matters in oblique views. Include the
     // vertical edges so rotating the road upright does not cap at its width.
     for(int corner=0;corner<8;++corner){
-        const SceneVector d{((corner&1)?zoom_bounds_.maximum.x:zoom_bounds_.minimum.x)-state.x,
-            ((corner&2)?zoom_bounds_.maximum.y:zoom_bounds_.minimum.y)-state.y,
-            ((corner&4)?zoom_bounds_.maximum.z:zoom_bounds_.minimum.z)-state.z};
+        const SceneVector d{((corner&1)?bounds.maximum.x:bounds.minimum.x)-state.x,
+            ((corner&2)?bounds.maximum.y:bounds.minimum.y)-state.y,
+            ((corner&4)?bounds.maximum.z:bounds.minimum.z)-state.z};
         const float depth=d.x*forward.x+d.y*forward.y+d.z*forward.z;
         const float horizontal=d.x*right.x+d.z*right.z;
         const float vertical=d.x*up.x+d.y*up.y+d.z*up.z;
-        inset=std::min(inset,depth-std::max(std::abs(horizontal)/tangent,std::abs(vertical)/vertical_tangent));
+        inset=std::min(inset,depth-std::max({std::abs(horizontal)/tangent,std::abs(vertical)/vertical_tangent,near_clearance}));
     }
     return inset;
+}
+float CameraController::bounds_fit_inset(const CameraState& state) const {
+    return native_viewer::bounds_fit_inset(zoom_bounds_,state,aspect_,1.f,0.f);
 }
 void CameraController::constrain_road_zoom(CameraState& state) const {
     if(mode_!=CameraMode::CenterOrbit||!road_zoom_limit_)return;

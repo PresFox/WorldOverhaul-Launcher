@@ -21,5 +21,5 @@ void record_sheet_frame(updater::Json& frames, const TerrainScene& scene, unsign
 void save_capture_with_metadata(const std::filesystem::path& image, const updater::Json& metadata,
                                 const std::function<void()>& save_image);
 void save_sheet_with_metadata(const std::filesystem::path& sheet, const updater::Json& material, updater::Json frames,
-                              const std::function<void()>& save_images);
+                              const std::function<void()>& save_images, const std::filesystem::path& model = {});
 }

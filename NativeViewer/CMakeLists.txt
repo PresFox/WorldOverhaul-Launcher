@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(WorldOverhaulNativeViewer LANGUAGES C CXX RC)
+project(WorldOverhaulNativeViewer LANGUAGES C CXX)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "NativeViewer requires a Windows x64 toolchain (also runnable under Wine).")
 endif()
@@ -99,9 +99,8 @@ if(CMAKE_HOST_WIN32)
     list(SORT windows_sdk_bins COMPARE NATURAL ORDER DESCENDING)
   endif()
 endif()
-get_filename_component(rc_compiler_dir "${CMAKE_RC_COMPILER}" DIRECTORY)
 find_program(NATIVE_VIEWER_FXC NAMES fxc.exe
-  HINTS "${rc_compiler_dir}" ENV WindowsSdkVerBinPath
+  HINTS ENV WindowsSdkVerBinPath
         "${windows_kits_root}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}" ${windows_sdk_bins}
   PATH_SUFFIXES x64
   DOC "Windows SDK shader compiler for NativeViewer effects" REQUIRED NO_CMAKE_FIND_ROOT_PATH)
@@ -117,10 +116,6 @@ add_custom_command(OUTPUT "${road_effect_header}"
   VERBATIM)
 target_sources(WorldOverhaulNativeViewer PRIVATE road_shader.cpp "${road_effect_header}")
 target_include_directories(WorldOverhaulNativeViewer PRIVATE "${road_effect_dir}")
-configure_file(surface_sheet_assets.rc.in surface_sheet_assets.rc @ONLY)
-set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/surface_sheet_assets.rc" PROPERTIES
-  OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/testcube.nmf")
-target_sources(WorldOverhaulNativeViewer PRIVATE surface_sheet_cube_asset.cpp "${CMAKE_CURRENT_BINARY_DIR}/surface_sheet_assets.rc")
 target_include_directories(WorldOverhaulNativeViewer PRIVATE ${TREE_CATALOGUE_ROOT} ../InjectorUpdater/src ${ROAD_PREVIEW_ROOT})
 set_target_properties(WorldOverhaulNativeViewer PROPERTIES
   OUTPUT_NAME "WorldOverhaul.NativeViewer"

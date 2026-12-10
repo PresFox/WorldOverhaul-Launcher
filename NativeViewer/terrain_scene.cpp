@@ -1195,8 +1195,7 @@ ModelBounds TerrainScene::place_material_preview_model(const std::filesystem::pa
     instance.resource=s.load_bound_mesh(std::filesystem::absolute(path),material);
     instance.bounds=instance.resource.bounds;
     const auto& bounds=instance.bounds;
-    // SetMaterial binds the native mesh as a whole. With a single submaterial
-    // C3D selects record zero for every authored draw group, even when names differ.
+    // Keep the authored material groups and pivot while centering the whole mesh on the ground.
     instance.state.id="material-preview";
     instance.state.model=instance.resource.model;
     instance.state.position={-(bounds.minimum.x+bounds.maximum.x)*.5f,
