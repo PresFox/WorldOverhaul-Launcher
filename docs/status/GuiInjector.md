@@ -1,6 +1,6 @@
 ## Model selection, materials and world coordinates (10 December 2026)
 
-Material settings now sits at the lower left of the model editors, with the submaterial label and dropdown together beneath the heading. Verified in the native Moscow single editor and in the 780 × 580 layout, where the model and material sections share a scrollbar. The light, electricity, assembly and surface checks passed, and the launcher DLL was updated in `gameDev`.
+In the light editor, Material settings and Lamps occupy the same lower row, with aligned borders and heading baselines. Their contents scroll independently below fixed headings. Verified in the native Moscow single editor with one and seven lamps and in the 780 × 580 layout. The light, electricity, assembly, surface and lane prop selector checks passed, and the launcher DLL was updated in `gameDev`.
 
 The light, electricity and assembly editors list model roles in a compact table. Selecting a model outlines its entry and switches the visible material settings. The dropdown lists the selected MTL's submaterials in file order. Each row shows the texture filename and adjustment for its slot.
 

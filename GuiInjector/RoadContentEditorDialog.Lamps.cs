@@ -19,6 +19,7 @@ internal sealed partial class RoadContentEditorDialog
     private static readonly IBrush LampCardPaper = Brush.Parse("#FCF9F1"), LampCardEdge = Brush.Parse("#C3BAA5"),
         SelectedLampPaper = Brush.Parse("#EEF8F9"), SelectedLampEdge = Brush.Parse("#167A91");
     private readonly List<Border> lampCards = [];
+    private readonly Button? addLamp;
 
     private void RefreshLamps(int selectedIndex = -1)
     {
@@ -43,16 +44,7 @@ internal sealed partial class RoadContentEditorDialog
         objectSettings.Children.Clear();
         lampCards.Clear();
         var lamps = draft.ActiveData["lamps"] as JsonArray;
-        var header = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
-        var heading = TitleText("Lamps");
-        heading.VerticalAlignment = VerticalAlignment.Center;
-        header.Children.Add(heading);
-        var add = Button("+ Add lamp", AddLamp, "saveAction");
-        add.Name = "AddViewerLamp";
-        add.IsEnabled = (lamps?.Count ?? 0) < 64;
-        Grid.SetColumn(add, 1);
-        header.Children.Add(add);
-        objectSettings.Children.Add(header);
+        if (addLamp != null) addLamp.IsEnabled = !draft.UsingMid && (lamps?.Count ?? 0) < 64;
         if (lamps != null)
             for (int i = 0; i < lamps.Count; i++)
             {
@@ -61,19 +53,20 @@ internal sealed partial class RoadContentEditorDialog
                 objectSettings.Children.Add(card);
             }
         HighlightLampCard(viewer.SelectedLampIndex);
+    }
 
-        void AddLamp()
-        {
-            if (draft.UsingMid || (lamps?.Count ?? 0) >= 64) return;
-            if (lamps == null) draft.ActiveData["lamps"] = lamps = new JsonArray();
-            Vector3 position = Vector3.Clamp(viewer.ModelCenter + LightModelPlacement.MeshShift(draft.Active),
-                new Vector3(-1000), new Vector3(1000));
-            lamps.Add(new JsonObject { ["offset_x"] = (double)position.X, ["offset_y"] = (double)position.Y,
-                ["offset_z"] = (double)position.Z, ["radius"] = 5, ["color"] = new JsonArray(255,255,255), ["strength"] = 1 });
-            RefreshLamps(lamps.Count - 1);
-            RefreshLampAppearance();
-            lampCards[^1].BringIntoView();
-        }
+    private void AddLamp()
+    {
+        var lamps = draft.ActiveData["lamps"] as JsonArray;
+        if (draft.UsingMid || (lamps?.Count ?? 0) >= 64) return;
+        if (lamps == null) draft.ActiveData["lamps"] = lamps = new JsonArray();
+        Vector3 position = Vector3.Clamp(viewer.ModelCenter + LightModelPlacement.MeshShift(draft.Active),
+            new Vector3(-1000), new Vector3(1000));
+        lamps.Add(new JsonObject { ["offset_x"] = (double)position.X, ["offset_y"] = (double)position.Y,
+            ["offset_z"] = (double)position.Z, ["radius"] = 5, ["color"] = new JsonArray(255,255,255), ["strength"] = 1 });
+        RefreshLamps(lamps.Count - 1);
+        RefreshLampAppearance();
+        lampCards[^1].BringIntoView();
     }
 
     private Border LampCard(JsonObject lamp, int index)

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 
@@ -17,20 +18,50 @@ internal class CatalogueAppearanceTable : Border
     {
         grid = new Grid { ColumnDefinitions = new ColumnDefinitions(columns) };
         if (title == null) Child = grid;
-        else FillSection(this, title, grid);
+        else
+        {
+            StyleSection(this, title);
+            Child = new StackPanel { Children = { Heading(title), grid } };
+        }
         AddRow(headings.Select(text => (Control)new TextBlock {
             Text = text, FontSize = 13, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center
         }).ToArray());
     }
 
-    internal static Border Section(string title, params Control[] children)
+    internal static Border ScrollableSection(string title, Control body, Control? action = null)
     {
         var section = new Border();
-        FillSection(section, title, children);
+        StyleSection(section, title);
+        var header = new Grid { ColumnDefinitions = new("*,Auto"), Children = { Heading(title) } };
+        if (action != null)
+        {
+            action.Margin = new(0, 3, 10, 3);
+            action.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(action, 1);
+            header.Children.Add(action);
+        }
+        var rows = new Grid { RowDefinitions = new("Auto,*") };
+        rows.RowDefinitions[0].SharedSizeGroup = "CatalogueSettingsHeader";
+        var scroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = body
+        };
+        Grid.SetRow(scroll, 1);
+        rows.Children.Add(header);
+        rows.Children.Add(scroll);
+        section.Child = rows;
         return section;
     }
 
-    static void FillSection(Border section, string title, params Control[] children)
+    static TextBlock Heading(string title) => new()
+    {
+        Text = title, FontSize = 17, FontWeight = FontWeight.SemiBold,
+        Margin = new(12, 8), VerticalAlignment = VerticalAlignment.Center
+    };
+
+    static void StyleSection(Border section, string title)
     {
         section.Background = Paper;
         section.BorderBrush = Edge;
@@ -38,10 +69,6 @@ internal class CatalogueAppearanceTable : Border
         section.CornerRadius = new CornerRadius(4);
         section.ClipToBounds = true;
         AutomationProperties.SetName(section, title);
-        var body = new StackPanel();
-        body.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeight.SemiBold, Margin = new(12, 8) });
-        foreach (var child in children) body.Children.Add(child);
-        section.Child = body;
     }
 
     internal static CatalogueAppearanceTable Assets()

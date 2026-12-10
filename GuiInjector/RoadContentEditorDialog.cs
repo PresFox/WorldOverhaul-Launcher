@@ -85,7 +85,6 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
             assets.Children.Add(Label("Authored top previews are preserved. Import a calibrated 20 pixels/metre PNG with its transparent margins and base marker."));
         }
         if(draft.Kind==RoadContentKind.Barriers)barrierPreview=new CatalogueBarrierPreview(viewer);
-        bool hasObjectSettings=lights||barrierPreview!=null||RoadContentLibrary.IsPole(draft.Kind)||draft.Kind==RoadContentKind.TreeHoles;
         Control? appearanceControls=null;
         if(draft.Eras.Count>0){
             eraSelector=CatalogueEditorLayout.EraSelector(draft.SelectedEra,SelectEra);
@@ -99,10 +98,19 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
                 appearanceControls=new StackPanel {Children={eraSelector,useMid}};
             }
         }
-        Control? settings=RoadContentLibrary.IsPole(draft.Kind)?Mark("Overhead wire height",objectSettings,()=>RoadContentRequirements.WireHeight(draft.Active)):
-            hasObjectSettings?objectSettings:null;
+        Control? settings=null;
+        if(lights){
+            addLamp=Button("+ Add lamp",AddLamp,"saveAction");
+            addLamp.Name="AddViewerLamp";
+            objectSettings.Margin=new(8);
+            var lamps=CatalogueAppearanceTable.ScrollableSection("Lamps",objectSettings,addLamp);
+            lamps.Name="LightLampsPanel";
+            settings=lamps;
+        }else if(RoadContentLibrary.IsPole(draft.Kind))
+            settings=Mark("Overhead wire height",objectSettings,()=>RoadContentRequirements.WireHeight(draft.Active));
+        else if(barrierPreview!=null||draft.Kind==RoadContentKind.TreeHoles)settings=objectSettings;
         layout=new CatalogueEditorLayout(Title,save,cancel,assets,viewer,details,adjustments:materialControls,
-            objectSettings:settings,eraSelector:appearanceControls,status:notifications,nextOnAppearance:lights);
+            objectSettings:settings,eraSelector:appearanceControls,status:notifications,nextOnAppearance:lights,alignSettings:lights);
         Content=layout;
         name.TextChanged+=(_,_)=>RefreshCompletion();
         if(lights)viewer.PointSelected+=HighlightLampCard;
@@ -265,9 +273,9 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
     }
     private void RefreshObjectSettings()
     {
+        if(draft.Kind==RoadContentKind.Lights){RefreshLampAppearance();return;}
         objectSettings.Children.Clear();
         if(barrierPreview!=null){objectSettings.Children.Add(barrierPreview);return;}
-        if(draft.Kind==RoadContentKind.Lights){RefreshLampAppearance();return;}
         if(RoadContentLibrary.IsPole(draft.Kind)){
             var appearance=draft.ActiveData;
             var height=Number("PoleWireHeight",appearance["wire_height"]?.Deserialize<double>()??RoadContentLibrary.DefaultWireHeight,0.01,1000);

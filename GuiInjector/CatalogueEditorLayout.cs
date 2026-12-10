@@ -21,7 +21,7 @@ internal sealed class CatalogueEditorLayout : Grid
     internal CatalogueEditorLayout(string title, Button save, Button cancel,
         Control assets, Control viewer, Control details, Control? adjustments = null,
         Control? objectSettings = null, Control? eraSelector = null, CatalogueNotificationArea? status = null,
-        bool nextOnAppearance = false)
+        bool nextOnAppearance = false, bool alignSettings = false)
     {
         EditorTitle = title;
         AutomationProperties.SetName(this, title);
@@ -53,32 +53,42 @@ internal sealed class CatalogueEditorLayout : Grid
             Children.Add(status);
         }
 
-        appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,*"), ColumnSpacing = 12, Margin = spacing };
-        // Model roles stay at the top and the active material sits against the bottom.
-        // In a short window the spacer collapses and both sections scroll together.
-        var left = new Grid { RowDefinitions = new(adjustments is CatalogueModelMaterialControls ? "Auto,*,Auto" : "Auto,Auto") };
-        left.Children.Add(assets);
-        if (adjustments != null)
+        appearance = new Grid { Name = "CatalogueAppearance", ColumnDefinitions = new("*,*"),
+            RowDefinitions = new("*,*"), ColumnSpacing = 12, RowSpacing = 8, Margin = spacing };
+        if (alignSettings && adjustments != null && objectSettings != null)
         {
-            var material = new Border { Padding = new(0, 10, 0, 0), Child = adjustments };
-            SetRow(material, left.RowDefinitions.Count - 1);
-            left.Children.Add(material);
+            appearance.Children.Add(new ScrollViewer { Content = assets,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            SetRow(adjustments, 1);
+            appearance.Children.Add(adjustments);
+            SetRow(objectSettings, 1);
+            SetColumn(objectSettings, 1);
+            appearance.Children.Add(objectSettings);
         }
-        var leftScroll = Scroll(left);
-        leftScroll.VerticalContentAlignment = VerticalAlignment.Stretch;
-        appearance.Children.Add(leftScroll);
-        // Half of the width and half of the height keep the preview in one quadrant
-        // as the launcher resizes. The controls below it scroll independently.
-        var scene = new Grid { RowDefinitions = new("*,*"), RowSpacing = 8 };
-        scene.Children.Add(viewer);
-        if (objectSettings != null)
+        else
         {
-            var settings = Scroll(objectSettings);
-            SetRow(settings, 1);
-            scene.Children.Add(settings);
+            var left = new Grid { RowDefinitions = new(adjustments is CatalogueModelMaterialControls ? "Auto,*,Auto" : "Auto,Auto") };
+            left.Children.Add(assets);
+            if (adjustments != null)
+            {
+                var material = new Border { Padding = new(0, 10, 0, 0), Child = adjustments };
+                SetRow(material, left.RowDefinitions.Count - 1);
+                left.Children.Add(material);
+            }
+            var leftScroll = Scroll(left);
+            leftScroll.VerticalContentAlignment = VerticalAlignment.Stretch;
+            SetRowSpan(leftScroll, 2);
+            appearance.Children.Add(leftScroll);
+            if (objectSettings != null)
+            {
+                var settings = Scroll(objectSettings);
+                SetRow(settings, 1);
+                SetColumn(settings, 1);
+                appearance.Children.Add(settings);
+            }
         }
-        SetColumn(scene, 1);
-        appearance.Children.Add(scene);
+        SetColumn(viewer, 1);
+        appearance.Children.Add(viewer);
         SetRow(appearance, 2);
         Children.Add(appearance);
 

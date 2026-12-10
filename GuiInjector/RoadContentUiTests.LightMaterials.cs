@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -43,41 +44,63 @@ internal static partial class RoadContentUiTests
             "submaterial dropdown shows every named MTL block, including a single choice");
         Check(choices.SelectedItem is string name && blocks.ContainsKey(name), "an existing submaterial is selected");
         CheckLightMaps(editor, blocks[(string)choices.SelectedItem!]);
-        if (draft.SelectedEra == "mid") CheckMaterialLayout(editor, choices);
+        if (draft.SelectedEra == "mid") CheckMaterialLayout(editor, choices, draft.ActiveData["lamps"]!.AsArray().Count);
     }
 
-    static void CheckMaterialLayout(Window editor, ComboBox choices)
+    static void CheckMaterialLayout(Window editor, ComboBox choices, int originalLampCount)
     {
         var host = (Window)editor.Owner!;
         var material = choices.GetVisualAncestors().OfType<CatalogueModelMaterialControls>().Single();
-        var pane = material.GetVisualAncestors().OfType<ScrollViewer>().First();
         var labels = material.GetVisualDescendants().OfType<TextBlock>();
         var heading = labels.Single(text => text.Text == "Material settings");
         var label = labels.Single(text => text.Text == "Submaterial");
         var model = Find<CatalogueModelTable>(editor,"LightModelsTable");
         var bump = Find<Slider>(editor,"CatalogueBumpStrength");
-        Rect Box(Control child) => new(child.TranslatePoint(default,pane)!.Value,child.Bounds.Size);
+        Rect Box(Control child) => new(child.TranslatePoint(default,editor)!.Value,child.Bounds.Size);
+        double Baseline(TextBlock title) => Box(title).Top + title.TextLayout.TextLines[0].Baseline;
+        static ScrollViewer Pane(Control child) => child.GetVisualAncestors().OfType<ScrollViewer>().First();
+        void CheckRow()
+        {
+            var lamps = Find<Border>(editor,"LightLampsPanel");
+            var lampsTitle = lamps.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "Lamps");
+            var left = Box(material.GetVisualDescendants().OfType<Border>().Single(b => AutomationProperties.GetName(b) == "Material settings"));
+            var right = Box(lamps);
+            Check(Math.Abs(left.Top - right.Top) < 2 && Math.Abs(left.Bottom - right.Bottom) < 2 &&
+                left.Right <= right.Left && Box(Pane(model)).Bottom <= left.Top + 1,
+                $"lower section borders align at {left.Top:F1}–{left.Bottom:F1} and {right.Top:F1}–{right.Bottom:F1}");
+            Check(Math.Abs(Baseline(heading) - Baseline(lampsTitle)) < 2,
+                $"lower section headings align at {Baseline(heading):F1} and {Baseline(lampsTitle):F1}");
+        }
+        void CheckReachable(Control child)
+        {
+            child.BringIntoView(); Pump(); editor.UpdateLayout();
+            var bounds = Box(child);
+            var viewport = Box(Pane(child));
+            Check(bounds.Top >= viewport.Top - 1 && bounds.Bottom <= viewport.Bottom + 1,
+                child.Name + " is fully reachable");
+        }
         var menu = Box(choices);
         var caption = Box(label);
         Check(Box(heading).Bottom <= menu.Top && caption.Right <= menu.Left &&
             Math.Abs(caption.Center.Y-menu.Center.Y) < 2 && menu.Width < material.Bounds.Width * .75,
             "Submaterial and its compact dropdown share one row below Material settings");
-        Check(Math.Abs(Box(material).Bottom-pane.Bounds.Height) < 2 && Math.Abs(Box(material).Left-Box(model).Left) < 2 &&
-            Box(model).Bottom < Box(material).Top && Box(bump).Bottom <= Box(material).Bottom,
-            "the full material panel sits at the bottom of the tall left column");
-
+        CheckRow();
         double width = host.Width, height = host.Height;
         try
         {
             host.Width=780; host.Height=580; Pump(); editor.UpdateLayout();
-            Check(Box(model).Bottom <= Box(material).Top, "the short layout keeps the model and material panels apart");
-            foreach (Control target in new Control[] { bump, Find<Button>(editor,"ChooseContentmodel") })
-            {
-                target.BringIntoView(); Pump(); editor.UpdateLayout();
-                var box = Box(target);
-                Check(box.Top >= -1 && box.Bottom <= pane.Bounds.Height + 1,
-                    target.Name + " is fully reachable in the compact editor");
-            }
+            CheckRow();
+            int lastLamp = originalLampCount + 6;
+            for (int i = originalLampCount; i < lastLamp; i++) Click(Find<Button>(editor,"AddViewerLamp"));
+            CheckReachable(bump);
+            var lastStrength = Find<NumericUpDown>(editor,$"Lamp{lastLamp}Strength");
+            var leftOffset = Pane(bump).Offset;
+            CheckReachable(lastStrength);
+            Check(Pane(lastStrength).Offset.Y > 0 && Pane(bump).Offset == leftOffset,
+                "scrolling to the last lamp leaves the material controls in place");
+            CheckRow();
+            CheckReachable(Find<Button>(editor,"ChooseContentmodel"));
+            for (int i = lastLamp; i > originalLampCount; i--) Click(Find<Button>(editor,$"RemoveLamp{i}"));
         }
         finally { host.Width=width; host.Height=height; Pump(); editor.UpdateLayout(); }
     }

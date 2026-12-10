@@ -29,6 +29,7 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
         this.selection = selection;
         this.changed = changed;
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        VerticalContentAlignment = VerticalAlignment.Stretch;
         refreshTimer.Tick += (_,_) => FlushPending();
         AutomationProperties.SetName(selector,"Submaterial");
         var picker = new Grid { ColumnDefinitions=new("Auto,*"), ColumnSpacing=8, Margin=new(12,0,12,6),
@@ -37,7 +38,7 @@ internal sealed class CatalogueModelMaterialControls : ContentControl, IDisposab
         Grid.SetColumn(selector,1);
         selector.MinWidth=148;
         picker.Children.Add(selector);
-        Content=CatalogueAppearanceTable.Section("Material settings",picker,values);
+        Content=CatalogueAppearanceTable.ScrollableSection("Material settings",new StackPanel { Children = { picker,values } });
         selector.SelectionChanged+=(_,_)=>{
             if(current!=null && selector.SelectedItem is string name && name!=selectedName) ShowMaterial(name);
         };
