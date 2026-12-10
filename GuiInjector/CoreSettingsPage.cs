@@ -115,9 +115,34 @@ public sealed partial class MainWindow
         return body;
     }
 
+    private static string SectionStateFile(string name) => "state/launcher/sections/" + name + ".state";
+
+    private bool SettingsSectionOpen(string name, bool defaultOpen)
+    {
+        string relative = SectionStateFile(name);
+        string key = Path.Combine(RuntimeRoot, relative);
+        if (menuOpenStates.TryGetValue(key, out bool open)) return open;
+        try {
+            string path = Configuration.Within(RuntimeRoot, relative);
+            var file = new FileInfo(path);
+            if (file.Exists && file.Length <= 8)
+                defaultOpen = File.ReadAllText(path).Trim() switch { "1" => true, "0" => false, _ => defaultOpen };
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            log.WriteException("Could not read settings section state: " + name, ex);
+        }
+        return menuOpenStates[key] = defaultOpen;
+    }
+
+    private void SaveSettingsSection(string name, bool open)
+    {
+        string relative = SectionStateFile(name);
+        menuOpenStates[Path.Combine(RuntimeRoot, relative)] = open;
+        Guard(() => Configuration.SaveAtomic(Configuration.Within(RuntimeRoot, relative), open ? "1\n" : "0\n"));
+    }
+
     private Button ComponentDisclosureButton(string name,string title,StackPanel body)
     {
-        body.IsVisible=menuOpenStates.GetValueOrDefault(name,true);
+        body.IsVisible=SettingsSectionOpen(name, true);
         var label=new TextBlock {Name=name+"ToggleLabel",FontSize=15,VerticalAlignment=VerticalAlignment.Center};
         var chevron=new PathIcon {Width=14,Height=14,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center};
         var up=Geometry.Parse("M0 6 L7 0 L14 6 L12.5 8 L7 3.2 L1.5 8 Z");
@@ -135,7 +160,7 @@ public sealed partial class MainWindow
         }
         toggle.Click+=(_,_)=>{
             body.IsVisible=!body.IsVisible;
-            menuOpenStates[name]=body.IsVisible;
+            SaveSettingsSection(name, body.IsVisible);
             UpdateToggle();
         };
         UpdateToggle();

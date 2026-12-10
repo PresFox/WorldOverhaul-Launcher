@@ -214,9 +214,9 @@ workarounds to make injection succeed.
   Core Editor configuration block both have the ContentEditor outline.
   The configuration card supplies the level outline for its settings and
   actions. Inside the card, use the ordinary setting-row and button styling.
-  All three blocks use the same disclosure control. Their bodies start
-  open in a new launcher session. Remember each menu’s last open or closed
-  state in the launcher window when navigating or rebuilding a page. Hiding
+  All three blocks use the same disclosure control. Their bodies start open
+  until the player changes them. Remember each settings block’s last open or
+  closed state for that installation across navigation and launcher restarts. Hiding
   a block preserves its controls and pending edits.
   Settings and configuration pages have Back
   and autosave valid changes after a short debounce, with a synchronous flush on

@@ -1,3 +1,9 @@
+## Settings sections remember their state (10 December 2026)
+
+The Core, Infrastructure, Traffic and road debug settings cards now remember whether they were open or closed after a launcher restart. The Change installation panel remembers its state too. A click saves that section’s preference under state/launcher/sections in the selected installation. First-time defaults still apply to sections the player has never changed.
+
+The Windows x64 Release build compiled without warnings. The launcher DLL was installed in gameDev and the WorldOverhaul window opened in launcher-only mode while the game was running. No tests were run at Martijn’s request.
+
 ## Walking settings in Player Traffic (10 December 2026)
 
 Infrastructure’s player Traffic section places Pedestrian speed and Walking time budget directly below Use surface walking speeds. Existing traffic.ini entries are edited in place, including files with the two walking directives under the Editor heading.

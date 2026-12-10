@@ -589,11 +589,11 @@ public sealed partial class MainWindow : Window
         page.Children.Add(Text("Selected game installation",true));
         page.Children.Add(Text(gameRoot,true));
         const string installationMenu = "SettingsChangeInstallation";
-        var change = new StackPanel { Spacing = 12, IsVisible = menuOpenStates.GetValueOrDefault(installationMenu) };
+        var change = new StackPanel { Spacing = 12, IsVisible = SettingsSectionOpen(installationMenu, false) };
         page.Children.Add(StyleLauncherAction(ActionButton("Change installation…",() =>
         {
             change.IsVisible = !change.IsVisible;
-            menuOpenStates[installationMenu] = change.IsVisible;
+            SaveSettingsSection(installationMenu, change.IsVisible);
         })));
         page.Children.Add(change);
         var input = new TextBox { Text = gameRoot }; change.Children.Add(input);
