@@ -1,3 +1,9 @@
+## Tutorial and hint switches (10 December 2026)
+
+Core, Infrastructure and droneCam have independent Enable tutorials and Enable hints checkboxes in General settings. Each writes `1` or `0` to its component’s settings.ini. All three default missing rows to enabled. Infrastructure uses numeric writes for all switches in its main settings.ini and still reads existing on/off rows. droneCam reads its switches at registration. Its activation switch continues to write to wo_packages.ini.
+
+The Windows x64 Release launcher compiled without warnings. Four offline suites passed in temporary installations, covering Core settings, Infrastructure settings, optional components and component menus. The checks exercised actual autosave, Back and reopen, numeric writes, defaults, UTF-8 BOM preservation and editing droneCam preferences while the component is disabled.
+
 ## Road debug overlay and rail dynamics (10 December 2026)
 
 Infrastructure player settings expose rail dynamics under Rail and the road debug overlay under Traffic. The overlay's configuration button opens a separate page when enabled. Its eight numeric settings use bounded sliders. The startup overlays and panel shortcut use fixed choices. A sparse route_debug.ini retains its inherited light setting until the player changes it.

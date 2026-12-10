@@ -6,6 +6,7 @@ namespace WorldOverhaul.Injector;
 public sealed partial class MainWindow
 {
     private const string ComponentConfigPrefix = "mod_config_";
+    private const string DronecamMenuRoute = ComponentConfigPrefix + "dronecam.menu";
     private sealed record SidebarComponent(string Id, string Route, string Label, InstalledComponentEntry? Installed)
     {
         internal bool Registered => Installed?.Enabled.HasValue == true;
@@ -40,6 +41,8 @@ public sealed partial class MainWindow
                 route = key;
             } else {
                 menu.Add(new(route, "root", label));
+                if (key == "dronecam" && descriptor != null)
+                    menu.Add(new(DronecamMenuRoute, route, "Additional settings"));
             }
             if (listedIds.Contains(id)) componentConfigRoutes.Add(new(id,route,label,installed));
         }
@@ -68,12 +71,13 @@ public sealed partial class MainWindow
         return null;
     }
 
-    private void ComponentConfigPage(string componentId)
+    private void ComponentConfigPage(string componentId, bool descriptorOnly = false)
     {
         string runtime = RuntimeRoot, branch = injectorConfig.Settings.ReleaseBranch;
-        string route = ComponentConfigPrefix + componentId;
+        string route = descriptorOnly ? DronecamMenuRoute : ComponentConfigPrefix + componentId;
         string? parent = menu.FirstOrDefault(entry => entry.Id == route)?.Parent;
-        string returnPage = parent is "core" or "infrastructure" ? parent : "home";
+        string returnPage = descriptorOnly ? ComponentConfigPrefix + componentId
+            : parent is "core" or "infrastructure" ? parent : "home";
         bool hasMenu = componentMenuIds.Contains(componentId);
         installedComponents.TryGetValue(componentId, out var installed);
         if (!hasMenu && installed != null && InstalledComponents.KnownKind(componentId) == "diagnostics") {
@@ -82,12 +86,29 @@ public sealed partial class MainWindow
             return;
         }
         page.Children.Add(SettingsBackButton(returnPage));
+        if (!descriptorOnly && installed != null && componentId.Equals("dronecam", StringComparison.OrdinalIgnoreCase)) {
+            page.Children.Add(new TextBlock { Text = installed.Label, Classes = { "heading" } });
+            OptionalComponentSwitch(componentId, installed.Label);
+            var playerSettings = new StackPanel();
+            var guidanceCard = Panel(playerSettings);
+            UiAudience.SetMinimumMode(guidanceCard, LauncherMode.Player);
+            page.Children.Add(guidanceCard);
+            CurrentSettingsPage("dronecam/settings.ini", [
+                new CurrentField("", "General settings", GroupName:"DronecamGeneralSettings"),
+                new CurrentField("tutorials", "Enable tutorials", Choices:["1","0"], Accept:value => value is "1" or "0", DefaultValue:"1", InlineComments:false,
+                    Help:"Show step-by-step lessons when you first build a camera route, edit waypoints or record a film."),
+                new CurrentField("hints", "Enable hints", Choices:["1","0"], Accept:value => value is "1" or "0", DefaultValue:"1", InlineComments:false,
+                    Help:"Show short tips while you place waypoints or preview a camera route.")
+            ], target:playerSettings, showDefaults:false, allowMissing:true, firstOccurrenceWins:true);
+            if (hasMenu) {
+                var additional = EditorActionButton("Additional component settings", () => Navigate(DronecamMenuRoute), "configurationAction");
+                additional.Name = "OpenDronecamMenu";
+                page.Children.Add(additional);
+            }
+            return;
+        }
         if (!hasMenu && installed != null) {
             page.Children.Add(new TextBlock { Text = installed.Label, Classes = { "heading" } });
-            if (InstalledComponents.KnownKind(componentId) == "dronecam") {
-                OptionalComponentSwitch(componentId, installed.Label);
-                return;
-            }
             page.Children.Add(new TextBlock { Name = "ComponentConfigUnavailable", TextWrapping = TextWrapping.Wrap,
                 Text = "No settings are available for this component yet." });
             if (installed.Enabled == false) page.Children.Add(Text("This component is disabled.", true));

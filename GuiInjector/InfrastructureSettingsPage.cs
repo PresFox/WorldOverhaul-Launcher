@@ -12,8 +12,7 @@ public sealed partial class MainWindow
         StackPanel? traffic=null;
         try {
             string original=BeginAdvancedSettings("infrastructure/settings.ini",out var attach,target:saveFeedback);
-            var visibleKeys=InfrastructureSettingsConfiguration.Keys.Where(k=>k!="DISABLE_ROUTED_PLACEMENT").ToArray();
-            var initial=visibleKeys.ToDictionary(k=>k,k=>InfrastructureSettingsConfiguration.Read(original,k),StringComparer.OrdinalIgnoreCase);
+            if (original.Contains('\0')) throw new InvalidDataException("Infrastructure settings.ini contains a NUL byte.");
             var edits=new Dictionary<string,decimal>(StringComparer.OrdinalIgnoreCase);
             const string capacityKey="border_connection_capacity_mw";
             string initialCapacity=CurrentSettingsText.Read(original,capacityKey)??"18";
@@ -23,7 +22,6 @@ public sealed partial class MainWindow
                 return capacityEdit==null?text:CurrentSettingsText.Set(text,capacityKey,capacityEdit);
             }
             void Validate(){
-                string text=Export();foreach(string key in visibleKeys)InfrastructureSettingsConfiguration.Read(text,key);
                 if(capacityEdit!=null&&(!double.TryParse(capacityEdit,NumberStyles.Float,CultureInfo.InvariantCulture,out double mw)||!double.IsFinite(mw)||mw<18))
                     throw new InvalidDataException("Border power connection capacity must be at least 18 MW.");
             }
@@ -38,13 +36,24 @@ public sealed partial class MainWindow
                 return row;
             }
             void Toggle(StackPanel section,string key,string name,string label,string help,Button? configure=null){
+                decimal initial;
+                bool editable = true;
+                try
+                {
+                    initial = InfrastructureSettingsConfiguration.Read(original, key);
+                }
+                catch (IOException)
+                {
+                    initial = InfrastructureSettingsConfiguration.DefaultEnabled(key) ? 1 : 0;
+                    editable = false;
+                    help += $" The game uses its default because the {key.ToLowerInvariant()} entry in settings.ini is invalid or repeated.";
+                }
                 var row=Row(section,label,help);
-                var toggle=new CheckBox{Name=name,IsChecked=initial[key]==1,VerticalAlignment=VerticalAlignment.Center};
+                var toggle=new CheckBox{Name=name,IsChecked=initial==1,IsEnabled=editable,VerticalAlignment=VerticalAlignment.Center};
                 AutomationProperties.SetName(toggle,label);
                 toggle.IsCheckedChanged+=(_,_)=>{
                     bool enabled=toggle.IsChecked==true;
-                    decimal value=enabled?1:0;
-                    if(value==initial[key])edits.Remove(key);else edits[key]=value;
+                    edits[key]=enabled?1:0;
                     if(configure!=null)configure.IsVisible=enabled;
                     autosave.Schedule();
                 };
@@ -61,6 +70,10 @@ public sealed partial class MainWindow
             }
             var general=AddConfigurationSection(target,"InfrastructureGeneralSettings","General settings");
             Toggle(general,"CLICK_TO_BUILD","ClickToBuild","Start builders in click-to-build mode","Click the start point, then each following point. The builder's Drag / Click buttons change this for the current game only.");
+            Toggle(general, InfrastructureSettingsConfiguration.TutorialsKey, "InfrastructureTutorials",
+                "Enable tutorials", "Show lessons for Infrastructure features such as using the builder panel and building monorail.");
+            Toggle(general, InfrastructureSettingsConfiguration.HintsKey, "InfrastructureHints",
+                "Enable hints", "Show short tips above the pointer as you pick up and use Infrastructure tools.");
             var road=AddConfigurationSection(target,"InfrastructureRoadSettings","Road");
             Toggle(road,"DISABLE_ONE_WAY_ARROWS","DisableOneWayArrows","Hide painted one-way arrows","Hide direction arrows on roads and bridge decks. Turn arrows, crossings, stop lines and yield markings remain visible.");
             var rail=AddConfigurationSection(target,"InfrastructureRailSettings","Rail");

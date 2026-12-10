@@ -27,7 +27,9 @@ Select your start date
 startDate=[CHOICE:1920:1930:1940]
 ```
 
-Use keys and choices supported by the component. The launcher embeds `distribution/bin-exp/diagnostics.menu` as its default descriptor for registered Diagnostics. A `diagnostics.menu` beside the registered DLL takes precedence. If the descriptor changes or the package adds or removes its override while the page is open, reopen the page before saving. Both sources write settings under `WorldOverhaul/config/diagnostics/`. Other components supply their own menus. The launcher never loads a component DLL to display its page. Dronecam currently has no settings file. Its host page offers an enable/disable switch for its existing Loader registration.
+Use keys and choices supported by the component. The launcher embeds `distribution/bin-exp/diagnostics.menu` as its default descriptor for registered Diagnostics. A `diagnostics.menu` beside the registered DLL takes precedence. If the descriptor changes or the package adds or removes its override while the page is open, reopen the page before saving. Both sources write settings under `WorldOverhaul/config/diagnostics/`. Other components supply their own menus. The launcher never loads a component DLL to display its page.
+
+The droneCam page offers an activation switch for its Loader registration and two independent player settings. **Enable tutorials** and **Enable hints** write `1` or `0` to `WorldOverhaul/config/dronecam/settings.ini`. Both default to enabled. When a package supplies a `dronecam.menu`, **Additional component settings** opens that menu.
 
 Host usage starts with `ModConfigDescriptor.Parse(text, descriptorFilename)`, then `ModConfigDocument(componentConfigDirectory, descriptor)` and `ModConfigPageView(document)`. The host supplies the assigned component config directory and owns navigation and discard handling. Flush the view's autosave before leaving and dispose it when leaving. Create a fresh document to reload after an external edit. Show open and parse errors on the affected page.
 

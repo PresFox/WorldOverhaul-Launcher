@@ -116,16 +116,14 @@ internal static class OptionalComponentSettingsTests
             Open("dronecam");
             Check(DronecamSidebarStatus() == "Enabled", "Dronecam's sidebar state did not match its saved registration.");
             Check(Find<ToggleSwitch>("ComponentEnabled_dronecam") is { IsChecked: true, IsEnabled: true }, "Dronecam switch was not enabled independently of third-party DLL support.");
-            // ToggleSwitch derives from Button, and its template can introduce
-            // more controls. Inspect authored controls and allow the switch and Back.
             var authoredControls = page.GetVisualDescendants().OfType<Control>().Where(control => control.TemplatedParent == null).ToArray();
             Check(authoredControls.OfType<ToggleSwitch>().Count() == 1
                 && Find<TextBlock>("ComponentSwitchStatus") != null
-                && !authoredControls.Any(control => control is TextBox or CheckBox or NumericUpDown or ComboBox or ModConfigPageView)
-                && authoredControls.OfType<Button>().Count(control => control.Content is "Back") == 1
-                && !authoredControls.OfType<Button>().Any(control => control is not ToggleSwitch && control.Content is not "Back"),
-                "Dronecam page contains controls outside its switch and Back: "
-                    + string.Join(", ", authoredControls.Select(control => control.GetType().Name + "(" + control.Name + ")")));
+                && authoredControls.OfType<CheckBox>().Count() == 2
+                && Find<CheckBox>("CurrentSetting_tutorials") is { IsChecked: true, IsThreeState: false }
+                && Find<CheckBox>("CurrentSetting_hints") is { IsChecked: true, IsThreeState: false }
+                && authoredControls.OfType<Button>().Count(control => control.Content is "Back") == 1,
+                "Dronecam must have an activation switch, two independent guidance settings and Back.");
             Check(File.ReadAllBytes(registryPath).SequenceEqual(original), "Opening Dronecam UI changed the registry.");
             Toggle(false);
             Check(DronecamSidebarStatus() == "Disabled", "Disabling Dronecam did not refresh its sidebar state.");
@@ -147,6 +145,58 @@ internal static class OptionalComponentSettingsTests
                 && File.ReadAllBytes(registryPath).SequenceEqual(external), "UI conflict did not roll back and preserve external edits.");
             Check(!Directory.Exists(Path.Combine(runtime, "config", "dronecam")), "Dronecam UI created settings.ini or a config directory.");
 
+            // Guidance preferences can be prepared even while the component itself is disabled.
+            Back();
+            Open("dronecam");
+            Toggle(false);
+            byte[] disabledRegistry = File.ReadAllBytes(registryPath);
+            string droneSettings = Path.Combine(runtime, "config", "dronecam", "settings.ini");
+            Find<CheckBox>("CurrentSetting_tutorials").IsChecked = false;
+            Back();
+            byte[] tutorialsOnly = File.ReadAllBytes(droneSettings);
+            Check(File.ReadAllText(droneSettings) == "tutorials=0\n",
+                "Changing droneCam tutorials must write only the numeric tutorial row.");
+            Open("dronecam");
+            Check(Find<CheckBox>("CurrentSetting_tutorials").IsChecked == false && Find<CheckBox>("CurrentSetting_hints").IsChecked == true,
+                "Dronecam tutorial preference did not reopen independently of hints.");
+            Find<CheckBox>("CurrentSetting_hints").IsChecked = false;
+            Back();
+            Check(File.ReadAllBytes(droneSettings).SequenceEqual(tutorialsOnly.Concat(Encoding.UTF8.GetBytes("hints=0\n"))) &&
+                File.ReadAllBytes(registryPath).SequenceEqual(disabledRegistry), "Editing hints changed component activation or failed to save.");
+            Open("dronecam");
+            Check(Find<CheckBox>("CurrentSetting_tutorials").IsChecked == false && Find<CheckBox>("CurrentSetting_hints").IsChecked == false,
+                "Dronecam did not retain both saved preferences.");
+            Toggle(true);
+            Back();
+
+            // A Workshop-supplied menu can edit the same file. Each page reopens the latest saved bytes.
+            Write(runtime, "bin/dronecam.menu", "$HEADER \"Camera settings\"\n$FILE \"settings.ini\"\nRoute name\nroute=[TEXTBOX]\n");
+            typeof(MainWindow).GetMethod("BuildNavigation", privateInstance)!.Invoke(host, null);
+            Open("dronecam");
+            page.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "OpenDronecamMenu")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Find<TextBox>("ModConfig_route").Text = "Evening flight";
+            Dispatcher.UIThread.RunJobs();
+            Back();
+            Find<CheckBox>("CurrentSetting_hints").IsChecked = true;
+            Back();
+            Check(CurrentSettingsText.Read(File.ReadAllText(droneSettings), "route") == "Evening flight" &&
+                CurrentSettingsText.Read(File.ReadAllText(droneSettings), "hints") == "1" &&
+                File.ReadAllBytes(registryPath).SequenceEqual(external), "Dronecam overwrote menu settings or changed registration.");
+
+            const string mixedDroneSettings = "# Keep this comment\r\n  TUTORIALS = 0 \r\ntutorials=1\r\nhints=off\r\n";
+            Write(runtime, "config/dronecam/settings.ini", mixedDroneSettings, bom:true);
+            Open("dronecam");
+            Check(Find<CheckBox>("CurrentSetting_tutorials").IsChecked == false && Find<CheckBox>("CurrentSetting_hints").IsChecked == true,
+                "Dronecam must use the first tutorial row and default unsupported hint values to enabled.");
+            Check(File.ReadAllBytes(droneSettings).SequenceEqual(WithBom(mixedDroneSettings)), "Opening droneCam rewrote the settings.");
+            Find<CheckBox>("CurrentSetting_tutorials").IsChecked = true;
+            Find<CheckBox>("CurrentSetting_hints").IsChecked = false;
+            Back();
+            Check(File.ReadAllBytes(droneSettings).SequenceEqual(WithBom(mixedDroneSettings.Replace(" = 0 ", " = 1 ").Replace("hints=off", "hints=0"))),
+                "Dronecam must edit the active rows numerically while preserving comments, BOM, duplicate rows and layout.");
+
             Open("diagnostics");
             Check(Find<CheckBox>("ModConfig_performance_display").IsChecked == false
                 && Find<CheckBox>("ModConfig_performance_log").IsChecked == true
@@ -162,7 +212,7 @@ internal static class OptionalComponentSettingsTests
             Check(Find<CheckBox>("ModConfig_performance_display").IsChecked == true && !page.GetVisualDescendants().OfType<ModConfigPageView>().Single().HasUnsavedChanges, "Diagnostics change did not reopen cleanly.");
             Check(File.ReadAllBytes(menuPath).SequenceEqual(descriptor), "Tests changed the authored descriptor.");
             host.Close(); Dispatcher.UIThread.RunJobs(); window = null;
-            string result = $"PASS: {checks} optional-component assertions. Dronecam switch preservation/conflicts/UI rollback and authored Diagnostics menu save/reopen. Isolated fixtures only; no DLL execution or installed configuration writes.\nMenu: {menuPath}\nFixtures: {fixture}\n";
+            string result = $"PASS: {checks} optional-component assertions. Dronecam activation, independent guidance preferences, and Workshop menu save/reopen. Diagnostics menu save/reopen. Isolated fixtures only.\nMenu: {menuPath}\nFixtures: {fixture}\n";
             File.WriteAllText(Path.Combine(fixture, "results.txt"), result);
             Console.WriteLine(result);
             return 0;

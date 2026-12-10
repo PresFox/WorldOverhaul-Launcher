@@ -7,19 +7,19 @@ namespace WorldOverhaul.Injector;
 public sealed partial class MainWindow
 {
     private sealed record CurrentSlider(int Minimum,int Maximum,int DefaultValue,string Unit);
-    private sealed record CurrentField(string Key,string Label,string? Section=null,string[]? Choices=null,Func<string,bool>? Accept=null,string? Help=null,string? GroupName=null,CurrentSlider? Range=null,string? DefaultValue=null,bool SelectOnly=false,LauncherMode MinimumMode=LauncherMode.Player);
+    private sealed record CurrentField(string Key,string Label,string? Section=null,string[]? Choices=null,Func<string,bool>? Accept=null,string? Help=null,string? GroupName=null,CurrentSlider? Range=null,string? DefaultValue=null,bool SelectOnly=false,LauncherMode MinimumMode=LauncherMode.Player,bool InlineComments=true);
     private void CurrentSettingsPage(string file,IEnumerable<CurrentField> fields,string returnPage="infrastructure",
-        StackPanel? target=null,bool showDefaults=true,bool corePage=false)
+        StackPanel? target=null,bool showDefaults=true,bool corePage=false,bool allowMissing=false,bool firstOccurrenceWins=false)
     {
         var destination=target??page;
         bool inline=target!=null;
         StackPanel? playerConfiguration=null;
         var feedback=target;
         if(corePage)(playerConfiguration,feedback)=AddCorePlayerConfiguration(destination);
-        string original=BeginAdvancedSettings(file,out var attach,inline?null:returnPage,feedback);
+        string original=BeginAdvancedSettings(file,out var attach,inline?null:returnPage,feedback,allowMissing:allowMissing);
         var edits=new Dictionary<CurrentField,string?>();
-        string? Read(CurrentField f)=>CurrentSettingsText.Read(original,f.Key,f.Section);
-        string Export(){string text=original;foreach(var pair in edits)text=CurrentSettingsText.Set(text,pair.Key.Key,pair.Value,pair.Key.Section);return text;}
+        string? Read(CurrentField f)=>CurrentSettingsText.Read(original,f.Key,f.Section,f.InlineComments,firstOccurrenceWins);
+        string Export(){string text=original;foreach(var pair in edits)text=CurrentSettingsText.Set(text,pair.Key.Key,pair.Value,pair.Key.Section,pair.Key.InlineComments,firstOccurrenceWins);return text;}
         void Validate(){foreach(var pair in edits)if(pair.Value!=null&&pair.Key.Accept!=null&&!pair.Key.Accept(pair.Value))throw new InvalidDataException("Invalid value for "+pair.Key.Label+".");if(corePage&&edits.Keys.Any(f=>f.Key is "old" or "mid" or "late" or "eraOn")){string updated=Export();if(new[]{"old","mid","late"}.Any(k=>CurrentSettingsText.Read(updated,k)!=null)){var ranges=CoreEraRanges.Parse(updated);if(ranges.Error!=null)throw new InvalidDataException(ranges.Error);}}}
         var autosave=attach(Export,Validate);
         void ChangeField(CurrentField field,string? value)
@@ -99,8 +99,8 @@ public sealed partial class MainWindow
             var row=new StackPanel {Spacing=6};
             var line=new Grid{ColumnDefinitions=new(showDefaults?"*,Auto,Auto":"*,Auto"),ColumnSpacing=12};
             var label=Text(field.Label);label.VerticalAlignment=VerticalAlignment.Center;
-            if(corePage){label.FontSize=17;label.FontWeight=FontWeight.SemiBold;label.Foreground=Brush.Parse("#252B26");}
-            var caption=new StackPanel {Spacing=corePage?6:4,VerticalAlignment=VerticalAlignment.Center};caption.Children.Add(label);
+            if(group!=null){label.FontSize=17;label.FontWeight=FontWeight.SemiBold;label.Foreground=Brush.Parse("#252B26");}
+            var caption=new StackPanel {Spacing=group!=null?6:4,VerticalAlignment=VerticalAlignment.Center};caption.Children.Add(label);
             line.Children.Add(caption);row.Children.Add(line);
             string? initial=Read(field);
             void Change(string? value)=>ChangeField(field,value);
@@ -137,10 +137,14 @@ public sealed partial class MainWindow
                 clear=()=>{selector.SelectedItem=field.DefaultValue;Change(null);};
             } else if(field.Choices is {Length:2} && field.Accept!=null && (field.Choices.Contains("0")||field.Choices.Contains("off")||field.Choices.Contains("OFF"))) {
                 string on=field.Choices.First(v=>v is "1" or "on" or "ON"),off=field.Choices.First(v=>v is "0" or "off" or "OFF");
-                bool? initialState=initial==null||!field.Accept(initial)?null:initial.Trim('"').ToLowerInvariant() is "1" or "on" or "true";
-                var toggle=new CheckBox{Name="CurrentSetting_"+field.Key,IsThreeState=true,IsChecked=initialState,Content="",VerticalAlignment=VerticalAlignment.Center};
-                toggle.IsCheckedChanged+=(_,_)=>Change(toggle.IsChecked is bool state?state?on:off:null);
-                ToolTip.SetTip(toggle,"Checked: on. Unchecked: off. Indeterminate: component default or unsupported saved value.");Grid.SetColumn(toggle,1);line.Children.Add(toggle);clear=()=>{toggle.IsChecked=null;Change(null);};
+                bool? defaultState=field.DefaultValue==on?true:field.DefaultValue==off?false:null;
+                bool initialValid=initial!=null&&field.Accept(initial);
+                bool? initialState=initialValid?initial!.Trim('"').ToLowerInvariant() is "1" or "on" or "true":defaultState;
+                var toggle=new CheckBox{Name="CurrentSetting_"+field.Key,IsThreeState=defaultState==null,IsChecked=initialState,Content="",VerticalAlignment=VerticalAlignment.Center};
+                Avalonia.Automation.AutomationProperties.SetName(toggle,field.Label);
+                toggle.IsCheckedChanged+=(_,_)=>Change(toggle.IsChecked switch { true=>on,false=>off,null=>null });
+                if(defaultState==null)ToolTip.SetTip(toggle,"Checked: on. Unchecked: off. Indeterminate: component default or unsupported saved value.");
+                Grid.SetColumn(toggle,1);line.Children.Add(toggle);clear=()=>{toggle.IsChecked=defaultState;Change(null);};
             } else {
                 string? shown=initial??field.DefaultValue;
                 var input=new TextBox {Name="CurrentSetting_"+field.Key,Text=shown,Watermark="Component default",Width=inline?160:250,VerticalAlignment=VerticalAlignment.Center};
@@ -160,7 +164,7 @@ public sealed partial class MainWindow
             }
             if(field.Help!=null){
                 var help=Text(field.Help,true);
-                if(corePage){help.FontSize=14;help.LineHeight=20;}
+                if(group!=null){help.FontSize=14;help.LineHeight=20;}
                 (inline?caption:row).Children.Add(help);
             }
             if(initial!=null&&field.Accept!=null&&!field.Accept(initial))row.Children.Add(Text("The saved value is not supported. It remains unchanged until edited.",true));
@@ -186,6 +190,10 @@ public sealed partial class MainWindow
             new CurrentField("","General settings",GroupName:"CoreGeneralSettings"),
             new CurrentField("enhancedVisuals","Use enhanced scenery",Choices:["1","0"],Accept:CoreBoolean,Help:"Uses Lex713's replacement terrain and grass textures, sky and weather visuals, plus snow and daylight adjustments."),
             new CurrentField("loadEditorBuildings","Use buildings from your local editor",Choices:["1","0"],Accept:CoreBoolean,Help:"Turn this on to try your own building projects in your republic while you work on them. These buildings become available in a normal game, outside the building editor."),
+            new CurrentField("tutorials","Enable tutorials",Choices:["1","0"],Accept:CoreBoolean,DefaultValue:"1",InlineComments:false,
+                Help:"Shows step-by-step lessons for WorldOverhaul Core features."),
+            new CurrentField("hints","Enable hints",Choices:["1","0"],Accept:CoreBoolean,DefaultValue:"1",InlineComments:false,
+                Help:"Controls tips supplied by Core. Core currently ships without hints."),
             new CurrentField("eraOn","Enable the era system",Choices:["1","0"],Accept:CoreBoolean),
             new CurrentField("toolLockerEnabled","Enable ToolLocker",Choices:["1","0"],Accept:CoreBoolean,DefaultValue:"1"),
             new CurrentField("hideDLC","Hidden DLCs",Accept:CoreDlcVisibility.IsValidSelection),

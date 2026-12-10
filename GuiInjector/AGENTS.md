@@ -196,9 +196,11 @@ workarounds to make injection succeed.
   and feed when offline. Registered <component ID>.menu files provide settings
   on Stable and Beta with the existing save/conflict guards. Missing
   menus show an informational page, or built-in Diagnostics settings. Discovery
-  does not edit registrations. Dronecam without a settings menu has one
-  enable/disable switch, writing only its existing wo_packages.ini enabled flag
-  with branch, preparation and external-edit guards; changes apply next launch.
+  does not edit registrations. The droneCam page saves component activation in
+  wo_packages.ini with branch, preparation and external-edit guards. Separate
+  player switches write tutorials and hints to config/dronecam/settings.ini as
+  1 or 0. Both default to enabled. A supplied .menu opens under Additional
+  component settings. Changes apply at the next game launch.
   Do not reuse the third-party SetEnabled policy for bundled components or expose
   a wired Core-disable switch. Core's overview has one header with a session-only
   enable/disable selection; activation wiring is explicitly deferred. Do not save
@@ -221,13 +223,14 @@ workarounds to make injection succeed.
   navigation or close. Preserve atomic conflict checks, BOM, validation and failed
   changes. Opening controls must not write their displayed defaults. Definition
   and catalogue editors keep their explicit draft save workflow. General settings
-  contains enhanced visuals and local editor buildings. Core Editor configuration
+  contains enhanced visuals, local editor buildings and independent tutorial and
+  hint switches. Each switch writes 1 or 0 and displays as enabled if absent. Core Editor configuration
   contains foreign worker wages and automatic building LODs, including the autoLodMinTriangles
   slider (positive whole triangles, absent defaults to 15000, preserved until
   edited and saved). Core creator configuration exposes the six Underground
   settings with authored defaults displayed without writing on open.
   UndergroundEdge uses the tight/clear dropdown. Preserve existing values for
-  the eight former developer toggles when saving Core settings.
+  the six unexposed former developer toggles when saving Core settings.
   Core has no Appearance or Everyday settings heading, top save
   notice or per-field Default buttons. Option titles are larger and semibold,
   with separate readable help explaining
@@ -293,8 +296,9 @@ workarounds to make injection succeed.
   per block, white settings rows, and matching sand subsection headers.
   Infrastructure autosaves through BeginAdvancedSettings, preserving comments,
   unknown keys, BOM, conflict checks and failed drafts. Player configuration
-  contains General settings for the click-to-build choice, then Road, Rail,
-  Electricity, Traffic and Logging. Equipment
+  contains General settings for click-to-build, tutorials and hints, then Road, Rail,
+  Electricity, Traffic and Logging. Write edited switches in infrastructure/settings.ini
+  as 1 or 0. The component also reads existing on/off rows. Equipment
   design selectors and the native-placement override were removed from this UI
   by request; preserve their existing INI entries without reading or editing them.
   Electricity also exposes border_connection_capacity_mw: show the native 18 MW

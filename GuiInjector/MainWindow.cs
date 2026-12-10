@@ -424,6 +424,7 @@ public sealed partial class MainWindow : Window
                 case "infra_traffic": TrafficSettings(); break;
                 case "infra_rail_classes": RailClassOverview(); break;
                 case "infra_tools": ToolSettings(); break;
+                case DronecamMenuRoute: ComponentConfigPage("dronecam", descriptorOnly: true); break;
                 case "settings": Settings(); break;
                 case "get_help": break;
                 case "screenshots":

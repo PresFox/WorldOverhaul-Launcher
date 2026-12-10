@@ -72,11 +72,42 @@ internal static class AdvancedInfrastructureSettingsTests
     {
         CurrentComponentSettingsTests.Run();
         const string infraKey="DISABLE_ONE_WAY_ARROWS";
-        Check(InfrastructureSettingsConfiguration.Rewrite("disable_one_way_arrows=off # keep\r\n$FUTURE value\r\n",infraKey,1)=="disable_one_way_arrows=on # keep\r\n$FUTURE value\r\n","infrastructure formatting preservation");
+        Check(InfrastructureSettingsConfiguration.Rewrite("# Keep\r\ndisable_one_way_arrows=off\r\n$FUTURE value\r\n",infraKey,1)=="# Keep\r\ndisable_one_way_arrows=1\r\n$FUTURE value\r\n","infrastructure formatting preservation");
         bool malformedRejected=false;
         try{InfrastructureSettingsConfiguration.Rewrite("disable_one_way_arrows=\n",infraKey,1);}catch(IOException){malformedRejected=true;}
         Check(malformedRejected,"malformed infrastructure directive duplicated");
         Check(InfrastructureSettingsConfiguration.Read("PeRfOrMaNcE_MoNiToR_LoG=ON\n","PERFORMANCE_MONITOR_LOG")==1,"case insensitive current settings");
+        foreach (string key in InfrastructureSettingsConfiguration.Keys)
+        {
+            string enabledRow = key.ToLowerInvariant() + "=1\n";
+            string disabledRow = key.ToLowerInvariant() + "=0\n";
+            Check(InfrastructureSettingsConfiguration.Read(enabledRow, key) == 1 &&
+                InfrastructureSettingsConfiguration.Read(disabledRow, key) == 0 &&
+                InfrastructureSettingsConfiguration.Rewrite(enabledRow, key, 0) == disabledRow,
+                "every Infrastructure switch reads and writes numeric values: " + key);
+        }
+        const string guidance = "# Player guidance\r\n\tTuToRiAlS = ON \r\nhints=off\r\n$TUTORIALS OFF\r\nunknown_setting=keep\r\n";
+        const string tutorials = InfrastructureSettingsConfiguration.TutorialsKey;
+        const string hints = InfrastructureSettingsConfiguration.HintsKey;
+        Check(InfrastructureSettingsConfiguration.Read("", tutorials) == 1 &&
+            InfrastructureSettingsConfiguration.Read("# hints=off\r\n", hints) == 1,
+            "both guidance switches default to on");
+        Check(InfrastructureSettingsConfiguration.Read(guidance, tutorials) == 1 &&
+            InfrastructureSettingsConfiguration.Read(guidance, hints) == 0,
+            "guidance switches are independent and read case-insensitively");
+        Check(InfrastructureSettingsConfiguration.Rewrite(guidance, tutorials, 0) ==
+            guidance.Replace("= ON ", "= 0 ", StringComparison.Ordinal),
+            "editing guidance preserves comments, spelling, spacing and unrelated settings");
+        Check(InfrastructureSettingsConfiguration.Rewrite("# Player guidance\r\n", hints, 0) ==
+            "# Player guidance\r\nhints=0\r\n",
+            "editing an absent guidance switch writes a native row");
+        foreach (string invalid in new[] { "hints=true\n", "hints=0 # inline\n", "hints=0\nHINTS=on\n" })
+        {
+            bool rejected = false;
+            try { InfrastructureSettingsConfiguration.Rewrite(invalid, hints, 1); }
+            catch (IOException) { rejected = true; }
+            Check(rejected, "malformed or duplicate guidance switch was accepted");
+        }
         var bike=new TrafficSettingsDraft(Traffic+"$MOTORCYCLE_ACCELERATION +60% # keep\r\n");
         bike.Motorcycle("MOTORCYCLE_ACCELERATION","-0.5");bike.Validate();
         Check(bike.Text.EndsWith("$MOTORCYCLE_ACCELERATION -0.5 # keep\r\n"),"motorcycle delta round trip");
@@ -244,7 +275,7 @@ internal static class AdvancedInfrastructureSettingsTests
                 File.Copy(Path.Combine(runtime,"config/infrastructure/tooladditions.ini"),toolPath,true);
                 foreach(var tool in new ToolSettingsDraft(File.ReadAllText(toolPath)).Tools){string source=Path.Combine(runtime,"vfx/infrastructure/icons",tool.Read("ICON"));if(File.Exists(source))File.Copy(source,Path.Combine(icons,tool.Read("ICON")),true);}
                 string installedSettings=File.ReadAllText(Path.Combine(runtime,"config/infrastructure/settings.ini"));
-                foreach(string key in new[]{"rail_dynamics","traffic_overlay"})
+                foreach(string key in new[]{"rail_dynamics","traffic_overlay","tutorials","hints"})
                     installedSettings=CurrentSettingsText.Set(installedSettings,key,null);
                 File.WriteAllText(Path.Combine(config,"settings.ini"),installedSettings);
             }
@@ -557,6 +588,10 @@ internal static class AdvancedInfrastructureSettingsTests
                 "opening Infrastructure and toggling disclosures must preserve traffic.ini");
             Check(CurrentSettingsText.Read(originalInfrastructure,"rail_dynamics")==null&&
                 CurrentSettingsText.Read(originalInfrastructure,"traffic_overlay")==null&&
+                CurrentSettingsText.Read(originalInfrastructure,"tutorials")==null&&
+                CurrentSettingsText.Read(originalInfrastructure,"hints")==null&&
+                Find<CheckBox>("InfrastructureTutorials").IsChecked==true&&
+                Find<CheckBox>("InfrastructureHints").IsChecked==true&&
                 File.ReadAllBytes(routeDebugPath).SequenceEqual(TrafficBytes(initialRouteDebug)),
                 "opening Infrastructure must display switch defaults without writing the switch keys or route diagnostics");
             stuckWarning.Value=210;
@@ -578,6 +613,8 @@ internal static class AdvancedInfrastructureSettingsTests
             surfaceWalking.IsChecked=true;
             railDynamics.IsChecked=true;
             trafficOverlay.IsChecked=false;
+            Find<CheckBox>("InfrastructureTutorials").IsChecked=false;
+            Find<CheckBox>("InfrastructureHints").IsChecked=false;
             Dispatcher.UIThread.RunJobs();
             Check(!window.GetVisualDescendants().OfType<Button>().Any(button=>
                 button.Name==routeDiagnosticsName&&button.IsEffectivelyVisible),
@@ -589,12 +626,16 @@ internal static class AdvancedInfrastructureSettingsTests
             Click("Toggle"+playerName);
             Click("SettingsBack");
             string savedInfrastructure=File.ReadAllText(infrastructurePath);
-            Check(CurrentSettingsText.Read(savedInfrastructure,"rail_dynamics")=="on"&&
-                CurrentSettingsText.Read(savedInfrastructure,"traffic_overlay")=="off"&&
+            Check(CurrentSettingsText.Read(savedInfrastructure,"rail_dynamics")=="1"&&
+                CurrentSettingsText.Read(savedInfrastructure,"traffic_overlay")=="0"&&
+                CurrentSettingsText.Read(savedInfrastructure,"tutorials")=="0"&&
+                CurrentSettingsText.Read(savedInfrastructure,"hints")=="0"&&
                 File.ReadAllBytes(routeDebugPath).SequenceEqual(TrafficBytes(initialRouteDebug)),
                 "saving the switches must write settings.ini and preserve route_debug.ini");
             string settingsWithoutSwitches=CurrentSettingsText.Set(
                 CurrentSettingsText.Set(savedInfrastructure,"rail_dynamics",null),"traffic_overlay",null);
+            settingsWithoutSwitches=CurrentSettingsText.Set(
+                CurrentSettingsText.Set(settingsWithoutSwitches,"tutorials",null),"hints",null);
             Check(settingsWithoutSwitches==CurrentSettingsText.Set(originalInfrastructure,"border_connection_capacity_mw","36.5")&&
                 File.ReadAllBytes(trafficPath).SequenceEqual(TrafficBytes(expectedPlayerTraffic)),
                 "Infrastructure Back must save both Player settings files losslessly with the Player block collapsed");
@@ -607,8 +648,10 @@ internal static class AdvancedInfrastructureSettingsTests
                 Find<Slider>(snowSlowdown.Name!).Value==130&&Find<CheckBox>(surfaceWalking.Name!).IsChecked==true,
                 "reopening Infrastructure must show the saved traffic values");
             Check(Find<CheckBox>("RailDynamics").IsChecked==true&&Find<CheckBox>("TrafficOverlay").IsChecked==false&&
+                Find<CheckBox>("InfrastructureTutorials").IsChecked==false&&
+                Find<CheckBox>("InfrastructureHints").IsChecked==false&&
                 !window.GetVisualDescendants().OfType<Button>().Any(button=>button.Name==routeDiagnosticsName&&button.IsEffectivelyVisible),
-                "reopening Infrastructure must restore both switches and keep Route diagnostics hidden");
+                "reopening Infrastructure must restore the switches and keep Route diagnostics hidden");
             const string routeFixtureName="Catalogue routing fixture ";
             foreach(var family in InfrastructureDefinitions.Families){
                 string folder=Path.Combine(config,family.Id,"native","routing_fixture");
@@ -969,12 +1012,30 @@ internal static class AdvancedInfrastructureSettingsTests
             Check(Find<Button>(routeDiagnosticsName).IsEffectivelyVisible,"enabling the overlay must reveal Route diagnostics");
             Click(routeDiagnosticsName);
             Check(Find<Slider>("CurrentSetting_ROUTE_DEBUG_RADIUS").Value==300,"Route diagnostics must open the installed overlay settings");
-            Check(CurrentSettingsText.Read(File.ReadAllText(infrastructurePath),"traffic_overlay")=="on",
+            Check(CurrentSettingsText.Read(File.ReadAllText(infrastructurePath),"traffic_overlay")=="1",
                 "opening Route diagnostics must flush the player switch");
             Click("SettingsBack");
             Check(Find<Button>(routeDiagnosticsName).IsEffectivelyVisible&&
                 File.ReadAllBytes(routeDebugPath).SequenceEqual(TrafficBytes(initialRouteDebug)),
                 "Route diagnostics Back must return to the Player shortcut and preserve an untouched file");
+            window.Navigate("home");Dispatcher.UIThread.RunJobs();
+            string duplicateTutorials = File.ReadAllText(infrastructurePath).Replace("hints=0", "hints=off", StringComparison.Ordinal)
+                + "\r\nTUTORIALS=on\r\n";
+            File.WriteAllBytes(infrastructurePath, TrafficBytes(duplicateTutorials));
+            window.Navigate("infrastructure");Dispatcher.UIThread.RunJobs();
+            var duplicateTutorialsControl = Find<CheckBox>("InfrastructureTutorials");
+            var independentHints = Find<CheckBox>("InfrastructureHints");
+            Check(duplicateTutorialsControl.IsChecked == true && !duplicateTutorialsControl.IsEnabled &&
+                independentHints.IsEnabled && independentHints.IsChecked == false,
+                "duplicate tutorials must show the native fallback and leave hints editable");
+            independentHints.IsChecked = true;
+            WaitFor(() => File.ReadAllText(infrastructurePath) == duplicateTutorials.Replace("hints=off", "hints=1", StringComparison.Ordinal),
+                "changing a legacy hint value must autosave a numeric value");
+            independentHints.IsChecked = false;
+            Click("SettingsBack");
+            Check(File.ReadAllBytes(infrastructurePath).SequenceEqual(TrafficBytes(
+                duplicateTutorials.Replace("hints=off", "hints=0", StringComparison.Ordinal))),
+                "returning to off must keep numeric formatting and preserve duplicate tutorials, unrelated settings and the BOM");
             CurrentComponentSettingsTests.RunPages(window,root,output);
             if (Program.Argument(args,"--catalogue-root") is string catalogueRoot) {
                 window.Navigate("home");Dispatcher.UIThread.RunJobs();

@@ -48,9 +48,12 @@ internal static class CoreGeneralSettingsTests
             original=CurrentSettingsText.Set(original,"autoLod","0");
             original=CurrentSettingsText.Set(original,"autoLodMinTriangles","15000");
             original=CurrentSettingsText.Set(original,"UndergroundDigSteps","5");
-            string[] removedSettings=["coreBuildMenu","tutorials","hints","showToollockerApproval",
+            string[] removedSettings=["coreBuildMenu","showToollockerApproval",
                 "wipNative","BuildingLoop","triggerTrace","enableGodMode"];
             foreach(string key in removedSettings)original=CurrentSettingsText.Set(original,key,"1");
+            original=CurrentSettingsText.Set(original,"tutorials",null);
+            original=CurrentSettingsText.Set(original,"hints",null);
+            original+="# Preserve Core hint label"+newline+"HiNtS = \"FaLsE\""+newline;
             string path=Write("config/core/settings.ini",original,bom:true);
             byte[] originalBytes=File.ReadAllBytes(path);
             SelfTests.SuppressRemoteFeeds=true;SelfTests.SuppressSteamRefresh=true;
@@ -74,6 +77,23 @@ internal static class CoreGeneralSettingsTests
             }
             int checks=0;
             void Check(bool condition,string message){checks++;if(!condition)throw new Exception(message);}
+            void WaitForGuidanceSave(string expectedTutorials,string expectedHints)
+            {
+                bool Saved(){
+                    string saved=File.ReadAllText(path);
+                    return CurrentSettingsText.Read(saved,"tutorials")==expectedTutorials&&
+                        CurrentSettingsText.Read(saved,"hints")==expectedHints;
+                }
+                // RunJobs does not process headless dispatcher timers.
+                using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                using var poll=DispatcherTimer.Run(()=>{
+                    if(!Saved())return true;
+                    deadline.Cancel();
+                    return false;
+                },TimeSpan.FromMilliseconds(20));
+                Dispatcher.UIThread.MainLoop(deadline.Token);
+                Check(Saved(),$"Core autosave did not write tutorials={expectedTutorials} and hints={expectedHints}.");
+            }
             void CheckDisclosures(bool playerExpanded,bool editorExpanded,bool creatorExpanded)
             {
                 var states=new[]{("CorePlayerConfiguration",playerExpanded),("CoreEditorConfiguration",editorExpanded),
@@ -139,8 +159,12 @@ internal static class CoreGeneralSettingsTests
                 "General settings, Era, and ToolLocker must be inside the collapsible player configuration.");
             var scenery=Find<CheckBox>("CurrentSetting_enhancedVisuals");
             var localBuildings=Find<CheckBox>("CurrentSetting_loadEditorBuildings");
-            Check(scenery.GetVisualAncestors().Contains(general)&&localBuildings.GetVisualAncestors().Contains(general),
-                "Enhanced scenery and local editor buildings must be in General settings.");
+            var tutorials=Find<CheckBox>("CurrentSetting_tutorials");
+            var hints=Find<CheckBox>("CurrentSetting_hints");
+            Check(new[]{scenery,localBuildings,tutorials,hints}.All(control=>control.GetVisualAncestors().Contains(general)),
+                "Enhanced scenery, local editor buildings, tutorials and hints must be in General settings.");
+            Check(!tutorials.IsThreeState&&!hints.IsThreeState&&tutorials.IsChecked==true&&hints.IsChecked==false,
+                "Tutorials must default to on when absent, and a quoted, mixed-case false must turn hints off.");
             var headings=new[]{
                 SectionHeading(general,"General settings"),SectionHeading(era,"Era"),SectionHeading(toolLocker,"ToolLocker")
             };
@@ -198,7 +222,7 @@ internal static class CoreGeneralSettingsTests
                 (player,LauncherMode.Player),(activation,LauncherMode.Player),(editor,LauncherMode.ContentEditor),
                 (collapse,LauncherMode.ContentEditor),(creator,LauncherMode.ContentCreator)
             ];
-            Control[] settingControls=[scenery,localBuildings,Find<CoreEraExamples>("CoreEraExamples"),
+            Control[] settingControls=[scenery,localBuildings,tutorials,hints,Find<CoreEraExamples>("CoreEraExamples"),
                 Find<CheckBox>("CurrentSetting_eraOn"),Find<CoreEraTimeline>("CoreEraTimeline"),
                 Find<CheckBox>("CurrentSetting_toolLockerEnabled"),editToolLocker,wages,lod,threshold,..underground];
             foreach(var control in settingControls){
@@ -284,7 +308,15 @@ internal static class CoreGeneralSettingsTests
                 "Showing creator settings must restore its body while leaving the player and editor expanded.");
             Check(scenery.IsChecked==false&&lod.IsChecked==false&&threshold.Value==15000&&excavationStages.Text=="5",
                 "Core did not display the saved scenery, LOD, and excavation settings.");
+            tutorials.IsChecked=false;
+            hints.IsChecked=true;
+            WaitForGuidanceSave("0","1");
+            tutorials.IsChecked=true;
+            hints.IsChecked=false;
+            WaitForGuidanceSave("1","0");
             scenery.IsChecked=true;
+            tutorials.IsChecked=false;
+            hints.IsChecked=true;
             lod.IsChecked=true;
             threshold.Value=19000;
             excavationStages.Text="7";
@@ -303,11 +335,14 @@ internal static class CoreGeneralSettingsTests
             string expected=CurrentSettingsText.Set(CurrentSettingsText.Set(original,"autoLod","1"),"autoLodMinTriangles","19000");
             expected=CurrentSettingsText.Set(expected,"enhancedVisuals","1");
             expected=CurrentSettingsText.Set(expected,"UndergroundDigSteps","7");
+            expected=CurrentSettingsText.Set(expected,"tutorials","0");
+            expected=expected.Replace("HiNtS = \"FaLsE\""+newline,"HiNtS = 1"+newline,StringComparison.Ordinal);
             byte[] expectedBytes=[..new UTF8Encoding(true).GetPreamble(),..Encoding.UTF8.GetBytes(expected)];
             Check(File.ReadAllBytes(path).SequenceEqual(expectedBytes),"Core Back failed to save or changed unrelated bytes.");
             Check(!window.OwnedWindows.Any()&&!window.GetVisualDescendants().OfType<Slider>().Any(s=>s.Name==threshold.Name),"Core Back did not navigate on a valid edit.");
             Open();
             Check(Find<CheckBox>("CurrentSetting_enhancedVisuals").IsChecked==true&&
+                Find<CheckBox>("CurrentSetting_tutorials").IsChecked==false&&Find<CheckBox>("CurrentSetting_hints").IsChecked==true&&
                 Find<CheckBox>("CurrentSetting_autoLod").IsChecked==true&&Find<Slider>("CurrentSetting_autoLodMinTriangles").Value==19000&&
                 Find<TextBox>("CurrentSetting_UndergroundDigSteps").Text=="7",
                 "Core player, editor, and creator changes did not reopen.");
@@ -331,6 +366,28 @@ internal static class CoreGeneralSettingsTests
             Open();
             CheckDisclosures(true,true,true);
             Check(File.ReadAllBytes(path).SequenceEqual(expectedBytes),"Restoring disclosure states must preserve Core settings bytes.");
+            window.Close();Dispatcher.UIThread.RunJobs();
+            string unsupported=CurrentSettingsText.Set(expected,"hints","false ; Keep hint note");
+            unsupported=CurrentSettingsText.Set(unsupported,"tutorials","0 # Keep tutorial note");
+            Write("config/core/settings.ini",unsupported,bom:true);
+            byte[] unsupportedBytes=File.ReadAllBytes(path);
+            window=new MainWindow(game,launcherOnly:true);window.Show();Dispatcher.UIThread.RunJobs();
+            Open();
+            tutorials=Find<CheckBox>("CurrentSetting_tutorials");
+            hints=Find<CheckBox>("CurrentSetting_hints");
+            Check(tutorials.IsChecked==true&&hints.IsChecked==true&&File.ReadAllBytes(path).SequenceEqual(unsupportedBytes),
+                "Inline notes are part of the native Core value. Show the on fallback and retain the rows on open.");
+            tutorials.IsChecked=false;
+            hints.IsChecked=false;
+            Click(Find<Button>("SettingsBack"));
+            string repaired=expected.Replace("HiNtS = 1"+newline,"# Keep hint note"+newline+"HiNtS = 0"+newline,StringComparison.Ordinal)
+                .Replace("tutorials=0"+newline,"# Keep tutorial note"+newline+"tutorials=0"+newline,StringComparison.Ordinal);
+            byte[] repairedBytes=[..new UTF8Encoding(true).GetPreamble(),..Encoding.UTF8.GetBytes(repaired)];
+            Check(File.ReadAllBytes(path).SequenceEqual(repairedBytes),
+                "Editing a row with an inline note must save a native boolean and preserve the note as a full-line comment.");
+            Open();
+            Check(Find<CheckBox>("CurrentSetting_tutorials").IsChecked==false&&Find<CheckBox>("CurrentSetting_hints").IsChecked==false,
+                "The repaired tutorial and hint rows must reopen as off.");
             window.Close();Dispatcher.UIThread.RunJobs();
             if(source!=null&&sourceBytes!=null)
                 Check(File.ReadAllBytes(source).SequenceEqual(sourceBytes),"The source installation was changed by the fixture test.");
