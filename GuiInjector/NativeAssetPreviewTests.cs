@@ -1,4 +1,8 @@
 using System.Text.Json.Nodes;
+using System.Numerics;
+using SkiaSharp;
+using WorldOverhaul.BuildingEditor.Formats;
+using WorldOverhaul.BuildingEditor.Viewport;
 using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 using Avalonia.Threading;
 
@@ -9,6 +13,7 @@ internal static class NativeAssetPreviewTests
     internal static void Run(string root)
     {
         CatalogueMaterialAdjustmentTests.Run(root);
+        LightTopPreview(root);
         string game = Path.Combine(root, "asset-preview"), media = Path.Combine(game,"media_soviet"), source = Path.Combine(game,"source");
         Directory.CreateDirectory(media); Directory.CreateDirectory(source);
         string mesh = Path.Combine(source,"mesh.nmf"), material = Path.Combine(source,"material.mtl");
@@ -54,6 +59,38 @@ internal static class NativeAssetPreviewTests
         }
     }
     static void Require(bool value,string label) { if(!value) throw new InvalidOperationException("Native asset preview: "+label); }
+
+    static void LightTopPreview(string root)
+    {
+        Vector3[] vertices=[new(-.2f,0,-.1f),new(.2f,0,.1f),new(2,7,1)];
+        var bounds=Bounds3.FromPoints(vertices);
+        var mesh=new SceneMesh("lamp",vertices,[],null,null,null,[0,1,2],[],bounds);
+        var model=new SceneModel("test",[],[mesh],bounds);
+        LightLamp[] lights=[new(new(2,7,1),.5f,new(1,0,0),1),new(new(-1,4,0),.5f,new(0,0,1),.5f)];
+        var frame=LightTopImage.Frame(bounds,model,lights);
+        var plate=new byte[frame.Size*frame.Size*4];
+        int cx=-frame.Left,cy=-frame.Top;
+        int head=((cy+20)*frame.Size+cx+40)*4;
+        plate[head+1]=255;plate[head+3]=255;
+        // A second pixel from the native shader happens to match the blue reserved for the base.
+        plate[head+4]=255;plate[head+5]=160;plate[head+7]=254;
+        byte[] image=LightTopImage.Compose(frame,plate,lights,new(1,1,[255,255,255,112]));
+        string path=Path.Combine(root,"calibrated-light-top.png");
+        Directory.CreateDirectory(root);
+        File.WriteAllBytes(path,image);
+        using var decoded=LaneTopPreview.Load(path)!;
+        Require(decoded.Base==new SKPoint(cx,cy) && decoded.MarkerBounds==new SKRectI(cx-4,cy-2,cx+4,cy+2),"top attachment and physical foot");
+        Require(decoded.Bitmap.Width==frame.Width && decoded.Bitmap.Height==frame.Height&&frame.Width!=frame.Height,"rectangular world footprint after square capture");
+        SKColor At(int x,int z)=>decoded.Bitmap.GetPixel(cx+x,cy+z);
+        Require(At(40,20)==SKColors.Lime && At(39,20)==new SKColor(255,0,0,112),"native model covers the +X,+Z night pool at 20 px/metre");
+        Require(At(-20,0)==new SKColor(0,0,255,56) && decoded.Bitmap.GetPixel(0,0).Alpha==0,"separate lamp strengths and transparent surroundings");
+        var side=LightPreviewGeometry.SideCamera(bounds,lights,0);
+        Require(float.IsFinite(side.Y) && side.Z<bounds.Min.Z && side.Pitch<0,"side frames pole and offset heads");
+        bool refused=false;
+        try { LightTopImage.Frame(bounds,model,[lights[0] with {Radius=200}]); }
+        catch(InvalidDataException){refused=true;}
+        Require(refused,"unreadable oversized preview refused before allocation");
+    }
 
     internal static void QueueTests()
     {

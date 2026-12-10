@@ -570,7 +570,7 @@ struct TerrainScene::Impl {
     }
     // Normal game camera projection. Terrain visibility has its own draw distance.
     float far_clip() const noexcept {return 25000.f;}
-    void update_camera() {
+    void update_camera(float plan_width=0.f) {
         const Vec3 target{position.x+std::sin(yaw)*std::cos(pitch),position.y+std::sin(pitch),position.z+std::cos(yaw)*std::cos(pitch)};
         // A 12-byte C3DVECTOR3 passed by value uses an indirect pointer in MS x64 ABI.
         fn<void(*)(void*,const Vec3*)>("?ViewSetPosition@C3D_CAMERA@@QEAAXVC3DVECTOR3@@@Z")(camera,&position);
@@ -583,6 +583,13 @@ struct TerrainScene::Impl {
         // D3D left-handed perspective with a one-metre near plane.
         const float depth=far_clip()/(far_clip()-1.f);
         alignas(16) float projection[16]{x,0,0,0, 0,y,0,0, 0,0,depth,1, 0,0,-depth,0};
+        if(plan_width>0.f){
+            projection[0]=projection[5]=2.f/plan_width;
+            projection[10]=1.f/(far_clip()-1.f);
+            projection[11]=0.f;
+            projection[14]=-projection[10];
+            projection[15]=1.f;
+        }
         fn<Pair>("?CalculateProjection@C3D_CAMERA@@QEAAXPEAVC3DMATRIX@@@Z")(camera,projection);
         fn<Void>("?CalculateFinal@C3D_CAMERA@@QEAAXXZ")(camera);
         fn<Pair>("?RenderingSetCamera@C3D_MIDDLEPOINT@@QEAAXPEAVC3D_CAMERA@@@Z")(host->middlepoint(),camera);
@@ -833,11 +840,19 @@ ID3D11Resource* TerrainScene::frame_device_resource() const {
 NativeShadow* TerrainScene::native_shadows() noexcept {
     auto& s=*impl_;return s.environment.shadows&&!s.underground_enabled&&s.shadows.ready()?&s.shadows:nullptr;
 }
+void TerrainScene::render_model_plan(float world_width,std::uint32_t background) {
+    auto& s=*impl_;
+    s.host->begin_frame(background);
+    s.bind_lighting(s.lighting);
+    s.update_camera(world_width);
+    s.draw_model();
+    s.draw_model(false,true);
+}
 void TerrainScene::render(float,const std::function<void()>& draw_content,
                          const std::function<void()>& prepare_content,
                          const std::function<void(unsigned)>& draw_shadow,
                          const std::function<void()>& draw_before_structures,bool footpath_icon,
-                         const std::function<void(const ParticleDepth&)>& draw_particles){
+                         const std::function<void(const ParticleDepth&)>& draw_particles,bool include_photo_lights){
     auto& s=*impl_;
     const float capture_multiplier=std::exchange(s.capture_adapted_multiplier,1.f);
     s.rendered_capture_bloom={};
@@ -946,7 +961,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
     s.fn<Void>("?VolumeFogCheckPoint@C3D_POSTEFFECT@@QEAAXXZ")(s.post);
     s.fn<Void>("?SmoothParticlesCheckPoint@C3D_POSTEFFECT@@QEAAXXZ")(s.post);
     if(!lens_before_fog)lens_checkpoint(s.post);
-    if(draw_particles&&!s.underground_enabled&&!footpath_icon){
+    if(draw_particles&&!s.underground_enabled&&(!footpath_icon||include_photo_lights)){
         ParticleDepth depth{};
         if(s.fn<bool(*)(void*)>("?GetSmoothParticlesEnabled@C3D_POSTEFFECT@@QEAA_NXZ")(s.post) &&
            s.fn<bool(*)(void*)>("?IsDepthMapRendered@C3D_POSTEFFECT@@QEAA_NXZ")(s.post)){

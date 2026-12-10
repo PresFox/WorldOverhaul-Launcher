@@ -14,7 +14,7 @@ using static WorldOverhaul.Injector.CatalogueEditorFields;
 
 namespace WorldOverhaul.Injector;
 
-internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
+internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
 {
     private readonly RoadContentLibrary library;
     private readonly RoadContentDraft draft;
@@ -34,7 +34,7 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
     private readonly CheckBox? useMid;
     private readonly Button save;
     private readonly StackPanel assets=new(){Spacing=8};
-    private readonly CatalogueModelMaterialControls materialControls;
+    private readonly CatalogueModelMaterialControls? materialControls;
     private readonly CatalogueBarrierPreview? barrierPreview;
     private readonly StackPanel objectSettings=new(){Spacing=6}, construction=new(){Spacing=6};
     private readonly Dictionary<JsonObject,CatalogueRecipeEditor> recipeEditors=new();
@@ -45,6 +45,7 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
     private readonly List<string> generatedPreviews=new();
     private readonly List<ModelImportFiles> modelImports=new();
     internal RoadContentEntry? SavedEntry {get;private set;}
+    internal Func<RoadContentDraft,Task<LightPreviewImages>>? CaptureLightAppearance {get;set;}
     internal bool RequiresSharedSaveConfirmation=>draft.Existing!=null;
 
     internal RoadContentEditorDialog(RoadContentLibrary library,RoadContentDraft draft,string runtime)
@@ -68,20 +69,23 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         if(draft.Existing==null||draft.Data.ContainsKey("category"))details.Children.Add(Field("Category",category));
         details.Children.Add(Mark("Construction",construction,()=>RoadContentRequirements.Recipe(draft.Active)));
         if(lights)details.Children.Add(Label(RequiresSharedSaveConfirmation?"Saving updates this light and all definitions using it after confirmation.":"Save creates a new light in your catalogue."));
-        bool seasonal=Appearances.Any(a=>a.Data["material_variants"] is JsonObject);
-        if(seasonal){assets.Children.Add(Field("Material season",season));season.SelectionChanged+=(_,_)=>{if(changingAppearance||season.SelectedItem is not string selected)return;Sync();draft.SelectSeason(selected);SetAsset(material,draft.MaterialPath);RefreshModel();};}
-        var assetTable=CatalogueAppearanceTable.Assets();
-        assets.Children.Add(assetTable);
-        AddFileRow(assetTable,"Model",model,"*.nmf","model",RefreshModel);
-        AddFileRow(assetTable,"Material",material,"*.mtl","material",RefreshModel);
-        var capture=CatalogueAppearanceTable.GeneratePreview("GenerateContentPreview",Capture);
-        AddFileRow(assetTable,"Preview",preview,"*.png","preview",RefreshPreview,previewImage,capture);
-        AddFileRow(assetTable,"Top preview",previewTop,"*.png","top preview",()=>{draft.PreviewTopPath=AssetPath(previewTop);RefreshPreview();},topImage);
-        assets.Children.Add(Label("Diffuse (slot 0) required. Missing specular/bump use blank textures. Keep DDS files beside the MTL."));
-        assets.Children.Add(Label("Authored top previews are preserved. Import a calibrated 20 pixels/metre PNG with its transparent margins and base marker."));
+        if(lights)assets.Children.Add(CreateLightModelPane());
+        else{
+            bool seasonal=Appearances.Any(a=>a.Data["material_variants"] is JsonObject);
+            if(seasonal){assets.Children.Add(Field("Material season",season));season.SelectionChanged+=(_,_)=>{if(changingAppearance||season.SelectedItem is not string selected)return;Sync();draft.SelectSeason(selected);SetAsset(material,draft.MaterialPath);RefreshModel();};}
+            var assetTable=CatalogueAppearanceTable.Assets();
+            assets.Children.Add(assetTable);
+            AddFileRow(assetTable,"Model",model,"*.nmf","model",RefreshModel);
+            AddFileRow(assetTable,"Material",material,"*.mtl","material",RefreshModel);
+            var capture=CatalogueAppearanceTable.GeneratePreview("GenerateContentPreview",Capture);
+            AddFileRow(assetTable,"Preview",preview,"*.png","preview",RefreshPreview,previewImage,capture);
+            AddFileRow(assetTable,"Top preview",previewTop,"*.png","top preview",()=>{draft.PreviewTopPath=AssetPath(previewTop);RefreshPreview();},topImage);
+            assets.Children.Add(Label("Diffuse (slot 0) required. Missing specular/bump use blank textures. Keep DDS files beside the MTL."));
+            assets.Children.Add(Label("Authored top previews are preserved. Import a calibrated 20 pixels/metre PNG with its transparent margins and base marker."));
+            materialControls=new CatalogueModelMaterialControls(library,draft,RefreshModel);
+        }
         if(draft.Kind==RoadContentKind.Barriers)barrierPreview=new CatalogueBarrierPreview(viewer);
         bool hasObjectSettings=lights||barrierPreview!=null||RoadContentLibrary.IsPole(draft.Kind)||draft.Kind==RoadContentKind.TreeHoles;
-        materialControls=new CatalogueModelMaterialControls(library,draft,RefreshModel);
         Control? appearanceControls=null;
         if(draft.Eras.Count>0){
             eraSelector=CatalogueEditorLayout.EraSelector(draft.SelectedEra,SelectEra);
@@ -98,23 +102,13 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         Control? settings=RoadContentLibrary.IsPole(draft.Kind)?Mark("Overhead wire height",objectSettings,()=>RoadContentRequirements.WireHeight(draft.Active)):
             hasObjectSettings?objectSettings:null;
         layout=new CatalogueEditorLayout(Title,save,cancel,assets,viewer,details,adjustments:materialControls,
-            objectSettings:settings,eraSelector:appearanceControls,status:notifications);
+            objectSettings:settings,eraSelector:appearanceControls,status:notifications,nextOnAppearance:lights);
         Content=layout;
         name.TextChanged+=(_,_)=>RefreshCompletion();
-        viewer.LampPositionChanged+=(index,point)=>{
-            if(draft.ActiveData["lamps"] is JsonArray data&&index<data.Count){data[index]!["offset_x"]=(double)point.X;data[index]!["offset_y"]=(double)point.Y;data[index]!["offset_z"]=(double)point.Z;}
-        };
-        viewer.LampAdded+=(point,radius)=>{
-            if(draft.ActiveData["lamps"] is not JsonArray)draft.ActiveData["lamps"]=new JsonArray();
-            draft.ActiveData["lamps"]!.AsArray().Add(new JsonObject{["offset_x"]=(double)point.X,["offset_y"]=(double)point.Y,["offset_z"]=(double)point.Z,["radius"]=(double)radius,["color"]=new JsonArray(255,255,255),["strength"]=1});UpdateLampAppearance();RefreshLampAppearance();
-        };
-        viewer.LampRemoved+=index=>{if(draft.ActiveData["lamps"] is JsonArray data&&index<data.Count)data.RemoveAt(index);UpdateLampAppearance();RefreshLampAppearance();};
-        viewer.LampRadiusChanged+=(index,radius)=>{
-            if(draft.ActiveData["lamps"] is JsonArray lampData&&index<lampData.Count)lampData[index]!["radius"]=(double)radius;
-        };
+        if(lights)viewer.PointSelected+=HighlightLampCard;
         ShowAppearance();baseline=Signature();
         Closing+=(_,e)=>{if(busy){e.Cancel=true;return;}if(!closingApproved&&Signature()!=baseline){e.Cancel=true;if(!asking)_=ConfirmDiscard();}};
-        Closed+=(_,_)=>{closed=true;foreach(var import in modelImports)import.Dispose();foreach(var editor in recipeEditors.Values)editor.Dispose();materialControls.Dispose();viewer.Dispose();previewBitmap?.Dispose();topBitmap?.Dispose();foreach(var path in generatedPreviews)if(File.Exists(path))File.Delete(path);};
+        Closed+=(_,_)=>{closed=true;foreach(var import in modelImports)import.Dispose();foreach(var editor in recipeEditors.Values)editor.Dispose();materialControls?.Dispose();viewer.Dispose();previewBitmap?.Dispose();topBitmap?.Dispose();foreach(var path in generatedPreviews)if(File.Exists(path))File.Delete(path);};
     }
 
     private string S(string key)=>draft.Data[key]?.GetValue<string>()??"";
@@ -133,7 +127,8 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
             useMid.IsVisible=draft.SelectedEra is "old" or "late";
             useMid.IsChecked=draft.UsingMid;
         }
-        assets.IsEnabled=materialControls.IsEnabled=objectSettings.IsEnabled=construction.IsEnabled=!draft.UsingMid;
+        assets.IsEnabled=objectSettings.IsEnabled=construction.IsEnabled=!draft.UsingMid;
+        if(materialControls!=null)materialControls.IsEnabled=assets.IsEnabled;
         viewer.AllowLampEditing=draft.Kind==RoadContentKind.Lights&&!draft.UsingMid;
         SetAsset(model,draft.ModelPath);SetAsset(material,draft.MaterialPath);
         SetAsset(preview,draft.PreviewPath);SetAsset(previewTop,draft.PreviewTopPath);
@@ -181,12 +176,7 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         Control actions=generate==null?browse:new StackPanel {Spacing=4,Children={browse,generate}};
         table.AddRow(role,file,actions);
         async Task Pick(){try{
-            if(box==model){
-                var imported=await ModelImportDialog.PickAsync(this,allowAnimations:false);if(imported==null)return;
-                if(closed){imported.Dispose();return;}modelImports.Add(imported);
-                if(imported.MaterialPath is string generatedMaterial){library.ValidateMaterial(generatedMaterial);CatalogueMaterialTuning.Clear(draft.ActiveData,draft.Active.MaterialRole);draft.Active.MaterialImported=true;SetAsset(material,generatedMaterial);}
-                SetAsset(model,imported.ModelPath);changed();notifications.Success("Model imported.");return;
-            }
+            if(box==model){await ChooseModelAsync();return;}
             var options=new FilePickerOpenOptions{Title="Select "+title,AllowMultiple=false,FileTypeFilter=[new FilePickerFileType(title){Patterns=[pattern]}]};
             string? directory=Path.GetDirectoryName(AssetPath(box));if(directory!=null&&Directory.Exists(directory))options.SuggestedStartLocation=await StorageProvider.TryGetFolderFromPathAsync(directory);
             var files=await StorageProvider.OpenFilePickerAsync(options);if(files.Count==0)return;
@@ -196,10 +186,45 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
             SetAsset(box,selected);notifications.Success(Path.GetFileName(selected)+" selected.");changed();
         }catch(Exception ex){notifications.Error(ex.Message);}}
     }
+    private async Task ChooseModelAsync()
+    {
+        ModelImportFiles? imported=null;
+        try{
+            imported=await ModelImportDialog.PickAsync(this,allowAnimations:false);
+            if(imported==null||closed)return;
+            string? companion=imported.MaterialPath;
+            if(draft.Kind==RoadContentKind.Lights&&companion==null){
+                // Native NMFs reference submaterial names. Their MTL is a separate file.
+                string sibling=Path.ChangeExtension(imported.ModelPath,".mtl");
+                if(File.Exists(sibling))companion=sibling;
+                else if(!File.Exists(AssetPath(material))){
+                    var candidates=Directory.EnumerateFiles(Path.GetDirectoryName(imported.ModelPath)!,"*.mtl").Take(2).ToArray();
+                    if(candidates.Length!=1)
+                        throw new IOException("Give the light's MTL the same filename as its NMF, then choose the model again.");
+                    companion=candidates[0];
+                }
+            }
+            if(companion!=null){
+                library.ValidateMaterial(companion);
+                CatalogueMaterialTuning.Clear(draft.ActiveData,draft.Active.MaterialRole);
+                draft.Active.MaterialImported=true;
+                SetAsset(material,companion);
+            }
+            SetAsset(model,imported.ModelPath);
+            modelImports.Add(imported);
+            imported=null;
+            RefreshModel();
+            if(modelPreviewIssue==null)notifications.Success("Model imported.");
+        }
+        catch(Exception ex){if(!closed)notifications.Error(ex.Message);}
+        finally{imported?.Dispose();}
+    }
+
     private static string AssetPath(TextBox box)=>box.Tag as string??"";
     private static void SetAsset(TextBox box,string path){box.Tag=path;box.Text=Path.GetFileName(path);ToolTip.SetTip(box,path);}
     private void RefreshPreview()
     {
+        if(draft.Kind==RoadContentKind.Lights)return;
         imagePreviewIssue=null;
         draft.PreviewPath=AssetPath(preview);draft.PreviewTopPath=AssetPath(previewTop);
         previewImage.Source=null;previewBitmap?.Dispose();previewBitmap=null;
@@ -211,38 +236,6 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         catch(Exception ex)when(ex is IOException or ArgumentException){imagePreviewIssue??="Could not load the top preview image. "+ex.Message;}
         notifications.SetPreviewError(modelPreviewIssue??imagePreviewIssue);
         RefreshCompletion();
-    }
-    private void RefreshLamps()
-    {
-        var lamps=draft.ActiveData["lamps"] as JsonArray;
-        double Value(JsonNode? lamp,string key)=>lamp?[key]?.Deserialize<double>()??0;
-        viewer.SetLampOffsets((lamps??new JsonArray()).Select(l=>new Vector3((float)Value(l,"offset_x"),(float)Value(l,"offset_y"),(float)Value(l,"offset_z"))));
-        viewer.SetLampRadii((lamps??new JsonArray()).Select(l=>(float)Value(l,"radius")));UpdateLampAppearance();
-    }
-    private void RefreshLampAppearance()
-    {
-        objectSettings.Children.Clear();objectSettings.Children.Add(TitleText("Lamps"));
-        objectSettings.Children.Add(viewer.PointControls);
-        int index=0;
-        foreach(var lamp in draft.ActiveData["lamps"]?.AsArray().OfType<JsonObject>()??Enumerable.Empty<JsonObject>()){
-            int number=++index;
-            objectSettings.Children.Add(Label("Lamp "+number));
-            var row=new Grid{ColumnDefinitions=new("*,*,*,*"),ColumnSpacing=6};
-            for(int component=0;component<3;component++){
-                int channel=component;var control=Number($"Lamp{number}Colour{channel}",lamp["color"]?[channel]?.GetValue<int>()??255,0,255);control.Increment=1;control.ShowButtonSpinner=false;
-                control.ValueChanged+=(_,_)=>{if(control.Value is decimal value){lamp["color"]??=new JsonArray(255,255,255);lamp["color"]![channel]=(int)value;UpdateLampAppearance();}};
-                var field=Field(new[]{"Red","Green","Blue"}[channel],control);Grid.SetColumn(field,channel);row.Children.Add(field);
-            }
-            var strength=Number($"Lamp{number}Strength",lamp["strength"]?.Deserialize<double>()??1,1,5);strength.ShowButtonSpinner=false;
-            strength.ValueChanged+=(_,_)=>{if(strength.Value is decimal value){lamp["strength"]=(double)value;UpdateLampAppearance();}};
-            var strengthField=Field("Strength",strength);Grid.SetColumn(strengthField,3);row.Children.Add(strengthField);
-            objectSettings.Children.Add(row);
-        }
-    }
-    private void UpdateLampAppearance()
-    {
-        var lamps=draft.ActiveData["lamps"] as JsonArray??new JsonArray();
-        viewer.SetLampAppearance(lamps.Select(l=>new NativeViewerColor((l?["color"]?[0]?.GetValue<int>()??255)/255f,(l?["color"]?[1]?.GetValue<int>()??255)/255f,(l?["color"]?[2]?.GetValue<int>()??255)/255f)),lamps.Select(l=>(float)(l?["strength"]?.Deserialize<double>()??1)));
     }
     private void RefreshConstruction()
     {
@@ -279,9 +272,10 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
     private void RefreshModel(){
         previewVersion++;
         Sync();
-        materialControls.RefreshSelection();
+        materialControls?.RefreshSelection();
         viewer.IsVisible=File.Exists(draft.ModelPath);
-        viewer.VerticalOffset=(float)(draft.ActiveData["verticalOffset"]?.Deserialize<double>()??0);
+        if(draft.Kind==RoadContentKind.Lights)ApplyLightPosition();
+        else viewer.VerticalOffset=(float)(draft.ActiveData["verticalOffset"]?.Deserialize<double>()??0);
         try{
             if(viewer.IsVisible)viewer.LoadModel(draft.ModelPath,string.IsNullOrWhiteSpace(draft.MaterialPath)?null:draft.MaterialPath,Path.Combine(Path.GetDirectoryName(runtime)!,"media_soviet"),string.IsNullOrWhiteSpace(draft.MaterialPath)?null:library.MaterialText(draft),library.NormalMaps(draft));
             modelPreviewIssue=viewer.IsVisible?viewer.Error:null;
@@ -289,12 +283,13 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         catch(Exception ex)when(ex is IOException or ArgumentException){viewer.ClearModel();modelPreviewIssue="Could not load the model preview. "+ex.Message;}
         notifications.SetPreviewError(modelPreviewIssue??imagePreviewIssue);
         barrierPreview?.UpdateModel(draft);
+        RefreshLightModelPane();
         RefreshLamps();
         RefreshCompletion();
     }
     private void Capture()
     {
-        materialControls.FlushPending();
+        materialControls?.FlushPending();
         var appearance=draft.Active;
         int version=++previewVersion;
         string capturedModel=appearance.ModelPath,capturedMaterial=appearance.MaterialPath;
@@ -329,8 +324,29 @@ internal sealed class RoadContentEditorDialog : CatalogueEditorWindow
         busy=true;layout.IsEnabled=false;
         try{
             if(RequiresSharedSaveConfirmation&&!await ConfirmSave())return;
-            SavedEntry=await Task.Run(()=>library.Save(draft,RequiresSharedSaveConfirmation));closingApproved=true;busy=false;Close(true);
-        }catch(Exception ex){notifications.Error(ex.Message);}finally{busy=false;layout.IsEnabled=true;if(!closed){RefreshModel();RefreshPreview();}}
+            var images=draft.Kind==RoadContentKind.Lights?await CaptureLightPreviews():null;
+            SavedEntry=await Task.Run(()=>library.Save(draft,RequiresSharedSaveConfirmation,images));closingApproved=true;busy=false;Close(true);
+        }catch(Exception ex){notifications.Error(ex.Message);}
+        finally{
+            busy=false;layout.IsEnabled=true;
+            if(!closed){
+                if(draft.Kind==RoadContentKind.Lights)RefreshCompletion();
+                else {RefreshModel();RefreshPreview();}
+            }
+        }
+    }
+
+    private async Task<Dictionary<RoadContentDraft,LightPreviewImages>> CaptureLightPreviews()
+    {
+        var capture=CaptureLightAppearance;
+        await using var session=capture==null?await LightPreviewCapture.StartAsync(library,runtime):null;
+        capture??=appearance=>session!.CaptureAsync(appearance);
+        var images=new Dictionary<RoadContentDraft,LightPreviewImages>();
+        foreach(var (era,appearance) in draft.DistinctAppearances()){
+            try{images.Add(appearance,await capture(appearance));}
+            catch(Exception ex){throw new IOException($"Could not generate the {era} light previews. {ex.Message}",ex);}
+        }
+        return images;
     }
     private Task<bool> ConfirmSave()
     {

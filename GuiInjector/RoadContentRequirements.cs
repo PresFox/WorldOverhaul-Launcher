@@ -48,7 +48,7 @@ internal static class RoadContentRequirements
         return height is >=.01 and <=1000?null:"Enter an overhead wire height from 0.01 to 1,000 metres.";
     }
     internal static string? Appearance(RoadContentDraft appearance) =>
-        Model(appearance)??Material(appearance)??Preview(appearance)??Top(appearance)??WireHeight(appearance)??Recipe(appearance);
+        Model(appearance)??Material(appearance)??(appearance.Kind==RoadContentKind.Lights?null:Preview(appearance)??Top(appearance))??WireHeight(appearance)??Recipe(appearance);
 
     internal static string? Era(RoadContentDraft draft,string era)
     {

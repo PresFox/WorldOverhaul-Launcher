@@ -65,13 +65,29 @@ internal sealed class BuildingFrameStream : IDisposable
 
     void ReadFrame(System.Text.Json.JsonElement reply)
     {
+        ReadPublishedPixels(reply);
+        Bitmap ??= NewBitmap();
+        using var destination = Bitmap.Lock();
+        CopyToBitmap(pendingPixels!, destination);
+    }
+
+    internal async Task<byte[]> CaptureLightTopAsync(NativeViewerClient client, long sceneRevision,
+        float centerX, float centerZ, float worldWidth, CancellationToken token)
+    {
+        var reply = await client.SendAsync("captureLightTop", new { name, sceneRevision, size = Width, centerX, centerZ, worldWidth }, token);
+        token.ThrowIfCancellationRequested();
+        ReadPublishedPixels(reply);
+        // The native plate supplies straight BGRA, including real transparency.
+        // A normal viewport bitmap declares its unused fourth byte opaque.
+        return pendingPixels!;
+    }
+
+    void ReadPublishedPixels(System.Text.Json.JsonElement reply)
+    {
         long sequence = reply.GetProperty("frameSequence").GetInt64();
         long request = reply.GetProperty("id").GetInt64();
         if (!ReadPixels(sequence, request))
             throw new IOException("The game renderer returned an incomplete or superseded building frame.");
-        Bitmap ??= NewBitmap();
-        using var destination = Bitmap.Lock();
-        CopyToBitmap(pendingPixels!, destination);
     }
 
     unsafe bool ReadPixels(long sequence, long request)

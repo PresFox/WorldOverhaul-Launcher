@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <functional>
 
 struct ID3D11Resource;
 
@@ -43,8 +44,10 @@ public:
     FrameStream(const FrameStream&) = delete;
     FrameStream& operator=(const FrameStream&) = delete;
     std::int64_t publish(std::int64_t request_id, bool center_crop = false);
+    std::int64_t publish_model_plan(std::int64_t request_id,const std::function<void(std::uint32_t)>& render_plate);
     std::int64_t sequence() const noexcept;
 private:
+    std::int64_t write_pixels(std::int64_t request_id,const std::function<void(std::uint32_t*)>& fill);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

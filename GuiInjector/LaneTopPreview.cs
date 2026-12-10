@@ -9,6 +9,7 @@ namespace WorldOverhaul.Injector;
 internal sealed class LaneTopPreview : IDisposable
 {
     internal const float AuthoredPixelsPerMetre = 20;
+    internal const int MaximumPngBytes = 16 * 1024 * 1024;
     internal SKBitmap Bitmap { get; }
     internal SKRectI? MarkerBounds { get; }
     internal SKPoint? Base => MarkerBounds is { } rect ? new SKPoint((rect.Left + rect.Right) / 2f, (rect.Top + rect.Bottom) / 2f) : null;
@@ -19,7 +20,7 @@ internal sealed class LaneTopPreview : IDisposable
 
     internal static LaneTopPreview? Load(string path)
     {
-        if (!File.Exists(path) || new FileInfo(path).Length > 16 * 1024 * 1024) return null;
+        if (!File.Exists(path) || new FileInfo(path).Length > MaximumPngBytes) return null;
         using var data = SKData.CreateCopy(File.ReadAllBytes(path));
         using var codec = SKCodec.Create(data);
         if (codec == null || codec.EncodedFormat != SKEncodedImageFormat.Png

@@ -48,7 +48,20 @@ public static class NmfReader
         return Read(File.ReadAllBytes(path), path);
     }
 
-    public static SceneModel Read(byte[] bytes, string sourceName)
+    public static SceneModel Read(byte[] bytes, string sourceName) => Read(bytes, sourceName, null);
+
+    /// <summary>Translate a static model on a private copy, retaining its original vertex streams,
+    /// material and LOD tables, custom tangent frames, and NMF signature.</summary>
+    public static byte[] TranslateStatic(byte[] source, Vector3 offset, string sourceName)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (!IsFinite(offset)) throw new InvalidDataException("Model placement requires finite coordinates.");
+        var result = (byte[])source.Clone();
+        if (offset != Vector3.Zero) Read(result, sourceName, offset);
+        return result;
+    }
+
+    static SceneModel Read(byte[] bytes, string sourceName, Vector3? translation)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         string source = string.IsNullOrEmpty(sourceName) ? "the NMF data" : sourceName;
@@ -75,6 +88,12 @@ public static class NmfReader
             int length = I32(bytes, source, offset + 4);
             string name = Text(bytes, (int)(offset + 8), 64);
             if (name.Length == 0) name = $"Object {record + 1}";
+            if (translation is {} move)
+            {
+                if (type == 1) throw new InvalidDataException($"{source}: changing placement requires a static model without bone transforms.");
+                // Every complete record contributes its authored box to the C3D mesh bounds.
+                TranslateVectors(bytes, source, offset + 0xCC, 2, move);
+            }
             if (type == 1)
             {
                 offset += RecordHeaderBytes + 0x40;      // Transform node: the record header plus one matrix.
@@ -120,7 +139,8 @@ public static class NmfReader
                 if ((flags & 0x00800) != 0) cursor += (long)vertexCount * 8;
                 if ((flags & 0x20000) != 0) cursor += (long)vertexCount * 8;      // Bone weights.
                 if ((flags & 0x10000) != 0) cursor += (long)vertexCount * 4;      // Bone indices.
-                if ((flags & 0x40000) != 0) cursor += indexCount / 3 * 40;        // Per-triangle plane and box.
+                long faceDataOffset = cursor;
+                if ((flags & 0x40000) != 0) cursor += (long)(indexCount / 3) * 40; // All planes, followed by all boxes.
                 for (uint set = 0; set < extraSetCount; set++)                    // Alternate vertex sets.
                 {
                     Require(bytes, source, cursor, $"the extra vertex streams of {label}");
@@ -137,6 +157,13 @@ public static class NmfReader
                 // and shipped files contradict it (samples_material/final.nmf declares 228 bytes for
                 // a record two orders of magnitude larger). The file end is the only real bound.
                 Require(bytes, source, cursor, $"the vertex streams of {label}");
+                if (translation is {} delta)
+                {
+                    if ((flags & 0x30000) != 0 || extraSetCount != 0)
+                        throw new InvalidDataException($"{source}: changing placement requires a static model without skinning or morph targets.");
+                    TranslateVectors(bytes, source, positionOffset, vertexCount, delta);
+                    if ((flags & 0x40000) != 0) TranslateFaceData(bytes, source, faceDataOffset, indexCount / 3, delta);
+                }
 
                 var ranges = new List<SceneRange>();
                 for (uint sub = 0; sub < subGroupCount; sub++)
@@ -252,6 +279,37 @@ public static class NmfReader
     }
 
     static bool IsFinite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+
+    static void TranslateVectors(byte[] bytes, string source, long at, uint count, Vector3 delta)
+    {
+        Require(bytes, source, at + (long)count * 12, "model placement vectors");
+        for (uint i = 0; i < count; i++, at += 12)
+        {
+            AddFloat(bytes, source, at, delta.X);
+            AddFloat(bytes, source, at + 4, delta.Y);
+            AddFloat(bytes, source, at + 8, delta.Z);
+        }
+    }
+
+    static void TranslateFaceData(byte[] bytes, string source, long at, uint triangleCount, Vector3 delta)
+    {
+        for (uint i = 0; i < triangleCount; i++, at += 16)
+        {
+            // n·p + d = 0, so translating p changes only d. Keep the authored winding.
+            double shift = (double)F32(bytes, source, at) * delta.X +
+                (double)F32(bytes, source, at + 4) * delta.Y + (double)F32(bytes, source, at + 8) * delta.Z;
+            AddFloat(bytes, source, at + 12, -shift);
+        }
+        TranslateVectors(bytes, source, at, checked(2 * triangleCount), delta);
+    }
+
+    static void AddFloat(byte[] bytes, string source, long at, double delta)
+    {
+        if (delta == 0) return;
+        var value = (float)(F32(bytes, source, at) + delta);
+        if (!float.IsFinite(value)) throw new InvalidDataException($"{source}: model placement would produce non-finite geometry.");
+        BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan((int)at, 4), value);
+    }
 
     static void Require(byte[] bytes, string source, long end, string what)
     {

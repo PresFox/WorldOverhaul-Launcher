@@ -1,3 +1,9 @@
+## Light catalogue editor (10 December 2026)
+
+Appearance opens at midnight. The model panel shows its filename, measured dimensions, triangle count and XYZ placement. Each lamp has position, radius, RGB and strength controls with arrow buttons. Focusing a lamp field highlights it in the native scene. Next opens Details. Saving publishes the side photograph and calibrated transparent top PNG for each independent era, with default following Mid.
+
+The Windows x64 launcher, editor library and native viewer were built and installed in `gameDev`. On a private copy of Moscow single, the native editor saved and reopened two independently edited lamps and a moved model, and generated both images for Old, Mid and Late. The catalogue UI, placement, capture-failure, image readback and native projection checks passed. The older `--road-content-test` still expects the retired light ID `side`; the current refresh suite passed against the installed catalogue.
+
 ## Game compatibility and preparation controls (8 December 2026)
 
 During preparation, buttons across the launcher dim and the sidebar uses flat charcoal buttons with light labels. The progress message and any update prompt keep full contrast. An isolated Release build and the packaged branch UI check passed. Headless Home and Settings renders verified the change on both pages.

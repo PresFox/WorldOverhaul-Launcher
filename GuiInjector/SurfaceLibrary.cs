@@ -316,19 +316,7 @@ internal sealed partial class SurfaceLibrary
         ArgumentNullException.ThrowIfNull(draft);
         if(nativePreviewPng==null||nativePreviewPng.Length==0||nativePreviewPng.Length>MaxSnapshotFileBytes)
             throw new InvalidDataException("A native viewer PNG of up to 64 MiB is required to save the surface.");
-        // Skia can decode all rows before the capture has finished writing the IEND chunk.
-        ReadOnlySpan<byte> pngEnd=[0,0,0,0,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82];
-        if(!nativePreviewPng.AsSpan().EndsWith(pngEnd))
-            throw new InvalidDataException("The native viewer returned an incomplete preview image. Capture it again before saving.");
-        using(var stream=new SKMemoryStream(nativePreviewPng))
-        using(var codec=SKCodec.Create(stream)){
-            if(codec==null||codec.EncodedFormat!=SKEncodedImageFormat.Png||
-               codec.Info.Width is <1 or >4096||codec.Info.Height is <1 or >4096)
-                throw new InvalidDataException("The native viewer preview must be a PNG no larger than 4096 pixels per side.");
-            using var image=new SKBitmap(codec.Info.Width,codec.Info.Height,SKColorType.Rgba8888,SKAlphaType.Premul);
-            if(codec.GetPixels(image.Info,image.GetPixels())!=SKCodecResult.Success)
-                throw new InvalidDataException("The native viewer returned an incomplete preview image. Capture it again before saving.");
-        }
+        NativeCataloguePreviewPng.Validate(nativePreviewPng);
         return SaveCentral(draft,updateExistingRoads,nativePreviewPng);
     }
 

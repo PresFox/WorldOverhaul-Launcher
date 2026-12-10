@@ -26,6 +26,18 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     int previewSections = 1;
     float previewSpacing;
     internal float ModelLength => scene?.Bounds.Extent.Z ?? 0;
+    internal Vector3? ModelSize => scene?.Bounds.Extent;
+    internal long TriangleCount => scene?.Meshes.Sum(mesh=>(long)mesh.Indices.Length/3)??0;
+    Vector3 lightModelShift;
+    float lightOriginHeight;
+    internal void SetLightModelPosition(Vector3 meshShift,float height)
+    {
+        lightModelShift=meshShift;
+        VerticalOffset=height;
+        lightOriginHeight=height;
+        if(nativeModel!=null)nativeModel=nativeModel with { Position=new(meshShift.X,10+height,meshShift.Z) };
+        foreach(var window in windows.ToArray())window.Viewer.SetLightModelPosition(meshShift,height);
+    }
     internal void ClearModel()
     {
         scene=null;
@@ -63,6 +75,8 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     Vector3[] lamps = [];
     float[] lampRadii = [];
     int selectedLamp = -1;
+    internal int SelectedLampIndex => selectedLamp;
+    internal Vector3 ModelCenter => scene?.Bounds.Center ?? Vector3.Zero;
     readonly Grid radiusControls=new(){ColumnDefinitions=new("Auto,*,*,*,*,Auto"),ColumnSpacing=5,IsVisible=false};
     readonly NumericUpDown posX=PositionControl("SelectedLampX"),posY=PositionControl("SelectedLampY"),height=PositionControl("SelectedLampHeight");
     readonly Button addLamp=new(){Name="AddViewerLamp",Content="+ Add lamp",HorizontalAlignment=HorizontalAlignment.Right,IsEnabled=false};
@@ -97,7 +111,11 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
     }
     bool updatingRadius;
     internal event Action<int,float>? LampRadiusChanged;
-    internal void DeselectLamp(){selectedLamp=-1;radiusControls.IsVisible=false;UpdateOverlay();}
+    internal void DeselectLamp()
+    {
+        if(selectedLamp<0)return;
+        selectedLamp=-1;radiusControls.IsVisible=false;UpdateOverlay();PointSelected?.Invoke(-1);
+    }
     internal void SelectLamp(int index)
     {
         if(index<0||index>=lamps.Length||index>=lampRadii.Length)return;
@@ -206,7 +224,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
                 }
                 nativeMediaRoot = mediaRoot;
                 nativeFrameRequested |= nativeModel?.Model != nmfPath || nativeModel?.MeshPart != MeshPart;
-                nativeModel = new("asset", nmfPath, materialPath, materialText, new(0, 10 + VerticalOffset, 0),
+                nativeModel = new("asset", nmfPath, materialPath, materialText, new(lightModelShift.X, 10 + VerticalOffset, lightModelShift.Z),
                     Shader:Shader, MeshPart:MeshPart, AxisScale:AxisScale, NormalMaps:normalMaps);
             }
             Error = null;
@@ -329,7 +347,7 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         scene = source.scene; Error = source.Error; status.Text = source.status.Text;
         lamps = source.lamps.ToArray(); lampRadii=source.lampRadii.ToArray(); selectedLamp = source.selectedLamp;
         lampColors=source.lampColors.ToArray();lampStrengths=source.lampStrengths.ToArray();
-        Shader=source.Shader;MeshPart=source.MeshPart;AxisScale=source.AxisScale;VerticalOffset=source.VerticalOffset;
+        Shader=source.Shader;MeshPart=source.MeshPart;AxisScale=source.AxisScale;VerticalOffset=source.VerticalOffset;lightModelShift=source.lightModelShift;lightOriginHeight=source.lightOriginHeight;
         previewSections=source.previewSections;previewSpacing=source.previewSpacing;
         if(source.nativeModel is {} model) LoadModel(model.Model,model.Material,source.nativeMediaRoot,model.MaterialText,model.NormalMaps);
         else ApplyScene();
@@ -358,11 +376,17 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         host.Overlay.SetWorldLabels(labels);
         host.Overlay.Update(host.Viewport);
     }
-    /// <summary>Per-lamp normalized RGB and native intensity, in the same order as offsets/radii.</summary>
-    internal void SetLampAppearance(IEnumerable<NativeViewerColor> colors, IEnumerable<float> strengths)
+    internal void SetEditorLamps(IReadOnlyList<LightLamp> values,int selectedIndex)
     {
-        lampColors = colors.ToArray(); lampStrengths = strengths.ToArray();
-        RefreshNative();
+        lamps=values.Select(l=>l.Position).ToArray();
+        lampRadii=values.Select(l=>l.Radius).ToArray();
+        lampColors=values.Select(l=>l.Colour).ToArray();
+        lampStrengths=values.Select(l=>l.Strength).ToArray();
+        int previous=selectedLamp;
+        selectedLamp=selectedIndex>=0&&selectedIndex<lamps.Length?selectedIndex:-1;
+        UpdateOverlay();
+        if(previous!=selectedLamp)PointSelected?.Invoke(selectedLamp);
+        foreach(var item in windows.ToArray())item.Viewer.SetEditorLamps(values,selectedLamp);
     }
     void RefreshNative()
     {
@@ -370,18 +394,33 @@ internal sealed class RoadAssetModelViewer : UserControl, IDisposable
         var markers = new List<NativeViewerPrimitive>();
         var lights = new List<NativeViewerBillboard>();
         for (int i = 0; i < lamps.Length; i++) {
-            var p = lamps[i]; var position = new NativeViewerVector(p.X, p.Y + 10, p.Z);
+            var p = lamps[i]; var position = new NativeViewerVector(p.X, p.Y + lightOriginHeight + 10, p.Z);
+            bool selected=i==selectedLamp;
             markers.Add(new("marker-" + i, NativeViewerPrimitiveType.Sphere, position, default, new(.18f,.18f,.18f),
-                i == selectedLamp ? new(1,1,.2f) : new(1,.5f,.1f)));
+                selected ? new(1,1,.2f) : new(1,.5f,.1f)));
+            if(selected&&!attachmentMode)AddSelectionMarks(markers,position);
             if (attachmentMode || i >= lampRadii.Length || lampRadii[i] <= 0) continue;
             var colour = i < lampColors.Length ? lampColors[i] : new NativeViewerColor(1,1,1);
             float strength = i < lampStrengths.Length ? lampStrengths[i] : 1;
-            lights.Add(new("glow-" + i, "", position, 1.2f, 1.2f, colour, Pickable:false, Style:NativeViewerBillboardStyle.LampGlow, Strength:strength));
-            lights.Add(new("ground-" + i, "", new(p.X,10,p.Z), lampRadii[i]*2, lampRadii[i]*2, colour, Pickable:false,
-                Style:NativeViewerBillboardStyle.GroundLight, Strength:strength));
+            LightPreviewGeometry.AddLamp(lights,i,position,lampRadii[i],colour,strength);
         }
         native.ShowScene(new(PreviewModels(), Markers:markers, Lights:lights), preserveView:!nativeFrameRequested);
         nativeFrameRequested = false;
+    }
+
+    // Leave the actual bulb visible inside the six ticks, even with its night glow on.
+    static void AddSelectionMarks(List<NativeViewerPrimitive> markers,NativeViewerVector centre)
+    {
+        const float gap=.50f, length=.28f, stroke=.065f;
+        var cyan=new NativeViewerColor(.1f,.95f,1);
+        foreach(int sign in new[]{-1,1}){
+            float offset=sign*(gap+length/2);
+            Tick("x"+sign,centre with {X=centre.X+offset}, new(length,stroke,stroke));
+            Tick("y"+sign,centre with {Y=centre.Y+offset}, new(stroke,length,stroke));
+            Tick("z"+sign,centre with {Z=centre.Z+offset}, new(stroke,stroke,length));
+        }
+        void Tick(string axis,NativeViewerVector position,NativeViewerVector size) =>
+            markers.Add(new("selection-"+axis,NativeViewerPrimitiveType.Box,position,default,size,cyan,Pickable:false));
     }
     internal static OverlayBatch BuildOverlay(IReadOnlyList<Vector3> offsets, int selectedIndex, float axis, IReadOnlyList<float>? radii=null)
     {

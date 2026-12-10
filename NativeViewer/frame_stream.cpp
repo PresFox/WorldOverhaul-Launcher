@@ -1,4 +1,5 @@
 #include "frame_stream.h"
+#include "light_plan_matte.h"
 #include <windows.h>
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -7,6 +8,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace native_viewer {
 namespace {
@@ -156,14 +158,36 @@ void FrameReadback::Mapping::copy_bgra(std::uint32_t* pixels, std::size_t stride
 }
 
 std::int64_t FrameStream::publish(std::int64_t request_id, bool center_crop) {
-    auto& s = *impl_;
-    const auto pixels = s.readback.map(center_crop);
+    const auto pixels=impl_->readback.map(center_crop);
+    return write_pixels(request_id,[&](std::uint32_t* output){pixels.copy_bgra(output,impl_->width);});
+}
+
+std::int64_t FrameStream::publish_model_plan(std::int64_t request_id,const std::function<void(std::uint32_t)>& render_plate) {
+    auto& s=*impl_;
+    std::vector<std::uint32_t> black(size_t(s.width)*s.height);
+    render_plate(0xff000000);
+    s.readback.map().copy_bgra(black.data(),s.width);
+    render_plate(0xffffffff);
+    const auto white=s.readback.map();
+    return write_pixels(request_id,[&](std::uint32_t* output){
+        white.copy_bgra(output,s.width);
+        for(size_t i=0;i<black.size();++i)output[i]=light_plan_pixel(black[i],output[i]);
+        // The native top camera has world +Z up. The road placement canvas has +Z down.
+        for(unsigned y=0;y<s.height/2;++y){
+            auto* row=output+size_t(s.width)*y;
+            std::swap_ranges(row,row+s.width,output+size_t(s.width)*(s.height-1-y));
+        }
+    });
+}
+
+std::int64_t FrameStream::write_pixels(std::int64_t request_id,const std::function<void(std::uint32_t*)>& fill) {
+    auto& s=*impl_;
     InterlockedExchange64(&s.header->sequence, ++s.sequence);
     s.header->width = s.width;
     s.header->height = s.height;
     s.header->stride = s.width * 4;
     s.header->request_id = request_id;
-    pixels.copy_bgra(reinterpret_cast<std::uint32_t*>(s.header + 1), s.width);
+    fill(reinterpret_cast<std::uint32_t*>(s.header+1));
     InterlockedExchange64(&s.header->sequence, ++s.sequence);
     return s.sequence;
 }

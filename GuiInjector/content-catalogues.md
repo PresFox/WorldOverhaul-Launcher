@@ -9,7 +9,7 @@ The file table aligns each asset role with its file and action. Import results a
 | Catalogue files | Appearance and controls |
 |---|---|
 | `surfaces/surfaces.json` | Diffuse, specular and normal textures on two adjoining 4.6 m road lanes. Save captures the edited material in the native viewer for the catalogue PNG. |
-| `lights/lights.json` | The viewer opens at midnight so you can see the lamps. Set the preview clock to inspect the model at another time. Selecting an era keeps that time. Each lamp has an offset, radius, colour and strength. |
+| `lights/lights.json` | The viewer opens at midnight. Appearance shows the model dimensions in metres, triangle count and placement. Each lamp has position, colour, radius and strength controls beneath the viewer. Selecting a field highlights its lamp in the scene. |
 | `props/props.json`, `barriers/barriers.json`, `tree_holes/tree_holes.json` | Roadside assets. A barrier can preview a run of sections at its placement spacing. The authored road top view has its own image. |
 | `poles/tram_poles.json`, `poles/trolley_poles.json` | Road transit poles and their wire height. |
 | `electricity/electricity.json` | Overhead pylons and underground cables, role and material variants, wire attachments and cable parameters. |
@@ -30,7 +30,11 @@ Run the installed launcher with `--edit-asset <catalogue> <asset>`. For example,
 
 The asset can be its catalogue reference (for example, `brick_lane_3`) or a unique display name. Enclose names containing spaces in quotes. The catalogue is the JSON filename without its extension, except that road bridge types use `road_bridges`. Add `--game-root "<game directory>"` to select another installation.
 
-The command opens the asset on Appearance. Save and Cancel finish the editor session. Shared assets keep their usual save confirmation, and native electricity models open as editable copies.
+The command opens the asset on Appearance. Shared assets keep their usual save confirmation, and native electricity models open as editable copies.
+
+In the light editor, choose an era, then type the model position or use the arrow buttons to nudge it. Moving the model carries its lamps with it. To move one lamp independently, use that lamp's X, Y and Z fields. Y sets height. The preview clock stays at the selected time when you switch eras.
+
+**Change model** accepts NMF, OBJ with MTL, and GLB. A native NMF can use a same-name companion MTL. **Next** opens Details. **Save** generates a side image and a scaled top image for each distinct era appearance and publishes them with the light. An era set to **Use Mid appearance** shares Mid's previews.
 
 ## Start a new item
 

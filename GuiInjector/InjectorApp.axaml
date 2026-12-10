@@ -200,7 +200,7 @@
       <Setter Property="Background" Value="#B3A995"/><Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/><Setter Property="Padding" Value="0,0,0,1"/>
     </Style>
     <!-- The road and bridge header actions fill the same face as the tabs. -->
-    <Style Selector="Button.editorAction.roadSaveAction /template/ Border#ButtonShell, Button.editorAction.roadCancelAction /template/ Border#ButtonShell, Button.editorAction.roadSaveAction:pressed /template/ Border#ButtonShell, Button.editorAction.roadCancelAction:pressed /template/ Border#ButtonShell, Button.editorAction.roadSaveAction:disabled /template/ Border#ButtonShell, Button.editorAction.roadCancelAction:disabled /template/ Border#ButtonShell">
+    <Style Selector="Button.editorAction.roadSaveAction /template/ Border#ButtonShell, Button.editorAction.roadCancelAction /template/ Border#ButtonShell, Button.editorAction.headerNextAction /template/ Border#ButtonShell, Button.editorAction.roadSaveAction:pressed /template/ Border#ButtonShell, Button.editorAction.roadCancelAction:pressed /template/ Border#ButtonShell, Button.editorAction.headerNextAction:pressed /template/ Border#ButtonShell, Button.editorAction.roadSaveAction:disabled /template/ Border#ButtonShell, Button.editorAction.roadCancelAction:disabled /template/ Border#ButtonShell, Button.editorAction.headerNextAction:disabled /template/ Border#ButtonShell">
       <Setter Property="Padding" Value="0"/><Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/>
     </Style>
     <Style Selector="Button.editorAction.comingSoon:disabled /template/ Border#ButtonFace">

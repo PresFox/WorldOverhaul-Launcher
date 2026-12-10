@@ -1027,7 +1027,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 std::rethrow_exception(failure);
             }
         };
-        const auto draw_scene = [&](float dt,bool clean_photo=false,bool include_forest=false) {
+        const auto draw_scene = [&](float dt,bool clean_photo=false,bool include_forest=false,bool include_photo_lights=false) {
             auto* visible_forest=(!clean_photo||include_forest)?forest.get():nullptr;
             engine.begin_frame();scene.render(dt,
                 [&](){
@@ -1039,7 +1039,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 [&](){roads->draw_early(scene.native_shadows(),&scene);},clean_photo,
                 [&](const native_viewer::ParticleDepth& depth){
                     billboards.draw(scene.native_camera(),scene.native_lighting(),scene.clock_lighting().darkness,depth);
-                });
+                },include_photo_lights);
         };
         if(sheet_mode){
             {
@@ -1104,19 +1104,31 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             response.set("sectionStart",vector_json(composition.section_start));
             response.set("sectionEnd",vector_json(composition.section_end));
         };
-        const auto capture_catalogue_preview=[&](const Json& request,std::int64_t id,Json& response,bool road_surface) {
+        const auto capture_catalogue_preview=[&](const Json& request,std::int64_t id,Json& response,const std::string& command) {
+            const bool road_surface=command=="captureRoadSurfacePreview";
+            const bool light_top=command=="captureLightTop";
+            const bool light_side=command=="captureLightSide";
             const bool active=road_surface?surface_preview_active():asset_preview_revision==road_scene_revision;
             if(!active||request.at("sceneRevision").as_int64()!=static_cast<std::int64_t>(road_scene_revision))
                 throw std::runtime_error("The catalogue preview has changed. Wait for the selected asset before taking its picture.");
             const auto size=dimension(request,"size");
-            if(size!=512)throw std::invalid_argument("Catalogue previews are 512 by 512 pixels");
+            if(light_top && size>4096)throw std::invalid_argument("A light plan must fit in 4096 pixels per side");
+            if(!light_top && size!=512)throw std::invalid_argument("Catalogue previews are 512 by 512 pixels");
             const auto name=request.string_at("name");
             const auto prior_camera=scene.camera();const auto prior_environment=scene.environment();
             const auto prior_season=scene.season();const auto prior_hour=scene.time_of_day();
             const auto prior_phase=scene.selected_phase();const bool prior_underground=scene.underground();
             const auto prior_mapping=frame_stream_name;
             const auto prior_sequence=frame_stream?frame_stream->sequence():0;
-            const auto capture_camera=road_surface?native_viewer::road_surface_preview_camera():prior_camera;
+            auto capture_camera=road_surface?native_viewer::road_surface_preview_camera():prior_camera;
+            float plan_width=0;
+            if(light_top){
+                plan_width=number(request,"worldWidth");
+                if(plan_width<=0)throw std::invalid_argument("A light plan requires a positive width in metres");
+                const auto bounds=scene.model_instances_bounds();
+                if(!bounds)throw std::runtime_error("The light has no model to photograph");
+                capture_camera={number(request,"centerX"),bounds->maximum.y+10.f,number(request,"centerZ"),0,-1.570796327f};
+            }
             const bool capture_tree=!road_surface&&!tree_instances.empty();
             const auto restore=[&]{
                 release_renderer();frame_stream_name=prior_mapping;
@@ -1132,14 +1144,21 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 // Later frames adapt exposure according to real elapsed time.
                 // The backbuffer size is independent of the embedded child HWND.
                 release_renderer();frame_stream_name.clear();initialize_renderer(size,size);
-                if(road_surface){
+                if(road_surface || light_top){
                     scene.set_underground(false);scene.set_season(native_viewer::SceneSeason::Grow);
-                    scene.set_environment({true,true,true,"day"});scene.set_time_of_day(12);
+                    scene.set_environment({road_surface,road_surface,road_surface,"day"});scene.set_time_of_day(12);
                 }
                 scene.set_camera(capture_camera);
                 native_viewer::FrameStream photo(name,size,size,scene.frame_device_resource());
-                draw_scene(0,true,capture_tree);
-                response.set("frameSequence",Json::Integer(photo.publish(id)));
+                if(light_top){
+                    const auto sequence=photo.publish_model_plan(id,[&](std::uint32_t background){
+                        scene.render_model_plan(plan_width,background);
+                    });
+                    response.set("frameSequence",Json::Integer(sequence));
+                }else{
+                    draw_scene(0,true,capture_tree,light_side);
+                    response.set("frameSequence",Json::Integer(photo.publish(id)));
+                }
                 response.set("captureCamera",camera_json(capture_camera));
             }catch(...){failure=std::current_exception();}
             try{restore();}catch(...){running=false;throw std::runtime_error("Could not restore the editor after the catalogue photo");}
@@ -1456,8 +1475,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 else if(command=="captureFootpathIcon"){
                     capture_footpath_icon(request,candidate.as_int64(),response);
                 }
-                else if(command=="captureRoadSurfacePreview"||command=="captureAssetPreview"){
-                    capture_catalogue_preview(request,candidate.as_int64(),response,command=="captureRoadSurfacePreview");
+                else if(command=="captureRoadSurfacePreview"||command=="captureAssetPreview"||command=="captureLightSide"||command=="captureLightTop"){
+                    capture_catalogue_preview(request,candidate.as_int64(),response,command);
                 }
                 else if(command=="captureEditorFrame"){
                     if(!frame_stream)throw std::runtime_error("Set an editor frame mapping before capturing");
@@ -1579,6 +1598,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("setRoadSurfacePreview"));
             capabilities.push(Json::String("captureRoadSurfacePreview"));
             capabilities.push(Json::String("captureAssetPreview"));
+            capabilities.push(Json::String("captureLightSide"));
+            capabilities.push(Json::String("captureLightTop"));
             ready.set("capabilities",std::move(capabilities));commands->send(ready.dump());
         }
         auto previous=std::chrono::steady_clock::now();unsigned frames=0;

@@ -331,6 +331,19 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<byte[]> CaptureAssetPreviewAsync(long sceneRevision, CancellationToken token = default) =>
         CaptureCataloguePreviewAsync("captureAssetPreview",sceneRevision,token);
 
+    public Task<byte[]> CaptureLightSideAsync(long sceneRevision, CancellationToken token = default) =>
+        CaptureCataloguePreviewAsync("captureLightSide",sceneRevision,token);
+
+    /// <summary>A square orthographic model plate in straight BGRA, +X right and +Z down.</summary>
+    public async Task<byte[]> CaptureLightTopAsync(long sceneRevision, int size, float centerX, float centerZ,
+        float worldWidth, CancellationToken token = default)
+    {
+        if (sceneRevision <= 0) throw new ArgumentOutOfRangeException(nameof(sceneRevision));
+        if (size is < 16 or > 4096) throw new ArgumentOutOfRangeException(nameof(size));
+        using var frame = new BuildingFrameStream(size, size);
+        return await frame.CaptureLightTopAsync(this, sceneRevision, centerX, centerZ, worldWidth, token);
+    }
+
     async Task<byte[]> CaptureCataloguePreviewAsync(string command,long sceneRevision,CancellationToken token)
     {
         if (sceneRevision <= 0) throw new ArgumentOutOfRangeException(nameof(sceneRevision));
@@ -515,7 +528,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
 
     static TimeSpan CommandTimeout(string command) => command switch {
         "loadRoad" or "setRoadEra" or "loadRail" or "setRailEra" or "loadBridge" or "setBridgeEra" or "loadModel" or "replaceModelInstances" or
-        "replaceAssetScene" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or
+        "replaceAssetScene" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or
         "setSeason" or "setTerrainPreset" or "digTerrain" or "resetTerrainEdits" or "resize" or "addBillboard" or "updateBillboard" or
         "clearRoad" or "clearRail" or "clearTrees" or "setEnvironment" or "setUnderground"
             => TimeSpan.FromSeconds(120),

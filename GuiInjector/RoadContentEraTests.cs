@@ -56,8 +56,41 @@ internal static class RoadContentEraTests
         foreach(string era in RoadContentDraft.EraNames)
             Check(JsonNode.DeepEquals(added.Data["era"]![era],added.Data["era"]!["mid"]),"explicitly matching "+era+" must be saved with Mid's assets");
         var reopened=library.Edit(added);Check(reopened.SelectedEra=="mid"&&File.Exists(reopened.ModelPath)&&File.Exists(reopened.MaterialPath),"reopen a Mid-only new group");
+        LightModelPlacementTests.Run(library,added);
+        VerifyGeneratedPreviewFiles(library,added,cataloguePath);
         var stale=library.Edit(saved);File.AppendAllText(Path.Combine(destination,"lights.json")," ");bool rejected=false;try{library.Save(stale);}catch(IOException){rejected=true;}Check(rejected,"external conflict");
         foreach(string type in new[]{"tram","trolley"}){rejected=false;try{library.NewDraft(RoadContentKind.Barriers,type);}catch(ArgumentException){rejected=true;}Check(rejected,"relocated prop type "+type);}
         Console.WriteLine("Light era catalogue checks passed: "+entries.Count+" groups, four eras, edit/copy/new/preservation/conflicts.");
+    }
+
+    static void VerifyGeneratedPreviewFiles(RoadContentLibrary library,RoadContentEntry shared,string catalogue)
+    {
+        byte[] frame=SurfaceLibraryTests.FramePng;
+        string unrelated=Path.Combine(shared.Folder,"old","preview_top.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(unrelated)!);
+        File.WriteAllText(unrelated,"unrelated asset");
+        var draft=library.Edit(shared);
+        var images=draft.DistinctAppearances().ToDictionary(item=>item.Appearance,_=>new LightPreviewImages(frame,frame));
+        byte[] before=File.ReadAllBytes(catalogue);
+        var filesBefore=Directory.GetFiles(shared.Folder,"*",SearchOption.AllDirectories).ToDictionary(path=>path,File.ReadAllBytes);
+        images[draft.Eras["late"]]=new(frame,frame[..^5]);
+        try{library.Save(draft,lightPreviews:images);throw new Exception("Accepted a truncated generated top view.");}
+        catch(InvalidDataException){}
+        if(!File.ReadAllBytes(catalogue).SequenceEqual(before)||
+            !filesBefore.Keys.ToHashSet().SetEquals(Directory.GetFiles(shared.Folder,"*",SearchOption.AllDirectories))||
+            filesBefore.Any(pair=>!File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)))
+            throw new Exception("Failed light-preview generation published files.");
+
+        images[draft.Eras["late"]]=new(frame,frame);
+        var saved=library.Save(draft,lightPreviews:images);
+        string[] Paths(RoadContentEntry entry)=>new[]{"mid","old","late"}.SelectMany(era=>new[]{"preview","preview_top"}
+            .Select(role=>entry.Data["era"]![era]![role]!.GetValue<string>())).ToArray();
+        var firstPaths=Paths(saved);
+        if(firstPaths.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=6||firstPaths.Any(p=>!File.ReadAllBytes(Path.Combine(saved.Folder,p)).SequenceEqual(frame))||
+            File.ReadAllText(unrelated)!="unrelated asset")
+            throw new Exception("The light editor overwrote another appearance or an unrelated preview.");
+        var reopened=library.Edit(saved);
+        var next=library.Save(reopened,lightPreviews:reopened.DistinctAppearances().ToDictionary(item=>item.Appearance,_=>new LightPreviewImages(frame,frame)));
+        if(!firstPaths.SequenceEqual(Paths(next)))throw new Exception("Repeated light captures changed catalogue preview filenames.");
     }
 }

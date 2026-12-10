@@ -53,7 +53,7 @@ internal static class DefinitionEditorHeader
         return tab;
     }
 
-    internal static StackPanel Actions(Button cancel, Button save, bool alignWithTabs = false)
+    internal static StackPanel Actions(Button cancel, Button save, bool alignWithTabs = false, Button? next = null)
     {
         foreach (var button in new[] { cancel, save })
         {
@@ -63,10 +63,19 @@ internal static class DefinitionEditorHeader
         cancel.Classes.Set("roadCancelAction", true);
         save.Classes.Set("saveAction", true);
         save.Classes.Set("roadSaveAction", true);
+        Control primary = save;
+        if (next != null)
+        {
+            next.Classes.Add("editorAction");
+            next.Classes.Add("catalogueEditAction");
+            next.Classes.Add("headerNextAction");
+            SizeHeaderButton(next, alignWithTabs);
+            primary = new Grid { Children = { save, next } };
+        }
         // The tab strip reserves a small gap below its faces. Align with their top edge.
         return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
             VerticalAlignment = alignWithTabs ? VerticalAlignment.Top : VerticalAlignment.Center,
-            Children = { alignWithTabs ? SharedButtonCell(cancel) : cancel, alignWithTabs ? SharedButtonCell(save) : save } };
+            Children = { alignWithTabs ? SharedButtonCell(cancel) : cancel, alignWithTabs ? SharedButtonCell(primary) : primary } };
     }
 
     internal static void SizeHeaderButton(Button button, bool alignWithTabs = true)

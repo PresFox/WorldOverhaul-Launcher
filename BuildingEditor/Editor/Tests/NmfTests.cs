@@ -45,6 +45,45 @@ internal static class NmfTests
         var native = NmfReader.Read(Signed(bytes, "B3DMH\0\0\0"), "native.nmf");
         Check.Equal(NmfReader.NativeSignature, native.Signature, "native signature");
         Check.Equal(1, native.Meshes.Count, "native mesh count");
+        CheckStaticPlacement(bytes, positions);
+    }
+
+    static void CheckStaticPlacement(byte[] source, Vector3[] positions)
+    {
+        var delta = new Vector3(-2.5f, 4f, 0.125f);
+        const int nodeStart = 0x14 + 0x40;
+        int positionStart = NmfTestWriter.IndexStreamOffset(1) + 6 * sizeof(ushort);
+        int planeStart = positionStart + positions.Length * 56;
+        int faceBoxStart = planeStart + 2 * 16;
+        var min = positions[0] + delta;
+        var max = positions[2] + delta;
+        var expected = (byte[])source.Clone();
+        void WriteVector(int at, Vector3 value)
+        {
+            BitConverter.TryWriteBytes(expected.AsSpan(at), value.X);
+            BitConverter.TryWriteBytes(expected.AsSpan(at + 4), value.Y);
+            BitConverter.TryWriteBytes(expected.AsSpan(at + 8), value.Z);
+        }
+        WriteVector(nodeStart + 0xCC, min);
+        WriteVector(nodeStart + 0xD8, max);
+        for (int i = 0; i < positions.Length; i++) WriteVector(positionStart + i * 12, positions[i] + delta);
+        for (int face = 0; face < 2; face++)
+        {
+            // Both triangles face -Y, so d = delta.Y after the translation.
+            BitConverter.TryWriteBytes(expected.AsSpan(planeStart + face * 16 + 12), delta.Y);
+            WriteVector(faceBoxStart + face * 24, min);
+            WriteVector(faceBoxStart + face * 24 + 12, max);
+        }
+        var original = (byte[])source.Clone();
+        var translated = NmfReader.TranslateStatic(source, delta, "static.nmf");
+        Check.Require(translated.SequenceEqual(expected), "placement must shift vertices, node and triangle boxes, and planes, preserving every other byte");
+        var placed = NmfReader.Read(translated, "placed.nmf");
+        Check.Near(min, placed.Bounds.Min, 0f, "placed min");
+        Check.Near(max, placed.Bounds.Max, 0f, "placed max");
+        var unchanged = NmfReader.TranslateStatic(source, Vector3.Zero, "static.nmf");
+        Check.Require(unchanged.SequenceEqual(original) && !ReferenceEquals(unchanged, source), "zero placement returns an unchanged copy");
+        Check.Require(source.SequenceEqual(original), "placement keeps the source model unchanged");
+        Check.Reject(() => NmfReader.TranslateStatic(source[..^10], delta, "short.nmf"), "truncated placement streams");
     }
 
     public static void Fixture()
