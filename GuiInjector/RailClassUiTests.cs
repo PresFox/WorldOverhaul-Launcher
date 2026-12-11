@@ -44,6 +44,7 @@ internal static class RailClassUiTests
             var library=new RailClassLibrary(root);var entries=library.Load();Check(entries.Count>0,"No fixture rail classes.");
             string path=Path.Combine(root,"config/infrastructure/rails/profiles/rail_classes.ini"),original=File.ReadAllText(path);
             SelfTests.SuppressRemoteFeeds=true;SelfTests.SuppressSteamRefresh=true;
+            InjectorConfiguration.LoadOrCreate(root).SaveUiMode(LauncherMode.ContentCreator);
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
             var window=new MainWindow(game);window.Show();Dispatcher.UIThread.RunJobs();
             void Capture(string name){Dispatcher.UIThread.RunJobs();using var image=new RenderTargetBitmap(new PixelSize(1200,900),new Vector(96,96));image.Render(window);image.Save(Path.Combine(output,name));}

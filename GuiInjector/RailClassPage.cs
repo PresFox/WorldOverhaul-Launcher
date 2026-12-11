@@ -8,57 +8,6 @@ namespace WorldOverhaul.Injector;
 
 public sealed partial class MainWindow
 {
-    private void RailClassOverview()
-    {
-        leaveDefinitionEditor?.Invoke(); leaveDefinitionEditor=null; definitionDirty=null;
-        EditorFooter(false); page.Children.Clear();
-        page.Children.Add(SettingsBackButton("infrastructure"));
-        page.Children.Add(new TextBlock { Text="Rail classes",Classes={"heading"},Margin=new(0) });
-        page.Children.Add(Text("Track dimensions, curve and slope limits, and vehicle compatibility. Changes apply to every railway using the class on the next game launch."));
-        var error=new TextBlock { Name="RailClassError",Foreground=Brush.Parse("#9C352A"),TextWrapping=TextWrapping.Wrap };
-        var library=new RailClassLibrary(RuntimeRoot);
-        IReadOnlyList<RailClassEntry> entries;
-        try { entries=library.Load(); }
-        catch(Exception ex) { page.Children.Add(Text("Rail classes could not be loaded: "+ex.Message)); return; }
-        var add=EditorAsyncButton("+ Add rail class",async()=>{
-            if(busy||savingDefinition){error.Text="Wait for the current operation to finish.";return;}
-            try {
-                string folder=Configuration.Within(RuntimeRoot,"config/infrastructure/rails/profiles");
-                var choice=await new NewContentDialog("rail class",entries.Select(e=>new ContentTemplate(e.Id,e.Name,
-                    string.IsNullOrWhiteSpace(e.Settings.GetValueOrDefault("BADGE"))?"":Configuration.Within(folder,e.Settings["BADGE"]),
-                    DefinitionDirectory:folder)).ToArray()){Icon=Icon,ShowInTaskbar=false}.ShowDialog<NewContentChoice?>(this);
-                if(choice==null)return;
-                var draft=choice.TemplateId==null?library.NewDraft():library.CopyDraft(entries.Single(e=>e.Id==choice.TemplateId));
-                await OpenRailClassEditor(library,draft);
-            }catch(Exception ex){error.Text=ex.Message;}
-        });
-        add.Name="AddRailClass";add.Classes.Add("saveAction");add.FontSize=20;add.Padding=new(24,12);add.MinWidth=260;
-        page.Children.Add(add);page.Children.Add(error);
-        page.Children.Add(Text($"{entries.Count} rail classes",true));
-        var cards=new Avalonia.Controls.Primitives.UniformGrid { Name="RailClassCards",Columns=3,HorizontalAlignment=HorizontalAlignment.Stretch };
-        cards.SizeChanged+=(_,_)=>cards.Columns=Math.Max(1,(int)(cards.Bounds.Width/240));
-        foreach(var entry in entries.OrderBy(e=>e.IsCustom).ThenBy(e=>e.Name,StringComparer.CurrentCultureIgnoreCase)) {
-            var body=new Grid { RowDefinitions=new("46,Auto,Auto,Auto,Auto"),RowSpacing=8 };
-            var heading=new StackPanel {Spacing=2};
-            heading.Children.Add(new TextBlock {Text=entry.Name,FontSize=19,FontWeight=FontWeight.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis});
-            // Builder labels may intentionally group multiple distinct profiles.
-            heading.Children.Add(new TextBlock {Text=CoreFriendly(entry.Id),FontSize=12,Foreground=Brush.Parse("#514633"),TextTrimming=TextTrimming.CharacterEllipsis});
-            ToolTip.SetTip(heading,entry.Id);
-            body.Children.Add(heading);
-            void Row(Control control,int row){Grid.SetRow(control,row);body.Children.Add(control);}
-            Row(Text($"Gauge: {entry.Gauge:0.###} m · Width: {entry.TrackWidth:0.###} m"),1);
-            Row(Text($"Curve radius: {entry.MinimumRadius:0.###} m\nMaximum slope: {entry.MaximumGrade:0.###}%"),2);
-            Row(new TextBlock {Text="Vehicles: "+CoreFriendly(entry.VehicleGroup),TextWrapping=TextWrapping.Wrap,Foreground=Brush.Parse("#514633"),FontSize=13},3);
-            var edit=EditorAsyncButton("Edit",async()=>{
-                if(busy||savingDefinition){error.Text="Wait for the current operation to finish.";return;}
-                try{await OpenRailClassEditor(library,library.Edit(entry));}catch(Exception ex){error.Text=ex.Message;}
-            });edit.Name="EditRailClass_"+entry.Id;edit.HorizontalAlignment=HorizontalAlignment.Stretch;
-            Row(edit,4);
-            cards.Children.Add(new Border {Child=body,Padding=new(12),Margin=new(0,0,10,10),Background=Brush.Parse("#F8F3E8"),BorderBrush=Brush.Parse("#CEC4AD"),BorderThickness=new(1),CornerRadius=new(3)});
-        }
-        page.Children.Add(cards);
-    }
-
     internal async Task OpenRailClassEditor(RailClassLibrary library, RailClassDraft draft, bool headless = false)
     {
         using var editDraft = draft;

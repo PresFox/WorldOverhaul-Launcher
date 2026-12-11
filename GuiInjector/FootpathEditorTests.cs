@@ -66,6 +66,7 @@ internal static partial class FootpathEditorTests
         byte[] originalIcon = File.ReadAllBytes(sourceIcon);
         byte[] firstPhoto = CheckFrame(SKEncodedImageFormat.Png, SKColors.Red, runtime);
         byte[] secondPhoto = CheckFrame(SKEncodedImageFormat.Jpeg, SKColors.Blue, runtime);
+        InjectorConfiguration.LoadOrCreate(runtime).SaveUiMode(LauncherMode.ContentCreator);
         var owner = new MainWindow(game, launcherOnly: true) { ReviewDefinitionExports = true, Width = 1280, Height = 900 };
         owner.Show();
         try

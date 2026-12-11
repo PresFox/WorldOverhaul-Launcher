@@ -28,6 +28,56 @@ public sealed partial class MainWindow
         }
     }
 
+    private sealed class CatalogueCardList<T>(Panel grid, Control create)
+        where T : notnull
+    {
+        private readonly Dictionary<T, (Control Card, List<Bitmap> Images)> cache = new();
+
+        public void Render(IEnumerable<T> visibleEntries, Func<T, List<Bitmap>, Control> build)
+        {
+            var entries = visibleEntries.ToArray();
+            var visible = entries.ToHashSet();
+            grid.Children.Clear();
+            foreach (var old in cache.Keys.Where(entry => !visible.Contains(entry)).ToArray())
+                Release(old);
+
+            if (UiAudience.CurrentMode == LauncherMode.ContentCreator)
+                grid.Children.Add(create);
+
+            foreach (var entry in entries)
+            {
+                if (!cache.TryGetValue(entry, out var cached))
+                {
+                    var images = new List<Bitmap>();
+                    try
+                    {
+                        cached = (build(entry, images), images);
+                        cache.Add(entry, cached);
+                    }
+                    catch
+                    {
+                        foreach (var image in images) image.Dispose();
+                        throw;
+                    }
+                }
+                grid.Children.Add(cached.Card);
+            }
+        }
+
+        public Control? Find(T entry) => cache.TryGetValue(entry, out var cached) ? cached.Card : null;
+
+        public void Release()
+        {
+            foreach (var entry in cache.Keys.ToArray()) Release(entry);
+        }
+
+        private void Release(T entry)
+        {
+            if (cache.Remove(entry, out var cached))
+                foreach (var image in cached.Images) image.Dispose();
+        }
+    }
+
     private static Panel CatalogueGrid() => new DefinitionCardGrid
     {
         Name = "CatalogueGrid", Columns = 1, ColumnSpacing = 10, RowSpacing = 10,
@@ -225,6 +275,7 @@ public sealed partial class MainWindow
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
             Content = new StackPanel { Spacing = 7, Children = { badge, label } }
         };
+        UiAudience.SetMinimumMode(button, LauncherMode.ContentCreator);
         AutomationProperties.SetName(button, "Create new definition");
         button.Click += (_, _) => create();
         return button;
@@ -258,23 +309,71 @@ public sealed partial class MainWindow
         return row;
     }
 
+    private Control CatalogueCardHeader(string name, string tile, string typeLabel, bool muted, string? subtitle = null)
+    {
+        var titleRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6 };
+        var title = CatalogueText(name, 15, muted ? "#505050" : "#2B342A", true);
+        title.MaxLines = 2; title.TextTrimming = TextTrimming.CharacterEllipsis;
+        ToolTip.SetTip(title, name);
+        if (subtitle == null) titleRow.Children.Add(title);
+        else
+        {
+            var detail = CatalogueText(CoreFriendly(subtitle), 11, muted ? "#595959" : "#5B6558");
+            detail.MaxLines = 1;
+            detail.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTip.SetTip(detail, subtitle);
+            titleRow.Children.Add(new StackPanel { Spacing = 2, Children = { title, detail } });
+        }
+        var type = CatalogueTypeIcon(tile, typeLabel, 23, muted);
+        Grid.SetColumn(type, 1); titleRow.Children.Add(type);
+        return new Border
+        {
+            Child = titleRow, MinHeight = 41, Padding = new(9, 6), CornerRadius = new(4, 4, 0, 0),
+            Background = Brush.Parse(muted ? "#DADADA" : "#EAE2CD")
+        };
+    }
+
+    private Button CatalogueEditButton(string label, Action edit, string name = "CatalogueEdit")
+    {
+        var editButton = EditorActionButton("Edit", edit);
+        editButton.Name = name; editButton.MinWidth = 0; editButton.MinHeight = 29;
+        editButton.FontSize = 13; editButton.Padding = new(7, 3);
+        editButton.ContentTemplate = new FuncDataTemplate<string>((text, _) => new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 4,
+            Children = { CatalogueText("✎", 14, "#FFFFFF"), CatalogueText(text ?? "Edit", 13, "#FFFFFF", true) }
+        });
+        AutomationProperties.SetName(editButton, "Edit " + label);
+        return editButton;
+    }
+
+    private static Border CatalogueCardFooter(Control actions, bool muted)
+    {
+        return new Border
+        {
+            Child = actions, Padding = new(7, 5), BorderThickness = new(0, 1, 0, 0), CornerRadius = new(0, 0, 4, 4),
+            Background = Brush.Parse(muted ? "#E1E1E1" : "#F3F2E9"), BorderBrush = Brush.Parse(muted ? "#CBCBCB" : "#DDDCCA")
+        };
+    }
+
+    private static Border CatalogueCardFrame(Control body, string name, object tag, bool muted)
+    {
+        var card = new Border
+        {
+            Name = "CatalogueDefinitionCard", Tag = tag, Child = body, MinHeight = 195, CornerRadius = new(5),
+            BorderThickness = new(1), BorderBrush = Brush.Parse(muted ? "#B4B4B4" : "#B6B39F"),
+            Background = Brush.Parse(muted ? "#EBEBEB" : "#FFFEF9")
+        };
+        AutomationProperties.SetName(card, name);
+        return card;
+    }
+
     private Control CatalogueCard(DefinitionCatalogueEntry entry, Action edit, Action<bool> enable, List<Bitmap> images)
     {
         var definition = entry.Definition;
         bool muted = definition.Disabled || definition.Error != null;
         var body = new Grid { RowDefinitions = new("Auto,Auto,*,Auto,Auto") };
-        var titleRow = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 6 };
-        var name = CatalogueText(definition.Name, 15, muted ? "#505050" : "#2B342A", true);
-        name.MaxLines = 2; name.TextTrimming = TextTrimming.CharacterEllipsis;
-        ToolTip.SetTip(name, definition.Name);
-        titleRow.Children.Add(name);
-        var type = CatalogueTypeIcon(entry.Tile, entry.TypeLabel, 23, muted);
-        Grid.SetColumn(type, 1); titleRow.Children.Add(type);
-        body.Children.Add(new Border
-        {
-            Child = titleRow, MinHeight = 41, Padding = new(9, 6), CornerRadius = new(4, 4, 0, 0),
-            Background = Brush.Parse(muted ? "#DADADA" : "#EAE2CD")
-        });
+        body.Children.Add(CatalogueCardHeader(definition.Name, entry.Tile, entry.TypeLabel, muted));
 
         var icon = CatalogueImage(definition.Icon, muted, images);
         var top = CatalogueImage(entry.TopPreview, muted, images);
@@ -294,19 +393,7 @@ public sealed partial class MainWindow
             error.Margin = new(9, 4); Grid.SetRow(error, 3); body.Children.Add(error);
         }
         var actions = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 2 };
-        if (!muted)
-        {
-            var editButton = EditorActionButton("Edit", edit);
-            editButton.Name = "CatalogueEdit"; editButton.MinWidth = 0; editButton.MinHeight = 29;
-            editButton.FontSize = 13; editButton.Padding = new(7, 3);
-            editButton.ContentTemplate = new FuncDataTemplate<string>((text, _) => new StackPanel
-            {
-                Orientation = Orientation.Horizontal, Spacing = 4,
-                Children = { CatalogueText("✎", 14, "#FFFFFF"), CatalogueText(text ?? "Edit", 13, "#FFFFFF", true) }
-            });
-            AutomationProperties.SetName(editButton, "Edit " + definition.Name);
-            actions.Children.Add(editButton);
-        }
+        if (!muted) actions.Children.Add(CatalogueEditButton(definition.Name, edit));
         var toggle = new ToggleSwitch
         {
             Name = "CatalogueEnabled", IsChecked = !definition.Disabled, IsEnabled = definition.Error == null,
@@ -317,19 +404,8 @@ public sealed partial class MainWindow
         toggle.IsCheckedChanged += (_, _) => enable(toggle.IsChecked == true);
         AutomationProperties.SetName(toggle, "Enable " + definition.Name);
         Grid.SetColumn(toggle, 2); actions.Children.Add(toggle);
-        var footer = new Border
-        {
-            Child = actions, Padding = new(7, 5), BorderThickness = new(0, 1, 0, 0), CornerRadius = new(0, 0, 4, 4),
-            Background = Brush.Parse(muted ? "#E1E1E1" : "#F3F2E9"), BorderBrush = Brush.Parse(muted ? "#CBCBCB" : "#DDDCCA")
-        };
+        var footer = CatalogueCardFooter(actions, muted);
         Grid.SetRow(footer, 4); body.Children.Add(footer);
-        var card = new Border
-        {
-            Name = "CatalogueDefinitionCard", Tag = entry, Child = body, MinHeight = 195, CornerRadius = new(5),
-            BorderThickness = new(1), BorderBrush = Brush.Parse(muted ? "#B4B4B4" : "#B6B39F"),
-            Background = Brush.Parse(muted ? "#EBEBEB" : "#FFFEF9")
-        };
-        AutomationProperties.SetName(card, definition.Name);
-        return card;
+        return CatalogueCardFrame(body, definition.Name, entry, muted);
     }
 }

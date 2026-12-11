@@ -545,6 +545,10 @@ workarounds to make injection succeed.
   Native/custom definitions are included; settings/profiles without INTERNAL_NAME
   are not cards. Do not infer units from a token name: walking speed is percent.
 
+- Infrastructure definition lists and Rail classes use the same responsive tile
+  grid. In Content creator mode the first tile is Create new. In Player and
+  Content editor modes the grid starts with the first matching entry.
+
 - Create new uses one shared NewContentDialog: copy-or-blank prompt, compact
   selectable name/image grid, and a pinned Cancel / Start blank / Copy definition
   footer. Do not add a preliminary choice modal or source dropdown. Prefer the

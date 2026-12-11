@@ -7,6 +7,10 @@ public sealed partial class MainWindow
     private async Task CreateCatalogueDefinition(
         string root, IReadOnlyList<string> families, string route, Action refresh)
     {
+        bool CanContinue() => UiAudience.CurrentMode == LauncherMode.ContentCreator &&
+            !lifetime.IsCancellationRequested && currentPage == route && leaveDefinitionEditor == null;
+
+        if (!CanContinue()) return;
         if (busy)
         {
             SetStatus("Wait for installation preparation to finish before creating a definition.");
@@ -25,7 +29,7 @@ public sealed partial class MainWindow
                     .Where(definition => definition.Error == null)
                     .Select(definition => (Family: family, Definition: definition))).ToArray(),
                 lifetime.Token);
-            if (lifetime.IsCancellationRequested || currentPage != route || leaveDefinitionEditor != null || busy) return;
+            if (!CanContinue() || busy) return;
 
             var templates = candidates.Select(item => new ContentTemplate(
                 item.Definition.Path, item.Definition.Name, item.Definition.Icon, item.Family,
@@ -38,7 +42,7 @@ public sealed partial class MainWindow
             }).ToArray();
             var chooser = new NewContentDialog(noun, templates, blankTypes: blankTypes) { Icon = Icon };
             var choice = await chooser.ShowDialog<NewContentChoice?>(this);
-            if (choice == null || lifetime.IsCancellationRequested || currentPage != route) return;
+            if (choice == null || !CanContinue() || busy) return;
 
             if (choice.TemplateId == null)
             {
@@ -49,7 +53,7 @@ public sealed partial class MainWindow
                     var catalogue = new RoadCatalogue(RuntimeRoot);
                     var bridge = await new NewBridgeDialog(catalogue)
                         .ShowDialog<NewBridgeDialog.Selection?>(this);
-                    if (bridge == null) return;
+                    if (bridge == null || !CanContinue() || busy) return;
                     draft = BridgeCreation.New(root, catalogue, bridge.Type, bridge.Name);
                 }
                 else

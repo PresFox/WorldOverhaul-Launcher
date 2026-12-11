@@ -26,14 +26,16 @@ public sealed partial class MainWindow
             var icon=new Avalonia.Controls.Shapes.Path{Data=Geometry.Parse(drawing),Stroke=Brush.Parse("#FFF0D6"),StrokeThickness=3,
                 Width=46,Height=46,Stretch=Stretch.Uniform,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
             var categoryMark=new Border{Width=76,Height=76,CornerRadius=new(5),Background=Brush.Parse(colour),HorizontalAlignment=HorizontalAlignment.Center,Child=icon};
+            bool canAdd = title != "Pylons & wires" && (title != "Rail class" || UiAudience.CurrentMode == LauncherMode.ContentCreator);
+            string actions = canAdd ? "Browse, add and edit" : "Browse and edit";
             var body=new StackPanel{Spacing=10,HorizontalAlignment=HorizontalAlignment.Stretch,Children={
                 categoryMark,
                 new TextBlock{Text=title,FontSize=24,FontWeight=FontWeight.Bold,TextAlignment=TextAlignment.Center},
                 new TextBlock{Text=description,FontSize=14,TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center},
-                new TextBlock{Text=title=="Pylons & wires"?"Browse and edit":"Browse, add and edit",FontSize=12,Foreground=Brush.Parse("#625744"),TextAlignment=TextAlignment.Center}
+                new TextBlock{Text=actions,FontSize=12,Foreground=Brush.Parse("#625744"),TextAlignment=TextAlignment.Center}
             }};
             var button=new Button{Name="CreateContent_"+title.Replace(" ",""),Content=body,Classes={"editorAction","secondaryAction"},Padding=new(20),MinHeight=220,HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch};
-            Avalonia.Automation.AutomationProperties.SetName(button,title+" — browse, add and edit");
+            Avalonia.Automation.AutomationProperties.SetName(button,title+" — "+actions);
             button.Click+=(_,_)=>{
                 if(title=="Surfaces"){SurfaceLibraryOverview();return;}
                 if(title=="Pylons & wires"){ElectricityContentOverview();return;}

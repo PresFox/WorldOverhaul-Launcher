@@ -1,3 +1,14 @@
+## Rail classes catalogue (11 December 2026)
+
+Rail classes uses the Infrastructure definition tile layout. Search accepts the
+class name or profile ID. Filters use vehicle groups and placement mode, and
+sorting uses name or track gauge. Rail classes and the Infrastructure definition
+lists show Create new first in Content creator mode. Player and Content editor
+modes open directly on the matching entries.
+
+The Release launcher compiled with zero warnings and errors. The installed
+`gameDev` launcher was reopened in launcher-only mode. No test suite ran.
+
 ## Compact construction rows in the catalogue editors (11 December 2026)
 
 The shared catalogue editors show Next on Appearance and Save on Details.

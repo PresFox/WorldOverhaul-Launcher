@@ -50,6 +50,160 @@ public sealed partial class MainWindow
         return button;
     }
 
+    private Border AddCatalogueFrame(out StackPanel body)
+    {
+        body = new StackPanel { Spacing = 10 };
+        var frame = new Border
+        {
+            Name = "InfrastructureCatalogue", Child = body, Margin = new(20, 12, 20, 36), Padding = new(14),
+            CornerRadius = new(5), Background = Brush.Parse("#F9F6EC")
+        };
+        UiAudience.SetMinimumMode(frame, LauncherMode.ContentEditor);
+        page.Children.Add(frame);
+        return frame;
+    }
+
+    private Control CatalogueHeading(string title, Action back)
+    {
+        var backButton = StyleLauncherAction(ActionButton("←  Back", back));
+        backButton.Name = "CatalogueBack";
+        backButton.Padding = new(10, 5);
+        AutomationProperties.SetName(backButton, "Back");
+        var heading = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        heading.Children.Add(backButton);
+        var headingText = CatalogueText(title, 25, "#28362D", true);
+        Grid.SetColumn(headingText, 1);
+        heading.Children.Add(headingText);
+        return heading;
+    }
+
+    private static TextBox AddCatalogueSearch(StackPanel body, WrapPanel chips, string initial, string watermark = "Search definitions")
+    {
+        var search = new TextBox
+        {
+            Name = "InfrastructureSearch", Text = initial, Watermark = watermark, MaxLength = 160,
+            MinWidth = 150, MinHeight = 30, Padding = new(6, 3), FontSize = 14,
+            Background = Brushes.White, BorderThickness = new(0), VerticalContentAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetName(search, watermark);
+        var searchIcon = new PathIcon
+        {
+            Width = 16, Height = 16, Margin = new(3, 0, 5, 0), Foreground = Brush.Parse("#536357"),
+            Data = Geometry.Parse("M10 2 A8 8 0 1 0 14.9 16.3 L21 22.4 L22.4 21 L16.3 14.9 A8 8 0 0 0 10 2 Z M10 4 A6 6 0 1 1 10 16 A6 6 0 1 1 10 4 Z")
+        };
+        var searchRow = new Grid { ColumnDefinitions = new("Auto,Auto,*") };
+        searchRow.Children.Add(searchIcon);
+        Grid.SetColumn(chips, 1);
+        searchRow.Children.Add(chips);
+        Grid.SetColumn(search, 2);
+        searchRow.Children.Add(search);
+        searchRow.SizeChanged += (_, e) => chips.MaxWidth = Math.Max(70, e.NewSize.Width - 215);
+        body.Children.Add(new Border
+        {
+            Child = searchRow, Background = Brushes.White, BorderBrush = Brush.Parse("#A4AC9C"),
+            BorderThickness = new(1), CornerRadius = new(4), Padding = new(5, 3)
+        });
+        return search;
+    }
+
+    private void CatalogueFilters(WrapPanel filters, WrapPanel chips, DefinitionCatalogueState state,
+        IEnumerable<KeyValuePair<string, string[]>> facets, Action refresh)
+    {
+        filters.Children.Clear();
+        chips.Children.Clear();
+        foreach (var (facet, values) in facets)
+        {
+            var dropdown = CatalogueMenuButton("Filter" + facet.Replace(" ", ""), facet, facet + " filter");
+            dropdown.Margin = new(0, 0, 5, 3);
+            var flyout = (MenuFlyout)dropdown.Flyout!;
+            void Select(string value)
+            {
+                state.ToggleValue(facet, value);
+                refresh();
+                filters.Children.FirstOrDefault(c => c.Name == dropdown.Name)?.Focus();
+            }
+            foreach (string value in values)
+            {
+                bool selected = state.Filters.TryGetValue(facet, out var selectedValues) && selectedValues.Contains(value);
+                var item = new MenuItem { Header = value, ToggleType = MenuItemToggleType.CheckBox, IsChecked = selected };
+                item.Click += (_, _) => Select(value);
+                flyout.Items.Add(item);
+                if (!selected) continue;
+                var chip = ActionButton(value + "  ×", () => Select(value));
+                chip.Margin = new(2);
+                chip.Padding = new(6, 2);
+                chip.FontSize = 12;
+                chip.MinHeight = 24;
+                chip.Background = Brush.Parse("#DFEAF0");
+                chip.Foreground = Brush.Parse("#294B5F");
+                chip.CornerRadius = new(4);
+                AutomationProperties.SetName(chip, "Remove " + facet + " filter " + value);
+                ToolTip.SetTip(chip, facet + " · " + value);
+                chips.Children.Add(chip);
+            }
+            filters.Children.Add(dropdown);
+        }
+    }
+
+    private static StackPanel CataloguePager() => new()
+    {
+        Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center
+    };
+
+    private static Button AddCatalogueToolbar(StackPanel body, WrapPanel filters, string sortLabel)
+    {
+        var sort = CatalogueMenuButton("CatalogueSort", "", sortLabel);
+        ToolTip.SetTip(sort, "Choose the current sort again to reverse its order.");
+        var tools = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children = { filters, sort } };
+        Grid.SetColumn(sort, 1);
+        sort.VerticalAlignment = VerticalAlignment.Top;
+        body.Children.Add(tools);
+        return sort;
+    }
+
+    private static void ConfigureCatalogueSort(Button sort, DefinitionCatalogueState state, string[] fields, Action refresh)
+    {
+        string direction = state.Sort switch
+        {
+            "Last edited" => state.Descending ? "Newest first" : "Oldest first",
+            "Gauge" => state.Descending ? "Widest first" : "Narrowest first",
+            _ => state.Descending ? "Z–A" : "A–Z"
+        };
+        sort.Content = $"Sort by  {state.Sort} · {direction}  ▾";
+        AutomationProperties.SetHelpText(sort, state.Sort + ", " + direction + ". Choose again to reverse.");
+        var menu = (MenuFlyout)sort.Flyout!;
+        menu.Items.Clear();
+        foreach (string field in fields)
+        {
+            var item = new MenuItem { Header = field, ToggleType = MenuItemToggleType.Radio, IsChecked = state.Sort == field };
+            item.Click += (_, _) =>
+            {
+                state.SelectSort(field);
+                ConfigureCatalogueSort(sort, state, fields, refresh);
+                refresh();
+            };
+            menu.Items.Add(item);
+        }
+    }
+
+    private void UpdateCataloguePager(StackPanel pager, Panel cards, DefinitionCatalogueState state, int pages,
+        Action renderCards)
+    {
+        pager.Children.Clear();
+        pager.IsVisible = pages > 1;
+        if (pages > 1)
+        {
+            void ChangePage(int delta) { state.Page += delta; renderCards(); (cards.Children.FirstOrDefault() ?? cards).BringIntoView(); }
+            var previous = StyleLauncherAction(ActionButton("Previous", () => ChangePage(-1)));
+            var next = StyleLauncherAction(ActionButton("Next", () => ChangePage(1)));
+            previous.IsEnabled = state.Page > 0;
+            next.IsEnabled = state.Page + 1 < pages;
+            pager.Children.Add(previous);
+            pager.Children.Add(CatalogueText($"Page {state.Page + 1} / {pages}", 13, "#42503E"));
+            pager.Children.Add(next);
+        }
+    }
+
     private void InfrastructureCataloguePage(string route, string title, IReadOnlyList<string> families, Action back)
     {
         AddInfrastructureHeader();
@@ -64,25 +218,9 @@ public sealed partial class MainWindow
             entries.AddRange(definitions.Select(definition => DefinitionCatalogueEntry.From(family, definition)));
         }
 
-        var body = new StackPanel { Spacing = 10 };
-        var frame = new Border
-        {
-            Name = "InfrastructureCatalogue", Child = body, Margin = new(20, 12, 20, 36), Padding = new(14),
-            CornerRadius = new(5), Background = Brush.Parse("#F9F6EC")
-        };
-        UiAudience.SetMinimumMode(frame, LauncherMode.ContentEditor);
-        page.Children.Add(frame);
+        var frame = AddCatalogueFrame(out var body);
         bool Active() => currentPage == route && page.Children.Contains(frame) && leaveDefinitionEditor == null;
-
-        var backButton = StyleLauncherAction(ActionButton("←  Back", back));
-        backButton.Name = "CatalogueBack";
-        backButton.Padding = new(10, 5);
-        AutomationProperties.SetName(backButton, "Back");
-        var heading = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 10, VerticalAlignment = VerticalAlignment.Center };
-        heading.Children.Add(backButton);
-        var headingText = CatalogueText(title, 25, "#28362D", true);
-        Grid.SetColumn(headingText, 1);
-        heading.Children.Add(headingText);
+        var heading = CatalogueHeading(title, back);
 
         var typeBar = new WrapPanel();
         var typeBox = new Border
@@ -111,30 +249,7 @@ public sealed partial class MainWindow
         };
 
         var chips = new WrapPanel();
-        var search = new TextBox
-        {
-            Name = "InfrastructureSearch", Text = state.Search, Watermark = "Search definitions", MaxLength = 160,
-            MinWidth = 150, MinHeight = 30, Padding = new(6, 3), FontSize = 14,
-            Background = Brushes.White, BorderThickness = new(0), VerticalContentAlignment = VerticalAlignment.Center
-        };
-        AutomationProperties.SetName(search, "Search definitions");
-        var searchIcon = new PathIcon
-        {
-            Width = 16, Height = 16, Margin = new(3, 0, 5, 0), Foreground = Brush.Parse("#536357"),
-            Data = Geometry.Parse("M10 2 A8 8 0 1 0 14.9 16.3 L21 22.4 L22.4 21 L16.3 14.9 A8 8 0 0 0 10 2 Z M10 4 A6 6 0 1 1 10 16 A6 6 0 1 1 10 4 Z")
-        };
-        var searchRow = new Grid { ColumnDefinitions = new("Auto,Auto,*") };
-        searchRow.Children.Add(searchIcon);
-        Grid.SetColumn(chips, 1);
-        searchRow.Children.Add(chips);
-        Grid.SetColumn(search, 2);
-        searchRow.Children.Add(search);
-        searchRow.SizeChanged += (_, e) => chips.MaxWidth = Math.Max(70, e.NewSize.Width - 215);
-        body.Children.Add(new Border
-        {
-            Child = searchRow, Background = Brushes.White, BorderBrush = Brush.Parse("#A4AC9C"),
-            BorderThickness = new(1), CornerRadius = new(4), Padding = new(5, 3)
-        });
+        var search = AddCatalogueSearch(body, chips, state.Search);
 
         var filters = new WrapPanel();
         var showDisabled = new CheckBox
@@ -142,28 +257,13 @@ public sealed partial class MainWindow
             Name = "CatalogueShowDisabled", Content = "Show disabled", IsChecked = state.ShowDisabled,
             MinHeight = 29, FontSize = 13, Margin = new(3, 0, 6, 3), VerticalAlignment = VerticalAlignment.Center
         };
-        var sort = CatalogueMenuButton("CatalogueSort", "", "Sort definitions");
-        ToolTip.SetTip(sort, "Choose the current sort again to reverse its order.");
-        var tools = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
-        tools.Children.Add(filters);
-        Grid.SetColumn(sort, 1);
-        sort.VerticalAlignment = VerticalAlignment.Top;
-        tools.Children.Add(sort);
-        body.Children.Add(tools);
+        var sort = AddCatalogueToolbar(body, filters, "Sort definitions");
         var cards = CatalogueGrid();
         body.Children.Add(cards);
         var empty = CatalogueText("", 14, "#546050");
         body.Children.Add(empty);
-        var pager = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center };
+        var pager = CataloguePager();
         body.Children.Add(pager);
-
-        // Retain thumbnails while their card is visible. Filtering and sorting can reuse a card without re-decoding its art.
-        var cache = new Dictionary<DefinitionCatalogueEntry, (Control Card, List<Bitmap> Images)>();
-        void Release(DefinitionCatalogueEntry entry)
-        {
-            if (cache.Remove(entry, out var old)) foreach (var image in old.Images) image.Dispose();
-        }
-        releaseCatalogueCards = () => { foreach (var old in cache.Keys.ToArray()) Release(old); };
 
         void RenderTypes()
         {
@@ -195,70 +295,33 @@ public sealed partial class MainWindow
             var options = state.Options(entries, families);
             string[] order = ["Category", "Subcategory", "Lanes", "Access", "Surface", "Direction"];
             var ordered = order.Where(options.ContainsKey).Concat(options.Keys.Except(order.Append("Source")).Order()).Append("Source");
-            filters.Children.Clear();
-            chips.Children.Clear();
-            foreach (string facet in ordered)
+            CatalogueFilters(filters, chips, state, ordered.Select(facet => KeyValuePair.Create(facet, options[facet])), () =>
             {
-                var dropdown = CatalogueMenuButton("Filter" + facet.Replace(" ", ""), facet, facet + " filter");
-                dropdown.Margin = new(0, 0, 5, 3);
-                var flyout = (MenuFlyout)dropdown.Flyout!;
-                void Select(string value)
-                {
-                    state.ToggleValue(facet, value);
-                    RenderFilters();
-                    RenderCards();
-                    filters.Children.FirstOrDefault(c => c.Name == dropdown.Name)?.Focus();
-                }
-                foreach (string value in options[facet])
-                {
-                    bool selected = state.Filters.TryGetValue(facet, out var values) && values.Contains(value);
-                    var item = new MenuItem { Header = value, ToggleType = MenuItemToggleType.CheckBox, IsChecked = selected };
-                    item.Click += (_, _) => Select(value);
-                    flyout.Items.Add(item);
-                    if (!selected) continue;
-                    var chip = ActionButton(value + "  ×", () => Select(value));
-                    chip.Margin = new(2);
-                    chip.Padding = new(6, 2);
-                    chip.FontSize = 12;
-                    chip.MinHeight = 24;
-                    chip.Background = Brush.Parse("#DFEAF0");
-                    chip.Foreground = Brush.Parse("#294B5F");
-                    chip.CornerRadius = new(4);
-                    AutomationProperties.SetName(chip, "Remove " + facet + " filter " + value);
-                    ToolTip.SetTip(chip, facet + " · " + value);
-                    chips.Children.Add(chip);
-                }
-                filters.Children.Add(dropdown);
-            }
+                RenderFilters();
+                RenderCards();
+            });
             filters.Children.Add(showDisabled);
-        }
-
-        void RenderSort()
-        {
-            string direction = state.Sort == "Last edited" ? (state.Descending ? "Newest first" : "Oldest first")
-                : state.Descending ? "Z–A" : "A–Z";
-            sort.Content = "Sort by  " + state.Sort + " · " + direction + "  ▾";
-            AutomationProperties.SetHelpText(sort, state.Sort + ", " + direction + ". Choose again to reverse.");
-            var menu = (MenuFlyout)sort.Flyout!;
-            menu.Items.Clear();
-            foreach (string label in new[] { "Last edited", "Name", "Type" })
-            {
-                var item = new MenuItem { Header = label, ToggleType = MenuItemToggleType.Radio, IsChecked = state.Sort == label };
-                item.Click += (_, _) => { state.SelectSort(label); RenderSort(); RenderCards(); };
-                menu.Items.Add(item);
-            }
         }
 
         var create = CatalogueCreateCard(() =>
         {
-            if (!Active()) return;
+            if (!Active() || UiAudience.CurrentMode != LauncherMode.ContentCreator) return;
             var available = families.Where(f => CatalogueTilesFor(f).Any(t => !state.HiddenTiles.Contains(t))).ToArray();
             _ = CreateCatalogueDefinition(root, available.Length == 0 ? families : available, route, () => Navigate(route));
         });
 
+        var cardList = new CatalogueCardList<DefinitionCatalogueEntry>(cards, create);
+        releaseCatalogueCards = cardList.Release;
+        Control BuildCard(DefinitionCatalogueEntry entry, List<Bitmap> images) =>
+            CatalogueCard(entry, () =>
+            {
+                if (Active()) _ = EditInfrastructure(root, entry.Family, entry.Definition, returnRoute: route);
+            }, enabled => Enable(entry, enabled), images);
+
         void Enable(DefinitionCatalogueEntry entry, bool enabled)
         {
             if (!Active() || !entries.Contains(entry)) return;
+            DefinitionCatalogueEntry updatedEntry;
             try
             {
                 if (busy) throw new IOException("Wait for installation preparation to finish before changing definitions.");
@@ -267,7 +330,8 @@ public sealed partial class MainWindow
                 {
                     Disabled = !enabled, Original = InfrastructureDefinitions.SetEnabled(entry.Definition.Original, enabled)
                 };
-                entries[entries.IndexOf(entry)] = DefinitionCatalogueEntry.From(entry.Family, updated);
+                updatedEntry = DefinitionCatalogueEntry.From(entry.Family, updated);
+                entries[entries.IndexOf(entry)] = updatedEntry;
                 SetStatus(updated.Name + (enabled ? " enabled." : " disabled.") + " Saved for the next game launch.");
             }
             catch (Exception ex)
@@ -280,7 +344,7 @@ public sealed partial class MainWindow
             }
             UpdateInfrastructureCount(entry.Family, entries.Where(e => e.Family == entry.Family).Select(e => e.Definition).ToArray());
             RenderCards();
-            var updatedCard = cache.FirstOrDefault(pair => pair.Key.Definition.Path == entry.Definition.Path).Value.Card;
+            var updatedCard = cardList.Find(updatedEntry);
             if (updatedCard != null) updatedCard.GetVisualDescendants().OfType<ToggleSwitch>().FirstOrDefault()?.Focus();
             else showDisabled.Focus();
         }
@@ -291,39 +355,11 @@ public sealed partial class MainWindow
             const int size = InfrastructureDefinitions.PageSize;
             int pages = Math.Max(1, (results.Count + size - 1) / size);
             state.Page = Math.Clamp(state.Page, 0, pages - 1);
-            var visible = results.Skip(state.Page * size).Take(size).ToHashSet();
-            cards.Children.Clear();
-            foreach (var old in cache.Keys.Where(entry => !visible.Contains(entry)).ToArray()) Release(old);
-            cards.Children.Add(create);
-            foreach (var entry in results.Skip(state.Page * size).Take(size))
-            {
-                if (!cache.TryGetValue(entry, out var cached))
-                {
-                    var images = new List<Bitmap>();
-                    var card = CatalogueCard(entry, () =>
-                    {
-                        if (Active()) _ = EditInfrastructure(root, entry.Family, entry.Definition, returnRoute: route);
-                    }, enabled => Enable(entry, enabled), images);
-                    cache[entry] = cached = (card, images);
-                }
-                cards.Children.Add(cached.Card);
-            }
+            cardList.Render(results.Skip(state.Page * size).Take(size), BuildCard);
             empty.IsVisible = results.Count == 0;
             empty.Text = entries.Count == 0 ? "This catalogue has no definitions yet." :
                 tiles.All(state.HiddenTiles.Contains) ? "Select a definition type to see its cards." : "No definitions match these filters.";
-            pager.Children.Clear();
-            pager.IsVisible = pages > 1;
-            if (pages > 1)
-            {
-                void ChangePage(int delta) { state.Page += delta; RenderCards(); create.BringIntoView(); }
-                var previous = StyleLauncherAction(ActionButton("Previous", () => ChangePage(-1)));
-                var next = StyleLauncherAction(ActionButton("Next", () => ChangePage(1)));
-                previous.IsEnabled = state.Page > 0;
-                next.IsEnabled = state.Page + 1 < pages;
-                pager.Children.Add(previous);
-                pager.Children.Add(CatalogueText($"Page {state.Page + 1} / {pages}", 13, "#42503E"));
-                pager.Children.Add(next);
-            }
+            UpdateCataloguePager(pager, cards, state, pages, RenderCards);
         }
         search.TextChanged += (_, _) =>
         {
@@ -336,7 +372,7 @@ public sealed partial class MainWindow
         };
         RenderTypes();
         RenderFilters();
-        RenderSort();
+        ConfigureCatalogueSort(sort, state, ["Last edited", "Name", "Type"], RenderCards);
         RenderCards();
     }
 }

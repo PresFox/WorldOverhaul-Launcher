@@ -58,7 +58,7 @@ internal static class InfrastructureDefinitionTests
         var runtime = Path.Combine(game, "WorldOverhaul");
         var settings = Path.Combine(runtime, InjectorConfiguration.SettingsRelativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
-        File.WriteAllText(settings, "language=en\nui_mode=content_editor\nsteam_auto_refresh=0\n");
+        File.WriteAllText(settings, "language=en\nui_mode=asset_creator\nsteam_auto_refresh=0\n");
         ComponentConfigMenuUiTests.SeedCatalogue(runtime, stableExtra: ["test_component"]);
         var binaries = Directory.CreateDirectory(Path.Combine(runtime, "bin-exp"));
         string[] components = ["core", "infrastructure", "test_component"];
