@@ -40,6 +40,12 @@ It has class and structure pickers, a compact type summary, and deck width
 controls in Basic settings. The minimum uses the track and electric equipment
 envelope plus 10%. Deck vertical offset is under Advanced settings.
 
+The class picker filters on the selected bridge type and form. A whole card
+selects a class for confirmation in the footer. The class and bridge type rows
+share aligned columns and button widths. The Debug launcher built successfully
+and was reopened on the Stone definition in the preview installation. No tests
+or runtime checks ran for this picker update.
+
 In the isolated launcher package, the native Stone preview measured 5.879 m
 wide initially, 6.379 m after increasing, and 5.450 m at its minimum with
 conventional concrete track and no overhead wires. The width regression passed

@@ -27,12 +27,12 @@ public sealed partial class MainWindow
             .Contains(form, StringComparer.OrdinalIgnoreCase);
     }
 
-    internal async Task<RailClassEntry?> ChooseDefinitionRailClassAsync(Window owner, DefinitionDraft draft, IReadOnlyList<RailClassEntry> existing)
+    internal async Task<RailClassEntry?> ChooseDefinitionRailClassAsync(Window owner, DefinitionDraft draft,
+        IReadOnlyList<RailClassEntry> existing, RailBridgeTypeEntry? bridgeType)
     {
         var images = new List<Bitmap>();
-        // A class may temporarily differ from the current bridge type so the author
-        // can switch between disjoint type families. Save validates the completed pair.
         var choices = existing.Where(entry => RailClassSupportsDefinition(entry, draft))
+            .Where(entry => bridgeType == null || RailBridgeTypeApplication.SupportsRailClass(bridgeType, entry.Id))
             .OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(entry => entry.Id, StringComparer.OrdinalIgnoreCase).ToArray();
         RailClassEntry? selected = choices.FirstOrDefault(entry => string.Equals(entry.Id, draft.Get("RAIL_CLASS"), StringComparison.OrdinalIgnoreCase));
@@ -59,14 +59,17 @@ public sealed partial class MainWindow
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, apply } };
         Grid.SetRow(footer, 3); body.Children.Add(footer);
         dialog.Content = body;
-        var tiles = new Dictionary<RailClassEntry, Control>();
+        var tiles = new Dictionary<RailClassEntry, Button>();
         void Selection()
         {
-            apply.IsEnabled = selected != null;
-            status.Text = selected == null ? "Choose a compatible rail class." : "Selected: " + selected.Name + " (" + selected.Id + ")";
+            bool visibleSelection = selected != null && cards.Children.Contains(tiles[selected]);
+            apply.IsEnabled = visibleSelection;
+            status.Text = visibleSelection ? $"Selected: {selected!.Name} ({selected.Id})" : "Choose a compatible rail class.";
             foreach (var (entry, tile) in tiles) {
                 bool active = entry == selected;
-                if (tile is Border border) border.BorderBrush = Brush.Parse(active ? "#78501F" : "#B6B39F");
+                var frame = (Border)tile.Content!;
+                frame.BorderBrush = Brush.Parse(active ? "#365F79" : "#B6B39F");
+                frame.Background = Brush.Parse(active ? "#E3EFF5" : "#FFFEF9");
                 AutomationProperties.SetHelpText(tile, active ? "Selected rail class" : "Choose this rail class");
             }
         }
@@ -78,12 +81,23 @@ public sealed partial class MainWindow
                 cards.Children.Add(tiles[entry]);
             scroll.Offset = default;
             Selection();
-            if (cards.Children.Count == 0) status.Text = choices.Length == 0 ? "No rail classes support this definition's form." : "No rail classes match this search.";
+            if (cards.Children.Count == 0) status.Text = choices.Length > 0 ? "No rail classes match this search." :
+                bridgeType == null ? "No rail classes support this definition's form." : "No compatible rail classes for " + bridgeType.Name + ".";
         }
         try {
-            foreach (var entry in choices)
-                tiles[entry] = RailClassCard(entry, entry.VehicleGroup.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(RailGroupLabel).ToArray(),
-                    () => { selected = entry; Selection(); }, images, picking: true);
+            foreach (var entry in choices) {
+                var groups = entry.VehicleGroup.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(RailGroupLabel).ToArray();
+                var frame = RailClassCard(entry, groups, images);
+                frame.BorderThickness = new(2);
+                var tile = new Button {
+                    Name = "ClassPick_" + entry.Id, Content = frame, Padding = new(0), BorderThickness = new(0),
+                    Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
+                };
+                AutomationProperties.SetName(tile, entry.Name + " (" + entry.Id + ")");
+                tile.Click += (_, _) => { selected = entry; Selection(); };
+                tiles.Add(entry, tile);
+            }
             search.TextChanged += (_, _) => Filter();
             Filter();
             return await dialog.ShowDialog<RailClassEntry?>(owner);

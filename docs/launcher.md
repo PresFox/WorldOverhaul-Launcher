@@ -36,7 +36,9 @@ their recipes from their catalogue entry for the selected era.
 ## Rail and rail bridge definitions
 
 **Change rail class** opens a grid of classes that support the definition’s
-form. The class summary shows gauge and maximum track speed. For a rail bridge,
+form. For a bridge with a catalogue type, the grid shows only classes that
+the type accepts. Click a card to highlight it, then use **Select rail class**
+to apply it. The class summary shows gauge and maximum track speed. For a rail bridge,
 **Change bridge type** opens the type grid, where you can check compatibility.
 The definition shows the selected type's name, alignment and maximum speed when
 specified. Bridge grade and turn radius come from the selected rail class.

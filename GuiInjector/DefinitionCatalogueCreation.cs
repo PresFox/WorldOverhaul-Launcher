@@ -65,7 +65,7 @@ public sealed partial class MainWindow
                         .Where(entry => RailClassSupportsDefinition(entry, pending) &&
                             RailBridgeTypeApplication.SupportsRailClass(type, entry.Id)).ToArray();
                     if (classes.Length == 0) throw new IOException("No rail class fits this bridge type. Choose another bridge type.");
-                    var railClass = await ChooseDefinitionRailClassAsync(this, pending, classes);
+                    var railClass = await ChooseDefinitionRailClassAsync(this, pending, classes, type);
                     if (railClass == null || !CanContinue() || busy) return;
                     draft = RailBridgeCreation.New(pending, type, railClass);
                 }

@@ -732,7 +732,8 @@ public sealed partial class MainWindow
                     }
                     async Task ChangeClass() {
                         try {
-                            var selected=await ChooseDefinitionRailClassAsync(editorHost,draft,profiles.Values.ToList());
+                            var bridgeType=family=="rail_bridges"?RailBridgeTypeLibrary.Match(RuntimeRoot,draft).Entry:null;
+                            var selected=await ChooseDefinitionRailClassAsync(editorHost,draft,profiles.Values.ToList(),bridgeType);
                             if(editorFinished||selected==null||selected.Id==draft.Get("RAIL_CLASS"))return;
                             Attempt(()=>{
                                 draft.Set("RAIL_CLASS",selected.Id);

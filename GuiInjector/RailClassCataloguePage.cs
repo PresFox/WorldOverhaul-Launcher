@@ -119,7 +119,7 @@ public sealed partial class MainWindow
             int pages = Math.Max(1, (results.Count + size - 1) / size);
             state.Page = Math.Clamp(state.Page, 0, pages - 1);
             list.Render(results.Skip(state.Page * size).Take(size), (entry, images) =>
-                RailClassCard(entry, groups[entry], () => _ = Edit(entry), images));
+                RailClassCard(entry, groups[entry], images, () => _ = Edit(entry)));
             empty.IsVisible = results.Count == 0;
             UpdateCataloguePager(pager, cards, state, pages, RenderCards);
         }
@@ -171,7 +171,7 @@ public sealed partial class MainWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException) { return null; }
     }
 
-    private Control RailClassCard(RailClassEntry entry, string[] groups, Action edit, List<Bitmap> images, bool picking = false)
+    private Border RailClassCard(RailClassEntry entry, string[] groups, List<Bitmap> images, Action? edit = null)
     {
         var body = new Grid { RowDefinitions = new("Auto,Auto,*,Auto") };
         body.Children.Add(CatalogueCardHeader(entry.Name, "rail", "Rail class", false, entry.Id));
@@ -195,7 +195,7 @@ public sealed partial class MainWindow
         Grid.SetRow(art, 1);
         body.Children.Add(art);
         var facts = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
-        if (picking) {
+        if (edit == null) {
             facts.Children.Add(CatalogueFacts([("ID", entry.Id)], false));
             if (RailClassMaximumTrackSpeed(entry) is {} speed)
                 facts.Children.Add(CatalogueFacts([("Max. track speed", $"{speed:0.###} km/h")], false));
@@ -205,15 +205,13 @@ public sealed partial class MainWindow
         facts.Children.Add(CatalogueFacts([("Vehicle group", string.Join(" · ", groups))], false));
         Grid.SetRow(facts, 2);
         body.Children.Add(facts);
-        var button = picking ? EditorActionButton("Choose", edit) : CatalogueEditButton(entry.Name + " (" + entry.Id + ")", edit, "EditRailClass_" + entry.Id);
-        if (picking) {
-            button.Name = "ClassPick_" + entry.Id;
-            AutomationProperties.SetName(button, "Choose " + entry.Name + " (" + entry.Id + ")");
+        if (edit != null) {
+            var button = CatalogueEditButton(entry.Name + " (" + entry.Id + ")", edit, "EditRailClass_" + entry.Id);
+            button.HorizontalAlignment = HorizontalAlignment.Left;
+            var footer = CatalogueCardFooter(button, false);
+            Grid.SetRow(footer, 3);
+            body.Children.Add(footer);
         }
-        button.HorizontalAlignment = HorizontalAlignment.Left;
-        var footer = CatalogueCardFooter(button, false);
-        Grid.SetRow(footer, 3);
-        body.Children.Add(footer);
         return CatalogueCardFrame(body, entry.Name, entry, false);
     }
 }
