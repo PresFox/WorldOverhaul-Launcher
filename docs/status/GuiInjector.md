@@ -1,3 +1,9 @@
+## Electricity line editor (11 December 2026)
+
+Line settings groups name, capacity and classification beside the icon. Construction
+cost has its own page in the same draft. The Debug launcher DLL and matching PDB
+were built and deployed to gameDev. No tests or runtime checks were run for this fix.
+
 ## Rail classes catalogue (11 December 2026)
 
 Rail classes uses the Infrastructure definition tile layout. Search accepts the

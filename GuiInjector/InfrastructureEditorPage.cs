@@ -63,6 +63,7 @@ public sealed partial class MainWindow
         try {
             var draft=pendingDraft??new DefinitionDraft(root,family,source);var completion=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             bool footpath=family=="footpaths";
+            bool electricity=family=="electricity";
             bool roadBridge=family=="road_bridges"&&!ramp;
             if(footpath||roadBridge) {
                 draft.Layout??=new RoadLayoutDraft(draft,new RoadCatalogue(RuntimeRoot,footpath:footpath));
@@ -151,6 +152,25 @@ public sealed partial class MainWindow
                 Grid.SetColumn(buttons,1);header.Children.Add(buttons);headerArea.Children.Add(header);
             }
             var error=Text("");error.Name="DefinitionEditorError";error.IsVisible=false;error.PropertyChanged+=(_,e)=>{if(e.Property==TextBlock.TextProperty)error.IsVisible=!string.IsNullOrEmpty(error.Text);};headerArea.Children.Add(error);
+            TabControl? lineTabs=null;
+            var settingsPage=editorPage;
+            StackPanel? lineCosts=null;
+            if(electricity) {
+                lineTabs=DefinitionEditorHeader.TabStrip("ElectricityDefinitionTabs",
+                    DefinitionEditorHeader.Tab("Line settings"),DefinitionEditorHeader.Tab("Construction cost"));
+                settingsPage=new StackPanel {Name="ElectricityLineSettings",Spacing=8};
+                lineCosts=new StackPanel {Name="ElectricityConstructionPage",Spacing=8,Margin=new(10)};
+                var costPage=new Border {IsVisible=false,Background=Brush.Parse("#F5EFE1"),
+                    BorderBrush=Brush.Parse("#C9BFA4"),BorderThickness=new(1),Child=lineCosts};
+                headerArea.Children.Add(lineTabs);
+                editorPage.Children.Add(settingsPage);
+                editorPage.Children.Add(costPage);
+                lineTabs.SelectionChanged+=(_,e)=>{
+                    if(e.Source!=lineTabs)return;
+                    settingsPage.IsVisible=lineTabs.SelectedIndex==0;
+                    costPage.IsVisible=lineTabs.SelectedIndex==1;
+                };
+            }
             Action? refreshSaveState=null;
             async Task ObserveViewerInitialization(RoadNativePreview preview)
             {
@@ -169,8 +189,10 @@ public sealed partial class MainWindow
                 try {
                     if(busy||savingDefinition)throw new IOException("Wait for the current operation to finish.");
                     if(layoutEditor?.IconCapturePending==true)throw new IOException("Wait for the footpath icon to finish updating.");
-                    if(invalid.Count>0){if(compactRoad)roadTabs!.SelectedIndex=settingsTab;throw new IOException("Correct the invalid fields before saving.");}
-                    if(compactRoad&&!ConstructionResourceEdits.HasWorkers(draft.Text))roadTabs!.SelectedIndex=costsTab;
+                    if(invalid.Count>0){if(compactRoad)roadTabs!.SelectedIndex=settingsTab;else if(lineTabs!=null)lineTabs.SelectedIndex=0;throw new IOException("Correct the invalid fields before saving.");}
+                    if((compactRoad||electricity)&&!ConstructionResourceEdits.HasWorkers(draft.Text)){
+                        if(lineTabs!=null)lineTabs.SelectedIndex=1;else roadTabs!.SelectedIndex=costsTab;
+                    }
                     savingDefinition=true;editorHost.IsEnabled=false;error.Text="";
                     draft.ValidateSave();
                     bool live=!ReviewDefinitionExports;
@@ -254,7 +276,7 @@ public sealed partial class MainWindow
                     group.Children.Add(button);
                 }
                 group.Children.Add(body);
-                (fixedOpen?headerArea:editorPage).Children.Add(new Border {BorderBrush=Brush.Parse("#C9BFA4"),BorderThickness=new(1),Background=Brush.Parse("#F5EFE1"),Child=group});return body;
+                (fixedOpen?headerArea:settingsPage).Children.Add(new Border {BorderBrush=Brush.Parse("#C9BFA4"),BorderThickness=new(1),Background=Brush.Parse("#F5EFE1"),Child=group});return body;
             }
             var basic=Section("Basic settings",true,compactRoad);
             StackPanel? roadLayout;
@@ -262,7 +284,7 @@ public sealed partial class MainWindow
                 basic.Children.Add(new TextBlock {Text="Basic settings",FontSize=16,FontWeight=FontWeight.SemiBold});
                 roadLayout=new StackPanel {Spacing=6,Children={new TextBlock {Text="Lane layout",FontSize=16,FontWeight=FontWeight.SemiBold}}};
             }else roadLayout=basicOnly&&!ramp?Section("Road layout",true):null;
-            var cost=Section("Construction cost",true);
+            var cost=lineCosts??Section("Construction cost",true);
             var advanced=ramp?new StackPanel():compactRoad?new StackPanel {Spacing=8}:Section("Advanced edits",false);
             var models=ramp?new StackPanel():compactRoad?new StackPanel {Spacing=8}:Section("Models & textures",false);
             var warning=Text("Warning: changing models and textures without modding experience has a high chance of making this definition unusable or causing crashes.");warning.Foreground=Brush.Parse("#B02018");models.Children.Add(warning);
@@ -285,7 +307,7 @@ public sealed partial class MainWindow
             // an INTERNAL_NAME/localization fallback must not create NAME_STR.
             string? displayedName=draft.NewDefinition?draft.Get("NAME_STR")??"":source.Name;
             var name=new TextBox {Name="DefinitionName",Text=displayedName};name.TextChanged+=(_,_)=>{if(name.Text==displayedName)return;displayedName=name.Text;if(name.Text==InfrastructureEdit.Value(draft.Text,"NAME_STR")){invalid.Remove("NAME_STR");return;}invalid.Add("NAME_STR");Attempt(()=>{if(string.IsNullOrWhiteSpace(name.Text)||name.Text.Any(c=>char.IsControl(c)||c=='"'))throw new IOException("Enter a name without quotes or line breaks.");draft.Text=InfrastructureEdit.Set(draft.Text,"NAME_STR","\""+name.Text.Trim()+"\"");invalid.Remove("NAME_STR");});};
-            int iconSize=footpath?76:compactRoad?96:64;
+            int iconSize=footpath?76:compactRoad?96:electricity?48:64;
             var icon=new Image {Width=iconSize,Height=iconSize,Stretch=Stretch.Uniform};
             void Preview() {if(draft.IsEmptyNewLayout){icon.Source=null;return;}try {byte[] bare=draft.GeneratedLayoutIcon??DefinitionIcon.Prepare(draft.LoadBare());if(draft.GeneratedLayoutIcon==null&&draft.Get("POWER_MODE") is "OVERHEAD" or "INTEGRATED")bare=DefinitionIcon.Overlay(bare,File.ReadAllBytes(Path.Combine(RuntimeRoot,"vfx/infrastructure/icon_overlays/electric.png")));using var stream=new MemoryStream(bare);var bitmap=new Bitmap(stream);images.Add(bitmap);icon.Source=bitmap;}catch(Exception ex){error.Text=ex.Message;}}
             var iconPanel=new StackPanel {Spacing=5};iconPanel.Children.Add(icon);
@@ -313,7 +335,7 @@ public sealed partial class MainWindow
             }
             foreach(var control in iconPanel.Children.OfType<Button>()){control.FontSize=12;control.Padding=new(9,5);control.HorizontalAlignment=HorizontalAlignment.Center;}
             var nameField=Field("Name",name);
-            if(!compactRoad) {
+            if(!compactRoad&&!electricity) {
                 var identity=new Grid {ColumnDefinitions=new("110,*"),ColumnSpacing=12};identity.Children.Add(iconPanel);Grid.SetColumn(nameField,1);identity.Children.Add(nameField);basic.Children.Add(identity);
             }
             Preview();
@@ -594,13 +616,7 @@ public sealed partial class MainWindow
                 };advancedFields.Add(Field(DefinitionDraft.Label(key)+" (RGBA)",colour));
             }
             void Rows(StackPanel target,List<Control> fields) {for(int i=0;i<fields.Count;i+=2)target.Children.Add(Pair(fields[i],i+1<fields.Count?fields[i+1]:new Border()));}
-            if(compactRoad) {
-                var compact=new Grid {Name="RoadBasicSettings",ColumnDefinitions=new(footpath?"Auto,3*,2*":"110,*"),ColumnSpacing=10};
-                if(footpath) {
-                    iconPanel.Children.Remove(icon);
-                    iconPanel.VerticalAlignment=VerticalAlignment.Center;
-                    compact.Children.Add(new StackPanel {Orientation=Orientation.Horizontal,Spacing=6,Children={icon,iconPanel}});
-                }else compact.Children.Add(iconPanel);
+            if(compactRoad||electricity) {
                 foreach(var field in new[]{nameField}.Concat(categoryFields).Concat(basicFields).OfType<StackPanel>()) {
                     field.Spacing=1;
                     foreach(var label in field.Children.OfType<TextBlock>())label.FontSize=11;
@@ -609,6 +625,23 @@ public sealed partial class MainWindow
                     }
                 }
                 foreach(var button in iconPanel.Children.OfType<Button>()){button.FontSize=11;button.MinHeight=26;button.Padding=new(7,3);}
+            }
+            if(electricity) {
+                iconPanel.VerticalAlignment=VerticalAlignment.Center;
+                var identity=new Grid {ColumnDefinitions=new("Auto,*"),ColumnSpacing=12};
+                identity.Children.Add(iconPanel);
+                var fields=new StackPanel {Spacing=4};
+                Rows(fields,[nameField,..basicFields]);
+                Rows(fields,categoryFields);
+                Grid.SetColumn(fields,1);identity.Children.Add(fields);
+                basic.Children.Add(identity);
+            }else if(compactRoad) {
+                var compact=new Grid {Name="RoadBasicSettings",ColumnDefinitions=new(footpath?"Auto,3*,2*":"110,*"),ColumnSpacing=10};
+                if(footpath) {
+                    iconPanel.Children.Remove(icon);
+                    iconPanel.VerticalAlignment=VerticalAlignment.Center;
+                    compact.Children.Add(new StackPanel {Orientation=Orientation.Horizontal,Spacing=6,Children={icon,iconPanel}});
+                }else compact.Children.Add(iconPanel);
                 var identityFields=new StackPanel {Spacing=4};identityFields.Children.Add(nameField);Rows(identityFields,categoryFields);
                 Grid.SetColumn(identityFields,1);compact.Children.Add(identityFields);
                 basic.Children.Add(compact);
