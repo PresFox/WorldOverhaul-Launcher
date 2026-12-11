@@ -58,34 +58,66 @@ std::optional<RoadPreviewAccessory> monorail_endpoint_tower(const std::filesyste
     return tower;
 }
 
-void append_eps_p30(RoadPreviewData& result, const std::filesystem::path& media_root,
-    const RailPreviewCourse& course, float beam_top) {
-    const auto consist = load_eps_p30_preview(media_root);
-    if (!consist) return;
+std::wstring preview_train_family(const reg::RailClassDefinition& profile) {
+    const auto id = reg::NormalizeCatalogueKey(profile.internalName);
+    if (id == L"conventional_wood" || id == L"conventional_concrete") return L"CONVENTIONAL";
+    for (const auto* family : {L"NARROW_GAUGE", L"HSR", L"METRO", L"MAGLEV", L"MONORAIL"})
+        if (id == reg::NormalizeCatalogueKey(family)) return family;
+    for (const auto& group : profile.vehicleGroups)
+        for (const auto* family : {L"CONVENTIONAL", L"NARROW_GAUGE", L"HSR", L"METRO", L"MAGLEV", L"MONORAIL"})
+            if (group == family) return family;
+    return {};
+}
+
+void append_preview_train(RoadPreviewData& result, const std::filesystem::path& train_root,
+    const std::filesystem::path& media_root, const reg::RailClassDefinition& profile, rules::PowerMode power,
+    const RailPreviewCourse& course, float track_height, std::optional<float> beam_top, bool full_monorail) {
+    auto family = preview_train_family(profile);
+    if (family.empty()) return;
+    if (power != rules::PowerMode::None && (family == L"CONVENTIONAL" || family == L"NARROW_GAUGE"))
+        family += L"_E";
+    const auto directory = train_root / family;
+    VehiclePreviewPart head;
+    head.mesh_path = directory / "main.nmf";
+    head.material_path = directory / "material.mtl";
+    if (!std::filesystem::is_regular_file(head.mesh_path) || !std::filesystem::is_regular_file(head.material_path)) {
+        result.diagnostics.push_back("Missing preview train in " + directory.string());
+        return;
+    }
+    std::vector<VehiclePreviewPart> parts{head};
+    if (full_monorail) {
+        if (auto consist = load_eps_p30_preview(directory, media_root)) parts = std::move(consist->parts);
+    }
+    // The tunnel camera faces the negative-Z portal. Keep the nose near that entrance.
+    const float station = result.rail_tunnel_scene ? std::min(0.f, 2.f - result.length * .5f) : 0.f;
     std::map<std::filesystem::path, float> tire_bottoms;
     std::vector<RoadPreviewAccessory> cars;
-    for (const auto& part : consist->parts) {
-        auto [bottom, inserted] = tire_bottoms.try_emplace(part.mesh_path, std::numeric_limits<float>::infinity());
-        if (inserted) {
-            try {
-                for (const auto& mesh_part : read_preview_nmf_parts(part.mesh_path))
-                    if (mesh_part.name.starts_with("tire"))
-                        bottom->second = std::min(bottom->second, mesh_part.minimum.y);
-            } catch (const std::runtime_error&) {
-                return;
+    for (const auto& part : parts) {
+        float origin_y = track_height;
+        if (family == L"MONORAIL" && beam_top) {
+            auto [bottom, inserted] = tire_bottoms.try_emplace(part.mesh_path, std::numeric_limits<float>::infinity());
+            if (inserted) {
+                try {
+                    for (const auto& mesh_part : read_preview_nmf_parts(part.mesh_path))
+                        if (mesh_part.name.starts_with("tire"))
+                            bottom->second = std::min(bottom->second, mesh_part.minimum.y);
+                } catch (const std::runtime_error&) {
+                    return;
+                }
+                if (!std::isfinite(bottom->second)) return;
             }
-            if (!std::isfinite(bottom->second)) return;
+            origin_y = *beam_top - bottom->second;
         }
-        const auto frame = course.at(part.z);
+        const auto frame = course.at(station + part.z);
         RoadPreviewAccessory car;
-        car.id = "monorail_eps_p30_" + std::to_string(cars.size());
+        car.id = family == L"MONORAIL" ? "monorail_eps_p30_" + std::to_string(cars.size()) : "rail_preview_train";
         car.mesh_path = part.mesh_path;
         car.material_path = part.material_path;
         car.mirror_x = part.mirror_x;
         car.x = frame.x;
-        car.y = beam_top - bottom->second;
+        car.y = origin_y;
         car.z = frame.z;
-        car.yaw_degrees = frame.yaw * 180.f / pi + part.yaw_degrees;
+        car.yaw_degrees = frame.yaw * 180.f / pi + part.yaw_degrees + (result.rail_tunnel_scene ? 180.f : 0.f);
         car.shader_profile = ModelShaderProfile::Vehicle;
         cars.push_back(std::move(car));
     }
@@ -200,7 +232,7 @@ RoadPreviewAccessory RailPreviewAssetLookup::model(void* handle,std::string id,f
 
 static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition& definition,
     const std::filesystem::path& config_root, const reg::CatalogueAssetRegistry& catalogue,
-    const RailDescriptors& descriptors, const std::filesystem::path& media_root, float length,
+    const RailDescriptors& descriptors, const std::filesystem::path& media_root, const std::filesystem::path& train_root, float length,
     std::string_view requested_form, float requested_bridge_height, bool class_preview = false, TerrainPreset terrain = TerrainPreset::Flat) {
     const auto* rail=std::get_if<reg::RailDefinitionData>(&definition.domainData);
     const auto* bridge=std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
@@ -405,12 +437,16 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
         result.accessories.push_back(std::move(start_tower));
         result.accessories.push_back(std::move(end_tower));
     }
-    if (monorail_specimen) {
-        const auto mesh = bridge->curvedAlignment && bridge->secondary ? bridge->secondary : bridge->primary;
-        if (const auto& bounds = descriptors.asset(mesh).meshLocalBounds)
-            append_eps_p30(result, media_root, course, course_height + bounds->maximum.y);
-    }
     if (!class_preview&&result.layers.empty()&&result.accessories.empty()) throw std::runtime_error("Rail definition has no enabled geometry.");
+    std::optional<float> beam_top;
+    if (bridge && preview_train_family(profile) == L"MONORAIL") {
+        const auto mesh = bridge->curvedAlignment && bridge->secondary ? bridge->secondary : bridge->primary;
+        if (mesh) {
+            if (const auto& bounds = descriptors.asset(mesh).meshLocalBounds)
+                beam_top = course_height + bounds->maximum.y;
+        }
+    }
+    append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, monorail_specimen);
     if (result.accessories.size()>4096) throw std::runtime_error("Rail model count exceeds the viewer limit.");
     return result;
 }
@@ -435,7 +471,7 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     if (!profiles.registry) throw std::runtime_error("Rail profiles unavailable.");
     const auto definition=reg::ReadRailPreviewDefinition(paths,definition_file,source_definition,*catalogue.registry,*profiles.registry,loader);
     auto result = assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
-        media_root, length, requested_form, requested_bridge_height, false, terrain);
+        media_root, vfx_root.parent_path() / "launcher/trainmodels", length, requested_form, requested_bridge_height, false, terrain);
     const auto* bridge = std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
     const auto* rail = std::get_if<reg::RailDefinitionData>(&definition.domainData);
     const bool ground_specimen = rail && !rail->tunnel && terrain == TerrainPreset::ElectricityLine;
@@ -548,7 +584,7 @@ RoadPreviewData prepare_rail_class_preview(const std::filesystem::path& config_r
     // Guideways need a longer fixture to show adjacent full spans and supports.
     const float length = bridge_height > 0.f ? 80.f : 48.f;
     auto data = assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
-        media_root, length, "auto", bridge_height, true);
+        media_root, vfx_root.parent_path() / "launcher/trainmodels", length, "auto", bridge_height, true);
     append_rail_class_equipment(data,descriptors,profile,*catalogue.registry,request.tram_pole_id,height,
         !data.layers.empty() || !data.accessories.empty());
     return data;

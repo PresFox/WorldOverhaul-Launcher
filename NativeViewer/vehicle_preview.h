@@ -27,8 +27,8 @@ struct VehiclePreviewAssembly {
     std::vector<VehiclePreviewPart> parts;
 };
 
-// Workshop EPS P30 in its authored consist order, centred on local Z=0.
-std::optional<VehiclePreviewAssembly> load_eps_p30_preview(const std::filesystem::path& media_root);
+// Launcher EPS P30 and its Workshop trailers in authored order, centred on local Z=0.
+std::optional<VehiclePreviewAssembly> load_eps_p30_preview(const std::filesystem::path& head, const std::filesystem::path& media_root);
 
 // Read-only editor examples, not a second native vehicle registry. Discovery is
 // bounded to shipped truck families, powered trams and native trolley families.

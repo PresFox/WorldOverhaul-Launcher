@@ -208,32 +208,28 @@ Era eras(const fs::path& runtime) {
 std::uint64_t mixed(std::uint64_t x) {x+=0x9e3779b97f4a7c15ULL;x=(x^(x>>30))*0xbf58476d1ce4e5b9ULL;x=(x^(x>>27))*0x94d049bb133111ebULL;return x^(x>>31);}
 }
 
-std::optional<VehiclePreviewAssembly> load_eps_p30_preview(const std::filesystem::path& media_root) {
+std::optional<VehiclePreviewAssembly> load_eps_p30_preview(const std::filesystem::path& head, const std::filesystem::path& media_root) {
     try {
         const auto media = fs::weakly_canonical(media_root);
         const std::string pack = "9000000046/";
-        const auto head = pack + "intamin_p30_eps";
-        const auto workshop_script = [&](const std::string& reference) {
-            return asset(media, "workshop_wip/" + reference + "/script.ini");
-        };
-        std::vector<std::pair<std::string, bool>> cars{{head, false}};
-        for (const auto& row : rows(workshop_script(head))) {
+        std::vector<std::pair<fs::path, bool>> cars{{head, false}};
+        for (const auto& row : rows(head / "script.ini")) {
             const bool reverse = row[0] == "$TRAINSET_REVERSE";
             if (row[0] != "$TRAINSET" && !reverse) continue;
             if (row.size() != 2 || !row[1].starts_with(pack) || cars.size() >= 16) return std::nullopt;
-            cars.emplace_back(row[1], reverse);
+            const auto script = asset(media, "workshop_wip/" + row[1] + "/script.ini");
+            cars.emplace_back(script.parent_path(), reverse);
         }
         VehiclePreviewAssembly consist;
-        consist.id = head;
+        consist.id = "intamin_p30_eps";
         float rear = 0.f;
         float front = 0.f;
-        for (const auto& [reference, reverse] : cars) {
-            const auto directory = workshop_script(reference).parent_path().lexically_relative(media);
+        for (const auto& [directory, reverse] : cars) {
             VehiclePreviewPart part;
-            part.mesh_path = asset(media, (directory / "main.nmf").generic_string());
-            part.material_path = asset(media, (directory / "material.mtl").generic_string());
-            material(part.material_path, media);
-            const auto bbox = asset(media, (directory / "bbox.bin").generic_string());
+            part.mesh_path = asset(directory, "main.nmf");
+            part.material_path = asset(directory, "material.mtl");
+            if (directory != head) material(part.material_path, media);
+            const auto bbox = asset(directory, "bbox.bin");
             std::ifstream input(bbox, std::ios::binary);
             std::array<float, 6> bounds{};
             if (!input.read(reinterpret_cast<char*>(bounds.data()), sizeof(bounds)) ||

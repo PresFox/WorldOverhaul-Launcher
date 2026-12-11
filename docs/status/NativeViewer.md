@@ -1,5 +1,19 @@
 # NativeViewer status
 
+## Rail preview trains (11 December 2026)
+
+Track, tunnel, railway bridge, guideway and rail class previews load their example
+vehicle from `vfx/launcher/trainmodels`. Conventional wood and concrete share
+CONVENTIONAL, and narrow gauge uses NARROW_GAUGE. Overhead and integrated power
+select the corresponding _E model for those families. HSR, METRO, MAGLEV and
+MONORAIL each have one model. The 200 m monorail preview couples its supplied
+head to the Workshop cars when available. Rail definition icons omit the example train.
+
+An isolated C3D editor run rendered all eight supplied models, including a
+live power change on concrete, a metro at the tunnel entrance, a curved railway
+bridge, both guideways and the HSR class preview. A separate icon capture
+confirmed the track-only image and the train's return to the editor.
+
 ## Surface rail definition preview (11 December 2026)
 
 The definition editor renders a 200 m ground track with the selected signal

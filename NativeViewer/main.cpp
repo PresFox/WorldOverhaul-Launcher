@@ -1355,15 +1355,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             float plan_width=0;
             const bool guideway_photo=rail_definition&&guideway_zoom.has_value();
             constexpr std::string_view beam_prefix="rail_structure_beam_";
-            std::vector<native_viewer::ModelInstanceState> original_guideway;
+            std::vector<native_viewer::ModelInstanceState> original_rail_instances;
             std::optional<native_viewer::ModelInstanceState> icon_support;
+            std::optional<std::vector<native_viewer::ModelInstanceState>> rail_photo_instances;
             if(rail_definition){
                 if(!road_surface_bounds)throw std::runtime_error("Rail preview has no framing bounds");
                 auto fitted=controller;fitted.set_mode("center-orbit");
                 if(guideway_photo) {
                     std::vector<std::string> beam_ids;
-                    original_guideway=scene.model_instances();
-                    for(const auto& instance:original_guideway){
+                    original_rail_instances=scene.model_instances();
+                    for(const auto& instance:original_rail_instances){
                         if(instance.id.starts_with(beam_prefix))beam_ids.push_back(instance.id);
                         if(instance.id=="monorail_endpoint_tower_end")icon_support=instance;
                     }
@@ -1386,6 +1387,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         target_y+distance*std::sin(elevation),target_z+distance*std::cos(azimuth)*std::cos(elevation),
                         azimuth-3.14159265f,-elevation};
                 }else {
+                    original_rail_instances=scene.model_instances();
+                    auto track_only=original_rail_instances;
+                    if(std::erase_if(track_only,[](const auto& model){
+                        return model.shader_profile==native_viewer::ModelShaderProfile::Vehicle;
+                    }))rail_photo_instances=std::move(track_only);
                     if(bridge_loaded)fitted.set_bridge_asset_view(*road_surface_bounds,1.f);
                     else if(rail_tunnel_loaded)fitted.set_rail_tunnel_view(*road_surface_bounds,1.f);
                     else fitted.set_rail_definition_view(*road_surface_bounds,1.f,true);
@@ -1429,7 +1435,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const auto restore=[&]{
                 release_renderer();frame_stream_name=prior_mapping;
                 initialize_renderer(width,height,prior_sequence);
-                if(icon_support)scene.replace_model_instances(original_guideway);
+                if(icon_support||rail_photo_instances)scene.replace_model_instances(original_rail_instances);
                 scene.set_season(prior_season);scene.set_environment(prior_environment);
                 if(prior_phase)scene.set_phase(*prior_phase);else scene.set_time_of_day(prior_hour);
                 scene.set_underground(prior_underground);scene.set_camera(prior_camera);
@@ -1444,10 +1450,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 if(restore_signal_override)apply_junction_signal_selection(std::nullopt);
                 release_renderer();frame_stream_name.clear();initialize_renderer(size,size);
                 if(icon_support){
-                    auto photo_instances=original_guideway;
+                    auto photo_instances=original_rail_instances;
                     photo_instances.push_back(*icon_support);
                     scene.replace_model_instances(photo_instances);
-                }
+                }else if(rail_photo_instances)scene.replace_model_instances(*rail_photo_instances);
                 const bool landscape=road_surface||guideway_photo;
                 if(landscape || plan_width>0){
                     scene.set_underground(false);scene.set_season(native_viewer::SceneSeason::Grow);
