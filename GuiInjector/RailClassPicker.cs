@@ -10,6 +10,10 @@ namespace WorldOverhaul.Injector;
 
 public sealed partial class MainWindow
 {
+    internal static bool SharesUpgradeCategory(RailClassEntry entry, RailClassEntry? other) =>
+        entry.Settings.TryGetValue("UPGRADE_CATEGORY", out var category) && !string.IsNullOrWhiteSpace(category) &&
+        string.Equals(category, other?.Settings.GetValueOrDefault("UPGRADE_CATEGORY"), StringComparison.OrdinalIgnoreCase);
+
     internal static double? RailClassMaximumTrackSpeed(RailClassEntry entry)
     {
         string? value = SettingsTokens.Read(entry.Block, "MAX_TRACK_SPEED");
@@ -28,11 +32,12 @@ public sealed partial class MainWindow
     }
 
     internal async Task<RailClassEntry?> ChooseDefinitionRailClassAsync(Window owner, DefinitionDraft draft,
-        IReadOnlyList<RailClassEntry> existing, RailBridgeTypeEntry? bridgeType)
+        IReadOnlyList<RailClassEntry> existing)
     {
         var images = new List<Bitmap>();
-        var choices = existing.Where(entry => RailClassSupportsDefinition(entry, draft))
-            .Where(entry => bridgeType == null || RailBridgeTypeApplication.SupportsRailClass(bridgeType, entry.Id))
+        string? currentId = draft.Get("RAIL_CLASS");
+        var current = existing.FirstOrDefault(entry => string.Equals(entry.Id, currentId, StringComparison.OrdinalIgnoreCase));
+        var choices = existing.Where(entry => string.IsNullOrWhiteSpace(currentId) || entry == current || SharesUpgradeCategory(entry, current))
             .OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(entry => entry.Id, StringComparer.OrdinalIgnoreCase).ToArray();
         RailClassEntry? selected = choices.FirstOrDefault(entry => string.Equals(entry.Id, draft.Get("RAIL_CLASS"), StringComparison.OrdinalIgnoreCase));
@@ -82,7 +87,7 @@ public sealed partial class MainWindow
             scroll.Offset = default;
             Selection();
             if (cards.Children.Count == 0) status.Text = choices.Length > 0 ? "No rail classes match this search." :
-                bridgeType == null ? "No rail classes support this definition's form." : "No compatible rail classes for " + bridgeType.Name + ".";
+                "No rail classes are available for this definition.";
         }
         try {
             foreach (var entry in choices) {

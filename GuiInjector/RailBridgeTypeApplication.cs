@@ -24,10 +24,7 @@ internal static class RailBridgeTypeApplication
         // Only a confirmed type carries catalogue limits. Legacy/local geometry
         // and unavailable catalogues retain their existing parser validation.
         var type = RailBridgeTypeLibrary.Match(runtime, draft).Entry;
-        if (type == null || (type.CompatibleRailClasses.Count == 0 && type.MaxSpeedKmh == null)) return;
-        if (UnavailableReason(draft, type) is {} reason)
-            throw new IOException(type.Name + ": " + reason + " Choose compatible settings or another bridge type.");
-        if (type.MaxSpeedKmh is {} speed && double.TryParse(draft.Get("MAX_SPEED"), NumberStyles.Float,
+        if (type?.MaxSpeedKmh is {} speed && double.TryParse(draft.Get("MAX_SPEED"), NumberStyles.Float,
             CultureInfo.InvariantCulture, out double current) && current > speed)
             throw new IOException($"{type.Name}: Maximum speed {speed:0.##} km/h; this definition uses {current:0.##} km/h.");
     }

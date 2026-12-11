@@ -158,10 +158,9 @@ internal sealed class DefinitionDraft
 
     internal void ApplyRailClass(RailClassEntry railClass, RailBridgeTypeEntry? bridgeType, bool initializeSpeed = false, bool updateRecipe = true)
     {
-        if (!MainWindow.RailClassSupportsDefinition(railClass, this))
-            throw new IOException("This rail class does not support this definition's form.");
-        if (bridgeType != null && !RailBridgeTypeApplication.SupportsRailClass(bridgeType, railClass.Id))
-            throw new IOException("This rail class is incompatible with the selected bridge type.");
+        if (Get("RAIL_CLASS") is { Length: > 0 } current && !current.Equals(railClass.Id, StringComparison.OrdinalIgnoreCase) &&
+            !MainWindow.SharesUpgradeCategory(railClass, ReadRailClass(current)))
+            throw new IOException("Choose a rail class in the same upgrade category as " + current + ".");
         string next = InfrastructureEdit.Set(Text, "RAIL_CLASS", railClass.Id);
         if (updateRecipe)
             next = RailConstructionRecipe.Update(this, next, railClass, refreshTrack: initializeSpeed);

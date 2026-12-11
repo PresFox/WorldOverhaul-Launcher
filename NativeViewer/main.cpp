@@ -1355,22 +1355,33 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             float plan_width=0;
             const bool guideway_photo=rail_definition&&guideway_zoom.has_value();
             constexpr std::string_view beam_prefix="rail_structure_beam_";
+            std::vector<native_viewer::ModelInstanceState> original_guideway;
+            std::optional<native_viewer::ModelInstanceState> icon_support;
             if(rail_definition){
                 if(!road_surface_bounds)throw std::runtime_error("Rail preview has no framing bounds");
                 auto fitted=controller;fitted.set_mode("center-orbit");
                 if(guideway_photo) {
                     std::vector<std::string> beam_ids;
-                    for(const auto& instance:scene.model_instances())
+                    original_guideway=scene.model_instances();
+                    for(const auto& instance:original_guideway){
                         if(instance.id.starts_with(beam_prefix))beam_ids.push_back(instance.id);
+                        if(instance.id=="monorail_endpoint_tower_end")icon_support=instance;
+                    }
                     if(beam_ids.empty())throw std::runtime_error("Guideway has no beam to photograph");
                     const auto beam=scene.model_instances_bounds(beam_ids).value();
                     const float beam_width=beam.maximum.x-beam.minimum.x,beam_height=beam.maximum.y-beam.minimum.y;
-                    const float azimuth=-2.57f,elevation=.29f;
-                    const float frame_width=std::max({7.f,beam_width*3.4f,beam_height*4.4f});
+                    const float azimuth=-.44f,elevation=.35f;
+                    const float frame_width=std::max({10.f,beam_width*4.f,beam_height*5.f});
                     const float distance=frame_width/(2.f*std::tan(native_viewer::viewer_vertical_fov_radians*.5f));
                     const float target_x=(beam.minimum.x+beam.maximum.x)*.5f;
-                    const float target_y=(beam.minimum.y+beam.maximum.y)*.5f;
+                    const float target_y=(beam.minimum.y+beam.maximum.y)*.5f-frame_width*.025f;
                     const float target_z=(beam.minimum.z+beam.maximum.z)*.5f;
+                    if(icon_support){
+                        // Place one of the preview's real supports beneath this icon span.
+                        icon_support->id=std::string(beam_prefix)+"icon_support";
+                        icon_support->position.x=target_x;
+                        icon_support->position.z=target_z-frame_width*.52f;
+                    }
                     capture_camera={target_x+distance*std::sin(azimuth)*std::cos(elevation),
                         target_y+distance*std::sin(elevation),target_z+distance*std::cos(azimuth)*std::cos(elevation),
                         azimuth-3.14159265f,-elevation};
@@ -1418,6 +1429,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const auto restore=[&]{
                 release_renderer();frame_stream_name=prior_mapping;
                 initialize_renderer(width,height,prior_sequence);
+                if(icon_support)scene.replace_model_instances(original_guideway);
                 scene.set_season(prior_season);scene.set_environment(prior_environment);
                 if(prior_phase)scene.set_phase(*prior_phase);else scene.set_time_of_day(prior_hour);
                 scene.set_underground(prior_underground);scene.set_camera(prior_camera);
@@ -1431,6 +1443,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 // The backbuffer size is independent of the embedded child HWND.
                 if(restore_signal_override)apply_junction_signal_selection(std::nullopt);
                 release_renderer();frame_stream_name.clear();initialize_renderer(size,size);
+                if(icon_support){
+                    auto photo_instances=original_guideway;
+                    photo_instances.push_back(*icon_support);
+                    scene.replace_model_instances(photo_instances);
+                }
                 const bool landscape=road_surface||guideway_photo;
                 if(landscape || plan_width>0){
                     scene.set_underground(false);scene.set_season(native_viewer::SceneSeason::Grow);

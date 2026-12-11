@@ -87,7 +87,7 @@ public sealed partial class MainWindow
                         if (classes.Length == 0) throw new IOException(guideway
                             ? "No guideway template with a compatible maglev or monorail class is installed."
                             : "No rail class fits this bridge type. Choose another bridge type.");
-                        var railClass = await ChooseDefinitionRailClassAsync(this, pending, classes, type);
+                        var railClass = await ChooseDefinitionRailClassAsync(this, pending, classes);
                         if (railClass == null || !CanContinue() || busy) return;
                         if (type != null)
                             pending = RailBridgeCreation.New(pending, type, railClass);

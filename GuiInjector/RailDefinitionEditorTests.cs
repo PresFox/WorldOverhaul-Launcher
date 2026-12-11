@@ -113,8 +113,15 @@ internal static class RailDefinitionEditorTests
                             return window.OwnedWindows.Single(w=>w.Name=="RailClassPicker");
                         }
                         var picker=PickClass();
-                        string tentative=elevated?(selectedClass=="MAGLEV"?"MONORAIL":"MAGLEV"):selectedClass;
-                        Click(Named<Button>(picker,"ClassPick_"+tentative));
+                        var available=Controls<Button>(picker).Where(button=>button.Name?.StartsWith("ClassPick_")==true)
+                            .Select(button=>button.Name!["ClassPick_".Length..]).ToArray();
+                        var currentClass=original.ReadRailClass()!;
+                        var expected=new RailClassLibrary(copyRuntime).Load().Where(profile=>profile.Id==currentClass.Id||
+                            MainWindow.SharesUpgradeCategory(profile,currentClass)).Select(profile=>profile.Id);
+                        Check(available.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expected),
+                            "Rail picker choices do not match the selected class's upgrade category.");
+                        if(elevated)Check(available.SequenceEqual(new[]{currentClass.Id}),"Guideway picker must show only its own class.");
+                        Click(Named<Button>(picker,"ClassPick_"+selectedClass));
                         Check(Summary(Named<Control>(window,"RailClassSummary"))==originalSummary,"Picker selection changed the draft before confirmation. Before: "+originalSummary+"; after: "+Summary(Named<Control>(window,"RailClassSummary")));
                         Click(Named<Button>(picker,"CancelRailClass"));Wait(()=>!picker.IsVisible,"Rail class picker did not cancel.");
                         Check(Summary(Named<Control>(window,"RailClassSummary"))==originalSummary&&Named<TextBox>(window,"DefinitionName").Text==draftName,"Cancel changed class or lost the existing draft.");
@@ -454,14 +461,12 @@ internal static class RailDefinitionEditorTests
                     .SelectMany(match=>InfrastructureDefinitions.Directives(match.Value))),
                 "Guideway creation changed the installed construction recipe.");
             string newClass=original.Get("RAIL_CLASS")=="MAGLEV"?"MONORAIL":"MAGLEV";
-            RailBridgeTypeApplication.ChangeGuidewayClass(runtime,reopened,reopened.ReadRailClass(newClass)!);
-            string swapped=DefinitionSave.Prepare(reopened).Commit();
-            var changed=new DefinitionDraft(root,"rail_bridges",InfrastructureDefinitions.Parse(swapped,File.ReadAllText(swapped),"rail_bridges")!);
-            var expected=RailBridgeTypePicker.ReadChoices(runtime,true).Single(type=>type.CompatibleRailClasses.Contains(newClass));
-            Check(changed.Get("INTERNAL_NAME")==id&&changed.Get("RAIL_CLASS")==newClass&&
-                RailBridgeTypeLibrary.Match(runtime,changed).Entry?.Id==expected.Id&&
-                PhaseCount(changed.Text,newClass=="MAGLEV"?"SOVIET_CONSTRUCTION_MAGLEV_MAGNETS":"SOVIET_CONSTRUCTION_MONORAIL_BEAM_LAYING")==1,
-                "Guideway class, beam and construction recipe did not round-trip together.");
+            string before=reopened.Text;
+            try {
+                RailBridgeTypeApplication.ChangeGuidewayClass(runtime,reopened,reopened.ReadRailClass(newClass)!);
+                throw new InvalidOperationException("Accepted a guideway from a different upgrade category.");
+            } catch(IOException ex) when(ex.Message.Contains("upgrade category",StringComparison.OrdinalIgnoreCase)) { }
+            Check(reopened.Text==before&&!reopened.Dirty,"Rejected guideway class change modified the draft.");
         }
     }
 
@@ -500,8 +505,8 @@ internal static class RailDefinitionEditorTests
         var transition=Open();transition.Set("MAX_SPEED","150");transition.Set("RAIL_CLASS","CONVENTIONAL_CONCRETE");
         RailBridgeTypeApplication.Apply(transition,type);transition.Set("RAIL_CLASS","MONORAIL");
         Check(transition.Get("RAIL_CLASS")=="MONORAIL","Temporary incompatible class draft was not retained.");
-        bool incompatibleRejected=false;try{RailBridgeTypeApplication.ValidateSelectedType(transition);}catch(IOException){incompatibleRejected=true;}
-        Check(incompatibleRejected&&RailBridgeTypeApplication.UnavailableReason(transition,type)!=null,"Incompatible matched type/class pair was accepted for Save or offered in the picker.");
+        RailBridgeTypeApplication.ValidateSelectedType(transition);
+        Check(RailBridgeTypeApplication.UnavailableReason(transition,type)!=null,"The bridge type picker offered an incompatible new type.");
         var monorailType=types.Single(t=>t.Id=="rail_bridge_monorail");
         Check(RailBridgeTypeApplication.UnavailableReason(transition,monorailType)==null,"Temporary class transition cannot choose its compatible guideway type.");
         RailBridgeTypeApplication.Apply(transition,monorailType);RailBridgeTypeApplication.ValidateSelectedType(transition);

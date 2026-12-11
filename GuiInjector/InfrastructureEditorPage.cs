@@ -482,6 +482,7 @@ public sealed partial class MainWindow
             var refreshRoadDefaults=new List<Action>();
             Action? refreshRailSpeed=null;
             foreach(string key in DefinitionDraft.Scalars.Concat(optionalScalars).Distinct()) {
+                if(elevatedGuideway&&key=="PILLAR_DISTANCE")continue;
                 if(electricity&&key is "MAX_END_HEIGHT" or "MIN_HEIGHT" or "PILLAR_END_CLEARANCE")continue;
                 if(key is "ACTIVE_FROM_YEAR" or "ACTIVE_BEFORE_YEAR")continue; // These gates belong to their construction phase.
                 if(roadSettings&&key is "SAMPLE_DISTANCE" or "TEXTURE_V_SCALE" or "VERTICAL_OFFSET" or "MAX_SAMPLE_TURN_ANGLE" or "EARTHWORK_SLOPE_ANGLE" or "MAX_CROSS_SLOPE_ANGLE")continue;
@@ -824,13 +825,13 @@ public sealed partial class MainWindow
                     try {
                         if(profiles.Count==0)throw new IOException("No rail classes are installed. Check rails/profiles/rail_classes.ini.");
                         if(elevatedGuideway&&invalid.Count>0)throw new IOException("Correct the highlighted fields before changing rail class.");
-                        var bridgeType=elevatedGuideway?null:CurrentRailBridgeType();
-                        var choices=profiles.Values.Where(profile=>elevatedGuideway?RailDefinitionKind.IsGuidewayClass(profile.Id):
-                            !railBridge||!RailDefinitionKind.IsGuidewayClass(profile.Id)).ToList();
-                        var selected=await ChooseDefinitionRailClassAsync(editorHost,draft,choices,bridgeType);
+                        var bridgeType=CurrentRailBridgeType();
+                        var selected=await ChooseDefinitionRailClassAsync(editorHost,draft,profiles.Values.ToList());
                         if(editorFinished||selected==null||selected.Id==draft.Get("RAIL_CLASS"))return;
-                        if(elevatedGuideway) {
-                            RailBridgeTypeApplication.ChangeGuidewayClass(RuntimeRoot,draft,selected);
+                        bool nextGuideway=RailDefinitionKind.IsElevatedGuideway(family,selected.Id);
+                        if(elevatedGuideway||nextGuideway) {
+                            if(elevatedGuideway&&nextGuideway)RailBridgeTypeApplication.ChangeGuidewayClass(RuntimeRoot,draft,selected);
+                            else draft.ApplyRailClass(selected,bridgeType);
                             nextDraft=draft;rebuildRailDraft=true;Complete(false);
                             return;
                         }
