@@ -27,6 +27,9 @@ internal static class RailBridgeTypeApplication
         if (type == null || (type.CompatibleRailClasses.Count == 0 && type.MaxSpeedKmh == null)) return;
         if (UnavailableReason(draft, type) is {} reason)
             throw new IOException(type.Name + ": " + reason + " Choose compatible settings or another bridge type.");
+        if (type.MaxSpeedKmh is {} speed && double.TryParse(draft.Get("MAX_SPEED"), NumberStyles.Float,
+            CultureInfo.InvariantCulture, out double current) && current > speed)
+            throw new IOException($"{type.Name}: Maximum speed {speed:0.##} km/h; this definition uses {current:0.##} km/h.");
     }
     static readonly Regex OwnedAsset = new(@"\brbtype_[a-f0-9]{24}\.(?:nmfdebug|nmf|mtl|dds|png)\b", RegexOptions.IgnoreCase);
 
@@ -35,9 +38,6 @@ internal static class RailBridgeTypeApplication
         if (draft.Family != "rail_bridges") return "This type is for rail bridges.";
         if (!SupportsRailClass(type, draft.Get("RAIL_CLASS")))
             return "Compatible rail classes: " + string.Join(", ", type.CompatibleRailClasses) + ".";
-        if (type.MaxSpeedKmh is {} speed && double.TryParse(draft.Get("MAX_SPEED"), NumberStyles.Float,
-            CultureInfo.InvariantCulture, out double current) && current > speed)
-            return $"Maximum speed {speed:0.##} km/h; this definition uses {current:0.##} km/h.";
         return null;
     }
 
@@ -48,7 +48,15 @@ internal static class RailBridgeTypeApplication
     {
         if (UnavailableReason(draft, type) is {} reason) throw new IOException(reason);
         if (!Regex.IsMatch(type.Id, @"^[A-Za-z0-9_-]+$")) throw new IOException("Invalid rail bridge type identity.");
-        string nextText = draft.Text;
+        byte[]? icon = null;
+        if (type.IconPath is {} iconPath)
+        {
+            var file = new FileInfo(iconPath);
+            if (!file.Exists || file.Length > DefinitionIcon.MaxBytes)
+                throw new IOException("Missing or oversized bridge type icon: " + file.Name);
+            icon = DefinitionIcon.Prepare(File.ReadAllBytes(iconPath));
+        }
+        string nextText = DefinitionDraft.ClampRailSpeed(draft.Text, draft.ReadRailClass(), type);
         string newline = draft.Newline;
         var assets = new Dictionary<string, byte[]>(draft.LayoutAssets, StringComparer.OrdinalIgnoreCase);
         var imported = new Dictionary<string, byte[]>(draft.ImportedAssets, StringComparer.OrdinalIgnoreCase);
@@ -131,13 +139,17 @@ internal static class RailBridgeTypeApplication
         nextText = WidthMarker.Replace(Marker.Replace(nextText, ""), "");
         nextText += (nextText.EndsWith('\n') ? "" : newline) + "# LAUNCHER_RAIL_BRIDGE_TYPE " + type.Id + newline;
         PruneDetachedAssets(draft, nextText, assets, imported);
-        // Clear only superseded pending structural-model overrides. Other detached
-        // assets, costs, operating values and identity are left untouched.
+        // Clear pending overrides for the replaced structural parts.
         var models = new Dictionary<string, byte[]>(draft.BridgeModels);
         foreach (string key in ModelTokens) models.Remove(key);
         draft.LayoutAssets = assets;
         draft.ImportedAssets = imported;
         draft.BridgeModels = models;
+        if (icon != null)
+        {
+            draft.BareIcon = icon;
+            draft.GeneratedLayoutIcon = null;
+        }
         draft.Text = nextText;
     }
 

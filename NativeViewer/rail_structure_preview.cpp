@@ -22,10 +22,12 @@ namespace rail_structure = wo_infrastructure::builder::builder_core::family::rai
 // No game world, live bridge store or obstacle graph exists.
 class PreviewTerrain final : public sp::TerrainSource {
 public:
-    explicit PreviewTerrain(TerrainPreset preset):preset_(preset) {}
-    float TerrainHeight(float x, float z) const noexcept override { return terrain_preset_height(preset_,x,z); }
+    PreviewTerrain(TerrainPreset preset,std::optional<RailBridgeTerrain> rail_bridge)
+        :preset_(preset),rail_bridge_(rail_bridge) {}
+    float TerrainHeight(float x, float z) const noexcept override { return terrain_preset_height(preset_,x,z,{},rail_bridge_); }
 private:
     TerrainPreset preset_;
+    std::optional<RailBridgeTerrain> rail_bridge_;
 };
 
 std::optional<sp::MeshBounds> bounds_of(const RailPreviewAssetLookup& assets, void* mesh) {
@@ -103,7 +105,7 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
         end.groundSurfaceY = preview_ground_elevation;
         end.requestedHeightMeters = course_height - request.familyHeightOffsetMeters;
     }
-    const PreviewTerrain terrain(terrain_preset);
+    const PreviewTerrain terrain(terrain_preset,result.rail_bridge_terrain);
     const auto plan = sp::PlanStructure(request, {}, terrain);
     if (!plan.valid) {
         const std::string reason = plan.refusal && plan.refusal->reason ? plan.refusal->reason : "unknown";

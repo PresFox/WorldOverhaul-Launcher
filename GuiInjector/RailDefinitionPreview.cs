@@ -51,6 +51,12 @@ internal sealed class RailDefinitionPreview : Border, IDisposable
         content.Children.Add(viewport);
     }
 
+    internal void SetViewportVisible(bool visible)
+    {
+        // The viewport owns native overlay windows as well as the embedded scene.
+        if(viewport!=null)viewport.IsVisible=visible;
+    }
+
     internal void Refresh(string selectedEra,bool force=false)
     {
         if(disposed)return;

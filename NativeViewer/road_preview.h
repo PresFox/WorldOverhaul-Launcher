@@ -7,6 +7,7 @@
 #include <map>
 #include "shader_profile.h"
 #include "junction_signal_preview.h"
+#include "terrain_preset.h"
 namespace wo_infrastructure::registry { struct LaneDefinition; }
 namespace wo_infrastructure::builder::geometry_probe { struct RoadProbeLayer; }
 namespace native_viewer {
@@ -87,6 +88,7 @@ struct RoadPreviewData {
     bool junction_scene{},footpath_scene{};
     bool bridge_scene{},rail_scene{},rail_tunnel_scene{};
     float bridge_height{};
+    std::optional<RailBridgeTerrain> rail_bridge_terrain;
     // Illustrative crossings in the editor only; stations use the centred road
     // coordinate. Nothing here registers a junction or changes the definition.
     std::vector<float> crossing_stations;

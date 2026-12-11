@@ -35,6 +35,35 @@ launcher-only mode. No tests ran.
 
 ## Rail and rail bridge definition editors (11 December 2026)
 
+Changing a rail class or electrification refreshes the draft's category,
+subcategory and maximum speed. A bridge type supplies the draft icon and caps
+its speed together with the rail class. Lower authored speeds are preserved.
+In the native preview, switching to narrow gauge lowered 120 to 60 km/h,
+overhead power changed Fuel to Electric, and choosing Wood lowered the speed
+to 30 km/h and replaced the displayed icon.
+
+Class changes update track-laying resources. Enabling overhead power adds the
+matching wiring phase to the editable recipe. In the Stone preview, Narrow
+Gauge displayed track laying and wiring alongside the original brick and
+steel phases. At 1950 prices and 100%, 100 m cost 7,968 RUB without overhead
+and 9,235 RUB with it. Switching overhead off restored the first total.
+New bridges take their structural phases from the catalogue. Integrated
+guideways use their full catalogue recipes.
+
+The Debug launcher built with zero warnings and errors. The isolated rail
+editor suite passed eight definition Save/reopen cases, class and power
+transitions, cost reset, new bridge creation, catalogue selection and width
+changes. The direct INI edit regression also passed. The Stone definition
+editor was reopened with its native viewer from the preview package.
+
+The native Stone and curved bridge previews meet the banks at both ends.
+Construction cost uses the full rail bridge page, with the three price eras
+above the totals. Stone's existing recipe includes bricks, steel and track
+laying. The 1950 estimate at 100% was 80 RUB or 97 USD per metre, rounded.
+Returning to Settings restored the same native window and camera. These
+checks ran against a copy of the Stone definition in the launcher preview
+installation. The straight and curved terrain endpoint checks passed offline.
+
 The geometry preview accepts a rail class change with an incomplete construction
 recipe. Switching bridge types keeps the same viewer and camera. In the native
 Stone editor, a narrow-gauge draft missing its track-laying phase narrowed from
@@ -66,8 +95,8 @@ Offline checks covered 21 class/power combinations and 24 structural models
 from the eight catalogue types. This revision was exercised in the preview
 installation.
 
-The shared two-tab editor keeps the native preview below both settings and
-construction cost. Track previews use a 64 m specimen. Rail bridges use a
+The track editor keeps the native preview below both settings and construction
+cost. Track previews use a 64 m specimen. Rail bridges use a
 200 m river crossing, the class and definition geometry, and the structure
 planner. Curved spans use the same course for track, equipment and supports.
 Tunnel previews look into the entrance. Generate icon captures the staged

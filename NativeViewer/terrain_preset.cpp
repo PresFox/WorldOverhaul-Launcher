@@ -48,7 +48,7 @@ float BuildingTerrainEdits::sample(TerrainPreset preset,float x,float z,bool low
 }
 
 void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,const BuildingTerrainEdits* edits,
-                          BridgeAssetTerrain bridge_asset) {
+                          BridgeAssetTerrain bridge_asset,std::optional<RailBridgeTerrain> rail_bridge) {
     (void)terrain_preset_name(preset);
     if(preset==TerrainPreset::BridgeAsset)validate_bridge_asset_terrain(bridge_asset);
     if(!terrain)throw std::invalid_argument("Terrain preset requires a native terrain");
@@ -87,7 +87,10 @@ void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,co
         throw std::runtime_error("Native terrain has invalid heightmap dimensions or resources");
 
     const float extent=terrain_preset_extent(preset);
-    const float base=terrain_preset_base(preset),scale=terrain_preset_scale(preset);
+    const float base=terrain_preset_base(preset);
+    const float scale=preset==TerrainPreset::Bridge && rail_bridge
+        ? std::max(terrain_preset_scale(preset),rail_bridge->bank_elevation-base)
+        : terrain_preset_scale(preset);
     const bool rescale=size.x!=extent || size.z!=extent;
     // Project the new footprint before mutating terrain, so the sampled elevations
     // and interpolated collision surface agree when switching map sizes in-place.
@@ -106,7 +109,8 @@ void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,co
         const float world_z=origin_z+static_cast<float>(z)*extent/static_cast<float>(depth);
         const std::size_t index=static_cast<std::size_t>(z)*width+x;
         const float saved=restore ? edits->samples_[index] : -1.f;
-        const float normalized=saved>=0.f ? saved : (terrain_preset_height(preset,world_x,world_z,bridge_asset)-base)/scale;
+        const float normalized=saved>=0.f ? saved :
+            (terrain_preset_height(preset,world_x,world_z,bridge_asset,rail_bridge)-base)/scale;
         if(!std::isfinite(normalized)||normalized<0||normalized>1)
             throw std::runtime_error("Terrain preset exceeds the native heightmap range");
         heights[index]=normalized;

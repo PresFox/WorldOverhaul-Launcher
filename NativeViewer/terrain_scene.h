@@ -129,6 +129,8 @@ public:
     // Remember the private bridge editor site across resize and preset changes.
     BridgeAssetTerrain bridge_asset_terrain() const noexcept;
     void set_bridge_asset_terrain(BridgeAssetTerrain site);
+    std::optional<RailBridgeTerrain> rail_bridge_terrain() const noexcept;
+    void set_rail_bridge_terrain(std::optional<RailBridgeTerrain> site);
     bool dig_terrain(float screen_x,float screen_y,float radius,float depth);
     bool reset_terrain_edits();
     WaterState water() const noexcept;

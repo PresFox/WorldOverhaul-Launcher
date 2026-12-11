@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -16,6 +17,13 @@ struct BridgeAssetTerrain {
     float half_length=42.f;
     float bank_elevation=8.f;
     bool operator==(const BridgeAssetTerrain&) const=default;
+};
+
+// Rail fixtures may exceed the bounds of the managed road asset command.
+struct RailBridgeTerrain {
+    float half_length{};
+    float bank_elevation{};
+    bool operator==(const RailBridgeTerrain&) const=default;
 };
 
 inline void validate_bridge_asset_terrain(BridgeAssetTerrain site) {
@@ -168,7 +176,17 @@ inline float building_mountain_relief(float x,float z) {
 // Native water and shoreline shading use absolute sea level zero. Banks remain
 // at the established viewer ground elevation of 10 m. River runs north/south;
 // coast has land west and water east. Bridge crosses water along its Z axis.
-inline float terrain_preset_height(TerrainPreset preset,float x,float z,BridgeAssetTerrain bridge_asset={}) {
+inline float bridge_channel_height(float z,float half_length,float bank_elevation) {
+    const float distance=std::abs(z)/half_length;
+    constexpr float bed_edge=.46f,waterline=.65f,bank_edge=.86f;
+    if(distance<=waterline)
+        return std::lerp(bridge_asset_riverbed_elevation,0.f,
+            std::clamp((distance-bed_edge)/(waterline-bed_edge),0.f,1.f));
+    return bank_elevation*std::min((distance-waterline)/(bank_edge-waterline),1.f);
+}
+
+inline float terrain_preset_height(TerrainPreset preset,float x,float z,BridgeAssetTerrain bridge_asset={},
+                                   std::optional<RailBridgeTerrain> rail_bridge={}) {
     if(!std::isfinite(x)||!std::isfinite(z))throw std::invalid_argument("Non-finite terrain coordinate");
     switch(preset) {
     case TerrainPreset::BuildingPlain:
@@ -187,19 +205,14 @@ inline float terrain_preset_height(TerrainPreset preset,float x,float z,BridgeAs
     case TerrainPreset::Coast:
         return std::clamp(-x*.5f,-6.f,10.f);
     case TerrainPreset::Bridge:
+        if(rail_bridge)return bridge_channel_height(z,rail_bridge->half_length,rail_bridge->bank_elevation);
         // The editor's 250 m bridge runs along Z, with 20 m dry approaches.
         // Cross the waterline at +/-85 m and meet the approaches at +/-105 m.
         return std::clamp((std::abs(z)-85.f)*.5f,-4.f,10.f);
-    case TerrainPreset::BridgeAsset: {
+    case TerrainPreset::BridgeAsset:
         // The channel runs along X. Place broad, level banks inside the span ends
         // so dry ground survives interpolation on the native heightmap grid.
-        const float distance=std::abs(z)/bridge_asset.half_length;
-        constexpr float bed_edge=.46f,waterline=.65f,bank_edge=.86f;
-        if(distance<=waterline)
-            return std::lerp(bridge_asset_riverbed_elevation,0.f,
-                std::clamp((distance-bed_edge)/(waterline-bed_edge),0.f,1.f));
-        return bridge_asset.bank_elevation*std::min((distance-waterline)/(bank_edge-waterline),1.f);
-    }
+        return bridge_channel_height(z,bridge_asset.half_length,bridge_asset.bank_elevation);
     }
     throw std::invalid_argument("Unknown terrain preset");
 }
@@ -218,7 +231,8 @@ public:
     float sample_lowering(TerrainPreset preset,float x,float z) const;
 private:
     friend bool lower_building_terrain(EngineHost&,void*,TerrainPreset,BuildingTerrainEdits&,float,float,float,float);
-    friend void apply_terrain_preset(EngineHost&,void*,TerrainPreset,const BuildingTerrainEdits*,BridgeAssetTerrain);
+    friend void apply_terrain_preset(EngineHost&,void*,TerrainPreset,const BuildingTerrainEdits*,BridgeAssetTerrain,
+                                     std::optional<RailBridgeTerrain>);
     float sample(TerrainPreset preset,float x,float z,bool lowering) const;
 
     TerrainPreset preset_{};
@@ -231,7 +245,7 @@ private:
 // Mutates the caller-owned native terrain in memory. Restoring a previously
 // edited site writes its retained samples during the same bulk upload.
 void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,const BuildingTerrainEdits* edits=nullptr,
-                          BridgeAssetTerrain bridge_asset={});
+                          BridgeAssetTerrain bridge_asset={},std::optional<RailBridgeTerrain> rail_bridge={});
 bool lower_building_terrain(EngineHost& host,void* terrain,TerrainPreset preset,BuildingTerrainEdits& edits,
                             float world_x,float world_z,float radius,float depth);
 }

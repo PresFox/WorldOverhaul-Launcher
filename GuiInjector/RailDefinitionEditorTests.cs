@@ -2,9 +2,12 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -15,6 +18,10 @@ internal static class RailDefinitionEditorTests
     static readonly (string Family,string Id)[] Samples=[("rails","rail_wood"),("rails","rail_eletric"),
         ("rails","rail_tunel"),("rail_bridges","rail_bridge"),("rail_bridges","rail_bridge_curved"),("rail_bridges","rail_bridge_monorail"),
         ("rail_bridges","rail_bridge_narrow_gauge_basic"),("rail_bridges","rail_bridge_narrow_gauge_curved")];
+    const string TrackPhase="SOVIET_CONSTRUCTION_RAILWAY_LAYING";
+    const string NarrowTrackPhase="SOVIET_CONSTRUCTION_NGRAIL_LAYING";
+    const string WirePhase="SOVIET_CONSTRUCTION_WIRE_LAYING";
+    const string NarrowWirePhase="SOVIET_CONSTRUCTION_NGRAIL_WIRING";
 
     internal static int Run(string runtime,string output,string? catalogue=null)
     {
@@ -24,7 +31,12 @@ internal static class RailDefinitionEditorTests
         string catalogueSource=Path.GetFullPath(catalogue??Path.Combine(runtime,"vfx/infrastructure/content/rail_bridges"));
         Check(File.Exists(Path.Combine(catalogueSource,"bridges.json")),"Rail bridge regression requires an installed catalogue or --catalogue pointing to its staged rail_bridges folder.");
         var sources=Samples.Select(s=>(Sample:s,Source:InfrastructureDefinitions.Read(liveRoot,s.Family).Single(d=>RoadText.Get(d.Original,"INTERNAL_NAME")==s.Id))).ToArray();
+        string[] donorIds=["rail_concrete","rail_eletric_wood","rail_narrow_gauge","rail_narrow_gauge_electric","rail_bridge_wood",
+            "rail_bridge_wood_t","rail_bridge_t","rail_bridge_new1_t","rail_bridge_narrow_gauge_basic_electric"];
+        var donors=new[]{"rails","rail_bridges"}.SelectMany(family=>InfrastructureDefinitions.Read(liveRoot,family))
+            .Where(definition=>donorIds.Contains(RoadText.Get(definition.Original,"INTERNAL_NAME"),StringComparer.Ordinal)).ToArray();
         var protectedFiles=sources.SelectMany(s=>Directory.EnumerateFiles(Path.GetDirectoryName(s.Source.Path)!,"*",SearchOption.AllDirectories))
+            .Concat(donors.Select(d=>d.Path))
             .Concat(Directory.EnumerateFiles(Path.Combine(liveRoot,"rails/profiles"),"*",SearchOption.AllDirectories))
             .Concat(Directory.EnumerateFiles(catalogueSource,"*",SearchOption.AllDirectories)).Distinct().ToDictionary(p=>p,Hash);
         Directory.CreateDirectory(output);
@@ -45,6 +57,7 @@ internal static class RailDefinitionEditorTests
             CopyTree(Path.Combine(liveRoot,relative),Path.Combine(root,relative));
         }
         foreach(var entry in sources)CopyTree(Path.GetDirectoryName(entry.Source.Path)!,Path.GetDirectoryName(Path.Combine(root,Path.GetRelativePath(liveRoot,entry.Source.Path)))!);
+        foreach(var donor in donors)CopyFile(donor.Path,Path.Combine(root,Path.GetRelativePath(liveRoot,donor.Path)));
         string media=Path.Combine(Directory.GetParent(runtime)!.FullName,"media_soviet"),copyMedia=Path.Combine(game,"media_soviet");Directory.CreateDirectory(copyMedia);
         CopyFile(Path.Combine(media,"editor/bottomtab_railways.png"),Path.Combine(copyMedia,"editor/bottomtab_railways.png"));
         foreach(string mtl in Directory.EnumerateFiles(game,"*.mtl",SearchOption.AllDirectories).ToArray())
@@ -56,6 +69,11 @@ internal static class RailDefinitionEditorTests
         var passed=new List<object>();var failures=new List<string>();
         string profile=Path.Combine(root,"rails/profiles/rail_classes.ini"),profileHash=Hash(profile);
         try {
+            try {
+                var source=sources.Single(s=>s.Sample.Id=="rail_wood").Source;
+                TestRailRecipe(root,Path.Combine(root,Path.GetRelativePath(liveRoot,source.Path)));
+                passed.Add(new {Family="rails",Id="rail_recipe_regression",classAndPowerRecipe=true,editableCosts=true,productionSave=true});
+            }catch(Exception error){failures.Add("rail class and power recipe: "+error.Message);Console.WriteLine("FAIL rail class and power recipe: "+error);}
             foreach(var entry in sources) {
                 var sample=entry.Sample;string path=Path.Combine(root,Path.GetRelativePath(liveRoot,entry.Source.Path));
                 DefinitionDraft Open()=>new(root,sample.Family,InfrastructureDefinitions.Parse(path,File.ReadAllText(path),sample.Family)!);
@@ -97,7 +115,11 @@ internal static class RailDefinitionEditorTests
                     Check(acceptedSummary.Contains(selectedClass,StringComparison.Ordinal),"Class summary omits the selected class ID.");
                     Check(acceptedSummary.Contains(selectedProfile.Gauge.ToString("0.###",System.Globalization.CultureInfo.CurrentCulture),StringComparison.Ordinal),"Class summary omits the selected gauge.");
                     if(MainWindow.RailClassMaximumTrackSpeed(selectedProfile) is double classSpeed)
+                    {
                         Check(acceptedSummary.Contains(classSpeed.ToString("0.###",System.Globalization.CultureInfo.CurrentCulture),StringComparison.Ordinal),"Class summary omits maximum track speed.");
+                        if(original.Get("RAIL_CLASS")!=selectedClass&&double.TryParse(original.Get("MAX_SPEED"),out double originalSpeed)&&originalSpeed>classSpeed)
+                            Check(Named<TextBox>(window,"MAX_SPEED").Text==classSpeed.ToString("R",System.Globalization.CultureInfo.InvariantCulture),"Class change did not refresh the reduced maximum speed.");
+                    }
                     Check(Named<TextBox>(window,"DefinitionName").Text==draftName,"Accepting class lost the existing draft.");
                     Check(File.ReadAllText(path)==untouched,"Class picker wrote the definition before Save.");
                     Click(advanced);
@@ -129,12 +151,71 @@ internal static class RailDefinitionEditorTests
                     string extraValue=extra=="TUNNEL_TUBE_HEIGHT"?"6.25":extra=="TRACK_VERTICAL_OFFSET"?"-0.1":"0.065";
                     Named<TextBox>(window,extra).Text=extraValue;
                     if(sample.Id=="rail_bridge_monorail")Named<TextBox>(window,"MAX_SPAN_LENGTH").Text="180";
-                    Pump();Click(advanced);tabs.SelectedIndex=1;Pump();
+                    Pump();Click(advanced);
+                    bool bridge=sample.Family=="rail_bridges";
+                    var preview=Named<DefinitionAssetPreview>(window,"DefinitionAssetPreview");
+                    var previewHost=(Grid)preview.Parent!;
+                    var previewRow=previewHost.RowDefinitions[Grid.GetRow(preview)];
+                    var editorScroll=Named<ScrollViewer>(window,"RoadDefinitionScroll");
+                    window.UpdateLayout();
+                    double settingsPreviewHeight=previewRow.ActualHeight;
+                    Check(Shown(preview)&&settingsPreviewHeight>0,"Rail settings preview did not open.");
+                    tabs.SelectedIndex=1;Pump();window.UpdateLayout();
                     Check(Shown(Named<StackPanel>(window,"RailConstructionPage"))&&!Shown(Named<StackPanel>(window,"RailLineSettings")),"Rail cost tab routing failed.");
+                    if(bridge) {
+                        Check(!Shown(preview)&&previewRow.ActualHeight<0.01,"The rail bridge cost tab did not collapse its preview row.");
+                        Check(Math.Abs(editorScroll.Bounds.Bottom-previewHost.Bounds.Height)<0.01,
+                            "The rail bridge cost tab left empty space below its scroll area.");
+                    }else Check(Shown(preview)&&previewRow.ActualHeight>0,"The track cost tab hid its preview.");
+                    Check(ReferenceEquals(preview.Parent,previewHost),"Entering construction costs detached the preview.");
+                    var costProjection=Named<StackPanel>(window,"EraConstructionCosts");
+                    Grid[] TotalTables()=>Controls<Grid>(costProjection).Where(g=>g.Name=="ConstructionTotals").ToArray();
+                    Grid[] WaitForTotals(Grid[] previous) {
+                        Grid[] totals=[];
+                        Wait(()=>{
+                            Check(!Controls<TextBlock>(costProjection).Any(t=>t.Text?.StartsWith("Cost calculation unavailable:",StringComparison.Ordinal)==true),
+                                "Rail construction cost UI reports a calculation failure.");
+                            totals=TotalTables();
+                            return totals.Length>0&&!totals.SequenceEqual(previous);
+                        },"Rail construction totals did not refresh.");
+                        return totals;
+                    }
+                    var beforeModifier=TotalTables();
                     Named<Slider>(window,"CostModifier").Value=140;Pump();
-                    Wait(()=>Controls<Control>(window).Any(c=>c.Name=="ConstructionTotals"),"Rail construction totals did not render.");
-                    Check(!Controls<TextBlock>(window).Any(t=>t.Text?.StartsWith("Cost calculation unavailable:",StringComparison.Ordinal)==true),"Rail construction cost UI reports a calculation failure.");
-                    tabs.SelectedIndex=0;Pump();
+                    var totals=WaitForTotals(beforeModifier);
+                    Check(Controls<ComboBox>(window).Any(c=>c.Name=="ConstructionViewingEra"&&Shown(c))==!bridge,
+                        "The rail bridge cost tab must replace only its own Viewing era dropdown.");
+                    if(bridge) {
+                        var selector=Named<StackPanel>(costProjection,"ConstructionEraButtons");
+                        var buttons=selector.Children.OfType<ToggleButton>().ToArray();
+                        Check(Shown(selector)&&selector.Parent is StackPanel header&&header.Children.OfType<TextBlock>().Any(t=>t.Text=="Total"),
+                            "Rail bridge price eras are missing beside Total.");
+                        Check(buttons.Select(b=>b.Content?.ToString()).SequenceEqual(new[]{"1920","1950","1980"})&&
+                            buttons.Count(b=>b.IsChecked==true)==1&&buttons[1].IsChecked==true,"Rail bridge price eras did not start on 1950.");
+                        string?[] Prices(Grid[] tables)=>tables.SelectMany(table=>table.Children.OfType<Border>()
+                            .Where(cell=>Grid.GetRow(cell)>0&&Grid.GetColumn(cell)>=table.ColumnDefinitions.Count-2)
+                            .Select(cell=>(cell.Child as TextBlock)?.Text)).ToArray();
+                        var midPrices=Prices(totals);
+                        foreach(int index in new[]{0,2,1}) {
+                            Click(buttons[index]);
+                            totals=WaitForTotals(totals);
+                            Check(buttons.Count(b=>b.IsChecked==true)==1&&buttons[index].IsChecked==true,
+                                "Rail bridge price eras lost the selected year during recalculation.");
+                            if(sample.Id=="rail_bridge") {
+                                var prices=Prices(totals);
+                                Check(prices.Length>0&&prices.All(price=>!string.IsNullOrWhiteSpace(price)&&price!="Unavailable")&&
+                                    prices.SequenceEqual(midPrices)==(index==1),"Rail bridge currency amounts did not reflect the selected era.");
+                            }
+                        }
+                    }
+                    tabs.SelectedIndex=0;Pump();window.UpdateLayout();
+                    Wait(()=>{
+                        window.UpdateLayout();
+                        return Math.Abs(previewRow.ActualHeight-settingsPreviewHeight)<0.01;
+                    },"Returning to settings did not restore the rail preview row height.");
+                    Check(ReferenceEquals(Named<DefinitionAssetPreview>(window,"DefinitionAssetPreview"),preview)&&Shown(preview)&&
+                        ReferenceEquals(preview.Parent,previewHost),
+                        "Returning to rail settings did not restore the existing preview.");
                     Check(Named<TextBox>(window,"MAX_SPEED").Text=="81","Tab routing lost speed edit.");
                     Check(File.ReadAllText(path)==untouched,"UI edited definition before Save.");
                     Click(Controls<Button>(window).Single(b=>b.Content?.ToString()=="Save"));Wait(()=>closed,"Rail review Save did not close: "+Named<TextBlock>(window,"DefinitionEditorError").Text);
@@ -157,7 +238,7 @@ internal static class RailDefinitionEditorTests
                     Check(reopened.Get("POWER_MODE")==original.Get("POWER_MODE")&&reopened.Get("FORM")==original.Get("FORM")&&reopened.Get("INTERNAL_NAME")==sample.Id,"Rail save changed power/form/identity.");
                     Check((reopened.Get("CURVED_ALIGNMENT")!=null)==(original.Get("CURVED_ALIGNMENT")!=null),"Rail save changed curve flag.");
                     if(sample.Id=="rail_bridge_monorail")Check(reopened.Get("PILLARS_INSIDE_BUILDINGS_ONLY")!=null&&reopened.Get("MAX_SPAN_LENGTH")=="180","Special span rule did not roundtrip.");
-                    Check(InfrastructureDefinitions.Directives(untouched).Where(d=>d.Key=="$COST_RESOURCE").SequenceEqual(InfrastructureDefinitions.Directives(reopened.Text).Where(d=>d.Key=="$COST_RESOURCE")),"Rail class change rewrote authored base recipe.");
+                    Check(OtherPhaseRecipe(untouched).SequenceEqual(OtherPhaseRecipe(reopened.Text)),"Rail class change rewrote a recipe phase outside track and wiring.");
                     foreach(var token in InfrastructureDefinitions.Directives(reopened.Text).Where(d=>d.Key.EndsWith("_MODEL",StringComparison.Ordinal)||d.Key.EndsWith("_MATERIAL",StringComparison.Ordinal)))
                         if(Path.GetExtension(token.Value) is ".nmf" or ".mtl")Check(File.Exists(Configuration.Within(reopened.AssetFolder,token.Value)),"Saved model/material dependency missing: "+token.Value);
                     if(importedWidth!=null) {
@@ -189,6 +270,100 @@ internal static class RailDefinitionEditorTests
         File.WriteAllText(Path.Combine(output,"rail-editor-results.json"),JsonSerializer.Serialize(new {passed,failures},new JsonSerializerOptions {WriteIndented=true}));
         Check(failures.Count==0,string.Join(Environment.NewLine,failures));return 0;
     }
+    static int PhaseCount(string text,string token)=>InfrastructureDefinitions.Directives(text).Count(d=>d.Key=="$PHASE"&&d.Value==token);
+    static bool PhaseHas(string text,string token,string key,string value)=>ConstructionResourceEdits.Phases.Matches(text).Cast<Match>()
+        .Select(block=>InfrastructureDefinitions.Directives(block.Value))
+        .Any(block=>block[0].Value==token&&block.Contains((key,value)));
+    static void TestRailRecipe(string root,string source)
+    {
+        string folder=Path.Combine(root,"rails/custom/rail_recipe_regression");
+        CopyTree(Path.GetDirectoryName(source)!,folder);
+        string path=Path.Combine(folder,Path.GetFileName(source));
+        string original=InfrastructureEdit.Set(File.ReadAllText(path),"INTERNAL_NAME","rail_recipe_regression");
+        original=BridgeStructure.Remove(BridgeStructure.Remove(original,"MAINTYPE"),"SUBTYPE");
+        File.WriteAllText(path,original);
+        DefinitionDraft Open()=>new(root,"rails",InfrastructureDefinitions.Parse(path,File.ReadAllText(path),"rails")!);
+        var window=Create(path);bool closed=false;window.Closed+=(_,_)=>closed=true;
+        try {
+            window.Show();
+            Wait(()=>Controls<Button>(window).Any(b=>b.Name=="ChangeRailClass"),"Rail recipe editor did not open.");
+            var tabs=Named<TabControl>(window,"RailDefinitionTabs");
+            void Class(string id) {
+                Click(Named<Button>(window,"ChangeRailClass"));
+                Wait(()=>window.OwnedWindows.Any(w=>w.Name=="RailClassPicker"),"Rail recipe class picker did not open.");
+                var picker=window.OwnedWindows.Single(w=>w.Name=="RailClassPicker");
+                Click(Named<Button>(picker,"ClassPick_"+id));Click(Named<Button>(picker,"SelectRailClass"));
+                Wait(()=>!picker.IsVisible&&Summary(Named<Control>(window,"RailClassSummary")).Contains(id,StringComparison.Ordinal),"Rail recipe class was not applied.");
+            }
+            void Power(string mode) {
+                tabs.SelectedIndex=0;Pump();
+                Named<ComboBox>(window,"Electrification").SelectedItem=DefinitionDraft.Label(mode);Pump();
+                Check(string.IsNullOrEmpty(Named<TextBlock>(window,"DefinitionEditorError").Text),"Electrification failed: "+Named<TextBlock>(window,"DefinitionEditorError").Text);
+                tabs.SelectedIndex=1;Pump();
+            }
+            IEnumerable<TextBlock> CostLabels()=>Controls<TextBlock>(Named<StackPanel>(window,"RailConstructionPage"));
+            int Headings(string phase)=>CostLabels().Count(label=>label.Text==DefinitionDraft.Label(phase["SOVIET_CONSTRUCTION_".Length..]));
+            Class("NARROW_GAUGE");
+            Power("OVERHEAD");
+            Check(Headings(NarrowTrackPhase)==1&&Headings(TrackPhase)==0,"Changing class did not replace conventional track laying with one narrow-gauge track phase.");
+            Check(Headings(NarrowWirePhase)==1&&Headings(WirePhase)==0,"Overhead power did not add one class-specific overhead wiring phase.");
+            Power("NONE");
+            Check(Headings(NarrowWirePhase)==0&&Headings(NarrowTrackPhase)==1,"Turning off electrification removed the wrong phases.");
+            Power("OVERHEAD");
+            Check(Headings(NarrowWirePhase)==1,"Turning overhead power on again duplicated the wiring phase.");
+            var trackWorkers=Named<NumericUpDown>(window,"BaseCost0_0");
+            Check(trackWorkers.Value==.30m,"The narrow-gauge track recipe did not supply the expected workers per metre.");
+            var wires=Named<NumericUpDown>(window,"BaseCost1_0");
+            Check(wires.Value==.166666667m,"The overhead wiring recipe did not supply the expected workers per metre.");
+            void EditWorkdays(NumericUpDown field,decimal value) {
+                field.Value=value;field.RaiseEvent(new RoutedEventArgs(InputElement.LostFocusEvent));Pump();
+            }
+            EditWorkdays(trackWorkers,.42m);
+            Named<Slider>(window,"CostModifier").Value=140;Pump();
+            Click(Named<Button>(window,"ResetConstructionCosts"));
+            trackWorkers=Named<NumericUpDown>(window,"BaseCost0_0");
+            Check(Headings(NarrowTrackPhase)==1&&Headings(NarrowWirePhase)==1&&Headings(TrackPhase)==0&&
+                trackWorkers.Value==.30m&&Named<Slider>(window,"CostModifier").Value==100,
+                "Reset did not restore the default quantities and modifier for the current class and electrification.");
+            EditWorkdays(trackWorkers,.42m);
+            Wait(()=>Controls<Grid>(Named<StackPanel>(window,"EraConstructionCosts")).Any(grid=>grid.Name=="ConstructionTotals"),"The updated recipe did not project construction totals.");
+            Check(File.ReadAllText(path)==original,"A recipe selection or edit wrote the source before Save.");
+            Click(Controls<Button>(window).Single(b=>b.Content?.ToString()=="Save"));
+            Wait(()=>closed,"Rail recipe review Save did not close the editor.");
+            var draft=Open();draft.Text=File.ReadAllText(Path.Combine(folder,Path.GetFileNameWithoutExtension(path)+"_injector.bak"));
+            DefinitionSave.Prepare(draft).Commit();
+            var reopened=Open();
+            Check(reopened.Get("RAIL_CLASS")=="NARROW_GAUGE"&&reopened.Get("POWER_MODE")=="OVERHEAD"&&
+                PhaseCount(reopened.Text,NarrowTrackPhase)==1&&PhaseCount(reopened.Text,NarrowWirePhase)==1&&PhaseCount(reopened.Text,TrackPhase)==0,
+                "Production Save did not retain the selected track and wiring phases.");
+            Check(PhaseHas(reopened.Text,NarrowTrackPhase,"$COST_RESOURCE","workers 0.42"),"The edited base quantity did not survive production Save and reopen.");
+            var totals=Project(reopened,"mid").GetProperty("total").EnumerateArray().ToArray();
+            decimal Workdays(string token)=>totals.Where(phase=>phase.GetProperty("phaseToken").GetString()==token)
+                .SelectMany(phase=>phase.GetProperty("resources").EnumerateArray())
+                .Where(resource=>resource.GetProperty("resource").GetString()=="workers")
+                .Sum(resource=>resource.GetProperty("amount").GetDecimal());
+            Check(Math.Abs(Workdays(NarrowTrackPhase)-.42m)<.000001m&&
+                Math.Abs(Workdays(NarrowWirePhase)-.166666667m)<.000001m&&
+                totals.Count(phase=>phase.GetProperty("phaseToken").GetString()==NarrowWirePhase)==1,
+                "The reopened total did not include the edited track amount and exactly one overhead wiring recipe.");
+            reopened.Electrify("NONE");
+            DefinitionSave.Prepare(reopened).Commit();
+            var unelectrified=Open();
+            Check(PhaseCount(unelectrified.Text,NarrowWirePhase)==0&&PhaseCount(unelectrified.Text,NarrowTrackPhase)==1&&
+                unelectrified.Text.Contains("$COST_RESOURCE workers 0.42",StringComparison.Ordinal),
+                "Saving without overhead wire removed or reset edited track costs.");
+            Console.WriteLine("PASS rail class change, overhead on/off cycling, editable quantities, cost projection and production Save/reopen.");
+        }finally {Close(window);}
+    }
+
+    static IEnumerable<(string Key,string Value)> OtherPhaseRecipe(string text)
+    {
+        return ConstructionResourceEdits.Phases.Matches(text).Cast<Match>()
+            .Select(block=>InfrastructureDefinitions.Directives(block.Value))
+            .Where(block=>block[0].Value is not (TrackPhase or NarrowTrackPhase or WirePhase or NarrowWirePhase))
+            .SelectMany(block=>block);
+    }
+
     static object TestBridgeCatalogue(string root,string runtime,string path)
     {
         DefinitionDraft Open()=>new(root,"rail_bridges",InfrastructureDefinitions.Parse(path,File.ReadAllText(path),"rail_bridges")!);
@@ -203,13 +378,33 @@ internal static class RailDefinitionEditorTests
                 Check(conventional.CompatibleRailClasses.Contains(classId),"Catalogue lost compatible rail class "+classId+" on "+conventional.Id);
         Check(types.Single(t=>t.Id=="rail_bridge_stone").CompatibleRailClasses.Contains("METRO"),"Stone bridge lost metro compatibility.");
         var type=types.First(t=>t.BridgeType=="curved"&&RailBridgeTypeApplication.UnavailableReason(draft,t)==null);
-        var transition=Open();RailBridgeTypeApplication.Apply(transition,type);transition.Set("RAIL_CLASS","MONORAIL");
+        var stone=types.Single(t=>t.Id=="rail_bridge_stone");
+        var wood=types.Single(t=>t.Id=="rail_bridge_wood");
+        var narrowGauge=new RailClassLibrary(runtime).Load().Single(p=>p.Id=="NARROW_GAUGE");
+        var settings=Open();settings.Set("MAX_SPEED","150");settings.ApplyRailClass(narrowGauge,type);
+        Check(settings.Get("MAX_SPEED")=="60"&&settings.Flag("CATEGORY_")=="CATEGORY_RAIL_BRIDGE_NARROW_GAUGE","Rail class change did not apply its speed and category.");
+        Check(PhaseCount(settings.Text,NarrowTrackPhase)==1&&PhaseCount(settings.Text,TrackPhase)==0&&
+            PhaseHas(settings.Text,NarrowTrackPhase,"$COST_RESOURCE","workers 0.408333333")&&
+            PhaseHas(settings.Text,NarrowTrackPhase,"$SHOW","0")&&OtherPhaseRecipe(settings.Text).SequenceEqual(OtherPhaseRecipe(original)),
+            "Bridge class change did not install the bridge-specific track quantities while preserving its display channel and structure phases.");
+        settings.Set("MAX_SPEED","90");
+        settings.Electrify("OVERHEAD",wood);
+        Check(settings.Get("MAX_SPEED")=="30"&&settings.Flag("SUBCATEGORY_")=="SUBCATEGORY_ELECTRIC","Electrification did not reapply the smaller bridge/class speed limit or update the subcategory.");
+        Check(PhaseCount(settings.Text,NarrowWirePhase)==1&&PhaseHas(settings.Text,NarrowWirePhase,"$COST_RESOURCE","ecomponents 0.005")&&
+            PhaseHas(settings.Text,NarrowWirePhase,"$SHOW","1"),"Overhead electrification did not install the bridge-specific wiring recipe and display channel.");
+        settings.Set("MAX_SPEED","20.50");settings.Electrify("NONE",wood);
+        Check(settings.Get("MAX_SPEED")=="20.50"&&settings.Flag("SUBCATEGORY_")=="SUBCATEGORY_FUEL","Electrification changed an already stricter authored speed or failed to update the subcategory.");
+        Check(PhaseCount(settings.Text,NarrowWirePhase)==0&&OtherPhaseRecipe(settings.Text).SequenceEqual(OtherPhaseRecipe(original)),
+            "Turning overhead off damaged the bridge structural recipe.");
+        var transition=Open();transition.Set("MAX_SPEED","150");transition.Set("RAIL_CLASS","CONVENTIONAL_CONCRETE");
+        RailBridgeTypeApplication.Apply(transition,type);transition.Set("RAIL_CLASS","MONORAIL");
         Check(transition.Get("RAIL_CLASS")=="MONORAIL","Temporary incompatible class draft was not retained.");
         bool incompatibleRejected=false;try{RailBridgeTypeApplication.ValidateSelectedType(transition);}catch(IOException){incompatibleRejected=true;}
         Check(incompatibleRejected&&RailBridgeTypeApplication.UnavailableReason(transition,type)!=null,"Incompatible matched type/class pair was accepted for Save or offered in the picker.");
         var monorailType=types.Single(t=>t.Id=="rail_bridge_monorail");
         Check(RailBridgeTypeApplication.UnavailableReason(transition,monorailType)==null,"Temporary class transition cannot choose its compatible guideway type.");
         RailBridgeTypeApplication.Apply(transition,monorailType);RailBridgeTypeApplication.ValidateSelectedType(transition);
+        Check(transition.Get("MAX_SPEED")=="120","An uncapped bridge type did not reapply the selected rail class's lower limit.");
         TestRepeatedTypeChoices(Open,type,types.First(t=>t.BridgeType=="straight"&&RailBridgeTypeApplication.UnavailableReason(draft,t)==null));
         var repeatedCr=Open();
         repeatedCr.Text=Regex.Replace(repeatedCr.Text,@"\r*\n","\r\r\n");
@@ -222,39 +417,75 @@ internal static class RailDefinitionEditorTests
         string modifiedModel=repeatedCr.Get("PRIMARY_MODEL")!;
         repeatedCr.LayoutAssets[modifiedModel]=NmfDimensions.ScaleWidth(repeatedCr.LayoutAssets[modifiedModel],1.01);
         Check(RailBridgeTypeLibrary.Match(runtime,repeatedCr).Status=="ModifiedLocal","Modified model was incorrectly recognised as an unchanged catalogue type.");
-        string[] retained=["INTERNAL_NAME","NAME_STR","RAIL_CLASS","MAX_SPEED","POWER_MODE","FORM","COST_BUILD_MODIFY","ICON","BLUEPRINT_TEXTURE"];
+        string[] retained=["INTERNAL_NAME","NAME_STR","RAIL_CLASS","POWER_MODE","FORM","COST_BUILD_MODIFY","BLUEPRINT_TEXTURE"];
+        byte[] TypeIcon(RailBridgeTypeEntry entry)=>DefinitionIcon.Prepare(File.ReadAllBytes(entry.IconPath??throw new IOException("Missing bridge type icon.")));
+        byte[] preparedIcon=TypeIcon(type);
+        var filesBeforePicker=Directory.EnumerateFiles(draft.AssetFolder,"*",SearchOption.AllDirectories).ToDictionary(p=>p,Hash);
         var window=Create(path);bool closed=false;window.Closed+=(_,_)=>closed=true;
         try {
             window.Show();Wait(()=>Controls<Button>(window).Any(b=>b.Name=="ChangeRailBridgeType"),"Bridge type action did not open.");
             string pendingName="Unsaved bridge picker regression";
             Named<TextBox>(window,"DefinitionName").Text=pendingName;Pump();
+            string originalSpeed=Named<TextBox>(window,"MAX_SPEED").Text!;
+            void PickClass(string id) {
+                Click(Named<Button>(window,"ChangeRailClass"));
+                Wait(()=>window.OwnedWindows.Any(w=>w.Name=="RailClassPicker"),"Rail bridge class picker did not open.");
+                var classes=window.OwnedWindows.Single(w=>w.Name=="RailClassPicker");
+                Click(Named<Button>(classes,"ClassPick_"+id));Click(Named<Button>(classes,"SelectRailClass"));
+                Wait(()=>!classes.IsVisible&&Summary(Named<Control>(window,"RailClassSummary")).Contains(id,StringComparison.Ordinal),"Selected bridge class was not applied.");
+            }
+            PickClass("NARROW_GAUGE");
+            Check(Named<TextBox>(window,"MAX_SPEED").Text=="60"&&Named<ComboBox>(window,"Category").SelectedItem?.ToString()==DefinitionDraft.Label("RAIL_BRIDGE_NARROW_GAUGE"),
+                "The bridge class update did not refresh the speed and category controls.");
+            var power=Named<ComboBox>(window,"Electrification");
+            int previousPower=power.SelectedIndex;
+            Named<TextBox>(window,"MAX_SPEED").Text="90";Pump();
+            power.SelectedItem=DefinitionDraft.Label("OVERHEAD");Pump();
+            Check(Named<TextBox>(window,"MAX_SPEED").Text=="60"&&Named<ComboBox>(window,"Subcategory").SelectedItem?.ToString()==DefinitionDraft.Label("ELECTRIC"),
+                "Electrification did not refresh the speed and subcategory controls.");
+            power.SelectedIndex=previousPower;Pump();
+            PickClass(draft.Get("RAIL_CLASS")!);
+            Named<TextBox>(window,"MAX_SPEED").Text=originalSpeed;Pump();
             string originalSummary=Summary(Named<Control>(window,"RailBridgeSummary"));
             Window Picker() {
                 Click(Named<Button>(window,"ChangeRailBridgeType"));
                 Wait(()=>window.OwnedWindows.Any(w=>w.Name=="RailBridgeTypePicker"),"Bridge type picker did not open.");
                 return window.OwnedWindows.Single(w=>w.Name=="RailBridgeTypePicker");
             }
-            var picker=Picker();Click(Named<Button>(picker,"RailBridgeType_"+type.Id));
+            var picker=Picker();var stoneButton=Named<Button>(picker,"RailBridgeType_"+stone.Id);
+            Check(stoneButton.IsEnabled,"The picker disabled a compatible type solely for its lower speed limit.");
+            Click(stoneButton);
             Check(Summary(Named<Control>(window,"RailBridgeSummary"))==originalSummary,"Unconfirmed bridge selection changed the draft. Before: "+originalSummary+"; after: "+Summary(Named<Control>(window,"RailBridgeSummary")));
             Click(Named<Button>(picker,"CancelRailBridgeType"));Wait(()=>!picker.IsVisible,"Bridge type picker did not cancel.");
             Check(Summary(Named<Control>(window,"RailBridgeSummary"))==originalSummary&&File.ReadAllText(path)==original,"Cancelling bridge type changed the definition.");
+            Check(Named<TextBox>(window,"MAX_SPEED").Text==originalSpeed&&filesBeforePicker.All(file=>Hash(file.Key)==file.Value),"Cancelling bridge type changed the speed or wrote an asset.");
             Check(Named<TextBox>(window,"DefinitionName").Text==pendingName,"Cancelling bridge type lost the unsaved name.");
+            picker=Picker();Click(Named<Button>(picker,"RailBridgeType_"+stone.Id));Click(Named<Button>(picker,"SelectRailBridgeType"));
+            Wait(()=>!picker.IsVisible&&Controls<Control>(window).Any(c=>c.Name=="RailBridgeSummary"&&Summary(c).Contains(stone.Name,StringComparison.Ordinal)),"Stone bridge type did not rebuild the editor summary.");
+            Check(Named<TextBox>(window,"MAX_SPEED").Text=="60","Stone bridge type did not lower the visible maximum speed.");
+            Check(Named<Image>(window,"RailDefinitionIcon").Source is Bitmap,"Stone bridge icon did not appear in the draft.");
             picker=Picker();Click(Named<Button>(picker,"RailBridgeType_"+type.Id));Click(Named<Button>(picker,"SelectRailBridgeType"));
             try {Wait(()=>!picker.IsVisible&&Controls<Control>(window).Any(c=>c.Name=="RailBridgeSummary"&&Summary(c).Contains(type.Name,StringComparison.Ordinal)),"Accepted bridge type did not rebuild the editor summary.");}
             catch(IOException error){throw new IOException(error.Message+" Current: "+string.Join(" | ",Controls<Control>(window).Where(c=>c.Name=="RailBridgeSummary").Select(Summary))+" Error: "+string.Join(" | ",Controls<TextBlock>(window).Where(c=>c.Name=="DefinitionEditorError").Select(c=>c.Text)),error);}
             Check(Named<TextBox>(window,"DefinitionName").Text==pendingName,"Accepting bridge type lost the unsaved name.");
+            Check(Named<TextBox>(window,"MAX_SPEED").Text=="60","A faster type raised the maximum speed already set on the draft.");
+            Check(filesBeforePicker.All(file=>Hash(file.Key)==file.Value),"Bridge type selection wrote an icon or asset before Save.");
             Check(File.ReadAllText(path)==original,"Bridge type selection wrote the definition before Save.");
             Click(Controls<Button>(window).Single(b=>b.Content?.ToString()=="Save"));Wait(()=>closed,"Bridge type review Save did not close the editor.");
             string review=Path.Combine(draft.AssetFolder,Path.GetFileNameWithoutExtension(path)+"_injector.bak");
             var reviewed=Open();reviewed.Text=File.ReadAllText(review);
             Check(RailBridgeTypeLibrary.Match(runtime,reviewed).Entry?.Id==type.Id,"UI bridge selection did not roundtrip through review Save.");
+            Check(reviewed.Get("MAX_SPEED")=="60"&&reviewed.Get("ICON")!=draft.Get("ICON"),"Selected bridge speed or icon did not roundtrip through review Save.");
             foreach(string key in retained)Check(reviewed.Get(key)==(key=="NAME_STR"?pendingName:InfrastructureEdit.Value(original,key)),"Bridge picker changed definition-owned "+key);
-            Check(Recipe(reviewed.Text).SequenceEqual(Recipe(original)),"Bridge picker changed the definition recipe.");
+            Check(OtherPhaseRecipe(reviewed.Text).SequenceEqual(OtherPhaseRecipe(original))&&
+                PhaseCount(reviewed.Text,TrackPhase)==1&&PhaseCount(reviewed.Text,NarrowTrackPhase)==0,
+                "Bridge picker or preceding class changes damaged the structure recipe or left obsolete track phases.");
             Check(File.ReadAllText(path)==original,"Bridge type review Save replaced source definition.");
         }finally {Close(window);}
         var localBefore=Directory.EnumerateFiles(draft.AssetFolder,"*",SearchOption.AllDirectories).ToDictionary(p=>p,Hash);
         RailBridgeTypeApplication.Apply(draft,type);
         Check(draft.Dirty&&localBefore.All(p=>File.Exists(p.Key)&&Hash(p.Key)==p.Value),"Type selection wrote local files before Save.");
+        Check(draft.Get("MAX_SPEED")==InfrastructureEdit.Value(original,"MAX_SPEED")&&draft.BareIcon!.SequenceEqual(preparedIcon),"An uncapped type raised the authored speed or failed to stage its icon.");
         foreach(string key in retained)Check(draft.Get(key)==InfrastructureEdit.Value(original,key),"Type selection changed definition-owned "+key);
         static IEnumerable<(string Key,string Value)> Recipe(string text)=>InfrastructureDefinitions.Directives(text).Where(d=>d.Key is "$PHASE" or "$AMOUNT_BASIS" or "$COST_RESOURCE" or "$SHOW");
         Check(Recipe(draft.Text).SequenceEqual(Recipe(original)),"Type selection changed the authored construction recipe.");
@@ -267,6 +498,7 @@ internal static class RailDefinitionEditorTests
         string committed=DefinitionSave.Prepare(draft).Commit();
         Check(Path.GetFullPath(committed).Equals(Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase),"Type save changed definition destination.");
         var reopened=Open();Check(!reopened.Dirty&&RailBridgeTypeLibrary.Match(runtime,reopened).Entry?.Id==type.Id,"Saved rail bridge type did not reopen with the selected identity.");
+        Check(reopened.Get("ICON")=="icon.png"&&reopened.LoadBare().SequenceEqual(DefinitionIcon.Prepare(preparedIcon)),"Production Save did not publish the bridge type icon.");
         foreach(string key in retained)Check(reopened.Get(key)==InfrastructureEdit.Value(original,key),"Type Save changed definition-owned "+key);
         Check(Recipe(reopened.Text).SequenceEqual(Recipe(original)),"Type Save changed recipe or display phases.");
         Check(reopened.Get("CURVED_ALIGNMENT")!=null,"Curved selected type lost its alignment.");
@@ -314,15 +546,18 @@ internal static class RailDefinitionEditorTests
         var profile=new RailClassLibrary(runtime).Load().Single(p=>p.Id=="CONVENTIONAL_WOOD");
         RailBridgeCreation.New(draft,type,profile);
         Check(!Directory.Exists(draft.AssetFolder)&&draft.Get("RAIL_CLASS")==profile.Id&&draft.Get("FORM")=="BRIDGE","Blank creation wrote a directory or lost its selected class/form.");
-        Check(!InfrastructureDefinitions.Directives(draft.Text).Any(d=>d.Key=="$COST_RESOURCE"),"Blank creation copied an existing definition's recipe.");
+        Check(draft.Get("MAX_SPEED")=="100"&&draft.Flag("CATEGORY_")=="CATEGORY_RAIL_BRIDGE_CONVENTIONAL","Blank creation did not initialize speed and category for its class.");
+        const string brickPhase="SOVIET_CONSTRUCTION_BRICKS_LAYING",steelPhase="SOVIET_CONSTRUCTION_STEEL_LAYING";
+        Check(PhaseCount(draft.Text,brickPhase)==1&&PhaseHas(draft.Text,brickPhase,"$COST_RESOURCE","bricks 0.065625")&&
+            PhaseHas(draft.Text,brickPhase,"$SHOW","3")&&PhaseCount(draft.Text,steelPhase)==1&&
+            PhaseHas(draft.Text,steelPhase,"$COST_RESOURCE","steel 0.0225"),
+            "Blank bridge did not seed the selected curved structure's brick and steel quantities and display channels.");
+        Check(PhaseCount(draft.Text,TrackPhase)==1&&PhaseHas(draft.Text,TrackPhase,"$COST_RESOURCE","boards 0.083333333")&&
+            PhaseHas(draft.Text,TrackPhase,"$COST_RESOURCE","workers 0.408333333")&&!PhaseHas(draft.Text,TrackPhase,"$COST_RESOURCE","prefabpanels 0.083333333"),
+            "Blank bridge did not combine its structural recipe with the selected wooden track recipe.");
         bool rejected=false;try{draft.ValidateSave();}catch(IOException){rejected=true;}Check(rejected,"Incomplete blank bridge was accepted for Save.");
         draft.Text=InfrastructureEdit.Set(draft.Text,"NAME_STR","\"Regression blank railway bridge\"");
         Check(profile.RequiredPhases.All(phase=>InfrastructureDefinitions.Directives(draft.Text).Any(d=>d.Key=="$PHASE"&&d.Value==phase)),"Blank bridge omits a required class phase.");
-        if(ConstructionResourceEdits.Phases.Matches(draft.Text).Count==0)
-            draft.Text=ConstructionResourceEdits.AddPhase(draft.Text,"SOVIET_CONSTRUCTION_BRICKS_LAYING");
-        for(int phase=0;phase<ConstructionResourceEdits.Phases.Matches(draft.Text).Count;phase++)
-            draft.Text=ConstructionResourceEdits.Add(draft.Text,phase,"workers",1);
-        draft.Text=ConstructionResourceEdits.Add(draft.Text,0,"bricks",0.1m);
         _=Project(draft,"mid");Check(!Directory.Exists(draft.AssetFolder),"Blank cost projection published a definition folder.");
         byte[] initialIcon=draft.BareIcon??throw new IOException("Blank bridge has no detached icon.");
         draft.GeneratedLayoutIcon=DefinitionIcon.Prepare(initialIcon);
@@ -332,7 +567,16 @@ internal static class RailDefinitionEditorTests
         string path=DefinitionSave.Prepare(draft).Commit();
         var reopened=new DefinitionDraft(root,"rail_bridges",InfrastructureDefinitions.Parse(path,File.ReadAllText(path),"rail_bridges")!);
         Check(!reopened.Dirty&&reopened.Get("RAIL_CLASS")==profile.Id&&RailBridgeTypeLibrary.Match(runtime,reopened).Entry?.Id==type.Id,"Blank bridge did not save/reopen with selected class/type.");
+        Check(PhaseCount(reopened.Text,brickPhase)==1&&PhaseCount(reopened.Text,TrackPhase)==1&&
+            PhaseHas(reopened.Text,TrackPhase,"$COST_RESOURCE","boards 0.083333333"),"Blank bridge recipe did not survive Save and reopening.");
         Check(File.Exists(Configuration.Within(reopened.AssetFolder,reopened.Get("ICON")!)),"Blank bridge icon was not published.");
+        var monorail=new RailClassLibrary(runtime).Load().Single(entry=>entry.Id=="MONORAIL");
+        var guideway=RailBridgeCreation.New(InfrastructureCreation.Empty(root,"rail_bridges"),
+            RailBridgeTypeLibrary.Read(runtime).Single(entry=>entry.Id=="rail_bridge_monorail"),monorail);
+        const string guidewayPhase="SOVIET_CONSTRUCTION_MONORAIL_BEAM_LAYING";
+        Check(guideway.Get("POWER_MODE")=="INTEGRATED"&&PhaseCount(guideway.Text,guidewayPhase)==1&&PhaseCount(guideway.Text,WirePhase)==0&&
+            PhaseHas(guideway.Text,guidewayPhase,"$COST_RESOURCE","ecomponents 0.015"),
+            "Blank integrated guideway duplicated its shared structure/track phase or added overhead wiring.");
         Console.WriteLine("PASS detached blank rail bridge creation/project/production save/reopen.");
     }
     static object TestBridgeWidth(string root,string runtime,InfrastructureDefinition source)
@@ -409,7 +653,7 @@ internal static class RailDefinitionEditorTests
     // Compare authored summary fields, not template-generated button labels that
     // appear in the visual tree only after layout or opening a modal picker.
     static string Summary(Control control)=>control is TextBlock text?text.Text??"":control is Border {Child:Grid grid}
-        ?string.Join("\n",grid.Children.OfType<WrapPanel>().SelectMany(p=>p.Children.OfType<TextBlock>()).Select(t=>t.Text))
+        ?string.Join("\n",grid.Children.OfType<TextBlock>().Select(t=>t.Text))
         :throw new IOException("Unexpected rail summary control: "+control.GetType().Name);
     static void Click(Button button){button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();}
     static void Pump()=>Dispatcher.UIThread.RunJobs();

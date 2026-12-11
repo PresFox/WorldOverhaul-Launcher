@@ -38,7 +38,11 @@ internal sealed class DefinitionDraft
     internal bool Dirty => IsNew || Text != Source.Original || BareIcon != null || GeneratedLayoutIcon != null || BridgeModels.Count>0 || MaterialOriginals.Count>0 || Layout?.Changed==true || Layout?.ControlValidation?.Invoke()!=null;
     internal DefinitionDraft(string root,string family,InfrastructureDefinition source) {Root=root;Family=family;Source=source;Text=source.Original;}
     internal static string Label(string key) => key switch { "BRIDGE_MAXIMUM_GRADE" => "Maximum slope (%)", "BRIDGE_MINIMUM_RADIUS" => "Minimum turn radius (m)", "MAX_SPEED" or "MAX_DRIVING_SPEED" => "Maximum speed (km/h)", "MAX_WALKING_SPEED" => "Walking speed (%)", "CAPACITY_MW" => "Capacity (MW)", "SLEEPER_DISTANCE" => "Sleeper spacing (m)", "PILLAR_DISTANCE" or "PILLAR_SPACING" => "Pillar distance (m)", "CENTERLINE_SAMPLE_SPACING" => "Sample spacing (m)", "PLACEMENT_CLEARANCE_RADIUS" => "Clearance radius (m)", "VERTICAL_OFFSET" => "Vertical offset (m)", "MINIMUM_RADIUS" => "Minimum radius (m)", "MAXIMUM_SELECTABLE_RADIUS" => "Maximum selectable radius (m)", "INITIAL_CURVE_RADIUS" => "Initial curve radius (m)", _ => Humanize(key) };
-    private static string Humanize(string key) => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(key.ToLowerInvariant().Replace('_',' '));
+    private static string Humanize(string key) => key switch {
+        "NGRAIL_LAYING" => "Narrow-gauge track laying",
+        "NGRAIL_WIRING" => "Narrow-gauge wiring",
+        _ => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(key.ToLowerInvariant().Replace('_',' '))
+    };
     internal string? Get(string key) => InfrastructureDefinitions.Directives(Text).FirstOrDefault(d=>d.Key=="$"+key).Value;
     internal string PreviewText(string? text=null)
     {
@@ -145,13 +149,68 @@ internal sealed class DefinitionDraft
     }
     internal bool IsBasic(string key)=> key is "MAX_SPEED" or "MAX_DRIVING_SPEED" or "MAX_WALKING_SPEED" or "CAPACITY_MW" or "CAPACITY" or "EFFECTIVE_RADIUS" or "NOMINAL_FLOW_SCALE" || (Family is "road_bridges" or "rail_bridges" && key is "PILLAR_DISTANCE" or "PILLAR_SPACING");
     internal static string? Extension(string key)=>key.Contains("BLUEPRINT")?null:key.EndsWith("TEXTURE")?".dds":key.EndsWith("MATERIAL")?".mtl":key.EndsWith("MODEL")?".nmf":null;
-    internal void Electrify(bool electric)
+    internal RailClassEntry? ReadRailClass(string? id = null)
     {
-        if(Family is not ("rails" or "rail_bridges"))return;
-        // The persisted recipe is the author's base. Catenary construction is
-        // resolved from the rail class and era by the registry, never copied
-        // from an unrelated electrified definition or removed from base costs.
-        Set("POWER_MODE",electric?"OVERHEAD":"NONE");SetFlag("SUBCATEGORY_",electric?"SUBCATEGORY_ELECTRIC":"SUBCATEGORY_FUEL");
+        string path = Path.Combine(Root, "rails", "profiles", "rail_classes.ini");
+        return File.Exists(path) ? RailClassLibrary.Parse(File.ReadAllText(path))
+            .FirstOrDefault(entry => entry.Id.Equals(id ?? Get("RAIL_CLASS"), StringComparison.OrdinalIgnoreCase)) : null;
+    }
+
+    internal void ApplyRailClass(RailClassEntry railClass, RailBridgeTypeEntry? bridgeType, bool initializeSpeed = false, bool updateRecipe = true)
+    {
+        if (!MainWindow.RailClassSupportsDefinition(railClass, this))
+            throw new IOException("This rail class does not support this definition's form.");
+        if (bridgeType != null && !RailBridgeTypeApplication.SupportsRailClass(bridgeType, railClass.Id))
+            throw new IOException("This rail class is incompatible with the selected bridge type.");
+        string next = InfrastructureEdit.Set(Text, "RAIL_CLASS", railClass.Id);
+        if (updateRecipe)
+            next = RailConstructionRecipe.Update(this, next, railClass, refreshTrack: initializeSpeed);
+        Text = ApplyRailSelection(next, railClass, bridgeType, initializeSpeed);
+    }
+
+    internal void Electrify(bool electric) => Electrify(electric ? "OVERHEAD" : "NONE");
+
+    internal void Electrify(string powerMode, RailBridgeTypeEntry? bridgeType = null)
+    {
+        if (Family is not ("rails" or "rail_bridges")) return;
+        string next = InfrastructureEdit.Set(Text, "POWER_MODE", powerMode);
+        var railClass = ReadRailClass();
+        next = RailConstructionRecipe.Update(this, next, railClass);
+        Text = ApplyRailSelection(next, railClass, bridgeType);
+    }
+
+    string ApplyRailSelection(string text, RailClassEntry? railClass, RailBridgeTypeEntry? bridgeType, bool initializeSpeed = false)
+    {
+        string? form = InfrastructureEdit.Value(text, "FORM")?.ToUpperInvariant();
+        string prefix = Family == "rail_bridges" ? "CATEGORY_RAIL_BRIDGE_" : form == "TUNNEL" ? "CATEGORY_RAIL_TUNNEL_" : "CATEGORY_RAIL_";
+        string? suffix = InfrastructureEdit.Value(text, "RAIL_CLASS")?.ToUpperInvariant() switch {
+            "CONVENTIONAL_WOOD" or "CONVENTIONAL_CONCRETE" => "CONVENTIONAL",
+            "MAGLEV" or "HSR" => "HSR",
+            "NARROW_GAUGE" => "NARROW_GAUGE",
+            "METRO" => "METRO",
+            "MONORAIL" => "MONORAIL",
+            _ => null
+        };
+        if (suffix != null && Flag("CATEGORY_") != prefix + suffix)
+            text = WithFlag(text, "CATEGORY_", prefix + suffix);
+        string subcategory = InfrastructureEdit.Value(text, "POWER_MODE")?.ToUpperInvariant() is "OVERHEAD" or "INTEGRATED"
+            ? "SUBCATEGORY_ELECTRIC" : "SUBCATEGORY_FUEL";
+        if (Flag("SUBCATEGORY_") != subcategory) text = WithFlag(text, "SUBCATEGORY_", subcategory);
+        return ClampRailSpeed(text, railClass, bridgeType, initializeSpeed);
+    }
+
+    internal static string ClampRailSpeed(string text, RailClassEntry? railClass, RailBridgeTypeEntry? bridgeType, bool initializeSpeed = false)
+    {
+        double? limit = railClass == null ? null : MainWindow.RailClassMaximumTrackSpeed(railClass);
+        if (bridgeType?.MaxSpeedKmh is {} typeLimit) limit = limit is {} classLimit ? Math.Min(typeLimit, classLimit) : typeLimit;
+        if (limit is not {} maximum) return text;
+        string? speed = RoadText.Get(text, "MAX_SPEED");
+        string limitText = maximum.ToString("R", CultureInfo.InvariantCulture);
+        if (initializeSpeed && string.IsNullOrWhiteSpace(speed))
+            return InfrastructureEdit.Set(BridgeStructure.Remove(text, "MAX_SPEED"), "MAX_SPEED", limitText);
+        if (double.TryParse(speed, NumberStyles.Float, CultureInfo.InvariantCulture, out double current) && current > maximum)
+            return InfrastructureEdit.Set(text, "MAX_SPEED", limitText);
+        return text;
     }
     internal IEnumerable<string> OtherDefinitions()=>Directory.Exists(Path.GetDirectoryName(Source.Path))?Directory.EnumerateFiles(Path.GetDirectoryName(Source.Path)!,"*.ini")
         .Where(p=>!Path.GetFullPath(p).Equals(Path.GetFullPath(Source.Path),StringComparison.OrdinalIgnoreCase)&&InfrastructureDefinitions.Directives(File.ReadAllText(p)).Any(d=>d.Key=="$INTERNAL_NAME")):[];

@@ -9,7 +9,7 @@ internal sealed record RailBridgeTypeEntry(string Id, string Name, string Folder
     string DefinitionText, string BridgeType, IReadOnlyList<string> CompatibleRailClasses, double? MaxSpeedKmh,
     IReadOnlyDictionary<string, string> Models, IReadOnlyDictionary<string, string> Materials,
     IReadOnlyDictionary<string, string?> RequiredTokens, IReadOnlyDictionary<string, string?> EditorDefaults,
-    string? PreviewPath);
+    string? PreviewPath, string? IconPath, string ConstructionRecipe);
 
 internal sealed record RailBridgeTypeMatch(RailBridgeTypeEntry? Entry, string Status, string Note);
 
@@ -64,7 +64,8 @@ internal static class RailBridgeTypeLibrary
                 if (!models.ContainsKey(key)) throw new IOException("Rail bridge type is missing " + key + ": " + id);
             foreach (string asset in models.Values.Concat(materials.Values))
                 if (!File.Exists(asset)) throw new IOException("Rail bridge type asset unavailable: " + asset);
-            string? preview = Optional(item, "preview") ?? Optional(item, "source_icon");
+            string? icon = Optional(item, "source_icon");
+            string? preview = Optional(item, "preview") ?? icon;
             required["CURVED_ALIGNMENT"] = alignment == "curved" ? "" : null;
             var compatibleClasses = new List<string>();
             if (item.TryGetProperty("compatible_rail_classes", out var compatible) && compatible.ValueKind != JsonValueKind.Null) {
@@ -78,7 +79,9 @@ internal static class RailBridgeTypeLibrary
             }
             result.Add(new(id, Required(item, "name"), folder, template, text, alignment, compatibleClasses, Limit(item, "max_speed_kmh"),
                 models, materials, required, Tokens(item, "editor_defaults"),
-                string.IsNullOrWhiteSpace(preview) ? null : Configuration.Within(folder, preview)));
+                string.IsNullOrWhiteSpace(preview) ? null : Configuration.Within(folder, preview),
+                string.IsNullOrWhiteSpace(icon) ? null : Configuration.Within(folder, icon),
+                string.Concat(RoadCatalogue.Phases(item).Select(phase => phase.Write("\n")))));
         }
         return result;
     }

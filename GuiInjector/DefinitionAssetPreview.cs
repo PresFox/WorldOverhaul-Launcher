@@ -55,6 +55,12 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
             if(!disposed)Refresh(currentEra);
         });
     }
+    internal void SetRailPreviewVisible(bool visible)
+    {
+        IsVisible=visible;
+        railPreview?.SetViewportVisible(visible);
+    }
+
     internal void Refresh(string era, bool reloadModel = false)
     {
         if(disposed)return;

@@ -34,7 +34,7 @@ internal static class RailBridgeTypePicker
         var body = new Grid { Margin = new Thickness(20), RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 12 };
         body.Children.Add(new StackPanel { Spacing = 5, Children = {
             new TextBlock { Text = "Choose rail bridge type", FontSize = 24, FontWeight = FontWeight.SemiBold },
-            new TextBlock { Text = draft == null ? "Choose the structure for the new bridge." : "Replace the structure while keeping this definition’s rail class and settings.",
+            new TextBlock { Text = draft == null ? "Choose the structure for the new bridge." : "Choose the structure and icon. A lower speed limit will reduce the bridge’s maximum speed.",
                 FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#68624F") }
         } });
         var search = new TextBox { Name = "RailBridgeTypeSearch", Watermark = "Search bridge types…" };

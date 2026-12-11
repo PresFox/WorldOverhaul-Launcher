@@ -32,6 +32,17 @@ int main() {
     assert(parse_terrain_preset(terrain_preset_name(bridge_asset))==bridge_asset);
     assert(terrain_preset_default_water(bridge_asset));
     assert(terrain_preset_height(TerrainPreset::Bridge,0,85)==0.f);
+    // Both heightmap samples bracketing each rail landing must reach the
+    // trackbed, including where the curved course ends short of Z = 100 m.
+    for (float end_z : {100.f, 250.f * std::sin(.4f)}) {
+        const RailBridgeTerrain site{end_z - grid, 19.98f};
+        assert(terrain_preset_height(TerrainPreset::Bridge,0,0,{},site) < 0.f);
+        for (float sign : {-1.f,1.f}) {
+            const float sample = std::floor(sign * end_z / grid) * grid;
+            for (float z : {sample, sample + grid})
+                assert(terrain_preset_height(TerrainPreset::Bridge,0,z,{},site) == site.bank_elevation);
+        }
+    }
     for(const BridgeAssetTerrain site: {BridgeAssetTerrain{3.f,.5f}, BridgeAssetTerrain{14.f,8.f},
                                         BridgeAssetTerrain{42.f,16.f}, BridgeAssetTerrain{400.f,128.f}}) {
         validate_bridge_asset_terrain(site);

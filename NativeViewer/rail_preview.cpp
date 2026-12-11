@@ -2,6 +2,7 @@
 #include "rail_preview_descriptors.h"
 #include "rail_class_equipment.h"
 #include "rail_structure_preview.h"
+#include "terrain_scene.h"
 #include "registry/offline_content.h"
 #include "builder/core/builder_constants.h"
 #include "builder/families/rail/rail_geometry.h"
@@ -180,6 +181,20 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const RailPreviewCourse course(stations,curved?std::max(minimum_radius,length/.8f):0.f);
     RoadPreviewData result;result.internal_name=definition.internalName;result.length=length;result.width=profile.trackWidthMeters;
     result.rail_scene=true;result.rail_tunnel_scene=rail&&rail->tunnel;result.bridge_scene=bridge!=nullptr;result.bridge_height=bridge_height;
+    if(bridge&&!class_preview&&terrain==TerrainPreset::Bridge) {
+        const auto& start=course.samples.front();
+        const auto& end=course.samples.back();
+        const float end_z=std::min(std::abs(start.z),std::abs(end.z));
+        const float lateral_z=half_width*std::max(std::abs(std::sin(start.yaw)),std::abs(std::sin(end.yaw)));
+        // The channel's plateau starts at 86% of its half-length. Account for
+        // the rotated track footprint and reserve a texel of level ground on
+        // the viewer's 512-sample, 1000 m heightmap before either landing.
+        const float texel=terrain_preset_extent(terrain)/512.f;
+        const float half_length=std::max(end_z*.5f,end_z-lateral_z-texel);
+        const float landing=preview_ground_elevation+bridge_height+bridge->trackOffset;
+        if(std::isfinite(landing)&&landing>0.f)
+            result.rail_bridge_terrain=RailBridgeTerrain{half_length,landing};
+    }
     const bool rails_on=profile.railProfileMaterial&&!disabled(catalogue,profile,L"RAIL_MATERIAL",L"rail_materials");
     const bool sleepers_on=!surfaces.sleeperMeshes.empty()&&!disabled(catalogue,profile,L"SLEEPER_MODEL",L"sleeper_models");
     const bool ballast_on=surfaces.ballast.normal&&!disabled(catalogue,profile,L"BALLAST_MATERIAL",L"ballast");

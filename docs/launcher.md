@@ -54,16 +54,28 @@ The rail bridge catalogue is `vfx/infrastructure/content/rail_bridges/bridges.js
 Each entry points to a sanitized structural INI in its own asset folder. The
 launcher identifies an existing structure from its primary deck, secondary
 deck and pillar models. It uses a compatible rail class for the asset preview.
-Selecting a type stages its decks, pillars, materials and textures. Save writes
-the chosen assets beside the individual bridge’s INI. Each definition owns its
-rail class, power mode and construction recipe. A bridge with local geometry
+Selecting a type stages its decks, pillars, materials, textures and icon. A new
+rail class or bridge type lowers the definition's speed if it exceeds the
+applicable limit. Class and electrification changes update the definition's
+category and subcategory. Save writes the chosen assets beside the individual
+bridge’s INI. Each definition owns its rail class, power mode and construction
+recipe. A bridge with local geometry
 can still be edited without a matching catalogue entry.
 
-The native preview stays visible while editing settings and construction costs.
-It keeps the camera when you change bridge type or width. You can inspect the
-new geometry immediately after changing rail class, even while its construction
-recipe is incomplete. Save still checks the phases required by that class.
+The rail bridge settings page renders the crossing between two banks that
+meet the track at both ends. It keeps the camera when you change bridge type
+or width. Changing rail class updates the track-laying phase and its resources
+from the installed rail definitions for that class and form. Overhead power
+adds its wiring phase. Removing overhead power removes that phase. Integrated
+guideways use their own construction recipes. The editor keeps the bridge's
+separate deck and pillar phases. New bridges start with the structural recipe
+from their catalogue entry. Save checks the phases required by the rail class.
 **Generate icon** captures the assembled draft.
+
+The rail bridge **Construction cost** tab uses the full page. Use the three
+era buttons above **Total** to see the estimate at the corresponding starting
+prices. The total includes the bridge and track phases present in the
+definition, plus any construction resources supplied by the selected rail class.
 
 ## Verification carried forward
 

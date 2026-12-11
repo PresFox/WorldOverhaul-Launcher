@@ -91,6 +91,7 @@ struct TerrainScene::Impl {
     std::map<TerrainPreset,BuildingTerrainEdits> terrain_edits;
     TerrainPreset preset{TerrainPreset::Flat};
     BridgeAssetTerrain bridge_asset_site;
+    std::optional<RailBridgeTerrain> rail_bridge_site;
     // C3D_TERRAIN grew from 0x908 to 0x918 bytes in 1.2.0.9 (GPS).
     // Each supported constructor initializes its own fields in this buffer.
     Storage<0x918> terrain;
@@ -705,7 +706,7 @@ void TerrainScene::initialize(EngineHost& host){
     s.fn<void(*)(void*,int)>("?GeneratePointerStorages@C3D_QUADTREE@@QEAAXH@Z")(s.quadtree,3);
     // Directly apply the retained preset here. Calling the public setter would
     // reset an explicit water override whenever the viewport/device is resized.
-    apply_terrain_preset(host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site);
+    apply_terrain_preset(host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,s.rail_bridge_site);
     s.apply_terrain_appearance(s.preset);
     s.farmap=s.texture(s.terrain_path+"/farmap.dds");
     // Native high-detail terrain requires these inputs even at a fixed season.
@@ -800,14 +801,14 @@ void TerrainScene::set_terrain_preset(TerrainPreset preset) {
     auto& s=*impl_;
     if(s.host&&s.terrain_initialized) {
         try {
-            apply_terrain_preset(*s.host,s.terrain,preset,s.edits_for(preset),s.bridge_asset_site);
+            apply_terrain_preset(*s.host,s.terrain,preset,s.edits_for(preset),s.bridge_asset_site,s.rail_bridge_site);
             s.apply_terrain_appearance(preset);
         }
         catch(...) {
             // The helper validates/resolves before writing. Restore the previous
             // shape if a native rebuild nevertheless rejects a new preset.
             try {
-                apply_terrain_preset(*s.host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site);
+                apply_terrain_preset(*s.host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,s.rail_bridge_site);
                 s.apply_terrain_appearance(s.preset);
             }catch(...){}
             throw;
@@ -815,6 +816,7 @@ void TerrainScene::set_terrain_preset(TerrainPreset preset) {
     }
     set_water({terrain_preset_default_water(preset),0.f});
     s.preset=preset;
+    if(preset!=TerrainPreset::Bridge)s.rail_bridge_site.reset();
 }
 BridgeAssetTerrain TerrainScene::bridge_asset_terrain() const noexcept{return impl_->bridge_asset_site;}
 void TerrainScene::set_bridge_asset_terrain(BridgeAssetTerrain site) {
@@ -832,6 +834,22 @@ void TerrainScene::set_bridge_asset_terrain(BridgeAssetTerrain site) {
         }
     }
     s.bridge_asset_site=site;
+}
+std::optional<RailBridgeTerrain> TerrainScene::rail_bridge_terrain() const noexcept{return impl_->rail_bridge_site;}
+void TerrainScene::set_rail_bridge_terrain(std::optional<RailBridgeTerrain> site) {
+    auto& s=*impl_;
+    if(site==s.rail_bridge_site)return;
+    if(s.preset==TerrainPreset::Bridge&&s.host&&s.terrain_initialized) {
+        try {
+            apply_terrain_preset(*s.host,s.terrain,s.preset,nullptr,s.bridge_asset_site,site);
+        }catch(...) {
+            try {
+                apply_terrain_preset(*s.host,s.terrain,s.preset,nullptr,s.bridge_asset_site,s.rail_bridge_site);
+            }catch(...){}
+            throw;
+        }
+    }
+    s.rail_bridge_site=site;
 }
 bool TerrainScene::dig_terrain(float screen_x,float screen_y,float radius,float depth) {
     auto& s=*impl_;

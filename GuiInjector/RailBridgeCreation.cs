@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace WorldOverhaul.Injector;
 
 // Detached blank creation: only the normal validated Save publishes its assets.
@@ -9,28 +7,30 @@ internal static class RailBridgeCreation
     {
         if (!draft.NewDefinition || draft.Family != "rail_bridges")
             throw new IOException("Choose a new rail bridge draft.");
-        if (!MainWindow.RailClassSupportsDefinition(railClass, draft))
-            throw new IOException("This rail class does not support bridges.");
-        draft.Set("RAIL_CLASS", railClass.Id);
-        double? speed = MainWindow.RailClassMaximumTrackSpeed(railClass);
-        if (type.MaxSpeedKmh is {} limit) speed = speed is {} classSpeed ? Math.Min(classSpeed, limit) : limit;
-        if (speed is {} maximum) draft.Set("MAX_SPEED", maximum.ToString("0.###", CultureInfo.InvariantCulture));
-
-        // Use the installation's authored classification/power conventions for this
-        // class. Structural assets and recipes are not copied from that definition.
+        // Use the installation's authored classification and power defaults.
         var example = InfrastructureDefinitions.Read(draft.Root, "rail_bridges")
-            .FirstOrDefault(definition => InfrastructureEdit.Value(definition.Original, "RAIL_CLASS") == railClass.Id);
+            .FirstOrDefault(definition => !definition.Disabled &&
+                InfrastructureEdit.Value(definition.Original, "RAIL_CLASS") == railClass.Id);
         if (example != null) {
             var source = new DefinitionDraft(draft.Root, "rail_bridges", example);
             if (source.Flag("CATEGORY_") is { Length: > 0 } category) draft.SetFlag("CATEGORY_", category);
-            if (source.Flag("SUBCATEGORY_") is { Length: > 0 } subcategory) draft.SetFlag("SUBCATEGORY_", subcategory);
             if (source.Get("POWER_MODE") is {} power) draft.Set("POWER_MODE", power);
         }
+        string? catalogueClass = InfrastructureEdit.Value(type.DefinitionText, "RAIL_CLASS");
+        var sourceClass = catalogueClass == null ? railClass : draft.ReadRailClass(catalogueClass) ?? railClass;
+        bool integratedGuideway = railClass.Id is "MAGLEV" or "MONORAIL" &&
+            sourceClass.Id == railClass.Id && type.ConstructionRecipe.Length > 0 &&
+            InfrastructureDefinitions.Directives(type.ConstructionRecipe)
+                .Any(row => row.Key == "$PHASE" && railClass.RequiredPhases.Contains(row.Value, StringComparer.OrdinalIgnoreCase));
+        if (integratedGuideway) draft.Set("POWER_MODE", "INTEGRATED");
+        string recipe = integratedGuideway ? type.ConstructionRecipe :
+            RailConstructionRecipe.WithoutSelection(type.ConstructionRecipe, sourceClass);
+        if (recipe.Length > 0) {
+            string newline = draft.Newline;
+            draft.Text += (draft.Text.EndsWith('\n') ? "" : newline) + recipe.ReplaceLineEndings(newline);
+        }
+        draft.ApplyRailClass(railClass, type, initializeSpeed: true, updateRecipe: !integratedGuideway);
         RailBridgeTypeApplication.Apply(draft, type);
-        // Expose the class's required phases immediately in the ordinary cost
-        // editor. Quantities remain for the author; do not invent a recipe.
-        foreach (string phase in railClass.RequiredPhases.Distinct(StringComparer.Ordinal))
-            draft.Text = ConstructionResourceEdits.AddPhase(draft.Text, phase);
         return draft;
     }
 }

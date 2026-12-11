@@ -45,20 +45,24 @@ internal static class InfrastructureEditTests
         Check(!migrated.Contains("$BUILD_COST_MODIFY")&&migrated.Contains("$COST_BUILD_MODIFY 0.7")&&migrated.Contains("# Keep cost note"),"duplicate spelling not removed on export");
         string railFolder=Path.Combine(root,"rails/custom/rail");Directory.CreateDirectory(railFolder);
         string railPath=Path.Combine(railFolder,"rail.ini");
-        const string rail="$INTERNAL_NAME rail\n$NAME_STR \"Rail\"\n$RAIL_CLASS CONVENTIONAL\n$POWER_MODE NONE\n$SUBCATEGORY_FUEL\n$MAINTYPE 1\n$SUBTYPE 0\n$PHASE SOVIET_CONSTRUCTION_RAILWAY_LAYING\n$COST_RESOURCE workers 1\n$COST_RESOURCE steel 1\n";
+        const string rail="$INTERNAL_NAME rail\n$NAME_STR \"Rail\"\n$RAIL_CLASS CONVENTIONAL_CONCRETE\n$FORM SURFACE\n$POWER_MODE NONE\n$SUBCATEGORY_FUEL\n$MAINTYPE 1\n$SUBTYPE 0\n$PHASE SOVIET_CONSTRUCTION_RAILWAY_LAYING\n$COST_RESOURCE workers 1\n$COST_RESOURCE steel 1\n";
+        string profileFolder=Path.Combine(root,"rails/profiles");Directory.CreateDirectory(profileFolder);
+        File.WriteAllText(Path.Combine(profileFolder,"rail_classes.ini"),"$RAIL_CLASS_PROFILE CONVENTIONAL_CONCRETE\n$VEHICLE_GROUP CONVENTIONAL\n$SERVICE_GROUP TEST\n$PLACEMENT_MODE TRACK\n$REQUIRED_PHASE SOVIET_CONSTRUCTION_RAILWAY_LAYING\n$RAIL_CLASS_PROFILE_ADD\n");
         File.WriteAllText(railPath,rail);
         string electricFolder=Path.Combine(root,"rails/custom/electric");Directory.CreateDirectory(electricFolder);
-        File.WriteAllText(Path.Combine(electricFolder,"electric.ini"),rail.Replace("NONE","OVERHEAD")+"$PHASE SOVIET_CONSTRUCTION_WIRE_LAYING\n$COST_RESOURCE ecomponents 0.05\n");
+        File.WriteAllText(Path.Combine(electricFolder,"electric.ini"),rail.Replace("INTERNAL_NAME rail","INTERNAL_NAME electric").Replace("NONE","OVERHEAD").Replace("SUBCATEGORY_FUEL","SUBCATEGORY_ELECTRIC")+"$PHASE SOVIET_CONSTRUCTION_WIRE_LAYING\n$COST_RESOURCE ecomponents 0.05\n");
         var draft=new DefinitionDraft(root,"rails",InfrastructureDefinitions.Parse(railPath,rail,"rails")!);
         draft.Electrify(true);draft.Electrify(true);
-        Check(!InfrastructureDefinitions.Directives(draft.Text).Any(d=>d.Key=="$PHASE"&&d.Value=="SOVIET_CONSTRUCTION_WIRE_LAYING"),"Electrification copied an era addition into the authored base recipe");
+        Check(InfrastructureDefinitions.Directives(draft.Text).Count(d=>d.Key=="$PHASE"&&d.Value=="SOVIET_CONSTRUCTION_WIRE_LAYING")==1 &&
+            draft.Text.Contains("$COST_RESOURCE ecomponents 0.05"),"Electrification did not stage one editable overhead wiring phase with the matching recipe amount.");
         Check(draft.Flag("SUBCATEGORY_")=="SUBCATEGORY_ELECTRIC"&&draft.Get("POWER_MODE")=="OVERHEAD","Electric selection not synchronized");
         Check(File.ReadAllText(railPath)==rail,"Draft wrote source");
         draft.Electrify(false);Check(!draft.Text.Contains("WIRE_LAYING")&&draft.Text.Contains("$MAINTYPE 1")&&draft.Text.Contains("$COST_RESOURCE steel 1"),"Removing wiring damaged unrelated tokens");
         string authoredWiring=rail+"$PHASE SOVIET_CONSTRUCTION_WIRE_LAYING\n$COST_RESOURCE ecomponents 0.123\n";
         var authoredDraft=new DefinitionDraft(root,"rails",InfrastructureDefinitions.Parse(railPath,authoredWiring,"rails")!);
         authoredDraft.Electrify(true);authoredDraft.Electrify(false);
-        Check(authoredDraft.Text==authoredWiring,"Power selection removed or duplicated a manually authored base phase");
+        Check(!authoredDraft.Text.Contains("WIRE_LAYING")&&authoredDraft.Text.Contains("$COST_RESOURCE steel 1"),
+            "Turning overhead off did not remove the earlier wiring phase independently of the track recipe.");
         string railReview=draft.SaveReview();Check(railReview.EndsWith("_injector.bak")&&File.ReadAllText(railPath)==rail,"Unsafe review export");
         Check(InfrastructureDefinitions.Read(root,"rails").Count==2,"Review export was discovered as a definition");
         InfrastructureDefinition Electricity(string name,string voltage,string placement,int capacity)=>InfrastructureDefinitions.Parse(name+".ini",Sample.Replace("Example",name).Replace("LOW_VOLTAGE",voltage).Replace("OVERHEAD",placement).Replace("CAPACITY_MW 42","CAPACITY_MW "+capacity),"electricity")!;

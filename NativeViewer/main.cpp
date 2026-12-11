@@ -829,6 +829,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         else if(!material.empty())throw std::runtime_error("--material requires --model");
         if(initial_top&&initial_terrain!=native_viewer::TerrainPreset::Bridge){controller.set_top_view();scene.set_camera(controller.camera());}
         const auto clear_road=[&](){
+            scene.set_rail_bridge_terrain({});
             clear_edit_targets();++road_scene_revision;
             if(forest&&!road_trees.empty())forest->replace_instances(tree_instances);
             road_trees.clear();road_base_instances.clear();for(auto& season:road_citizen_instances)season.clear();road_user_diagnostics.clear();
@@ -1006,8 +1007,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     merge_focus("rail",{{-data.width*.5f,y-2.f,-5.f},{data.width*.5f,y+2.f,5.f}});
                 }
             }
-            try{if(forest||!next_trees.empty())replace_forest_instances(combined_trees(next_trees),!next_trees.empty());}
-            catch(...){const auto failure=std::current_exception();scene.replace_model_instances(prior_instances);std::rethrow_exception(failure);}
+            const auto prior_rail_bridge_terrain=scene.rail_bridge_terrain();
+            try {
+                scene.set_rail_bridge_terrain(data.rail_bridge_terrain);
+                if(forest||!next_trees.empty())replace_forest_instances(combined_trees(next_trees),!next_trees.empty());
+            }catch(...) {
+                const auto failure=std::current_exception();
+                scene.set_rail_bridge_terrain(prior_rail_bridge_terrain);
+                scene.replace_model_instances(prior_instances);
+                std::rethrow_exception(failure);
+            }
             road_trees=std::move(next_trees);
             road_base_instances=std::move(base_instances);road_citizen_instances=std::move(citizen_instances);
             road_user_diagnostics=std::move(data.diagnostics);
@@ -1210,6 +1219,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const auto& next_path=terrain_cache.path_for(preset,visuals);
             const auto& previous_path=terrain_cache.path_for(previous,visuals);
             const auto previous_water=scene.water();
+            const auto previous_rail_bridge_terrain=scene.rail_bridge_terrain();
             release_renderer();
             try {
                 scene.set_terrain_path(next_path);
@@ -1221,6 +1231,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 try {
                     scene.set_terrain_path(previous_path);
                     scene.set_terrain_preset(previous);
+                    scene.set_rail_bridge_terrain(previous_rail_bridge_terrain);
                     scene.set_water(previous_water);
                     initialize_renderer(width,height);
                 }catch(...) {
@@ -1787,6 +1798,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                     const bool preserve=request.find("preserveView")?request.at("preserveView").as_bool():!factory&&!bridge_site;
                     const auto previous_site=scene.bridge_asset_terrain();
+                    const auto previous_rail_bridge_terrain=scene.rail_bridge_terrain();
                     const bool previous_underground=scene.underground();
                     const auto previous_terrain=scene.terrain_preset();
                     const auto previous_water=scene.water();
@@ -1806,12 +1818,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         }else if(previous_terrain==native_viewer::TerrainPreset::ElectricityLine){
                             switch_terrain(electricity_return_terrain.value_or(native_viewer::TerrainPreset::Flat));
                         }
+                        scene.set_rail_bridge_terrain({});
                         scene.replace_primitives(primitives);billboards.replace(lights);scene.replace_model_instances(instances);roads->replace(layers);if(forest&&!old_trees.empty())forest->replace_instances({});
                     }
                     catch(...){const auto failure=std::current_exception();
                         try{
                             scene.set_underground(previous_underground);
                             if(scene.terrain_preset()!=previous_terrain)switch_terrain(previous_terrain);
+                            scene.set_rail_bridge_terrain(previous_rail_bridge_terrain);
                             if(bridge_site){
                                 scene.set_bridge_asset_terrain(previous_site);
                             }
@@ -1873,7 +1887,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     try{replace_forest_instances(all,true);}catch(...){tree_catalogue_path=previous_path;throw;}
                     tree_instances=std::move(candidate);response.set("treeCount",Json::Integer(all.size()));
                     scene.clear_model();scene.clear_model_instances();scene.replace_primitives({});roads->clear();billboards.replace({});
-                    road_trees.clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
+                    scene.set_rail_bridge_terrain({});road_trees.clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
                     road_base_instances.clear();for(auto& season:road_citizen_instances)season.clear();road_lights.clear();road_light_states.clear();road_light_factor=-1;
                     asset_light_states.clear();asset_light_factor=-1;
                     if(!tree_instances.empty()){
@@ -1895,13 +1909,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     const auto& values=request.at("instances");if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("instances must be an array of at most 4096 models");
                     std::vector<native_viewer::ModelInstanceState> candidate;candidate.reserve(values.items().size());
                     for(const auto& value:values.items())candidate.push_back(model_instance_value(value));
-                    scene.replace_model_instances(candidate);clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
+                    scene.replace_model_instances(candidate);scene.set_rail_bridge_terrain({});clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
                 }
-                else if(command=="clearModelInstances"){scene.clear_model_instances();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();}
+                else if(command=="clearModelInstances"){scene.set_rail_bridge_terrain({});scene.clear_model_instances();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();}
                 else if(command=="replaceSurfaceLayers"){
-                    auto candidate=surface_layers_value(request.at("layers"),visuals);roads->replace(candidate);clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
+                    auto candidate=surface_layers_value(request.at("layers"),visuals);roads->replace(candidate);scene.set_rail_bridge_terrain({});clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
                 }
-                else if(command=="clearSurfaceLayers"){roads->clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();}
+                else if(command=="clearSurfaceLayers"){scene.set_rail_bridge_terrain({});roads->clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();}
                 else if(command=="clearModel"){scene.clear_model();controller.clear_model();if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;}
                 else if(command=="setTerrainPreset"){
                     const auto preset=native_viewer::parse_terrain_preset(request.string_at("preset"));switch_terrain(preset);
