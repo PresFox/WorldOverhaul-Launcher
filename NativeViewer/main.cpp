@@ -1353,20 +1353,24 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const bool junction_capture=command=="captureAssetPreview"&&junction_asset_active();
             const bool restore_signal_override=junction_capture&&junction_signal_selection.has_value();
             float plan_width=0;
+            std::string_view plan_instance_prefix;
             if(rail_definition){
                 if(!road_surface_bounds)throw std::runtime_error("Rail preview has no framing bounds");
                 auto fitted=controller;fitted.set_mode("center-orbit");
                 if(guideway_zoom) {
-                    // A square menu icon shows the cab and its supporting beam.
-                    // Render them on the same transparent plate used for model icons.
-                    const std::string cab_id="monorail_eps_p30_0";
-                    const auto cab=scene.model_instances_bounds(std::span(&cab_id,1));
-                    const float beam_y=guideway_zoom->beam_start.y;
-                    const float target_z=cab?(cab->minimum.z+cab->maximum.z)*.5f:0.f;
-                    const float target_y=cab?(beam_y-1.5f+cab->maximum.y)*.5f:beam_y-1.f;
-                    const float azimuth=.72f,elevation=.38f,distance=30.f;
-                    plan_width=cab?std::max(8.f,(cab->maximum.z-cab->minimum.z)*1.25f):10.f;
-                    capture_camera={distance*std::sin(azimuth)*std::cos(elevation),
+                    plan_instance_prefix="rail_structure_beam_";
+                    std::vector<std::string> beam_ids;
+                    for(const auto& instance:scene.model_instances())
+                        if(instance.id.starts_with(plan_instance_prefix))beam_ids.push_back(instance.id);
+                    if(beam_ids.empty())throw std::runtime_error("Guideway has no beam to photograph");
+                    const auto beam=scene.model_instances_bounds(beam_ids).value();
+                    const float beam_width=beam.maximum.x-beam.minimum.x,beam_height=beam.maximum.y-beam.minimum.y;
+                    const float azimuth=.68f,elevation=.50f,distance=30.f;
+                    plan_width=std::max({4.f,beam_width*2.15f,beam_height*2.8f});
+                    const float target_x=(beam.minimum.x+beam.maximum.x)*.5f;
+                    const float target_y=(beam.minimum.y+beam.maximum.y)*.5f;
+                    const float target_z=(beam.minimum.z+beam.maximum.z)*.5f;
+                    capture_camera={target_x+distance*std::sin(azimuth)*std::cos(elevation),
                         target_y+distance*std::sin(elevation),target_z+distance*std::cos(azimuth)*std::cos(elevation),
                         azimuth-3.14159265f,-elevation};
                 }else {
@@ -1434,7 +1438,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 native_viewer::FrameStream photo(name,size,size,scene.frame_device_resource());
                 if(plan_width>0){
                     const auto sequence=photo.publish_model_plan(id,[&](std::uint32_t background){
-                        scene.render_model_plan(plan_width,background);
+                        scene.render_model_plan(plan_width,background,plan_instance_prefix);
                     },light_top);
                     response.set("frameSequence",Json::Integer(sequence));
                 }else{

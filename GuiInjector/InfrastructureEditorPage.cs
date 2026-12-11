@@ -117,7 +117,7 @@ public sealed partial class MainWindow
                 };
                 if(compactRoad){content.RowDefinitions[1].MinHeight=roadBridge?260:220;content.RowDefinitions[3].MinHeight=180;}
                 windowContent=content;
-                if(railBridge)railHost=content;
+                if(railEditor)railHost=content;
                 if(railEditor)headerArea.Margin=new(0,0,0,lineEditorSpacing);
                 // Keep the native host attached while replacing type-dependent controls.
                 // Detaching it destroys the child HWND and starts a second viewer process.
@@ -385,7 +385,7 @@ public sealed partial class MainWindow
             if(railEditor)icon.Name="RailDefinitionIcon";
             // Existing electricity artwork is already authored for the 96 px icon.
             // Show those bytes intact; import/generation prepares new artwork explicitly.
-            void Preview() {if(draft.IsEmptyNewLayout){icon.Source=null;return;}try {byte[] bare=draft.GeneratedLayoutIcon??(electricity?draft.LoadBare():DefinitionIcon.Prepare(draft.LoadBare()));if(draft.GeneratedLayoutIcon==null&&draft.Get("POWER_MODE") is "OVERHEAD" or "INTEGRATED")bare=DefinitionIcon.Overlay(bare,File.ReadAllBytes(Path.Combine(RuntimeRoot,"vfx/infrastructure/icon_overlays/electric.png")));using var stream=new MemoryStream(bare);var bitmap=new Bitmap(stream);images.Add(bitmap);icon.Source=bitmap;}catch(Exception ex){error.Text=ex.Message;}}
+            void Preview() {if(draft.IsEmptyNewLayout){icon.Source=null;return;}try {byte[] bare=draft.GeneratedLayoutIcon??(electricity?draft.LoadBare():draft.PrepareBareIcon());if(draft.GeneratedLayoutIcon==null&&draft.Get("POWER_MODE") is "OVERHEAD" or "INTEGRATED")bare=DefinitionIcon.Overlay(bare,File.ReadAllBytes(Path.Combine(RuntimeRoot,"vfx/infrastructure/icon_overlays/electric.png")));using var stream=new MemoryStream(bare);var bitmap=new Bitmap(stream);images.Add(bitmap);icon.Source=bitmap;}catch(Exception ex){error.Text=ex.Message;}}
             var iconPanel=new StackPanel {Spacing=5};
             if(!lineEditor)iconPanel.Children.Add(icon);
             async Task<IReadOnlyList<IStorageFile>> Browse(string title,string extension,bool multiple) => await editorHost.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {Title=title,AllowMultiple=multiple,SuggestedStartLocation=await editorHost.StorageProvider.TryGetFolderFromPathAsync(draft.AssetFolder),FileTypeFilter=[new FilePickerFileType(extension.ToUpperInvariant()+" files"){Patterns=["*"+extension]}]});
@@ -440,7 +440,7 @@ public sealed partial class MainWindow
                     if(!settingsPage.IsEnabled||savingDefinition||assetPreview==null)return;
                     settingsPage.IsEnabled=save.IsEnabled=false;generate.Content="Rendering…";
                     try {
-                        byte[] result=DefinitionIcon.Prepare(await assetPreview.CaptureModelPreviewAsync());
+                        byte[] result=DefinitionIcon.Prepare(await assetPreview.CaptureModelPreviewAsync(),keepFrame:elevatedGuideway);
                         if(completion.Task.IsCompleted)return;
                         draft.BareIcon=result;draft.GeneratedLayoutIcon=null;error.Text="";Preview();
                     }catch(Exception ex){if(!completion.Task.IsCompleted)error.Text=ex.Message;}
@@ -819,48 +819,52 @@ public sealed partial class MainWindow
             }
             if(railEditor) {
                 string profilePath=Path.Combine(root,"rails/profiles/rail_classes.ini");
-                if(File.Exists(profilePath)) {
-                    var profiles=RailClassLibrary.Parse(File.ReadAllText(profilePath)).ToDictionary(p=>p.Id,StringComparer.OrdinalIgnoreCase);
-                    async Task ChangeClass() {
-                        try {
-                            if(elevatedGuideway)return;
-                            var bridgeType=CurrentRailBridgeType();
-                            var choices=profiles.Values.Where(profile=>!railBridge||!RailDefinitionKind.IsGuidewayClass(profile.Id)).ToList();
-                            var selected=await ChooseDefinitionRailClassAsync(editorHost,draft,choices,bridgeType);
-                            if(editorFinished||selected==null||selected.Id==draft.Get("RAIL_CLASS"))return;
-                            Attempt(()=>{
-                                string? previousSpeed=draft.Get("MAX_SPEED");
-                                draft.ApplyRailClass(selected,bridgeType);
-                                RefreshRailSelectionFields(previousSpeed);
-                                railSummary!.SetClass(selected,selected.Id);
-                                bridgeWidthControl?.Refresh();
-                                Costs();
-                            });
-                        } catch(Exception ex) {error.Text=ex.Message;}
-                    }
-                    var classButton=EditorAsyncButton("Change rail class",ChangeClass);
-                    classButton.Name="ChangeRailClass";
-                    classButton.IsVisible=!elevatedGuideway;
-                    Button? bridgeButton=null;
-                    if(railBridge) {
-                        bridgeButton=EditorAsyncButton("Change bridge type",async()=>{
-                            try {
-                                if(invalid.Count>0)throw new IOException("Correct the highlighted fields before changing bridge type.");
-                                if(!await RailBridgeTypePicker.ChooseDefinitionRailBridgeTypeAsync(editorHost,draft)||editorFinished)return;
-                                // A new type can add or remove editable fields and local assets.
-                                nextDraft=draft;rebuildRailDraft=true;Complete(false);
-                            } catch(Exception ex) {error.Text=ex.Message;}
+                var profiles=(File.Exists(profilePath)?RailClassLibrary.Parse(File.ReadAllText(profilePath)):[]).ToDictionary(p=>p.Id,StringComparer.OrdinalIgnoreCase);
+                async Task ChangeClass() {
+                    try {
+                        if(profiles.Count==0)throw new IOException("No rail classes are installed. Check rails/profiles/rail_classes.ini.");
+                        if(elevatedGuideway&&invalid.Count>0)throw new IOException("Correct the highlighted fields before changing rail class.");
+                        var bridgeType=elevatedGuideway?null:CurrentRailBridgeType();
+                        var choices=profiles.Values.Where(profile=>elevatedGuideway?RailDefinitionKind.IsGuidewayClass(profile.Id):
+                            !railBridge||!RailDefinitionKind.IsGuidewayClass(profile.Id)).ToList();
+                        var selected=await ChooseDefinitionRailClassAsync(editorHost,draft,choices,bridgeType);
+                        if(editorFinished||selected==null||selected.Id==draft.Get("RAIL_CLASS"))return;
+                        if(elevatedGuideway) {
+                            RailBridgeTypeApplication.ChangeGuidewayClass(RuntimeRoot,draft,selected);
+                            nextDraft=draft;rebuildRailDraft=true;Complete(false);
+                            return;
+                        }
+                        Attempt(()=>{
+                            string? previousSpeed=draft.Get("MAX_SPEED");
+                            draft.ApplyRailClass(selected,bridgeType);
+                            RefreshRailSelectionFields(previousSpeed);
+                            railSummary!.SetClass(selected,selected.Id);
+                            bridgeWidthControl?.Refresh();
+                            Costs();
                         });
-                        bridgeButton.Name="ChangeRailBridgeType";
-                    }
-                    railSummary=new RailDefinitionSummary(classButton,bridgeButton);
-                    string classId=draft.Get("RAIL_CLASS")??"";
-                    railSummary.SetClass(profiles.GetValueOrDefault(classId),classId);
-                    if(bridgeButton!=null) {
-                        railSummary.SetBridge(RailBridgeTypeSummary.Read(RuntimeRoot,draft));
-                        bridgeWidthControl?.Refresh();
-                        refreshSaveState();
-                    }
+                    } catch(Exception ex) {error.Text=ex.Message;}
+                }
+                var classButton=EditorAsyncButton("Change rail class",ChangeClass);
+                classButton.Name="ChangeRailClass";
+                Button? bridgeButton=null;
+                if(railBridge) {
+                    bridgeButton=EditorAsyncButton("Change bridge type",async()=>{
+                        try {
+                            if(invalid.Count>0)throw new IOException("Correct the highlighted fields before changing bridge type.");
+                            if(!await RailBridgeTypePicker.ChooseDefinitionRailBridgeTypeAsync(editorHost,draft)||editorFinished)return;
+                            // A new type can add or remove editable fields and local assets.
+                            nextDraft=draft;rebuildRailDraft=true;Complete(false);
+                        } catch(Exception ex) {error.Text=ex.Message;}
+                    });
+                    bridgeButton.Name="ChangeRailBridgeType";
+                }
+                railSummary=new RailDefinitionSummary(classButton,bridgeButton);
+                string classId=draft.Get("RAIL_CLASS")??"";
+                railSummary.SetClass(profiles.GetValueOrDefault(classId),classId);
+                if(bridgeButton!=null) {
+                    railSummary.SetBridge(RailBridgeTypeSummary.Read(RuntimeRoot,draft));
+                    bridgeWidthControl?.Refresh();
+                    refreshSaveState();
                 }
             }
             if(railEditor) {

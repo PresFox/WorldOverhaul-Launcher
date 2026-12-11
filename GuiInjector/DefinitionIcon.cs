@@ -87,7 +87,7 @@ internal static class DefinitionIcon
         return new(left,top,right+1,bottom+1);
     }
 
-    internal static byte[] Prepare(byte[] bytes)
+    internal static byte[] Prepare(byte[] bytes,bool keepFrame=false)
     {
         if(bytes.Length>MaxBytes||bytes.Length<8||!bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}))throw new IOException("Select a PNG icon up to 8 MiB.");
         using var data=SKData.CreateCopy(bytes);
@@ -98,16 +98,17 @@ internal static class DefinitionIcon
         if(width is <1 or >4096||height is <1 or >4096)throw new IOException("The PNG must be between 1 and 4096 pixels on each side.");
         using var source=SKBitmap.Decode(bytes);
         if(source==null)throw new IOException("The selected PNG cannot be decoded.");
-        var bounds=VisibleBounds(source);
+        var bounds=keepFrame?new SKRect(0,0,width,height):VisibleBounds(source);
+        int inset=keepFrame?0:Padding;
         float contentWidth=bounds.Width,contentHeight=bounds.Height;
-        float scale=(Size-2*Padding)/Math.Max(contentWidth,contentHeight);
+        float scale=(Size-2*inset)/Math.Max(contentWidth,contentHeight);
         float outputWidth=contentWidth*scale,outputHeight=contentHeight*scale;
         using var output=new SKBitmap(new SKImageInfo(Size,Size,SKColorType.Rgba8888,SKAlphaType.Premul));
         using(var canvas=new SKCanvas(output)) {
             canvas.Clear(SKColors.Transparent);
             using var paint=new SKPaint {IsAntialias=true,FilterQuality=SKFilterQuality.High};
             // Clip the artwork box so interpolation cannot bleed into the transparent border.
-            canvas.ClipRect(new SKRect(Padding,Padding,Size-Padding,Size-Padding));
+            canvas.ClipRect(new SKRect(inset,inset,Size-inset,Size-inset));
             canvas.DrawBitmap(source,bounds,new SKRect((Size-outputWidth)/2,(Size-outputHeight)/2,(Size+outputWidth)/2,(Size+outputHeight)/2),paint);
         }
         using var image=SKImage.FromBitmap(output);using var encoded=image.Encode(SKEncodedImageFormat.Png,100);

@@ -215,6 +215,8 @@ internal sealed class DefinitionDraft
     internal IEnumerable<string> OtherDefinitions()=>Directory.Exists(Path.GetDirectoryName(Source.Path))?Directory.EnumerateFiles(Path.GetDirectoryName(Source.Path)!,"*.ini")
         .Where(p=>!Path.GetFullPath(p).Equals(Path.GetFullPath(Source.Path),StringComparison.OrdinalIgnoreCase)&&InfrastructureDefinitions.Directives(File.ReadAllText(p)).Any(d=>d.Key=="$INTERNAL_NAME")):[];
     internal string BasicIconName=>"icon_basic.png";
+    internal byte[] PrepareBareIcon() => DefinitionIcon.Prepare(LoadBare(),
+        keepFrame: RailDefinitionKind.IsElevatedGuideway(Family,Get("RAIL_CLASS")));
     internal byte[] LoadBare() {
         if(BareIcon!=null)return BareIcon;
         string basic=Configuration.Within(AssetFolder,BasicIconName);
@@ -298,7 +300,7 @@ internal sealed class DefinitionDraft
             WriteIcon(Configuration.Within(Path.GetDirectoryName(path)!,icon),GeneratedLayoutIcon);
             text=InfrastructureEdit.Set(text,"ICON",icon);
         } else if(BareIcon!=null || Get("POWER_MODE")!=InfrastructureEdit.Value(Source.Original,"POWER_MODE")) {
-            byte[] bare=DefinitionIcon.Prepare(LoadBare());
+            byte[] bare=PrepareBareIcon();
             string runtime=Directory.GetParent(Root)!.Parent!.FullName;
             byte[] composite=Get("POWER_MODE") is "OVERHEAD" or "INTEGRATED"?DefinitionIcon.Overlay(bare,File.ReadAllBytes(Path.Combine(runtime,"vfx/infrastructure/icon_overlays/electric.png"))):bare;
             string stem=Path.GetFileNameWithoutExtension(path)+"_injector_";

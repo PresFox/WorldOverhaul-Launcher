@@ -120,7 +120,7 @@ internal sealed class DefinitionSave
     {
         if(draft.GeneratedLayoutIcon is {} generated){assets["icon.png"]=generated;text=InfrastructureEdit.Set(text,"ICON","icon.png");}
         else if(draft.BareIcon!=null || draft.Get("POWER_MODE")!=InfrastructureEdit.Value(draft.Source.Original,"POWER_MODE")) {
-            byte[] bare=DefinitionIcon.Prepare(draft.LoadBare()),composite=bare;
+            byte[] bare=draft.PrepareBareIcon(),composite=bare;
             if(draft.Layout==null) {
                 assets[draft.BasicIconName]=bare;
                 if(draft.Get("POWER_MODE") is "OVERHEAD" or "INTEGRATED") {

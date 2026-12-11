@@ -3,9 +3,15 @@
 ## Monorail track preview (11 December 2026)
 
 Opening or resetting a guideway frames its centre broadside with room ahead
-for the signal. Generate icon uses a separate daylight close-up of the cab
-and beam on a transparent background. An isolated Monorail editor capture
-confirmed the generated 96 px icon and matching opening and reset poses.
+for the signal. Generate icon renders the middle of the guidebeam diagonally
+through the edges of the 96 px icon. The isolated Monorail editor generated
+the beam-only icon and retained its opening and reset camera poses.
+
+Change rail class is available for track, tunnel, guideway and railway bridge
+definitions. Switching between Monorail and Maglev stages the selected beam,
+materials and construction recipe until Save. The isolated editor switched
+to Maglev through the picker and rendered the new guideway. The rail editor
+checks covered save and reopen in both directions.
 On the guideway settings page, crossing height tolerance, minimum height
 and maximum span share the definition settings row. Deck vertical offset is
 under Advanced settings.

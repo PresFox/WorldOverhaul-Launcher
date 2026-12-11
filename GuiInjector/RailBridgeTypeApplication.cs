@@ -44,6 +44,51 @@ internal static class RailBridgeTypeApplication
     internal static bool SupportsRailClass(RailBridgeTypeEntry type, string? classId) =>
         type.CompatibleRailClasses.Count == 0 || type.CompatibleRailClasses.Contains(classId ?? "", StringComparer.OrdinalIgnoreCase);
 
+    internal static void ChangeGuidewayClass(string runtimeRoot, DefinitionDraft draft, RailClassEntry selected)
+    {
+        if (!RailDefinitionKind.IsElevatedGuideway(draft.Family, draft.Get("RAIL_CLASS")) ||
+            !RailDefinitionKind.IsGuidewayClass(selected.Id))
+            throw new IOException("Choose a maglev or monorail guideway class.");
+
+        var type = RailBridgeTypePicker.ReadChoices(runtimeRoot, true)
+            .FirstOrDefault(candidate => SupportsRailClass(candidate, selected.Id));
+        bool fromCatalogue = type != null;
+        if (type == null)
+        {
+            var template = InfrastructureDefinitions.Read(draft.Root, draft.Family)
+                .Where(entry => entry.Error == null && string.Equals(RoadText.Get(entry.Original, "RAIL_CLASS"),
+                    selected.Id, StringComparison.OrdinalIgnoreCase)).OrderBy(entry => entry.Disabled).FirstOrDefault()
+                ?? throw new IOException("No installed guideway template for " + selected.Name + ".");
+            string folder = Path.GetDirectoryName(template.Path)!;
+            string Asset(string key) => Configuration.Within(folder, RoadText.Get(template.Original, key)
+                ?? throw new IOException("Missing " + key + " in " + template.Name + "."));
+            var materials = ModelTokens.Select(key => key.Replace("MODEL", "MATERIAL", StringComparison.Ordinal));
+            type = new(selected.Id, template.Name, folder, template.Path, template.Original,
+                RoadText.Get(template.Original, "CURVED_ALIGNMENT") == null ? "straight" : "curved",
+                [selected.Id], null, ModelTokens.ToDictionary(key => key, Asset), materials.ToDictionary(key => key, Asset),
+                new Dictionary<string, string?>(), new Dictionary<string, string?>(), null, null, template.Original);
+        }
+
+        // The retained preview observes the existing draft. Publish to it only
+        // after every replacement mesh and material has loaded successfully.
+        var staged = new DefinitionDraft(draft.Root, draft.Family, draft.Source) {
+            Text = draft.Text, LibrarySource = draft.LibrarySource, LayoutAssets = draft.LayoutAssets,
+            ImportedAssets = draft.ImportedAssets, BridgeModels = draft.BridgeModels
+        };
+        staged.Set("POWER_MODE", "INTEGRATED");
+        staged.ApplyRailClass(selected, type, updateRecipe: false);
+        Apply(staged, type);
+        if (!fromCatalogue) staged.Text = Marker.Replace(staged.Text, "");
+        staged.Text = InfrastructureEdit.WithModifier(ConstructionResourceEdits.RestoreRecipe(staged.Text,
+            type.ConstructionRecipe), InfrastructureEdit.Modifier(draft.Text));
+        draft.LayoutAssets = staged.LayoutAssets;
+        draft.ImportedAssets = staged.ImportedAssets;
+        draft.BridgeModels = staged.BridgeModels;
+        draft.BareIcon = staged.BareIcon ?? draft.BareIcon;
+        draft.GeneratedLayoutIcon = null;
+        draft.Text = staged.Text;
+    }
+
     internal static void Apply(DefinitionDraft draft, RailBridgeTypeEntry type)
     {
         if (UnavailableReason(draft, type) is {} reason) throw new IOException(reason);

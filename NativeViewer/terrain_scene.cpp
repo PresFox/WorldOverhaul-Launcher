@@ -406,13 +406,13 @@ struct TerrainScene::Impl {
             virtual_call<Void>(effect,0x48)(effect);
         }virtual_call<Void>(effect,0x38)(effect);
     }
-    void draw_model(bool caster=false,bool structures=false,bool reflection=false,bool footpath_icon=false){
+    void draw_model(bool caster=false,bool structures=false,bool reflection=false,bool footpath_icon=false,std::string_view instance_prefix={}){
         const auto selected=[&](ModelShaderProfile profile){
             // EmitCloned stages roadside models to 0x101 and shadow bucket 0x104 only.
             if(reflection)return profile!=ModelShaderProfile::Roadside;
             return caster||(profile==ModelShaderProfile::Infrastructure||profile==ModelShaderProfile::Roadside||profile==ModelShaderProfile::Vehicle)==structures;
         };
-        if(model&&selected(model_profile)){
+        if(instance_prefix.empty()&&model&&selected(model_profile)){
             Storage<0xc0> placed;
             fn<Ctor>("??0C3D_NODE@@QEAA@XZ")(placed);
             const Vec3 model_position{0,preview_ground_elevation,0},zero{},one{1,1,1};
@@ -420,7 +420,7 @@ struct TerrainScene::Impl {
             draw_mesh(model,placed,model_profile,caster,false,reflection);
         }
         for(const auto& instance:instances){
-            if(!selected(instance.state.shader_profile))continue;
+            if(!selected(instance.state.shader_profile)||!instance.state.id.starts_with(instance_prefix))continue;
             if(footpath_icon&&instance.state.id.starts_with("road_traffic_"))continue;
             Storage<0xc0> transformed;
             fn<Ctor>("??0C3D_NODE@@QEAA@XZ")(transformed);
@@ -912,13 +912,13 @@ ID3D11Resource* TerrainScene::frame_device_resource() const {
 NativeShadow* TerrainScene::native_shadows() noexcept {
     auto& s=*impl_;return s.environment.shadows&&!s.underground_enabled&&s.shadows.ready()?&s.shadows:nullptr;
 }
-void TerrainScene::render_model_plan(float world_width,std::uint32_t background) {
+void TerrainScene::render_model_plan(float world_width,std::uint32_t background,std::string_view instance_prefix) {
     auto& s=*impl_;
     s.host->begin_frame(background);
     s.bind_lighting(s.lighting);
     s.update_camera(world_width);
-    s.draw_model();
-    s.draw_model(false,true);
+    s.draw_model(false,false,false,false,instance_prefix);
+    s.draw_model(false,true,false,false,instance_prefix);
 }
 void TerrainScene::render(float,const std::function<void()>& draw_content,
                          const std::function<void()>& prepare_content,

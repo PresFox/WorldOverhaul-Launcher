@@ -106,17 +106,15 @@ internal static class RailDefinitionEditorTests
                     var classSummary=Named<Control>(window,"RailClassSummary");Check(Shown(classSummary),"Rail class summary is not visible.");
                     string originalSummary=Summary(classSummary),draftName=entry.Source.Name+" regression";
                     Named<TextBox>(window,"DefinitionName").Text=draftName;Pump();
-                    if(elevated) {
-                        Check(!Controls<Button>(window).Any(button=>button.Name=="ChangeRailClass"&&Shown(button)),
-                            "Elevated guideway exposed an editable rail class.");
-                    }else {
+                    {
                         Window PickClass() {
                             Click(Named<Button>(window,"ChangeRailClass"));
                             Wait(()=>window.OwnedWindows.Any(w=>w.Name=="RailClassPicker"),"Rail class picker did not open.");
                             return window.OwnedWindows.Single(w=>w.Name=="RailClassPicker");
                         }
                         var picker=PickClass();
-                        Click(Named<Button>(picker,"ClassPick_"+selectedClass));
+                        string tentative=elevated?(selectedClass=="MAGLEV"?"MONORAIL":"MAGLEV"):selectedClass;
+                        Click(Named<Button>(picker,"ClassPick_"+tentative));
                         Check(Summary(Named<Control>(window,"RailClassSummary"))==originalSummary,"Picker selection changed the draft before confirmation. Before: "+originalSummary+"; after: "+Summary(Named<Control>(window,"RailClassSummary")));
                         Click(Named<Button>(picker,"CancelRailClass"));Wait(()=>!picker.IsVisible,"Rail class picker did not cancel.");
                         Check(Summary(Named<Control>(window,"RailClassSummary"))==originalSummary&&Named<TextBox>(window,"DefinitionName").Text==draftName,"Cancel changed class or lost the existing draft.");
@@ -455,6 +453,15 @@ internal static class RailDefinitionEditorTests
                 .SequenceEqual(ConstructionResourceEdits.Phases.Matches(original.Text).Cast<Match>()
                     .SelectMany(match=>InfrastructureDefinitions.Directives(match.Value))),
                 "Guideway creation changed the installed construction recipe.");
+            string newClass=original.Get("RAIL_CLASS")=="MAGLEV"?"MONORAIL":"MAGLEV";
+            RailBridgeTypeApplication.ChangeGuidewayClass(runtime,reopened,reopened.ReadRailClass(newClass)!);
+            string swapped=DefinitionSave.Prepare(reopened).Commit();
+            var changed=new DefinitionDraft(root,"rail_bridges",InfrastructureDefinitions.Parse(swapped,File.ReadAllText(swapped),"rail_bridges")!);
+            var expected=RailBridgeTypePicker.ReadChoices(runtime,true).Single(type=>type.CompatibleRailClasses.Contains(newClass));
+            Check(changed.Get("INTERNAL_NAME")==id&&changed.Get("RAIL_CLASS")==newClass&&
+                RailBridgeTypeLibrary.Match(runtime,changed).Entry?.Id==expected.Id&&
+                PhaseCount(changed.Text,newClass=="MAGLEV"?"SOVIET_CONSTRUCTION_MAGLEV_MAGNETS":"SOVIET_CONSTRUCTION_MONORAIL_BEAM_LAYING")==1,
+                "Guideway class, beam and construction recipe did not round-trip together.");
         }
     }
 

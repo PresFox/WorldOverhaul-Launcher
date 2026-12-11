@@ -125,7 +125,9 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
             : record.mesh == sr::Mesh::Secondary ? bridge.secondary : bridge.pillar;
         if (!mesh) throw std::runtime_error("Rail bridge plan references a missing structure model.");
         const float yaw = std::atan2(record.direction.x, record.direction.z) * 180.f / 3.14159265358979323846f;
-        auto instance = assets.model(mesh, "rail_structure_" + std::to_string(index++),
+        const char* prefix = result.elevated_guideway && record.mesh != sr::Mesh::Pillar
+            ? "rail_structure_beam_" : "rail_structure_";
+        auto instance = assets.model(mesh, prefix + std::to_string(index++),
             record.position.x, record.position.y - preview_ground_elevation, record.position.z, yaw);
         instance.axis_scale = {record.scale.x, record.scale.y, record.scale.z};
         instance.pitch_degrees = -std::atan2(record.direction.y,

@@ -100,7 +100,7 @@ public:
                 bool include_photo_lights = false);
     // Isolated orthographic model pass for authoring a calibrated transparent plan.
     // Caller controls the square target, camera position, lighting and matte colour.
-    void render_model_plan(float world_width, std::uint32_t background);
+    void render_model_plan(float world_width, std::uint32_t background, std::string_view instance_prefix = {});
     NativeShadow* native_shadows() noexcept;
     ID3D11Resource* frame_device_resource() const;
     // Read the just-composed frame on the render thread before another scene update.
