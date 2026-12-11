@@ -30,7 +30,7 @@ public sealed partial class MainWindow
             {
                 try
                 {
-                    if(family=="road_bridges")
+                    if(library.IsBridgeType)
                     {
                         await Open(library.Edit(entry));
                         return;
@@ -64,7 +64,7 @@ public sealed partial class MainWindow
                 }
                 catch(Exception ex){ error.Text=ex.Message; }
             }
-            if(family!="road_bridges")
+            if(!library.IsBridgeType)
             {
                 var add=EditorActionButton("Create new",()=>_=Create(),"saveAction");
                 add.Name="CreateAssemblyContent";

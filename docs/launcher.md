@@ -35,13 +35,30 @@ their recipes from their catalogue entry for the selected era.
 
 ## Rail and rail bridge definitions
 
-Choose a rail class to set the gauge and inherited track assets. Expand
-**Inherited track assets** to inspect them. Definition-owned models, including
-tunnel portals, bridge decks and pillars, appear separately in Definition
-settings. **Change model** opens the local asset controls. Bridge grade and
-turn radius come from the selected class. The preview stays visible while you
-edit settings or construction costs, and **Generate icon** photographs the
-assembled draft. Save writes the definition and its local assets.
+**Change rail class** opens a grid of classes that support the definition’s
+form. The class summary shows gauge and maximum track speed. For a rail bridge,
+**Change bridge type** opens the type grid, where you can check compatibility.
+The definition shows the selected type's name, alignment and maximum speed when
+specified. Bridge grade and turn radius come from the selected rail class.
+
+**Bridge width** in Basic settings shows the deck's measured width. The arrows
+resize the deck and pillars together in 0.5 m steps and update the preview.
+The minimum fits the widest centred extent of the track and its electric
+equipment across eras, with 10% clearance. The last downward step stops at
+that minimum. Opening an existing definition preserves its authored width.
+**Deck vertical offset** is in Advanced settings.
+
+The rail bridge catalogue is `vfx/infrastructure/content/rail_bridges/bridges.json`.
+Each entry points to a sanitized structural INI in its own asset folder. The
+launcher identifies an existing structure from its primary deck, secondary
+deck and pillar models. It uses a compatible rail class for the asset preview.
+Selecting a type stages its decks, pillars, materials and textures. Save writes
+the chosen assets beside the individual bridge’s INI. Each definition owns its
+rail class, power mode and construction recipe. A bridge with local geometry
+can still be edited without a matching catalogue entry.
+
+The native preview stays visible while editing settings and construction costs.
+**Generate icon** captures the assembled draft.
 
 ## Verification carried forward
 

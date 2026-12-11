@@ -31,7 +31,7 @@ public sealed partial class MainWindow
             };
             string label = key switch
             {
-                "road_bridges/bridges" => "Road bridge types", "props/props" => "Street furniture",
+                "road_bridges/bridges" => "Road bridge types", "rail_bridges/bridges" => "Rail bridge types", "props/props" => "Street furniture",
                 "poles/tram_poles" => "Tram poles", "poles/trolley_poles" => "Trolley poles",
                 "electricity/electricity" => "Pylons & wires", "junctions/junctions" => "Junctions & traffic lights",
                 "rail_crossings/rail_crossings" => "Railway crossings",
@@ -49,7 +49,7 @@ public sealed partial class MainWindow
                 "poles/trolley_poles" => () => RoadContentOverview(RoadContentKind.TrolleyPoles),
                 "electricity/electricity" => ElectricityContentOverview,
                 "core/trees" => TreeContentOverview,
-                _ when AssemblyCatalogue.Families.ContainsKey(folder) && stem==(folder=="road_bridges"?"bridges":folder)
+                _ when AssemblyCatalogue.Families.ContainsKey(folder) && stem==(folder is "road_bridges" or "rail_bridges"?"bridges":folder)
                     => () => AssemblyContentOverview(folder),
                 _ => null
             };

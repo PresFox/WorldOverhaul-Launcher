@@ -35,6 +35,19 @@ launcher-only mode. No tests ran.
 
 ## Rail and rail bridge definition editors (11 December 2026)
 
+The rail bridge definition editor reads the eight-type rail bridge catalogue.
+It has class and structure pickers, a compact type summary, and deck width
+controls in Basic settings. The minimum uses the track and electric equipment
+envelope plus 10%. Deck vertical offset is under Advanced settings.
+
+In the isolated launcher package, the native Stone preview measured 5.879 m
+wide initially, 6.379 m after increasing, and 5.450 m at its minimum with
+conventional concrete track and no overhead wires. The width regression passed
+discard, Save and reopen, including retaining the selected bridge type.
+Offline checks covered 21 class/power combinations and 24 structural models
+from the eight catalogue types. This revision was exercised in the preview
+installation.
+
 The shared two-tab editor keeps the native preview below both settings and
 construction cost. Track previews use a 64 m specimen. Rail bridges use a
 200 m river crossing, the class and definition geometry, and the structure

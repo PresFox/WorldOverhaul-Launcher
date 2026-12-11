@@ -6,7 +6,7 @@ namespace WorldOverhaul.Injector;
 
 internal sealed record NativeAssetStagedScene(NativeViewerModelInstance[] Models, NativeViewerSurfaceLayer[] Surfaces,
     NativeViewerBillboard[] Lights, string? RoadSurfaceMaterial, string? JunctionCatalogue = null,
-    IReadOnlyDictionary<string,string>? FactoryMaterials = null);
+    IReadOnlyDictionary<string,string>? FactoryMaterials = null, string? RailBridgeDefinition = null);
 
 /// <summary>Owns only a random temporary directory. Sources and catalogue files are read-only.</summary>
 internal sealed class NativeAssetPreviewFiles : IDisposable
@@ -42,11 +42,18 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
         string revision = Path.Combine(junctionPreview ? mediaRelativeRoot : Root, (++serial).ToString());
         string folder = junctionPreview ? Path.Combine(revision, JunctionDirectory) : revision;
         Directory.CreateDirectory(folder);
+        if (scene.RailBridge is {} bridgeSource)
+            foreach (var assetFile in bridgeSource.Assets) {
+                string destination = Configuration.Within(folder,assetFile.Key);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.WriteAllBytes(destination,assetFile.Value);
+            }
         var copied = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var usedNormals = new Dictionary<(CatalogueNormalAdjustment,long,long),string>();
         int asset = 0;
         string AssetPath(string extension) {
-            string path = Path.Combine(folder, (++asset).ToString() + extension);
+            string path;
+            do { path = Path.Combine(folder, (++asset).ToString() + extension); } while (Path.Exists(path));
             string enginePath = junctionPreview ? Path.GetRelativePath(mediaRoot, path) : path;
             if (Encoding.UTF8.GetByteCount(enginePath) >= 120) throw new IOException("Preview temporary path exceeds C3D's asset path limit.");
             return path;
@@ -100,8 +107,19 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
         string? junctionCatalogue = scene.Junction is {} junction ? StageJunction(revision, junction, models, Copy) : null;
         var factory = scene.FactoryConnection?.Materials.ToDictionary(pair => pair.Key,
             pair => Material(pair.Value.Path, pair.Value.Text, pair.Value.NormalMaps), StringComparer.Ordinal);
+        string? railDefinition = null;
+        if (scene.RailBridge is {} railBridge) {
+            string text = railBridge.Definition;
+            foreach (var model in models) {
+                if (!BridgeStructure.ModelTokens.Contains(model.Id)) throw new IOException("Unknown rail bridge model role: " + model.Id);
+                text = InfrastructureEdit.Set(text,model.Id,Path.GetFileName(model.Model));
+                text = InfrastructureEdit.Set(text,model.Id.Replace("MODEL","MATERIAL",StringComparison.Ordinal),Path.GetFileName(model.Material));
+            }
+            railDefinition = AssetPath(".ini");
+            File.WriteAllText(railDefinition,text,new UTF8Encoding(false));
+        }
         recentNormals=usedNormals;
-        return new(models, surfaces, lights, roadMaterial, junctionCatalogue, factory);
+        return new(models, surfaces, lights, roadMaterial, junctionCatalogue, factory, railDefinition);
     }
 
     static string StageJunction(string revision, NativeJunctionPreview junction, NativeViewerModelInstance[] models, Func<string, string> copy)

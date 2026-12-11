@@ -18,12 +18,13 @@ internal sealed partial class AssemblyCatalogue
 {
     internal static readonly Dictionary<string,string> Families = new()
     {
-        ["fences"]="Fences", ["road_bridges"]="Road bridge types", ["foot_bridges"]="Footbridge parts",
+        ["fences"]="Fences", ["road_bridges"]="Road bridge types", ["rail_bridges"]="Rail bridge types", ["foot_bridges"]="Footbridge parts",
         ["heating"]="Heating", ["industrial_pipes"]="Industrial pipes", ["plumbing"]="Plumbing",
         ["conveyors"]="Conveyors", ["factory_connections"]="Factory connections", ["junctions"]="Junctions & traffic lights"
     };
     internal readonly string Family, Root, GameRoot, RuntimeRoot;
-    internal bool UsesModelEditor => Family is "road_bridges" or "foot_bridges" or "fences" or "heating"
+    internal bool IsBridgeType => Family is "road_bridges" or "rail_bridges";
+    internal bool UsesModelEditor => Family is "road_bridges" or "rail_bridges" or "foot_bridges" or "fences" or "heating"
         or "industrial_pipes" or "plumbing" or "conveyors" or "junctions";
     readonly string file, key, original;
     readonly JsonObject document;
@@ -36,14 +37,14 @@ internal sealed partial class AssemblyCatalogue
         RuntimeRoot = Path.GetFullPath(runtimeRoot);
         GameRoot = Directory.GetParent(RuntimeRoot)!.FullName;
         Root = Configuration.Within(runtimeRoot,"vfx/infrastructure/content/"+family);
-        key = family=="road_bridges" ? "bridges" : family;
+        key = IsBridgeType ? "bridges" : family;
         file = Configuration.Within(Root,key+".json");
         original = RoadText.BoundedText(file);
         document = JsonNode.Parse(original,documentOptions:new() { AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip })!.AsObject();
         if (document[key] is not JsonArray) throw new IOException("Missing catalogue entries in "+Path.GetFileName(file));
     }
 
-    internal string Id(JsonObject entry) => Family=="road_bridges" ? entry["directory"]!.GetValue<string>() : CatalogueIdentity.Reference(entry);
+    internal string Id(JsonObject entry) => IsBridgeType ? entry["directory"]!.GetValue<string>() : CatalogueIdentity.Reference(entry);
     internal string Folder(JsonObject entry) => Configuration.Within(Root,(entry["asset_directory"] ?? entry["directory"])!.GetValue<string>());
     internal string Preview(JsonObject entry)
     {
@@ -57,7 +58,7 @@ internal sealed partial class AssemblyCatalogue
 
     internal IReadOnlyList<AssemblyPart> Parts(JsonObject appearance)
     {
-        if (Family is "road_bridges" or "junctions") return AssemblySpecialParts.Read(Family,appearance).ToArray();
+        if (IsBridgeType || Family == "junctions") return AssemblySpecialParts.Read(Family,appearance).ToArray();
         if (appearance["models"] is JsonObject models && models.Count>0)
         {
             return models.Select(pair => {

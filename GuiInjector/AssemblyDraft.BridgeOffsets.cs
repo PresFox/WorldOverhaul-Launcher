@@ -15,7 +15,7 @@ internal sealed partial class AssemblyDraft
 
     double? VerticalOffset(JsonObject tokens, string key)
     {
-        if (key is not (DeckOffset or SurfaceOffset)) throw new ArgumentOutOfRangeException(nameof(key));
+        if (key is not (DeckOffset or SurfaceOffset) && !(Catalogue.Family == "rail_bridges" && key == "TRACK_VERTICAL_OFFSET")) throw new ArgumentOutOfRangeException(nameof(key));
         string? text = AssemblySpecialParts.EffectiveToken(tokens, key, BridgeTemplate);
         if (string.IsNullOrWhiteSpace(text)) return key == SurfaceOffset ? 0d : null;
         if (!DefinitionFieldContract.ValidNumber(key, text)) throw new InvalidDataException("Invalid bridge offset in $" + key + ".");

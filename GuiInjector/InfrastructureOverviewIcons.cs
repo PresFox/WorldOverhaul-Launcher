@@ -37,7 +37,7 @@ internal static class InfrastructureOverviewIcons
         "roads" or "road_bridges" or "road_tunnels" or "footpaths" or "foot_bridges" or "foot_tunnels"
             or "infra_asset_road_bridges_bridges" or "infra_asset_foot_bridges_foot_bridges"
             or "infra_asset_surfaces_surfaces" => RoadGreen,
-        "rails" or "rail_bridges" or "infra_asset_rail_classes" or "infra_asset_rail_crossings_rail_crossings"
+        "rails" or "rail_bridges" or "infra_asset_rail_bridges_bridges" or "infra_asset_rail_classes" or "infra_asset_rail_crossings_rail_crossings"
             or "infra_asset_rails_ballast" or "infra_asset_rails_rail_materials"
             or "infra_asset_rails_sleeper_materials" or "infra_asset_rails_sleeper_models" => RailViolet,
         "electricity" or "infra_asset_electricity_electricity" or "infra_asset_rails_rail_wires"
@@ -62,7 +62,7 @@ internal static class InfrastructureOverviewIcons
         "foot_tunnels" => TunnelPortal + " M7 17H11V14H14V11H17",
         "road_bridges" or "infra_asset_road_bridges_bridges" => RoadBridge,
         "foot_bridges" or "infra_asset_foot_bridges_foot_bridges" => FootBridge,
-        "rail_bridges" => "M2 8H22 M2 12H22 M5 5V8 M10 5V8 M14 5V8 M19 5V8 M4 12V21 M20 12V21 M4 20Q12 9 20 20",
+        "rail_bridges" or "infra_asset_rail_bridges_bridges" => "M2 8H22 M2 12H22 M5 5V8 M10 5V8 M14 5V8 M19 5V8 M4 12V21 M20 12V21 M4 20Q12 9 20 20",
         "rails" or "infra_asset_rail_classes" or "infra_asset_rails_rail_materials" or "infra_asset_rails_sleeper_materials" or "infra_asset_rails_sleeper_models" => Rail,
         "electricity" or "infra_asset_electricity_electricity" or "infra_asset_poles_rail_catenary" or "infra_asset_rails_rail_wires" => Pylon,
         "pipes" or "infra_asset_plumbing_plumbing" => Pipe,

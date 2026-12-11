@@ -17,11 +17,13 @@ internal sealed record NativeAssetSurface(NativeViewerSurfaceLayer Layer, string
 internal sealed record NativeRoadSurfaceMaterial(string Path, string MaterialText, CatalogueNormalAdjustment? Normal = null);
 internal sealed record NativeJunctionPreview(string Era, JsonObject Appearance, IReadOnlyDictionary<string,string> Emissives,
     IReadOnlyDictionary<string,string>? Markings = null);
+internal sealed record NativeRailBridgePreview(string Definition, string SourceDefinition, string Era,
+    IReadOnlyDictionary<string,byte[]> Assets);
 internal sealed record NativeAssetScene(IReadOnlyList<NativeAssetModel> Models,
     IReadOnlyList<NativeAssetSurface>? Surfaces = null, IReadOnlyList<NativeViewerPrimitive>? Markers = null,
     IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null, NativeViewerBridgeSpecimen? Bridge = null,
     NativeJunctionPreview? Junction = null, NativeFactoryConnectionPreview? FactoryConnection = null, bool ElectricityLine = false,
-    bool UndergroundElectricityLine = false);
+    bool UndergroundElectricityLine = false, NativeRailBridgePreview? RailBridge = null);
 
 /// <summary>One private native process per editor. Draft files never replace catalogue assets.</summary>
 internal sealed class NativeAssetPreview : Border, IDisposable
@@ -87,6 +89,9 @@ internal sealed class NativeAssetPreview : Border, IDisposable
         }).ToArray(),
             Markers = scene.Markers?.ToArray(), Lights = scene.Lights?.ToArray(),
             Bridge = scene.Bridge is {} bridge ? bridge with { SideOffsets = bridge.SideOffsets.ToArray() } : null,
+            RailBridge = scene.RailBridge is {} railBridge ? railBridge with {
+                Assets = new Dictionary<string,byte[]>(railBridge.Assets,StringComparer.OrdinalIgnoreCase)
+            } : null,
             Junction = scene.Junction is {} junction ? junction with {
                 Appearance = (JsonObject)junction.Appearance.DeepClone(),
                 Emissives = new Dictionary<string,string>(junction.Emissives),
@@ -158,7 +163,8 @@ internal sealed class NativeAssetPreview : Border, IDisposable
         if (disposed || rendered != requestedRevision || revision != requestedRevision || Viewport.Client is not {} client || renderedSceneRevision <= 0)
             throw new IOException(Error ?? "Wait for the selected asset to finish rendering, then try again.");
         long sceneRevision = renderedSceneRevision;
-        byte[] png = roadSurface ? await client.CaptureRoadSurfacePreviewAsync(sceneRevision) : await client.CaptureAssetPreviewAsync(sceneRevision);
+        byte[] png = roadSurface ? await client.CaptureRoadSurfacePreviewAsync(sceneRevision) : requested?.RailBridge != null
+            ? await client.CaptureRailDefinitionPreviewAsync(sceneRevision) : await client.CaptureAssetPreviewAsync(sceneRevision);
         if (disposed || revision != requestedRevision || Viewport.Client != client || sceneRevision != client.RoadSceneRevision)
             throw new IOException("The asset changed while its preview was being captured. Generate the preview again.");
         return png;
@@ -240,13 +246,21 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                         var staged = await Task.Run(() => files.Stage(next!));
                         if (disposed) return;
                         if (client != owned || current != revision) continue;
-                        if (next!.Bridge == null) await SelectTerrain(false);
+                        if (next!.Bridge == null && next.RailBridge == null) await SelectTerrain(false);
                         // Asset replacements carry mode in their native transaction. The other
                         // preview commands restore normal mode before they frame their scene.
-                        if (next.Bridge != null || staged.JunctionCatalogue != null || staged.FactoryMaterials != null || staged.RoadSurfaceMaterial != null)
+                        if (next.Bridge != null || next.RailBridge != null || staged.JunctionCatalogue != null || staged.FactoryMaterials != null || staged.RoadSurfaceMaterial != null)
                             await SelectUnderground(false);
                         if (client != owned || current != revision) continue;
-                        if (next.Bridge is {} bridge) {
+                        if (next.RailBridge is {} railBridge && staged.RailBridgeDefinition is {} railDefinition) {
+                            await client!.SetTerrainPresetAsync(NativeViewerTerrainPreset.Bridge);
+                            await client.SetWaterAsync(true);
+                            if (client != owned || current != revision) continue;
+                            var reply = await client.LoadBridgeAsync(railDefinition, railBridge.Era, length:200, height:10,
+                                sourceDefinition:railBridge.SourceDefinition, preserveView:preserve);
+                            if (client == owned) bridgeWater = true;
+                            renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
+                        } else if (next.Bridge is {} bridge) {
                             var reply = await client!.SetBridgeAssetPreviewAsync(staged.Models, bridge, preserve);
                             if (client == owned) bridgeWater = true;
                             renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();

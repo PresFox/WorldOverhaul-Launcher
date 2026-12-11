@@ -61,7 +61,20 @@ public static class NmfReader
         return result;
     }
 
-    static SceneModel Read(byte[] bytes, string sourceName, Vector3? translation)
+    /// <summary>Scale baked static geometry along X on a private copy without rebuilding
+    /// its streams, indices, materials or LOD records.</summary>
+    public static byte[] ScaleStaticWidth(byte[] source, double factor, string sourceName)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (!double.IsFinite(factor) || factor <= 0) throw new InvalidDataException("Model width requires a finite positive factor.");
+        var result = (byte[])source.Clone();
+        if (factor != 1) Read(result, sourceName, null, factor);
+        // Reopen the result through the same stream walker used by the viewer.
+        Read(result, sourceName);
+        return result;
+    }
+
+    static SceneModel Read(byte[] bytes, string sourceName, Vector3? translation, double widthScale = 1)
     {
         ArgumentNullException.ThrowIfNull(bytes);
         string source = string.IsNullOrEmpty(sourceName) ? "the NMF data" : sourceName;
@@ -93,6 +106,18 @@ public static class NmfReader
             // The NMF exporter writes world and parent-local transforms at +4C and +8C.
             // Static C3D rendering submits the baked vertices directly.
             if (type == 1 || (type == 2 && length != RecordHeaderBytes + 0x40)) canTranslate = false;
+            if (widthScale != 1)
+            {
+                if (!canTranslate) throw new InvalidDataException($"{source}: changing width requires static geometry and supported helper records.");
+                // Row-vector matrices: world' = world*S; childLocal' = S^-1*local*S.
+                ScaleMatrixX(bytes, source, offset + 0x4C, widthScale, false);
+                int parent = I16(bytes, source, offset + 0x48);
+                ScaleMatrixX(bytes, source, offset + 0x8C, widthScale, parent != -1 && parent != record);
+                if (type == 2) for (int column = 0; column < 4; column++)
+                    WriteFloat(bytes, source, offset + RecordHeaderBytes + column * 4,
+                        F32(bytes, source, offset + RecordHeaderBytes + column * 4) / widthScale);
+                ScalePositionX(bytes, source, offset + 0xCC, 2, widthScale);
+            }
             if (translation is {} move)
             {
                 if (!canTranslate) throw new InvalidDataException($"{source}: changing placement requires static geometry and supported helper records.");
@@ -171,6 +196,14 @@ public static class NmfReader
                 // and shipped files contradict it (samples_material/final.nmf declares 228 bytes for
                 // a record two orders of magnitude larger). The file end is the only real bound.
                 Require(bytes, source, cursor, $"the vertex streams of {label}");
+                if (widthScale != 1)
+                {
+                    if ((flags & 0x30000) != 0 || extraSetCount != 0)
+                        throw new InvalidDataException($"{source}: changing width requires a static model without skinning or morph targets.");
+                    ScalePositionX(bytes, source, positionOffset, vertexCount, widthScale);
+                    ScaleFramesX(bytes, source, normalOffset, tangentOffset, binormalOffset, vertexCount, widthScale);
+                    if ((flags & 0x40000) != 0) ScaleFaceDataX(bytes, source, faceDataOffset, indexCount / 3, widthScale);
+                }
                 if (translation is {} delta)
                 {
                     if ((flags & 0x30000) != 0 || extraSetCount != 0)
@@ -295,6 +328,97 @@ public static class NmfReader
     }
 
     static bool IsFinite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+
+    static void WriteFloat(byte[] bytes, string source, long at, double value)
+    {
+        Need(bytes, source, at, 4);
+        float stored = (float)value;
+        if (!float.IsFinite(stored)) throw new InvalidDataException($"{source}: changing width would produce non-finite geometry.");
+        BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan((int)at, 4), stored);
+    }
+
+    static void ScaleMatrixX(byte[] bytes, string source, long at, double factor, bool child)
+    {
+        for (int row = 0; row < 4; row++)
+        for (int column = 0; column < 4; column++)
+        {
+            double multiplier = (column == 0 ? factor : 1) / (child && row == 0 ? factor : 1);
+            if (multiplier != 1) WriteFloat(bytes, source, at + row * 16 + column * 4,
+                F32(bytes, source, at + row * 16 + column * 4) * multiplier);
+        }
+    }
+
+    static void ScalePositionX(byte[] bytes, string source, long at, uint count, double factor)
+    {
+        Require(bytes, source, at + (long)count * 12, "model width vectors");
+        for (uint i = 0; i < count; i++, at += 12)
+            WriteFloat(bytes, source, at, F32(bytes, source, at) * factor);
+    }
+
+    static Vector3 WidthDirection(byte[] bytes, string source, long at, double xScale)
+    {
+        if (at < 0) return Vector3.Zero;
+        double x = F32(bytes, source, at) * xScale, y = F32(bytes, source, at + 4), z = F32(bytes, source, at + 8);
+        double magnitude = Math.Max(Math.Abs(x), Math.Max(Math.Abs(y), Math.Abs(z)));
+        if (!double.IsFinite(magnitude)) throw new InvalidDataException($"{source}: changing width encountered a non-finite direction.");
+        if (magnitude == 0) return Vector3.Zero;
+        x /= magnitude; y /= magnitude; z /= magnitude;
+        double length = Math.Sqrt(x * x + y * y + z * z);
+        return new((float)(x / length), (float)(y / length), (float)(z / length));
+    }
+
+    static void WriteDirection(byte[] bytes, string source, long at, Vector3 value)
+    {
+        if (at < 0) return;
+        WriteFloat(bytes, source, at, value.X);
+        WriteFloat(bytes, source, at + 4, value.Y);
+        WriteFloat(bytes, source, at + 8, value.Z);
+    }
+
+    static void ScaleFramesX(byte[] bytes, string source, long normals, long tangents, long binormals, uint count, double factor)
+    {
+        for (uint vertex = 0; vertex < count; vertex++)
+        {
+            long delta = (long)vertex * 12;
+            long nAt = normals < 0 ? -1 : normals + delta, tAt = tangents < 0 ? -1 : tangents + delta, bAt = binormals < 0 ? -1 : binormals + delta;
+            Vector3 normal = WidthDirection(bytes, source, nAt, 1 / factor);
+            Vector3 tangent = WidthDirection(bytes, source, tAt, factor);
+            Vector3 binormal = WidthDirection(bytes, source, bAt, factor);
+            // Normals use inverse-transpose; tangents use the forward transform.
+            // Restore an orthogonal tangent frame while retaining its handedness.
+            if (normal != Vector3.Zero && tangent != Vector3.Zero)
+            {
+                Vector3 projected = tangent - normal * Vector3.Dot(normal, tangent);
+                if (projected.LengthSquared() > 1e-20f)
+                {
+                    tangent = Vector3.Normalize(projected);
+                    if (binormal != Vector3.Zero)
+                    {
+                        Vector3 cross = Vector3.Normalize(Vector3.Cross(normal, tangent));
+                        binormal = Vector3.Dot(cross, binormal) < 0 ? -cross : cross;
+                    }
+                }
+            }
+            WriteDirection(bytes, source, nAt, normal);
+            WriteDirection(bytes, source, tAt, tangent);
+            WriteDirection(bytes, source, bAt, binormal);
+        }
+    }
+
+    static void ScaleFaceDataX(byte[] bytes, string source, long at, uint triangleCount, double factor)
+    {
+        for (uint triangle = 0; triangle < triangleCount; triangle++, at += 16)
+        {
+            double x = F32(bytes, source, at) / factor, y = F32(bytes, source, at + 4), z = F32(bytes, source, at + 8);
+            double magnitude = Math.Max(Math.Abs(x), Math.Max(Math.Abs(y), Math.Abs(z)));
+            if (!double.IsFinite(magnitude)) throw new InvalidDataException($"{source}: changing width encountered a non-finite face plane.");
+            if (magnitude == 0) continue;
+            double length = magnitude * Math.Sqrt((x / magnitude) * (x / magnitude) + (y / magnitude) * (y / magnitude) + (z / magnitude) * (z / magnitude));
+            WriteDirection(bytes, source, at, WidthDirection(bytes, source, at, 1 / factor));
+            WriteFloat(bytes, source, at + 12, F32(bytes, source, at + 12) / length);
+        }
+        ScalePositionX(bytes, source, at, checked(2 * triangleCount), factor);
+    }
 
     static void TranslateInverseMatrix(byte[] bytes, string source, long at, Vector3 delta)
     {

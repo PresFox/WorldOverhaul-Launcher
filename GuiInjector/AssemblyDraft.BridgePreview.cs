@@ -18,6 +18,7 @@ internal sealed partial class AssemblyDraft
 
     internal NativeAssetScene BridgeScene(string era)
     {
+        if (Catalogue.Family == "rail_bridges") return RailBridgeScene(era);
         var view = Appearance(era);
         var tokens = BridgeTokens;
         string template = BridgeTemplate;

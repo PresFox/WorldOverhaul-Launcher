@@ -6,7 +6,9 @@ internal static class BridgeStructure
 {
     internal static readonly string[] SideTokens=["ALLOW_MERGE","PRIMARY_MODEL_SIDE","PRIMARY_MATERIAL_SIDE","SECONDARY_MODEL_SIDE","SECONDARY_MATERIAL_SIDE","SIDE_OFFSETS"];
     internal static readonly string[] ModelTokens=["PRIMARY_MODEL","SECONDARY_MODEL","PILLAR_MODEL","PRIMARY_MODEL_SIDE","SECONDARY_MODEL_SIDE"];
-    internal static string Remove(string text,string key)=>Regex.Replace(text,@"(?m)^[ \t]*\$"+Regex.Escape(key)+@"\b[^\r\n]*(?:\r?\n|$)","");
+    // Installed INIs can carry CR-CR-LF. Remove the entire directive, rather than
+    // leaving a stale first value when a replacement is appended afterward.
+    internal static string Remove(string text,string key)=>Regex.Replace(text,@"(?m)^[ \t]*\$"+Regex.Escape(key)+@"\b[^\r\n]*(?:\r*\n|\r+|$)","");
     internal static string ScaleOffsets(string value,double factor)
     {
         string[] parts=value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);

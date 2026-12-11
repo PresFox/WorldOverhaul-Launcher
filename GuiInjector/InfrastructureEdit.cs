@@ -6,7 +6,7 @@ namespace WorldOverhaul.Injector;
 internal sealed record DefinitionField(string Key,string Label,bool AllowZero=false,bool Signed=false);
 internal static class InfrastructureEdit
 {
-    private static Regex Line(string key) => new(@"^(?<prefix>[ \t]*\$"+Regex.Escape(key)+@"[ \t]+)(?<value>""[^""\r\n]*""|[^\s#]+)(?<tail>[ \t]*(?:(?:#|//)[^\r\n]*)?)(?=\r?$)",RegexOptions.Multiline|RegexOptions.IgnoreCase);
+    private static Regex Line(string key) => new(@"^(?<prefix>[ \t]*\$"+Regex.Escape(key)+@"[ \t]+)(?<value>""[^""\r\n]*""|[^\s#]+)(?<tail>[ \t]*(?:(?:#|//)[^\r\n]*)?)(?=\r*$)",RegexOptions.Multiline|RegexOptions.IgnoreCase);
     internal static string? Value(string text,string key)
     {
         int count=Regex.Matches(text,@"^[ \t]*\$"+Regex.Escape(key)+@"\b",RegexOptions.Multiline|RegexOptions.IgnoreCase).Count;

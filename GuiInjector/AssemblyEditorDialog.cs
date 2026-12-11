@@ -62,6 +62,8 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     string era;
     string EffectiveEra => draft.EffectiveEra(era);
     bool IsRoadBridge => draft.Catalogue.Family == "road_bridges";
+    bool IsRailBridge => draft.Catalogue.Family == "rail_bridges";
+    bool IsBridgeType => draft.Catalogue.IsBridgeType;
     bool IsJunction => draft.Catalogue.Family == "junctions";
     internal Func<NativeAssetScene,Task<byte[]>>? CaptureBridgeThumbnail { private get; init; }
     internal Func<NativeAssetScene,Task<byte[]>>? CaptureJunctionThumbnail { private get; init; }
@@ -85,7 +87,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         Name = "AssemblyEditorDialog";
         string family = draft.Catalogue.Family switch
         {
-            "road_bridges" => "Road bridge type", "foot_bridges" => "Footbridge part",
+            "road_bridges" => "Road bridge type", "rail_bridges" => "Rail bridge type", "foot_bridges" => "Footbridge part",
             "fences" => "Fence", "heating" => "Heating pipe", "industrial_pipes" => "Industrial pipe",
             "conveyors" => "Conveyor", "factory_connections" => "Factory connection",
             "junctions" => "Junction set", _ => "Plumbing part"
@@ -152,7 +154,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         save = ActionButton("Save changes", "SaveAssembly", "saveAction", () => _ = Run(Save));
         var cancel = ActionButton("Cancel", "CancelAssembly", "secondaryAction", () => Close(false));
         var details = new StackPanel { Spacing = 8 };
-        if (IsRoadBridge)
+        if (IsBridgeType)
             details.Children.Add(new TextBlock { Text = "General", FontSize = 16, FontWeight = FontWeight.SemiBold });
         details.Children.Add(Pair(TextField("name", "Name"), SourceField("AssemblySource", CatalogueIdentity.Source(draft.Data))));
         details.Children.Add(TextField("description", "Description"));
@@ -161,6 +163,15 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         {
             details.Children.Add(Pair(Limit("max_width_m", "Maximum combined lane width (m)", optional: true),
                 Limit("max_speed_kmh", "Maximum speed (km/h)", optional: true)));
+        }
+        else if (IsRailBridge)
+        {
+            var classes = draft.Data["compatible_rail_classes"] as JsonArray;
+            string supported = classes is { Count: > 0 }
+                ? string.Join(", ", classes.Select(item => DefinitionDraft.Label(item!.GetValue<string>())))
+                : "All bridge-capable classes";
+            details.Children.Add(Pair(Limit("max_speed_kmh", "Maximum speed (km/h)", optional: true),
+                Field("Compatible rail classes", Label(supported))));
         }
         else if (draft.Data["tags"] is JsonArray tags && tags.All(tag => tag is JsonValue value && value.TryGetValue<string>(out _)))
         {
@@ -171,7 +182,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             details.Children.Add(Field("Tags", tagEditor));
         }
         foreach (var key in new[] { "category", "type", "bridge_type", "medium" })
-            if (!(key == "bridge_type" && draft.Catalogue.Family == "road_bridges") &&
+            if (!(key == "bridge_type" && IsBridgeType) &&
                 draft.Data[key] is JsonValue value && value.TryGetValue<string>(out var text))
                 classification.Add(Field(DefinitionDraft.Label(key), Label(DefinitionDraft.Label(text))));
         details.Children.Add(Required("Construction", construction, () => draft.RecipeIssue(era)));
@@ -298,7 +309,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     Control ModelSettings()
     {
         if (IsJunction) return JunctionSettings();
-        if (draft.Catalogue.Family != "road_bridges")
+        if (!IsBridgeType)
             return CatalogueAppearanceTable.ScrollableSection("Catalogue preview", FileAction(thumbnail, generate));
 
         var body = new StackPanel { Spacing = 8, Margin = new(12, 0, 12, 8) };
@@ -314,8 +325,10 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             draft.SetBridgeAlignment(alignment.SelectedIndex == 1);
             RefreshScene(true);
         };
-        body.Children.Add(Pair(Limit("usableDeck", "Usable deck width (%)", optional: false, percent: true),
-            Field("Alignment", alignment)));
+        if (IsRoadBridge)
+            body.Children.Add(Pair(Limit("usableDeck", "Usable deck width (%)", optional: false, percent: true),
+                Field("Alignment", alignment)));
+        else body.Children.Add(Field("Alignment", alignment));
         bridgeOffsets = new(draft, changed => { if (changed) RefreshScene(true); else UpdateSave(); });
         body.Children.Add(bridgeOffsets);
         body.Children.Add(CatalogueAppearanceTable.AssetLabel("Catalogue preview"));
@@ -347,6 +360,10 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         RefreshThumbnail();
         var appearance = draft.Appearance(effective);
         construction.Children.Clear();
+        if (IsRailBridge && appearance["construction_phases"] == null) {
+            construction.Children.Add(Label("Set construction phases and costs in the individual rail bridge definition."));
+            return;
+        }
         if (!recipes.TryGetValue(appearance, out var recipe))
         {
             recipe = new(appearance, effective == "default" ? "Construction" : "Construction · " + DefinitionDraft.Label(effective),
@@ -495,7 +512,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
                 (family, phase) => viewer.SetJunctionSignalPhase(element, family, phase), draft.Resolve);
         }
         bool completeSpan = scene?.Models.Count > 1 && (draft.HasSupportedSpans || draft.Catalogue.Family == "foot_bridges");
-        if (appearanceChanged || scene == null || (!IsRoadBridge && !IsJunction && !completeSpan))
+        if (appearanceChanged || scene == null || (!IsBridgeType && !IsJunction && !completeSpan))
             RefreshScene(preserveView: scene != null && (IsJunction ||
                 (!appearanceChanged && draft.Catalogue.Family == "factory_connections")));
     }
@@ -514,7 +531,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         sceneError = null;
         try
         {
-            if (IsRoadBridge) scene = draft.BridgeScene(EffectiveEra);
+            if (IsBridgeType) scene = draft.BridgeScene(EffectiveEra);
             else if (IsJunction)
             {
                 scene = draft.JunctionScene(era);
@@ -558,7 +575,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
             }
         }
         catch (Exception e) { thumbnailError = "Catalogue preview unavailable. " + e.Message; }
-        if (IsRoadBridge || IsJunction) thumbnail.IsVisible = image != null;
+        if (IsBridgeType || IsJunction) thumbnail.IsVisible = image != null;
         notifications.SetPreviewError(sceneError ?? thumbnailError);
     }
 
@@ -632,7 +649,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
     async Task CompletePreviews()
     {
         tuning.FlushPending();
-        if (IsRoadBridge)
+        if (IsBridgeType)
         {
             var bridge = draft.BridgeScene(EffectiveEra);
             viewer.ShowScene(bridge, preserveView:true);
@@ -787,7 +804,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
 
     void UpdateSave()
     {
-        string? issue = invalidLimits.Count > 0 ? "Enter a positive limit. Usable deck width must be at most 100%." :
+        string? issue = invalidLimits.Count > 0 ? (IsRailBridge ? "Enter a positive maximum speed or leave it empty." : "Enter a positive limit. Usable deck width must be at most 100%.") :
             bridgeOffsets?.Issue ?? draft.NameIssue();
         if (draft.IsNew)
         {

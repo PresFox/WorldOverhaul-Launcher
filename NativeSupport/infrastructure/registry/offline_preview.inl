@@ -134,6 +134,10 @@ static InfrastructureDefinition ReadRailPreviewDefinitionImpl(
     std::vector<LoadedAsset> assets;
     std::wstring loadError;
     InfrastructureIcon icon;
+    // Keep logical identity/domain resolution while loading detached draft assets
+    // from the immutable preview directory, as the road/footpath adapter does.
+    if (fs::absolute(inputFile).lexically_normal() != logical)
+        draft.previewAssetDirectory = fs::absolute(inputFile).parent_path();
     if (!LoadAssets(draft, paths, assets, issues)) fail("Rail asset loading failed.");
     if (!loader.loadDefinition || !loader.loadDefinition(loader.context, draft.internalName, assets, loadError))
         throw std::runtime_error("Rail asset descriptor binding failed: " + ToUtf8(loadError));

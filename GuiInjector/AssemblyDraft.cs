@@ -24,7 +24,7 @@ internal sealed partial class AssemblyDraft : IDisposable
     internal AssemblyDraft(AssemblyCatalogue catalogue,JsonObject entry,bool copy=false,bool blank=false)
     {
         Catalogue=catalogue; IsBlank=blank; IsNew=copy||blank;
-        if (IsNew && catalogue.Family=="road_bridges") throw new IOException("Bridge type creation requires a definition template.");
+        if (IsNew && catalogue.IsBridgeType) throw new IOException("Bridge type creation requires a definition template.");
         OriginalId=blank?"":catalogue.Id(entry); Folder=blank?scratch:catalogue.Folder(entry);
         OriginalFiles=blank?new():SurfaceLibrary.Snapshot(Folder);
         original=entry.DeepClone().AsObject();
@@ -66,7 +66,7 @@ internal sealed partial class AssemblyDraft : IDisposable
     internal IReadOnlyList<AssemblyPart> Parts(string era)=>Catalogue.Parts(Appearance(era));
     internal void SetBridgeAlignment(bool curved)
     {
-        if (Catalogue.Family != "road_bridges") throw new InvalidOperationException("Only a road bridge type has an alignment.");
+        if (!Catalogue.IsBridgeType) throw new InvalidOperationException("Only a bridge type has an alignment.");
         const string flag = "CURVED_ALIGNMENT";
         string? originalFlag = AssemblySpecialParts.EffectiveToken(OriginalBridgeTokens, flag, BridgeTemplate);
         // The chooser reads bridge_type. The created definition uses the effective presence flag.
@@ -158,7 +158,7 @@ internal sealed partial class AssemblyDraft : IDisposable
     }
     internal NativeAssetScene? Scene(string era,AssemblyPart part)
     {
-        if (Catalogue.Family == "road_bridges") return BridgeScene(era);
+        if (Catalogue.IsBridgeType) return BridgeScene(era);
         if (Catalogue.Family == "junctions") return JunctionScene(era);
         if (Catalogue.Family == FactoryConnectionFamily) return FactoryConnectionScene(era, part);
         if (Catalogue.Family == "foot_bridges" && FootbridgeScene(era) is {} footbridge) return footbridge;
@@ -300,7 +300,7 @@ internal sealed partial class AssemblyDraft : IDisposable
             throw new IOException("The viewer did not return a PNG.");
         var view = Appearance(era);
         string name = AssetName(bytes,".png");
-        if (Catalogue.Family == "road_bridges")
+        if (Catalogue.IsBridgeType)
         {
             // Reuse our published thumbnail on subsequent saves, but never overwrite an
             // existing user file, source icon or stamp that happens to have the same name.
@@ -410,7 +410,7 @@ internal sealed partial class AssemblyDraft : IDisposable
             eras["default"]=eras["mid"]!.DeepClone();
         }
         replacements.RemoveUnused(data,assets,OriginalFiles.Keys);
-        if(Catalogue.Family=="road_bridges") AssemblySpecialParts.ValidateBridge(data,Folder,assets);
+        if(Catalogue.IsBridgeType) AssemblySpecialParts.ValidateBridge(data,Folder,assets,railBridge:Catalogue.Family=="rail_bridges");
         Catalogue.Publish(this,data,assets);
         SavedId = Catalogue.Id(data);
     }

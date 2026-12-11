@@ -56,6 +56,19 @@ public sealed partial class MainWindow
                     if (bridge == null || !CanContinue() || busy) return;
                     draft = BridgeCreation.New(root, catalogue, bridge.Type, bridge.Name);
                 }
+                else if (family == "rail_bridges" && RailBridgeTypeLibrary.Read(RuntimeRoot).Count > 0)
+                {
+                    var type = await RailBridgeTypePicker.ChooseAsync(this, RuntimeRoot);
+                    if (type == null || !CanContinue() || busy) return;
+                    var pending = InfrastructureCreation.Empty(root, family);
+                    var classes = new RailClassLibrary(RuntimeRoot).Load()
+                        .Where(entry => RailClassSupportsDefinition(entry, pending) &&
+                            RailBridgeTypeApplication.SupportsRailClass(type, entry.Id)).ToArray();
+                    if (classes.Length == 0) throw new IOException("No rail class fits this bridge type. Choose another bridge type.");
+                    var railClass = await ChooseDefinitionRailClassAsync(this, pending, classes);
+                    if (railClass == null || !CanContinue() || busy) return;
+                    draft = RailBridgeCreation.New(pending, type, railClass);
+                }
                 else
                 {
                     draft = InfrastructureCreation.Empty(root, family);
@@ -65,6 +78,8 @@ public sealed partial class MainWindow
             }
 
             var template = candidates.Single(item => item.Definition.Path == choice.TemplateId);
+            // Copies retain their exact local geometry, materials and launcher type
+            // marker. The existing copier also supports installations without a type catalogue.
             string? created = null;
             await RunOperation(async () =>
             {

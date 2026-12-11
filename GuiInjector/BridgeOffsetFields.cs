@@ -17,9 +17,11 @@ internal sealed class BridgeOffsetFields : StackPanel
         Children.Add(Pair(
             Number("Deck", "Deck support depth (m)", "Distance down from the deck reference height to the top of each pillar.",
                 () => draft.BridgeVerticalOffset("DECK_VERTICAL_OFFSET"), n => draft.SetBridgeVerticalOffset("DECK_VERTICAL_OFFSET", n)),
-            Number("Surface", "Road surface offset (m)", "Height of the driving surface above the bridge models. Positive values raise the surface relative to the deck.",
-                () => draft.BridgeVerticalOffset("SURFACE_VERTICAL_OFFSET"), n => draft.SetBridgeVerticalOffset("SURFACE_VERTICAL_OFFSET", n))));
-        if (draft.BridgeRailingOffsets() != null)
+            Number("Surface", draft.Catalogue.Family == "rail_bridges" ? "Track vertical offset (m)" : "Road surface offset (m)",
+                draft.Catalogue.Family == "rail_bridges" ? "Height of the railway course relative to the bridge deck." : "Height of the driving surface above the bridge models. Positive values raise the surface relative to the deck.",
+                () => draft.BridgeVerticalOffset(draft.Catalogue.Family == "rail_bridges" ? "TRACK_VERTICAL_OFFSET" : "SURFACE_VERTICAL_OFFSET"),
+                n => draft.SetBridgeVerticalOffset(draft.Catalogue.Family == "rail_bridges" ? "TRACK_VERTICAL_OFFSET" : "SURFACE_VERTICAL_OFFSET", n))));
+        if (draft.Catalogue.Family == "road_bridges" && draft.BridgeRailingOffsets() != null)
             Children.Add(Pair(
                 Number("Left", "Left railing offset (m)", "Position left of the deck centre. Enter zero or a negative distance.",
                     () => draft.BridgeRailingOffsets()?.Left, n => draft.SetBridgeRailingOffsets(n!.Value, draft.BridgeRailingOffsets()!.Value.Right)),

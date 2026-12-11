@@ -15,7 +15,8 @@ internal sealed class DefinitionSave
     {
         string root=draft.Root,source=draft.Source.Path,text=draft.PreviewText(),sourceFolder=draft.AssetFolder;
         var assets=new Dictionary<string,byte[]>(draft.LayoutAssets,StringComparer.OrdinalIgnoreCase);
-        if(draft.Family=="footpaths"&&(draft.GeneratedLayoutIcon??draft.BareIcon) is {} pathIcon&&draft.Get("ICON") is string iconName)assets[iconName]=pathIcon;
+        // Road layouts publish renderer-owned icons through their own path.
+        if(draft.Family!="roads"&&draft.Layout is not {Bridge:true})text=WithDraftIcon(draft,text,assets);
         foreach(var model in draft.BridgeModels) {
             string name=draft.Get(model.Key)??throw new IOException("Missing bridge model filename: "+model.Key);
             if(assets.TryGetValue(name,out var existing)&&!existing.SequenceEqual(model.Value))throw new IOException("Conflicting assets named "+name);
@@ -104,7 +105,20 @@ internal sealed class DefinitionSave
             foreach(var preview in RoadLayoutRenderer.ExportBridgePreviews(draft,text,iconBridge.BridgeType?.IconStamp))assets[preview.Key]=preview.Value;
             text=InfrastructureEdit.Set(text,"ICON","icon.png");
         }
-        else if(draft.GeneratedLayoutIcon is {} generated){assets["icon.png"]=generated;text=InfrastructureEdit.Set(text,"ICON","icon.png");}
+        else text=WithDraftIcon(draft,text,assets);
+        foreach(var model in draft.BridgeModels) {
+            string name=draft.Get(model.Key)??throw new IOException("Missing bridge model filename: "+model.Key);
+            if(assets.TryGetValue(name,out var existing)&&!existing.SequenceEqual(model.Value))throw new IOException("Conflicting assets named "+name);
+            assets[name]=model.Value;
+        }
+        return new(draft,text,assets,copySource,firstSaveRoad);
+    }
+    // Cost projection and Save must resolve detached icons identically. In
+    // particular, a new definition can have a selected icon before any files
+    // exist on disk. Existing unchanged icons keep their authored path.
+    private static string WithDraftIcon(DefinitionDraft draft,string text,Dictionary<string,byte[]> assets)
+    {
+        if(draft.GeneratedLayoutIcon is {} generated){assets["icon.png"]=generated;text=InfrastructureEdit.Set(text,"ICON","icon.png");}
         else if(draft.BareIcon!=null || draft.Get("POWER_MODE")!=InfrastructureEdit.Value(draft.Source.Original,"POWER_MODE")) {
             byte[] bare=DefinitionIcon.Prepare(draft.LoadBare()),composite=bare;
             if(draft.Layout==null) {
@@ -116,12 +130,7 @@ internal sealed class DefinitionSave
             }
             assets["icon.png"]=composite;text=InfrastructureEdit.Set(text,"ICON","icon.png");
         }
-        foreach(var model in draft.BridgeModels) {
-            string name=draft.Get(model.Key)??throw new IOException("Missing bridge model filename: "+model.Key);
-            if(assets.TryGetValue(name,out var existing)&&!existing.SequenceEqual(model.Value))throw new IOException("Conflicting assets named "+name);
-            assets[name]=model.Value;
-        }
-        return new(draft,text,assets,copySource,firstSaveRoad);
+        return text;
     }
     private static string Hash(string path){using var input=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(input));}
     private static bool IsAsset(string path)=>AssetExtensions.Contains(Path.GetExtension(path));

@@ -7,7 +7,7 @@ internal static class AssemblySpecialParts
 {
     internal static IEnumerable<AssemblyPart> Read(string family, JsonObject appearance)
     {
-        if (family == "road_bridges")
+        if (family is "road_bridges" or "rail_bridges")
         {
             var tokens = Object(appearance, "requiredToken");
             foreach (string model in BridgeStructure.ModelTokens)
@@ -55,7 +55,7 @@ internal static class AssemblySpecialParts
     // Validate effective paths against the pending transaction. Blank bridge INIs can
     // supply missing requiredToken fields. BridgePresetCatalogue resolves both sources
     // relative to the preset directory and accepts only bare asset filenames.
-    internal static void ValidateBridge(JsonObject entry, string folder, IReadOnlyDictionary<string, byte[]> assets)
+    internal static void ValidateBridge(JsonObject entry, string folder, IReadOnlyDictionary<string, byte[]> assets, bool railBridge = false)
     {
         string FileName(string? name, string role)
         {
@@ -68,18 +68,20 @@ internal static class AssemblySpecialParts
         string template = Encoding.UTF8.GetString(assets[templateName]).TrimStart('\uFEFF');
         var tokens = Object(entry, "requiredToken");
         string? Effective(string key) => EffectiveToken(tokens, key, template);
-        foreach (string key in new[] { "DECK_VERTICAL_OFFSET", "SURFACE_VERTICAL_OFFSET" })
+        foreach (string key in railBridge ? new[] { "DECK_VERTICAL_OFFSET", "TRACK_VERTICAL_OFFSET" } : new[] { "DECK_VERTICAL_OFFSET", "SURFACE_VERTICAL_OFFSET" })
             if (Effective(key) is { Length: > 0 } number && !DefinitionFieldContract.ValidNumber(key, number))
                 throw new InvalidDataException("Invalid bridge offset in $" + key + ".");
         bool sides = Effective("ALLOW_MERGE") != null || !string.IsNullOrWhiteSpace(Effective("SIDE_OFFSETS"))
             || BridgeStructure.ModelTokens.Where(key => key.EndsWith("_SIDE", StringComparison.Ordinal))
                 .Any(key => Effective(key) != null || Effective(key.Replace("MODEL", "MATERIAL", StringComparison.Ordinal)) != null);
-        if (sides && Effective("ALLOW_MERGE") == null)
+        if (!railBridge && sides && Effective("ALLOW_MERGE") == null)
             throw new InvalidDataException("Bridge railings require $ALLOW_MERGE.");
         if (Effective("SIDE_OFFSETS") is { Length: > 0 } offsets)
             BridgeStructure.ScaleOffsets(offsets, 1);
         foreach (string model in BridgeStructure.ModelTokens)
         {
+            if (railBridge && model.EndsWith("_SIDE", StringComparison.Ordinal) &&
+                Effective(model) == null && Effective(model.Replace("MODEL", "MATERIAL", StringComparison.Ordinal)) == null) continue;
             if (!sides && model.EndsWith("_SIDE", StringComparison.Ordinal)) continue;
             string material = model.Replace("MODEL", "MATERIAL", StringComparison.Ordinal);
             FileName(Effective(model), "$" + model);

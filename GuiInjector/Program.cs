@@ -16,7 +16,7 @@ internal static class Program
         if(args.Contains("--launcher-mode-test"))return LauncherModeTests.Run(args);
         if(args.Contains("--rail-definition-editor-test")) {
             try { return RailDefinitionEditorTests.Run(Argument(args,"--runtime-root")??throw new ArgumentException("--runtime-root required"),
-                Argument(args,"--output")??throw new ArgumentException("--output required")); }
+                Argument(args,"--output")??throw new ArgumentException("--output required"),Argument(args,"--catalogue")); }
             catch(Exception error){Console.Error.WriteLine(error);return 1;}
         }
         if(args.Contains("--utility-definition-editor-test")) {

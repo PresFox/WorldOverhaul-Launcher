@@ -171,7 +171,7 @@ public sealed partial class MainWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException) { return null; }
     }
 
-    private Control RailClassCard(RailClassEntry entry, string[] groups, Action edit, List<Bitmap> images)
+    private Control RailClassCard(RailClassEntry entry, string[] groups, Action edit, List<Bitmap> images, bool picking = false)
     {
         var body = new Grid { RowDefinitions = new("Auto,Auto,*,Auto") };
         body.Children.Add(CatalogueCardHeader(entry.Name, "rail", "Rail class", false, entry.Id));
@@ -195,12 +195,21 @@ public sealed partial class MainWindow
         Grid.SetRow(art, 1);
         body.Children.Add(art);
         var facts = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
+        if (picking) {
+            facts.Children.Add(CatalogueFacts([("ID", entry.Id)], false));
+            if (RailClassMaximumTrackSpeed(entry) is {} speed)
+                facts.Children.Add(CatalogueFacts([("Max. track speed", $"{speed:0.###} km/h")], false));
+        }
         facts.Children.Add(CatalogueFacts([("Gauge", $"{entry.Gauge:0.###} m"), ("Track width", $"{entry.TrackWidth:0.###} m")], false));
         facts.Children.Add(CatalogueFacts([("Min. radius", $"{entry.MinimumRadius:0.###} m"), ("Max. slope", $"{entry.MaximumGrade:0.###}%")], false));
         facts.Children.Add(CatalogueFacts([("Vehicle group", string.Join(" · ", groups))], false));
         Grid.SetRow(facts, 2);
         body.Children.Add(facts);
-        var button = CatalogueEditButton(entry.Name + " (" + entry.Id + ")", edit, "EditRailClass_" + entry.Id);
+        var button = picking ? EditorActionButton("Choose", edit) : CatalogueEditButton(entry.Name + " (" + entry.Id + ")", edit, "EditRailClass_" + entry.Id);
+        if (picking) {
+            button.Name = "ClassPick_" + entry.Id;
+            AutomationProperties.SetName(button, "Choose " + entry.Name + " (" + entry.Id + ")");
+        }
         button.HorizontalAlignment = HorizontalAlignment.Left;
         var footer = CatalogueCardFooter(button, false);
         Grid.SetRow(footer, 3);
