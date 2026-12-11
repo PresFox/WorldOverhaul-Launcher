@@ -99,15 +99,6 @@ public sealed partial class MainWindow
             Border? laneFilterSlot=null;
             if(fullWindow||electricity) {
                 var content=new Grid {RowDefinitions=new(compactRoad?"Auto,*,Auto,280":electricity?"Auto,*,220":"Auto,*"),RowSpacing=compactRoad?DefinitionEditorHeader.ContentSpacing:16,Margin=new(compactRoad?DefinitionEditorHeader.PageInset:24)};
-                if(electricity)content.LayoutUpdated+=(_,_)=> {
-                    // Let the ordinary settings fit before giving spare height to the preview.
-                    // Expanded sections and small windows retain the settings scrollbar.
-                    double available=content.Bounds.Height-headerArea.Bounds.Height-2*content.RowSpacing;
-                    if(available<=0)return;
-                    double height=Math.Floor(Math.Clamp(available-editorPage.DesiredSize.Height,160,240));
-                    if(content.RowDefinitions[2].Height.Value!=height)
-                        content.RowDefinitions[2].Height=new GridLength(height);
-                };
                 if(compactRoad){content.RowDefinitions[1].MinHeight=roadBridge?260:220;content.RowDefinitions[3].MinHeight=180;}
                 windowContent=content;
                 content.Children.Add(headerArea);
@@ -311,6 +302,18 @@ public sealed partial class MainWindow
             var cost=lineCosts??Section("Construction cost",true);
             var lineDefinition=electricity?Section("Definition settings",true):null;
             var advanced=ramp?new StackPanel():compactRoad?new StackPanel {Spacing=8}:Section(electricity?"Advanced settings":"Advanced edits",false);
+            if(electricity && windowContent is {} lineContent)lineContent.LayoutUpdated+=(_,_)=> {
+                double available=lineContent.Bounds.Height-headerArea.Bounds.Height-2*lineContent.RowSpacing;
+                if(available<=0)return;
+                // Reserve the ordinary rows and the Advanced heading. Its expanded fields can scroll.
+                double required=editorPage.DesiredSize.Height;
+                if(settingsPage.IsVisible && advanced.IsVisible)required-=advanced.DesiredSize.Height;
+                double height=Math.Floor(settingsPage.IsVisible
+                    ? Math.Max(0,available-required)
+                    : Math.Clamp(available-required,160,240));
+                if(lineContent.RowDefinitions[2].Height.Value!=height)
+                    lineContent.RowDefinitions[2].Height=new GridLength(height);
+            };
             var models=ramp||electricity?new StackPanel():compactRoad?new StackPanel {Spacing=8}:Section("Models & textures",false);
             if(!electricity) {
                 var warning=Text("Warning: changing models and textures without modding experience has a high chance of making this definition unusable or causing crashes.");warning.Foreground=Brush.Parse("#B02018");models.Children.Add(warning);

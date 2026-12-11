@@ -4,8 +4,10 @@ Generate icon takes a native right-side elevation of the selected pylon or a
 cable and its matching portal. A separate band across the top shows the
 capacity in MW. The underground line viewer shows a 30 m buried cable specimen
 with portals at the ends. One catalogue selection supplies the entire set.
-The pinned viewer adjusts its height to give the settings more room. The Debug
-builds were installed in gameDev and the 7.1 MW cable editor was launched.
+The Line settings tab reserves space through the Advanced settings heading
+and gives the remaining height to the viewer. Expanding Advanced settings adds
+its fields to the scrollable area. The Debug builds were installed in gameDev
+and the 7.1 MW cable editor was launched.
 Tests and visual checks were skipped.
 
 The model chooser searches the catalogue name, model ID and source. It filters
