@@ -2107,7 +2107,7 @@ bool BuildDomainData(DefinitionDraft& definition, std::vector<RegistryIssue>& is
         data.maximumSlopeComponent = FloatValue(definition, L"MAX_SLOPE_COMPONENT").value_or(data.maximumSlopeComponent);
         data.style = StringValue(definition, L"FENCE_STYLE") == L"PANEL" ? 1 : 0;
         data.centerlineSampleSpacingMeters = FloatValue(definition, L"CENTERLINE_SAMPLE_SPACING").value_or(2.0f);
-        data.placementClearanceRadiusMeters = FloatValue(definition, L"PLACEMENT_CLEARANCE_RADIUS").value_or(2.0f);
+        data.placementClearanceRadiusMeters = FloatValue(definition, L"PLACEMENT_CLEARANCE").value_or(0.5f);
         data.verticalOffsetMeters = FloatValue(definition, L"VERTICAL_OFFSET").value_or(-0.05f);
         data.minimumRadiusMeters = FloatValue(definition, L"MINIMUM_RADIUS").value_or(0.1f);
         data.maximumSelectableRadiusMeters = FloatValue(definition, L"MAXIMUM_SELECTABLE_RADIUS").value_or(200.0f);
@@ -2148,7 +2148,7 @@ bool ValidateFenceDirectives(const DefinitionDraft& definition,
         L"BLUEPRINT_TEXTURE", L"FENCE_STYLE"};
     static const std::unordered_set<std::wstring> scalars{
         L"CENTERLINE_SAMPLE_SPACING",
-        L"PLACEMENT_CLEARANCE_RADIUS", L"VERTICAL_OFFSET", L"MINIMUM_RADIUS",
+        L"PLACEMENT_CLEARANCE", L"VERTICAL_OFFSET", L"MINIMUM_RADIUS",
         L"MAXIMUM_SELECTABLE_RADIUS", L"INITIAL_CURVE_RADIUS", L"MAX_SLOPE_COMPONENT", L"TEXTURE_V_SCALE"};
     static const std::unordered_set<std::wstring> phaseTokens{
         L"PHASE", L"AMOUNT_BASIS", L"COST_RESOURCE",
@@ -2166,6 +2166,8 @@ bool ValidateFenceDirectives(const DefinitionDraft& definition,
                 definition.internalName + L" -> $" + token + L" " + reason);
             return false;
         };
+        if (token == L"PLACEMENT_CLEARANCE_RADIUS")
+            return fail(L"is no longer supported; use $PLACEMENT_CLEARANCE (the margin in metres, default 0.5)");
         if (!strings.contains(token) && !scalars.contains(token) && !integer &&
             !classification && token != L"DISABLED" && token != L"IS_NATIVE") return fail(L"is not a supported fence directive");
         const std::wstring singleton = classification
@@ -2180,7 +2182,7 @@ bool ValidateFenceDirectives(const DefinitionDraft& definition,
             if (value != L"PANEL" && value != L"MESH") return fail(L"expects PANEL or MESH");
         } else if (scalars.contains(token)) {
             const auto value = ParseFloat(directive.arguments.front());
-            if (token == L"MAX_SLOPE_COMPONENT") {
+            if (token == L"MAX_SLOPE_COMPONENT" || token == L"PLACEMENT_CLEARANCE") {
                 if (!value || *value < 0) return fail(L"expects a nonnegative finite number");
             } else if (!value || (token != L"VERTICAL_OFFSET" && *value <= 0))
                 return fail(token == L"VERTICAL_OFFSET" ? L"expects a finite number" : L"expects a positive finite number");

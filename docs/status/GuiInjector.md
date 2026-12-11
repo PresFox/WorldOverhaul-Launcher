@@ -1,3 +1,18 @@
+## Utility definition editors (11 December 2026)
+
+Water, sewage, heating, industrial pipes, aggregate conveyors, bulk conveyors
+and fences share the two-tab electricity layout. Plumbing roles can be selected
+independently. Bundled models change together. Definition-owned recipes survive
+model changes, and conveyor costs follow the era of the catalogue set.
+
+All 59 installed definitions passed native cost projection. Their 236
+family/era scenes assembled and staged offline. Fifteen representative native
+previews were captured on both tabs. Eight isolated edit, save and reopen cases
+covered all seven types, including a priced fence and an instant-build fence.
+The launcher, native viewer and definition validator were deployed to gameDev.
+The broader editor-token suite still encounters the existing monorail validator
+error for BRIDGE_BUILDING_SIDE_CLEARANCE with both the previous and new builds.
+
 ## Electricity line editor (11 December 2026)
 
 Generate icon takes a native right-side elevation of the selected pylon or a

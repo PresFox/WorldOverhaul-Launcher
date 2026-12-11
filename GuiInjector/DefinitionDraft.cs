@@ -196,12 +196,19 @@ internal sealed class DefinitionDraft
         if(OtherDefinitions().Any())throw new IOException("Each definition must have its own folder. Move this definition and its assets into a separate folder before saving.");
         Layout?.ValidateSave();
         // Catalogue-owned families have no editable definition recipe.
-        if(Family is not ("conveyors" or "factory_connections")&&!ConstructionResourceEdits.HasWorkers(Text))
+        if(Family is not ("conveyors" or "factory_connections")&&Get("INSTANT_CONSTRUCTION")==null&&!ConstructionResourceEdits.HasWorkers(Text))
             throw new IOException("Add workers with a workday amount greater than zero to at least one construction phase before saving.");
         if(Family=="fences") {
-            double Number(string key){if(!double.TryParse(Get(key),NumberStyles.Float,CultureInfo.InvariantCulture,out var n)||!double.IsFinite(n)||Math.Abs(n)>float.MaxValue||(key!="VERTICAL_OFFSET"&&n<=0))throw new IOException("Invalid "+Label(key));return n;}
-            foreach(string key in new[]{"CENTERLINE_SAMPLE_SPACING","PLACEMENT_CLEARANCE_RADIUS","VERTICAL_OFFSET","MINIMUM_RADIUS","INITIAL_CURVE_RADIUS","MAXIMUM_SELECTABLE_RADIUS"})Number(key);
-            if(Number("MINIMUM_RADIUS")>Number("INITIAL_CURVE_RADIUS")||Number("INITIAL_CURVE_RADIUS")>Number("MAXIMUM_SELECTABLE_RADIUS"))throw new IOException("Fence radii must satisfy minimum ≤ initial ≤ maximum.");
+            // The native fence reader supplies these values when a definition omits them.
+            double Number(string key,double fallback) {
+                if(Get(key) is not {} text)return fallback;
+                if(!DefinitionFieldContract.ValidNumber(key,text))throw new IOException("Invalid "+Label(key));
+                return double.Parse(text,CultureInfo.InvariantCulture);
+            }
+            Number("PLACEMENT_CLEARANCE",0.5);Number("CENTERLINE_SAMPLE_SPACING",2);Number("VERTICAL_OFFSET",-0.05);
+            double initial=Number("INITIAL_CURVE_RADIUS",10);
+            if(Number("MINIMUM_RADIUS",0.1)>initial||initial>Number("MAXIMUM_SELECTABLE_RADIUS",200))
+                throw new IOException("Fence radii must satisfy minimum ≤ initial ≤ maximum.");
         }
     }
     internal string SaveReview()

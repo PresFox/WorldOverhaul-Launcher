@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Threading;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -16,7 +17,10 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
     readonly Action<string> log;
     readonly string scratch=Path.Combine(Path.GetTempPath(),"wo-definition-preview-"+Guid.NewGuid().ToString("N"));
     IReadOnlyList<DefinitionPreviewAsset> choices=[];
-    bool refreshing;
+    bool refreshing, refreshQueued, disposed;
+    string currentEra="default";
+    string? utilityScene;
+    static bool HasAssembledScene(string family) => family=="electricity" || UtilityDefinitionSettings.Supports(family);
     string? shownId;
     (string Era,string? Model,string? Variant,string? Distance,string Category,string Subcategory,
         string? Burial,string? Sampling,string? PortalThreshold)? lineScene;
@@ -25,7 +29,7 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
     {
         this.draft=draft;this.log=log;Name="DefinitionAssetPreview";
         preview=new NativeAssetPreview(gameRoot,headless);
-        if(draft.Family=="electricity") {
+        if(HasAssembledScene(draft.Family)) {
             status.IsVisible=false;
             SetDock(status,Dock.Top);Children.Add(status);
         }else {
@@ -37,9 +41,21 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
         }
         Children.Add(preview);
         Refresh(era);
+        if(HasAssembledScene(draft.Family))draft.TextChanged+=QueueRefresh;
+    }
+    void QueueRefresh()
+    {
+        if(disposed||refreshQueued)return;
+        refreshQueued=true;
+        Dispatcher.UIThread.Post(()=> {
+            refreshQueued=false;
+            if(!disposed)Refresh(currentEra);
+        });
     }
     internal void Refresh(string era, bool reloadModel = false)
     {
+        if(disposed)return;
+        currentEra=era;
         string? previous=(selection.SelectedItem as DefinitionPreviewAsset)?.Id;
         try {
             if(draft.Family=="electricity") {
@@ -51,15 +67,31 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
                 status.IsVisible=false;
                 return;
             }
+            if(HasAssembledScene(draft.Family)) {
+                string key=UtilityDefinitionPreviewScene.PreviewKey(draft,era);
+                if(utilityScene==key&&!reloadModel)return;
+                preview.ShowScene(UtilityDefinitionPreviewScene.Build(draft,era),preserveView:false);
+                utilityScene=key;
+                status.IsVisible=false;
+                return;
+            }
             choices=DefinitionPreviewAssets.Read(draft,era,scratch);
             refreshing=true;selection.ItemsSource=choices;
             selection.SelectedItem=choices.FirstOrDefault(x=>x.Id==previous)??choices.FirstOrDefault();
             refreshing=false;Show();
         } catch(Exception error) {
             refreshing=false;status.IsVisible=true;status.Text="Asset preview unavailable: "+error.Message;log(status.Text);
-            if(draft.Family=="electricity"){lineScene=null;preview.ShowScene(new([]));}
+            if(HasAssembledScene(draft.Family)){lineScene=null;utilityScene=null;preview.ShowScene(new([]));}
         }
     }
+    internal Task<byte[]> CaptureModelPreviewAsync()
+    {
+        Refresh(currentEra);
+        if (utilityScene == null)
+            throw new InvalidOperationException("Choose a valid model before generating an icon.");
+        return preview.CaptureModelPreviewAsync();
+    }
+
     void Show()
     {
         if(selection.SelectedItem is not DefinitionPreviewAsset asset) {
@@ -72,6 +104,9 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
     }
     public void Dispose()
     {
+        if(disposed)return;
+        disposed=true;
+        draft.TextChanged-=QueueRefresh;
         preview.Dispose();
         // The native host owns immutable copies before upload. Deferred reads may still
         // be staging; deleting source scratch is best-effort and never affects authored files.

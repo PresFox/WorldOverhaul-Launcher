@@ -13,15 +13,15 @@ internal static class DefinitionCatalogueCostTests
             string text="$PRIMARY_MODEL water_pipe_1\n$PHASE BUILD\n# manual values\n$AMOUNT_BASIS SEGMENT_LENGTH\n$COST_RESOURCE steel 10\n$FUTURE_PHASE_FIELD retained\n$PHASE BUILD\n$AMOUNT_BASIS SEGMENT_LENGTH\n$COST_RESOURCE steel 4\n";
             var source=new InfrastructureDefinition(Path.Combine(root,"definition.ini"),"Test","","",false,text);
             var draft=new DefinitionDraft(Path.Combine(root,"config/infrastructure"),"pipes",source);
-            try {draft.Set("PRIMARY_MODEL","water_pipe_2");throw new Exception("Ambiguous repeated phases were silently adjusted.");}catch(IOException){}
-            if(draft.Text!=text)throw new Exception("Ambiguous selection changed the draft.");
-            // A repeat with distinct rendering metadata is unambiguous: change
-            // only the unmarked contribution and preserve the other occurrence.
+            draft.Set("PRIMARY_MODEL","water_pipe_2");
+            if(draft.Text!=text.Replace("water_pipe_1","water_pipe_2"))throw new Exception("Utility selection changed definition-owned repeated phases.");
+            // Native utility lowering does not treat non-era model recipes as
+            // baked-in contributions. Preserve authored render channels and costs.
             text=text.Replace("$COST_RESOURCE steel 4","$SHOW 1\n$COST_RESOURCE steel 4");
             source=new InfrastructureDefinition(source.Path,"Test","","",false,text);
             draft=new DefinitionDraft(Path.Combine(root,"config/infrastructure"),"pipes",source);
             draft.Set("PRIMARY_MODEL","water_pipe_2");
-            if(!draft.Text.Contains("steel 13")||!draft.Text.Contains("steel 4")||!draft.Text.Contains("$FUTURE_PHASE_FIELD retained")||!draft.Text.Contains("# manual values"))throw new Exception("Selection delta lost manual or repeated phase data.");
+            if(draft.Text!=text.Replace("water_pipe_1","water_pipe_2"))throw new Exception("Utility selection changed authored costs or phase metadata.");
             string once=draft.Text;draft.Set("PRIMARY_MODEL","water_pipe_2");if(draft.Text!=once)throw new Exception("Repeated selection applied the delta twice.");
             draft.Set("PRIMARY_MODEL","water_pipe_1");if(draft.Text!=text)throw new Exception("Reverse selection did not restore base.");
             File.WriteAllText(path,JsonSerializer.Serialize(new {eraSupported=1,plumbing=new[]{Entry(1,2),Entry(2,5)}}));

@@ -1,5 +1,13 @@
 # NativeViewer status
 
+## Utility definition previews (11 December 2026)
+
+The definition editors use the line terrain and native underground mode for
+assembled utility runs. Square asset captures refit the line to the icon frame
+before restoring the editor camera. The gameDev build was installed after
+native captures of 15 definitions and a heating icon with both ends and all
+four supports visible.
+
 ## Electricity line terrain and framing (2026-12-11)
 
 Cable line previews switch to the native underground lighting and translucent

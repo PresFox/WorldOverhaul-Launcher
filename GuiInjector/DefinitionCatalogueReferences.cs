@@ -34,13 +34,16 @@ internal static class DefinitionCatalogueReferences
         if(catalogue==null||previous==next||family is "conveyors" or "factory_connections")return text;
         var entries=CatalogueFiles.Read(runtimeRoot,catalogue,footpath:family=="footpaths")
             .SelectMany(file=>file.Entries.EnumerateArray().Select(entry=>(Entry:entry,file.EraSupported))).ToArray();
+        if(catalogue is "plumbing" or "heating" or "industrial_pipes" or "fences" or "electricity") {
+            // These definitions own their base phases. The native registry composes any era additions.
+            if(entries.Count(e=>Reference(family,catalogue,e.Entry)==next)!=1)
+                throw new IOException("Missing or ambiguous catalogue entry: "+next);
+            return text;
+        }
         List<RoadPhase> Recipe(string? id) {
             if(string.IsNullOrEmpty(id))return [];
             var found=entries.Where(e=>Reference(family,catalogue,e.Entry)==id).ToArray();
             if(found.Length!=1)throw new IOException("Missing or ambiguous catalogue entry: "+id);
-            // Era recipes are appended by the registry. Singleton selections
-            // contribute one logical use, retaining each authored amount basis;
-            // geometry and the definition cost modifier are applied downstream.
             return found[0].EraSupported?[]:RoadCatalogue.Phases(found[0].Entry);
         }
         return RoadLayoutDraft.ApplyRecipeDelta(text,Recipe(previous),Recipe(next),newline);

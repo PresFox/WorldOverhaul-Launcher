@@ -11,6 +11,7 @@ internal sealed partial class AssemblyDraft : IDisposable
     internal JsonObject Data { get; }
     internal bool IsNew { get; }
     internal bool IsBlank { get; }
+    internal string? SavedId { get; private set; }
     internal readonly string OriginalId, Folder;
     internal readonly Dictionary<string,byte[]> OriginalFiles;
     readonly JsonObject original;
@@ -411,6 +412,7 @@ internal sealed partial class AssemblyDraft : IDisposable
         replacements.RemoveUnused(data,assets,OriginalFiles.Keys);
         if(Catalogue.Family=="road_bridges") AssemblySpecialParts.ValidateBridge(data,Folder,assets);
         Catalogue.Publish(this,data,assets);
+        SavedId = Catalogue.Id(data);
     }
     public void Dispose()
     {

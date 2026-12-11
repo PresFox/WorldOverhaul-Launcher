@@ -1334,6 +1334,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 fitted.set_mode("center-orbit");
                 fitted.set_bridge_asset_view(*bridge_asset_bounds,1.f);
                 capture_camera=fitted.camera();
+            }else if(command=="captureAssetPreview" && electricity_line_active()){
+                auto fitted=controller;
+                fitted.set_mode("center-orbit");
+                fitted.set_electricity_line_view(*electricity_line_bounds,1.f);
+                capture_camera=fitted.camera();
             }
             float plan_width=0;
             if(light_top){
