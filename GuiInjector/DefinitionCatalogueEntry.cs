@@ -14,6 +14,22 @@ internal sealed record DefinitionCatalogueEntry(
 {
     private const int MaximumPreviewBytes = 8 * 1024 * 1024;
 
+    internal static string BrowserFamily(string family, InfrastructureDefinition definition) =>
+        family == "rail_bridges" &&
+        RailDefinitionKind.IsElevatedGuideway(family, InfrastructureDefinitions.Directives(definition.Original)
+            .FirstOrDefault(directive => directive.Key == "$RAIL_CLASS").Value)
+            ? "rails" : family;
+
+    internal static IEnumerable<(string Family, InfrastructureDefinition Definition)> ReadScope(
+        string root, IReadOnlyList<string> families)
+    {
+        var storageFamilies = families.Contains("rails") && !families.Contains("rail_bridges")
+            ? families.Append("rail_bridges") : families;
+        return storageFamilies.SelectMany(family => InfrastructureDefinitions.Read(root, family)
+            .Where(definition => families.Contains(BrowserFamily(family, definition)))
+            .Select(definition => (family, definition)));
+    }
+
     internal static DefinitionCatalogueEntry From(string family, InfrastructureDefinition definition)
     {
         var directives = InfrastructureDefinitions.Directives(definition.Original);
@@ -91,6 +107,11 @@ internal sealed record DefinitionCatalogueEntry(
             case "rails":
             case "rail_bridges":
                 string railClass = Label(Value("RAIL_CLASS"));
+                if (RailDefinitionKind.IsElevatedGuideway(family, Value("RAIL_CLASS")))
+                {
+                    tile = TileFor("rails");
+                    type = railClass + " guideway";
+                }
                 string power = Value("POWER_MODE") switch
                 {
                     "NONE" => "Unelectrified",

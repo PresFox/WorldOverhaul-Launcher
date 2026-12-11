@@ -14,18 +14,31 @@ internal static class RailBridgeTypePicker
     {
         if (draft.Family != "rail_bridges") throw new IOException("Choose a rail bridge definition.");
         string runtime = Directory.GetParent(draft.Root)!.Parent!.FullName;
-        if (await ChooseAsync(owner, runtime, draft) is not {} selected) return false;
+        bool guideway = RailDefinitionKind.IsElevatedGuideway(draft.Family, draft.Get("RAIL_CLASS"));
+        if (await ChooseAsync(owner, ReadChoices(runtime, guideway), guideway, draft) is not {} selected) return false;
         RailBridgeTypeApplication.Apply(draft, selected);
         return true;
     }
 
     // Creation can choose a type before making a detached identity. No choice
     // creates a folder or saves a definition; callers own the eventual editor.
-    internal static async Task<RailBridgeTypeEntry?> ChooseAsync(Window owner, string runtimeRoot, DefinitionDraft? draft = null)
+    internal static IReadOnlyList<RailBridgeTypeEntry> ReadChoices(string runtimeRoot, bool guideway) =>
+        RailBridgeTypeLibrary.Read(runtimeRoot).Where(type => SupportsScope(type, guideway)).ToArray();
+
+    internal static bool SupportsScope(RailBridgeTypeEntry type, bool guideway)
     {
-        var choices = RailBridgeTypeLibrary.Read(runtimeRoot);
+        if (type.CompatibleRailClasses.Count > 0)
+            return type.CompatibleRailClasses.Any(classId => RailDefinitionKind.IsGuidewayClass(classId) == guideway);
+        return RailDefinitionKind.IsGuidewayClass(InfrastructureEdit.Value(type.DefinitionText, "RAIL_CLASS")) == guideway;
+    }
+
+    internal static async Task<RailBridgeTypeEntry?> ChooseAsync(Window owner,
+        IReadOnlyList<RailBridgeTypeEntry> choices, bool guideway, DefinitionDraft? draft = null)
+    {
+        string noun = guideway ? "guideway" : "rail bridge";
+        string title = "Choose " + noun + " type";
         var dialog = new Window {
-            Name = "RailBridgeTypePicker", Title = "Choose rail bridge type", Width = 1040, Height = 680,
+            Name = "RailBridgeTypePicker", Title = title, Width = 1040, Height = 680,
             MinWidth = 720, MinHeight = 480, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = Brush.Parse("#F0E9D8"), Foreground = Brush.Parse("#29352F")
         };
@@ -33,11 +46,11 @@ internal static class RailBridgeTypePicker
         RailBridgeTypeEntry? selected = null;
         var body = new Grid { Margin = new Thickness(20), RowDefinitions = new("Auto,Auto,*,Auto"), RowSpacing = 12 };
         body.Children.Add(new StackPanel { Spacing = 5, Children = {
-            new TextBlock { Text = "Choose rail bridge type", FontSize = 24, FontWeight = FontWeight.SemiBold },
-            new TextBlock { Text = draft == null ? "Choose the structure for the new bridge." : "Choose the structure and icon. A lower speed limit will reduce the bridge’s maximum speed.",
+            new TextBlock { Text = title, FontSize = 24, FontWeight = FontWeight.SemiBold },
+            new TextBlock { Text = draft == null ? $"Choose the structure for the new {noun}." : $"Choose the structure and icon. A lower speed limit will reduce the {noun}’s maximum speed.",
                 FontSize = 13, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#68624F") }
         } });
-        var search = new TextBox { Name = "RailBridgeTypeSearch", Watermark = "Search bridge types…" };
+        var search = new TextBox { Name = "RailBridgeTypeSearch", Watermark = $"Search {noun} types…" };
         Grid.SetRow(search, 1); body.Children.Add(search);
         var cards = new WrapPanel { Name = "RailBridgeTypeChoices", Orientation = Orientation.Horizontal };
         var scroll = new ScrollViewer { Content = cards, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
@@ -47,7 +60,7 @@ internal static class RailBridgeTypePicker
             VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse("#68624F") };
         var cancel = new Button { Name = "CancelRailBridgeType", Content = "Cancel", IsCancel = true };
         cancel.Classes.Add("secondaryAction"); cancel.Click += (_, _) => dialog.Close((RailBridgeTypeEntry?)null);
-        var apply = new Button { Name = "SelectRailBridgeType", Content = "Select bridge type", IsDefault = true, IsEnabled = false };
+        var apply = new Button { Name = "SelectRailBridgeType", Content = guideway ? "Select guideway type" : "Select bridge type", IsDefault = true, IsEnabled = false };
         apply.Classes.Add("saveAction");
         apply.Click += (_, _) => { if (selected != null) dialog.Close(selected); };
         var footer = new Grid { ColumnDefinitions = new("*,Auto,Auto"), ColumnSpacing = 10 };
@@ -57,13 +70,13 @@ internal static class RailBridgeTypePicker
         void UpdateSelection()
         {
             apply.IsEnabled = selected != null;
-            status.Text = selected == null ? "Choose a bridge type." : "Selected: " + selected.Name;
+            status.Text = selected == null ? title + "." : "Selected: " + selected.Name;
             foreach (var (entry, tile) in tiles)
             {
                 bool active = entry == selected;
                 tile.BorderBrush = Brush.Parse(active ? "#78501F" : "#B6B39F");
                 tile.Background = Brush.Parse(active ? "#E8DEC4" : "#FFFCF3");
-                if (active) AutomationProperties.SetHelpText(tile, "Selected rail bridge type");
+                if (active) AutomationProperties.SetHelpText(tile, $"Selected {noun} type");
             }
         }
         void Filter()
@@ -72,7 +85,7 @@ internal static class RailBridgeTypePicker
             foreach (var entry in choices.Where(entry => entry.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
                 entry.Id.Contains(query, StringComparison.OrdinalIgnoreCase))) cards.Children.Add(tiles[entry]);
             scroll.Offset = default; UpdateSelection();
-            if (cards.Children.Count == 0) status.Text = choices.Count == 0 ? "No rail bridge types are installed." : "No bridge types match this search.";
+            if (cards.Children.Count == 0) status.Text = choices.Count == 0 ? $"No {noun} types are installed." : $"No {noun} types match this search.";
         }
         try
         {

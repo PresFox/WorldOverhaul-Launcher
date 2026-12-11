@@ -35,6 +35,13 @@ their recipes from their catalogue entry for the selected era.
 
 ## Rail and rail bridge definitions
 
+Open **Railways** to edit ground track, tunnels, and elevated Maglev and
+Monorail guideways. The track editor shows the gauge and track width supplied
+by the rail class. Regular tracks and guideways have no minimum-width Save
+check. Guideways retain their elevated geometry, support settings and
+construction recipes. Their INIs stay in the game's `rail_bridges` family.
+To start a guideway, choose **Create new → Elevated guideway** under Railways.
+
 **Change rail class** opens a grid of classes that support the definition’s
 form. For a bridge with a catalogue type, the grid shows only classes that
 the type accepts. Click a card to highlight it, then use **Select rail class**
@@ -74,9 +81,10 @@ separate deck and pillar phases. New bridges start with the structural recipe
 from their catalogue entry. Save checks the phases required by the rail class.
 **Generate icon** captures the assembled draft.
 
-The rail bridge **Construction cost** tab uses the full page. Use the three
+The **Construction cost** tab uses the full page for tracks and rail bridges.
+Return to Settings to see the same native preview and camera. Use the three
 era buttons above **Total** to see the estimate at the corresponding starting
-prices. The total includes the bridge and track phases present in the
+prices. The total includes the construction phases present in the
 definition, plus any construction resources supplied by the selected rail class.
 Widening the deck increases its structural workdays and materials in proportion
 to the width. Separate track and electrification phases keep their per-metre

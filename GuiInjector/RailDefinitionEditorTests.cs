@@ -17,7 +17,7 @@ namespace WorldOverhaul.Injector;
 internal static class RailDefinitionEditorTests
 {
     static readonly (string Family,string Id)[] Samples=[("rails","rail_wood"),("rails","rail_eletric"),
-        ("rails","rail_tunel"),("rail_bridges","rail_bridge"),("rail_bridges","rail_bridge_curved"),("rail_bridges","rail_bridge_monorail"),
+        ("rails","rail_tunel"),("rail_bridges","rail_bridge"),("rail_bridges","rail_bridge_curved"),("rail_bridges","rail_bridge_monorail"),("rail_bridges","rail_bridge_maglev_basic"),
         ("rail_bridges","rail_bridge_narrow_gauge_basic"),("rail_bridges","rail_bridge_narrow_gauge_curved")];
     const string TrackPhase="SOVIET_CONSTRUCTION_RAILWAY_LAYING";
     const string NarrowTrackPhase="SOVIET_CONSTRUCTION_NGRAIL_LAYING";
@@ -75,12 +75,18 @@ internal static class RailDefinitionEditorTests
                 TestRailRecipe(root,Path.Combine(root,Path.GetRelativePath(liveRoot,source.Path)));
                 passed.Add(new {Family="rails",Id="rail_recipe_regression",classAndPowerRecipe=true,editableCosts=true,productionSave=true});
             }catch(Exception error){failures.Add("rail class and power recipe: "+error.Message);Console.WriteLine("FAIL rail class and power recipe: "+error);}
+            try {
+                TestGuidewayCatalogue(root,copyRuntime);
+                passed.Add(new {Family="rail_bridges",Id="guideway_catalogue_regression",browserScope=true,typeScope=true,productionSave=true});
+            }catch(Exception error){failures.Add("guideway catalogue: "+error.Message);Console.WriteLine("FAIL guideway catalogue: "+error);}
             foreach(var entry in sources) {
                 var sample=entry.Sample;string path=Path.Combine(root,Path.GetRelativePath(liveRoot,entry.Source.Path));
                 DefinitionDraft Open()=>new(root,sample.Family,InfrastructureDefinitions.Parse(path,File.ReadAllText(path),sample.Family)!);
                 MainWindow? window=null;
                 try {
                     var original=Open();string untouched=original.Text;
+                    bool elevated=sample.Id is "rail_bridge_monorail" or "rail_bridge_maglev_basic";
+                    bool bridge=sample.Family=="rail_bridges"&&!elevated;
                     if(sample.Id.StartsWith("rail_bridge_narrow_gauge",StringComparison.Ordinal))
                         Check(RailBridgeTypeLibrary.Match(copyRuntime,original).Entry==null,"Excluded narrow-gauge structure was relabelled as a catalogue type.");
                     string selectedClass=original.Get("RAIL_CLASS")=="CONVENTIONAL_WOOD"?"CONVENTIONAL_CONCRETE":original.Get("RAIL_CLASS")=="CONVENTIONAL_CONCRETE"?"CONVENTIONAL_WOOD":original.Get("RAIL_CLASS")!;
@@ -95,26 +101,43 @@ internal static class RailDefinitionEditorTests
                     var advanced=Controls<Button>(window).Single(b=>b.Content is TextBlock t&&t.Text?.EndsWith("Advanced settings",StringComparison.Ordinal)==true);
                     var advancedBody=((StackPanel)advanced.Parent!).Children.OfType<StackPanel>().Last();Check(!advancedBody.IsVisible,"Advanced settings starts expanded.");
                     Check(!Controls<Control>(window).Any(c=>c.Name is "RailDefinitionModelCards" or "RailDefinitionAssetCards" or "InheritedRailAssets"&&Shown(c)),"Definition-local model cards leaked onto the main page.");
+                    if(elevated) Check(!Controls<Control>(window).Any(control=>control.Name=="RailBridgeSummary"),
+                        "Elevated guideway exposed the railway bridge type settings.");
                     var classSummary=Named<Control>(window,"RailClassSummary");Check(Shown(classSummary),"Rail class summary is not visible.");
                     string originalSummary=Summary(classSummary),draftName=entry.Source.Name+" regression";
                     Named<TextBox>(window,"DefinitionName").Text=draftName;Pump();
-                    Window PickClass() {
-                        Click(Named<Button>(window,"ChangeRailClass"));
-                        Wait(()=>window.OwnedWindows.Any(w=>w.Name=="RailClassPicker"),"Rail class picker did not open.");
-                        return window.OwnedWindows.Single(w=>w.Name=="RailClassPicker");
+                    if(elevated) {
+                        Check(!Controls<Button>(window).Any(button=>button.Name=="ChangeRailClass"&&Shown(button)),
+                            "Elevated guideway exposed an editable rail class.");
+                    }else {
+                        Window PickClass() {
+                            Click(Named<Button>(window,"ChangeRailClass"));
+                            Wait(()=>window.OwnedWindows.Any(w=>w.Name=="RailClassPicker"),"Rail class picker did not open.");
+                            return window.OwnedWindows.Single(w=>w.Name=="RailClassPicker");
+                        }
+                        var picker=PickClass();
+                        Click(Named<Button>(picker,"ClassPick_"+selectedClass));
+                        Check(Summary(Named<Control>(window,"RailClassSummary"))==originalSummary,"Picker selection changed the draft before confirmation. Before: "+originalSummary+"; after: "+Summary(Named<Control>(window,"RailClassSummary")));
+                        Click(Named<Button>(picker,"CancelRailClass"));Wait(()=>!picker.IsVisible,"Rail class picker did not cancel.");
+                        Check(Summary(Named<Control>(window,"RailClassSummary"))==originalSummary&&Named<TextBox>(window,"DefinitionName").Text==draftName,"Cancel changed class or lost the existing draft.");
+                        picker=PickClass();Click(Named<Button>(picker,"ClassPick_"+selectedClass));Click(Named<Button>(picker,"SelectRailClass"));
+                        Wait(()=>!picker.IsVisible,"Rail class picker did not accept.");
                     }
-                    var picker=PickClass();
-                    Click(Named<Button>(picker,"ClassPick_"+selectedClass));
-                    Check(Summary(Named<Control>(window,"RailClassSummary"))==originalSummary,"Picker selection changed the draft before confirmation. Before: "+originalSummary+"; after: "+Summary(Named<Control>(window,"RailClassSummary")));
-                    Click(Named<Button>(picker,"CancelRailClass"));Wait(()=>!picker.IsVisible,"Rail class picker did not cancel.");
-                    Check(Summary(Named<Control>(window,"RailClassSummary"))==originalSummary&&Named<TextBox>(window,"DefinitionName").Text==draftName,"Cancel changed class or lost the existing draft.");
-                    picker=PickClass();Click(Named<Button>(picker,"ClassPick_"+selectedClass));Click(Named<Button>(picker,"SelectRailClass"));
-                    Wait(()=>!picker.IsVisible,"Rail class picker did not accept.");
                     var selectedProfile=new RailClassLibrary(copyRuntime).Load().Single(p=>p.Id==selectedClass);
                     Wait(()=>Summary(Named<Control>(window,"RailClassSummary")).Contains(selectedProfile.Name,StringComparison.Ordinal),"Accepted class details did not refresh.");
                     string acceptedSummary=Summary(Named<Control>(window,"RailClassSummary"));
                     Check(acceptedSummary.Contains(selectedClass,StringComparison.Ordinal),"Class summary omits the selected class ID.");
                     Check(acceptedSummary.Contains(selectedProfile.Gauge.ToString("0.###",System.Globalization.CultureInfo.CurrentCulture),StringComparison.Ordinal),"Class summary omits the selected gauge.");
+                    if(!bridge) {
+                        var trackWidth=selectedProfile.TrackWidth.ToString("0.###",CultureInfo.CurrentCulture);
+                        Check(Controls<TextBlock>(Named<Control>(window,"RailClassSummary")).Any(t=>Shown(t)&&
+                            t.Text?.Contains("Track width",StringComparison.OrdinalIgnoreCase)==true&&
+                            t.Text.Contains(trackWidth+" m",StringComparison.Ordinal)),
+                            "The class summary does not display the inherited track width.");
+                        Check(!Controls<Control>(window).Any(c=>c.Name is "RailBridgeWidth" or "RailBridgeMinimumWidth"
+                            or "IncreaseRailBridgeWidth" or "DecreaseRailBridgeWidth"),
+                            "Track settings include bridge width controls.");
+                    }
                     if(MainWindow.RailClassMaximumTrackSpeed(selectedProfile) is double classSpeed)
                     {
                         Check(acceptedSummary.Contains(classSpeed.ToString("0.###",System.Globalization.CultureInfo.CurrentCulture),StringComparison.Ordinal),"Class summary omits maximum track speed.");
@@ -129,7 +152,7 @@ internal static class RailDefinitionEditorTests
                     Check(advancedBody.IsVisible&&Shown(modelDetails),"Model controls are not available under Advanced > Models & textures.");
                     foreach(var field in Controls<TextBox>(advancedBody).Where(c=>c.IsEffectivelyEnabled&&!c.IsReadOnly&&!string.IsNullOrEmpty(c.Name)))
                         Check(original.Get(field.Name!)!=null,"Rail Advanced invented an unauthored property: "+field.Name);
-                    if(sample.Family=="rail_bridges") {
+                    if(bridge) {
                         Check(!Summary(Named<Control>(window,"RailBridgeSummary")).Contains("Compatible rail classes",StringComparison.OrdinalIgnoreCase),"Main bridge summary still displays the catalogue compatibility list.");
                         foreach(string widthControl in new[]{"RailBridgeWidth","RailBridgeMinimumWidth","IncreaseRailBridgeWidth","DecreaseRailBridgeWidth"}) {
                             var control=Named<Control>(window,widthControl);
@@ -153,7 +176,6 @@ internal static class RailDefinitionEditorTests
                     Named<TextBox>(window,extra).Text=extraValue;
                     if(sample.Id=="rail_bridge_monorail")Named<TextBox>(window,"MAX_SPAN_LENGTH").Text="180";
                     Pump();Click(advanced);
-                    bool bridge=sample.Family=="rail_bridges";
                     var preview=Named<DefinitionAssetPreview>(window,"DefinitionAssetPreview");
                     var previewHost=(Grid)preview.Parent!;
                     var previewRow=previewHost.RowDefinitions[Grid.GetRow(preview)];
@@ -163,11 +185,9 @@ internal static class RailDefinitionEditorTests
                     Check(Shown(preview)&&settingsPreviewHeight>0,"Rail settings preview did not open.");
                     tabs.SelectedIndex=1;Pump();window.UpdateLayout();
                     Check(Shown(Named<StackPanel>(window,"RailConstructionPage"))&&!Shown(Named<StackPanel>(window,"RailLineSettings")),"Rail cost tab routing failed.");
-                    if(bridge) {
-                        Check(!Shown(preview)&&previewRow.ActualHeight<0.01,"The rail bridge cost tab did not collapse its preview row.");
-                        Check(Math.Abs(editorScroll.Bounds.Bottom-previewHost.Bounds.Height)<0.01,
-                            "The rail bridge cost tab left empty space below its scroll area.");
-                    }else Check(Shown(preview)&&previewRow.ActualHeight>0,"The track cost tab hid its preview.");
+                    Check(!Shown(preview)&&previewRow.ActualHeight<0.01,"The rail cost tab did not collapse its preview row.");
+                    Check(Math.Abs(editorScroll.Bounds.Bottom-previewHost.Bounds.Height)<0.01,
+                        "The rail cost tab left empty space below its scroll area.");
                     Check(ReferenceEquals(preview.Parent,previewHost),"Entering construction costs detached the preview.");
                     var costProjection=Named<StackPanel>(window,"EraConstructionCosts");
                     Grid[] TotalTables()=>Controls<Grid>(costProjection).Where(g=>g.Name=="ConstructionTotals").ToArray();
@@ -184,29 +204,27 @@ internal static class RailDefinitionEditorTests
                     var beforeModifier=TotalTables();
                     Named<Slider>(window,"CostModifier").Value=140;Pump();
                     var totals=WaitForTotals(beforeModifier);
-                    Check(Controls<ComboBox>(window).Any(c=>c.Name=="ConstructionViewingEra"&&Shown(c))==!bridge,
-                        "The rail bridge cost tab must replace only its own Viewing era dropdown.");
-                    if(bridge) {
-                        var selector=Named<StackPanel>(costProjection,"ConstructionEraButtons");
-                        var buttons=selector.Children.OfType<ToggleButton>().ToArray();
-                        Check(Shown(selector)&&selector.Parent is StackPanel header&&header.Children.OfType<TextBlock>().Any(t=>t.Text=="Total"),
-                            "Rail bridge price eras are missing beside Total.");
-                        Check(buttons.Select(b=>b.Content?.ToString()).SequenceEqual(new[]{"1920","1950","1980"})&&
-                            buttons.Count(b=>b.IsChecked==true)==1&&buttons[1].IsChecked==true,"Rail bridge price eras did not start on 1950.");
-                        string?[] Prices(Grid[] tables)=>tables.SelectMany(table=>table.Children.OfType<Border>()
-                            .Where(cell=>Grid.GetRow(cell)>0&&Grid.GetColumn(cell)>=table.ColumnDefinitions.Count-2)
-                            .Select(cell=>(cell.Child as TextBlock)?.Text)).ToArray();
-                        var midPrices=Prices(totals);
-                        foreach(int index in new[]{0,2,1}) {
-                            Click(buttons[index]);
-                            totals=WaitForTotals(totals);
-                            Check(buttons.Count(b=>b.IsChecked==true)==1&&buttons[index].IsChecked==true,
-                                "Rail bridge price eras lost the selected year during recalculation.");
-                            if(sample.Id=="rail_bridge") {
-                                var prices=Prices(totals);
-                                Check(prices.Length>0&&prices.All(price=>!string.IsNullOrWhiteSpace(price)&&price!="Unavailable")&&
-                                    prices.SequenceEqual(midPrices)==(index==1),"Rail bridge currency amounts did not reflect the selected era.");
-                            }
+                    Check(!Controls<ComboBox>(window).Any(c=>c.Name=="ConstructionViewingEra"&&Shown(c)),
+                        "Rail construction costs still display the Viewing era dropdown.");
+                    var selector=Named<StackPanel>(costProjection,"ConstructionEraButtons");
+                    var buttons=selector.Children.OfType<ToggleButton>().ToArray();
+                    Check(Shown(selector)&&selector.Parent is StackPanel header&&header.Children.OfType<TextBlock>().Any(t=>t.Text=="Total"),
+                        "Rail price eras are missing beside Total.");
+                    Check(buttons.Select(b=>b.Content?.ToString()).SequenceEqual(new[]{"1920","1950","1980"})&&
+                        buttons.Count(b=>b.IsChecked==true)==1&&buttons[1].IsChecked==true,"Rail price eras did not start on 1950.");
+                    string?[] Prices(Grid[] tables)=>tables.SelectMany(table=>table.Children.OfType<Border>()
+                        .Where(cell=>Grid.GetRow(cell)>0&&Grid.GetColumn(cell)>=table.ColumnDefinitions.Count-2)
+                        .Select(cell=>(cell.Child as TextBlock)?.Text)).ToArray();
+                    var midPrices=Prices(totals);
+                    foreach(int index in new[]{0,2,1}) {
+                        Click(buttons[index]);
+                        totals=WaitForTotals(totals);
+                        Check(buttons.Count(b=>b.IsChecked==true)==1&&buttons[index].IsChecked==true,
+                            "Rail price eras lost the selected year during recalculation.");
+                        if(sample.Id is "rail_bridge" or "rail_wood") {
+                            var prices=Prices(totals);
+                            Check(prices.Length>0&&prices.All(price=>!string.IsNullOrWhiteSpace(price)&&price!="Unavailable")&&
+                                prices.SequenceEqual(midPrices)==(index==1),"Rail currency amounts did not reflect the selected era.");
                         }
                     }
                     tabs.SelectedIndex=0;Pump();window.UpdateLayout();
@@ -220,7 +238,9 @@ internal static class RailDefinitionEditorTests
                     Check(Named<TextBox>(window,"MAX_SPEED").Text=="81","Tab routing lost speed edit.");
                     Check(File.ReadAllText(path)==untouched,"UI edited definition before Save.");
                     bool adjustedWidth=bridge&&FitBridgeWidth(window);
-                    Click(Controls<Button>(window).Single(b=>b.Content?.ToString()=="Save"));Wait(()=>closed,"Rail review Save did not close: "+Named<TextBlock>(window,"DefinitionEditorError").Text);
+                    var save=Controls<Button>(window).Single(b=>b.Content?.ToString()=="Save");
+                    Check(save.IsEffectivelyEnabled,"Rail settings unexpectedly blocked Save.");
+                    Click(save);Wait(()=>closed,"Rail review Save did not close: "+Named<TextBlock>(window,"DefinitionEditorError").Text);
                     string review=Path.Combine(Path.GetDirectoryName(path)!,Path.GetFileNameWithoutExtension(path)+"_injector.bak"),reviewed=File.ReadAllText(review);
                     Check(File.ReadAllText(path)==untouched,"UI review Save changed source.");
                     var draft=Open();draft.Text=reviewed;
@@ -238,6 +258,14 @@ internal static class RailDefinitionEditorTests
                     string saved=DefinitionSave.Prepare(draft).Commit();Check(Path.GetFullPath(saved).Equals(Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase),"Rail committed another path.");
                     var reopened=Open();Check(!reopened.Dirty&&reopened.Get("RAIL_CLASS")==selectedClass&&reopened.Get("MAX_SPEED")=="81"&&reopened.Get(extra)==extraValue&&reopened.Get("COST_BUILD_MODIFY")=="1.4","Rail save/reopen lost edits.");
                     Check(reopened.Get("POWER_MODE")==original.Get("POWER_MODE")&&reopened.Get("FORM")==original.Get("FORM")&&reopened.Get("INTERNAL_NAME")==sample.Id,"Rail save changed power/form/identity.");
+                    if(elevated) {
+                        Check(RailDefinitionKind.IsElevatedGuideway(reopened.Family,reopened.Get("RAIL_CLASS")),
+                            "Guideway lost its elevated classification after saving in the rail_bridges family.");
+                        string previewText=reopened.PreviewText();
+                        foreach(string key in new[]{"PRIMARY_MODEL","SECONDARY_MODEL","PILLAR_MODEL"})
+                            Check(original.Get(key) is string model&&reopened.Get(key)==model&&InfrastructureEdit.Value(previewText,key)==model,
+                                "Guideway save or preview lost its structural model: "+key);
+                    }
                     Check((reopened.Get("CURVED_ALIGNMENT")!=null)==(original.Get("CURVED_ALIGNMENT")!=null),"Rail save changed curve flag.");
                     if(sample.Id=="rail_bridge_monorail")Check(reopened.Get("PILLARS_INSIDE_BUILDINGS_ONLY")!=null&&reopened.Get("MAX_SPAN_LENGTH")=="180","Special span rule did not roundtrip.");
                     Check(OtherPhaseRecipe(untouched).Where(row=>!adjustedWidth||row.Key!="$COST_RESOURCE")
@@ -252,6 +280,9 @@ internal static class RailDefinitionEditorTests
                     _=Project(reopened,"late");Check(Hash(profile)==profileHash,"Definition editor modified shared rail profiles.");
                     window=Create(path);window.Show();Wait(()=>Controls<TabControl>(window).Any(t=>t.Name=="RailDefinitionTabs"),"Saved rail UI did not reopen.");
                     Check(Named<TextBox>(window,"MAX_SPEED").Text=="81"&&Named<TextBox>(window,"DefinitionName").Text==entry.Source.Name+" regression","Reopened UI did not show saved values.");
+                    if(elevated) Check(Shown(Named<StackPanel>(window,"RailLineSettings"))&&
+                        !Controls<Control>(window).Any(control=>control.Name is "RailBridgeSummary" or "RailBridgeMinimumWidth"),
+                        "Saved guideway did not reopen with track settings.");
                     passed.Add(new {sample.Family,sample.Id,classBefore=original.Get("RAIL_CLASS"),classAfter=selectedClass,form=reopened.Get("FORM"),power=reopened.Get("POWER_MODE"),importedModelAndMaterial=importedWidth!=null,uiReview=true,productionSave=true});
                     Console.WriteLine("PASS rail UI and production save/reopen: "+sample.Id);
                 }catch(Exception error){failures.Add(sample.Id+": "+error.Message);Console.WriteLine("FAIL "+sample.Id+": "+error);}
@@ -299,10 +330,12 @@ internal static class RailDefinitionEditorTests
                 Click(Named<Button>(picker,"ClassPick_"+id));Click(Named<Button>(picker,"SelectRailClass"));
                 Wait(()=>!picker.IsVisible&&Summary(Named<Control>(window,"RailClassSummary")).Contains(id,StringComparison.Ordinal),"Rail recipe class was not applied.");
             }
+            var save=Controls<Button>(window).Single(b=>b.Content?.ToString()=="Save");
             void Power(string mode) {
                 tabs.SelectedIndex=0;Pump();
                 Named<ComboBox>(window,"Electrification").SelectedItem=DefinitionDraft.Label(mode);Pump();
                 Check(string.IsNullOrEmpty(Named<TextBlock>(window,"DefinitionEditorError").Text),"Electrification failed: "+Named<TextBlock>(window,"DefinitionEditorError").Text);
+                Check(save.IsEffectivelyEnabled,"Track electrification unexpectedly blocked Save.");
                 tabs.SelectedIndex=1;Pump();
             }
             IEnumerable<TextBlock> CostLabels()=>Controls<TextBlock>(Named<StackPanel>(window,"RailConstructionPage"));
@@ -332,7 +365,7 @@ internal static class RailDefinitionEditorTests
             EditWorkdays(trackWorkers,.42m);
             Wait(()=>Controls<Grid>(Named<StackPanel>(window,"EraConstructionCosts")).Any(grid=>grid.Name=="ConstructionTotals"),"The updated recipe did not project construction totals.");
             Check(File.ReadAllText(path)==original,"A recipe selection or edit wrote the source before Save.");
-            Click(Controls<Button>(window).Single(b=>b.Content?.ToString()=="Save"));
+            Click(save);
             Wait(()=>closed,"Rail recipe review Save did not close the editor.");
             var draft=Open();draft.Text=File.ReadAllText(Path.Combine(folder,Path.GetFileNameWithoutExtension(path)+"_injector.bak"));
             DefinitionSave.Prepare(draft).Commit();
@@ -366,6 +399,63 @@ internal static class RailDefinitionEditorTests
             .Select(block=>InfrastructureDefinitions.Directives(block.Value))
             .Where(block=>block[0].Value is not (TrackPhase or NarrowTrackPhase or WirePhase or NarrowWirePhase))
             .SelectMany(block=>block);
+    }
+
+    static void TestGuidewayCatalogue(string root,string runtime)
+    {
+        var tracks=DefinitionCatalogueEntry.ReadScope(root,["rails"]).ToArray();
+        var bridges=DefinitionCatalogueEntry.ReadScope(root,["rail_bridges"]).ToArray();
+        var all=DefinitionCatalogueEntry.ReadScope(root,["rails","rail_bridges"]).ToArray();
+        var paths=all.Select(entry=>entry.Definition.Path).ToArray();
+        Check(paths.Distinct(StringComparer.OrdinalIgnoreCase).Count()==paths.Length&&
+            paths.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(tracks.Concat(bridges).Select(entry=>entry.Definition.Path)),
+            "Combined rail catalogue duplicated or omitted a definition.");
+
+        string[] guidewayIds=["rail_bridge_maglev_basic","rail_bridge_monorail"];
+        var guidewayTypes=RailBridgeTypePicker.ReadChoices(runtime,guideway:true).Select(type=>type.Id);
+        var bridgeTypes=RailBridgeTypePicker.ReadChoices(runtime,guideway:false).Select(type=>type.Id).ToArray();
+        Check(guidewayTypes.ToHashSet(StringComparer.Ordinal).SetEquals(guidewayIds)&&bridgeTypes.Contains("rail_bridge")&&
+            !bridgeTypes.Intersect(guidewayIds,StringComparer.Ordinal).Any(),
+            "Track and bridge type choices do not match their rail kinds.");
+
+        string? Id(InfrastructureDefinition definition)=>InfrastructureEdit.Value(definition.Original,"INTERNAL_NAME");
+        var existingIds=all.Select(entry=>Id(entry.Definition)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach(string templateId in guidewayIds) {
+            var template=tracks.Single(entry=>Id(entry.Definition)==templateId);
+            Check(template.Family=="rail_bridges"&&!bridges.Any(entry=>Id(entry.Definition)==templateId),
+                "Catalogue did not route the elevated definition to Tracks with its original storage family: "+templateId);
+            var original=new DefinitionDraft(root,template.Family,template.Definition);
+            var empty=InfrastructureCreation.Empty(root,"rail_bridges");
+            var pending=RailBridgeCreation.NewGuideway(empty,template.Definition);
+            string id=pending.Get("INTERNAL_NAME")!;
+            Check(id==empty.Get("INTERNAL_NAME")&&existingIds.Add(id)&&pending.NewDefinition&&!Directory.Exists(pending.AssetFolder),
+                "New guideway did not retain a detached, unique definition identity.");
+            Check(pending.Get("NAME")==null&&pending.Get("NAME_STR")==null&&pending.Get("IS_NATIVE")==null&&
+                pending.Get("MAINTYPE")==null&&pending.Get("SUBTYPE")==null&&pending.Source.Path==empty.Source.Path,
+                "New guideway retained source definition identity or storage metadata.");
+            string preview=pending.PreviewText();
+            foreach(string key in new[]{"PRIMARY_MODEL","SECONDARY_MODEL","PILLAR_MODEL",
+                "PRIMARY_MATERIAL","SECONDARY_MATERIAL","PILLAR_MATERIAL","BLUEPRINT_TEXTURE","ICON"})
+                Check(InfrastructureEdit.Value(preview,key) is string name&&pending.LayoutAssets.ContainsKey(name),
+                    "Detached guideway preview is missing its staged asset: "+key);
+            pending.Text=InfrastructureEdit.Set(pending.Text,"NAME_STR","\"Guideway catalogue regression "+templateId+"\"");
+            string saved=DefinitionSave.Prepare(pending).Commit();
+            var savedDefinition=InfrastructureDefinitions.Parse(saved,File.ReadAllText(saved),"rail_bridges")!;
+            var reopened=new DefinitionDraft(root,"rail_bridges",savedDefinition);
+            Check(saved==pending.Source.Path&&reopened.Get("INTERNAL_NAME")==id&&
+                DefinitionCatalogueEntry.BrowserFamily(reopened.Family,savedDefinition)=="rails",
+                "New elevated definition did not reopen under its new identity in rail_bridges.");
+            foreach(string key in new[]{"RAIL_CLASS","POWER_MODE","FORM","PILLAR_DISTANCE","TRACK_VERTICAL_OFFSET","DECK_VERTICAL_OFFSET"})
+                Check(reopened.Get(key)==original.Get(key),"Guideway creation changed "+key+" for "+templateId);
+            foreach(string key in new[]{"PRIMARY_MODEL","SECONDARY_MODEL","PILLAR_MODEL"})
+                Check(Hash(Configuration.Within(reopened.AssetFolder,reopened.Get(key)!))==
+                    Hash(Configuration.Within(original.AssetFolder,original.Get(key)!)),"Guideway creation changed model geometry: "+key);
+            Check(ConstructionResourceEdits.Phases.Matches(reopened.Text).Cast<Match>()
+                .SelectMany(match=>InfrastructureDefinitions.Directives(match.Value))
+                .SequenceEqual(ConstructionResourceEdits.Phases.Matches(original.Text).Cast<Match>()
+                    .SelectMany(match=>InfrastructureDefinitions.Directives(match.Value))),
+                "Guideway creation changed the installed construction recipe.");
+        }
     }
 
     static object TestBridgeCatalogue(string root,string runtime,string path)
@@ -607,13 +697,11 @@ internal static class RailDefinitionEditorTests
             "A previously widened guideway donor carried its width adjustment into the receiving bridge.");
 
         guideway.Text=InfrastructureEdit.Set(guideway.Text,"NAME_STR","\"Guideway cost reset regression\"");
-        FitBridgeWidth(guideway);
         string path=DefinitionSave.Prepare(guideway).Commit();
         var window=Create(path);
         try {
             window.Show();
-            Wait(()=>Controls<Button>(window).Any(button=>button.Name=="IncreaseRailBridgeWidth"),"Guideway editor did not open.");
-            Click(Named<Button>(window,"IncreaseRailBridgeWidth"));
+            Wait(()=>Controls<TabControl>(window).Any(control=>control.Name=="RailDefinitionTabs"),"Guideway editor did not open.");
             var tabs=Named<TabControl>(window,"RailDefinitionTabs");
             void ShowCosts() {tabs.SelectedIndex=1;Pump();}
             void SetPower(string mode) {
@@ -623,21 +711,21 @@ internal static class RailDefinitionEditorTests
             }
             decimal Workdays()=>Named<NumericUpDown>(window,"BaseCost0_0").Value??throw new IOException("Guideway workdays are unavailable.");
             ShowCosts();
-            decimal widenedRate=Workdays();
-            Check(widenedRate>1.8m&&Named<NumericUpDown>(window,"BaseCost0_3").Value==.015m,
-                "Widening the monorail guideway did not distinguish structure from integrated electrical costs.");
+            decimal structureRate=Workdays();
+            Check(structureRate==1.8m&&Named<NumericUpDown>(window,"BaseCost0_3").Value==.015m,
+                "The monorail guideway did not show its authored structural and integrated electrical costs.");
             SetPower("NONE");
-            Check(Math.Abs(Workdays()-widenedRate)<.000001m&&!Controls<NumericUpDown>(window).Any(control=>control.Name=="BaseCost0_3"),
+            Check(Math.Abs(Workdays()-structureRate)<.000001m&&!Controls<NumericUpDown>(window).Any(control=>control.Name=="BaseCost0_3"),
                 "Removing integrated power changed the guideway structure rate or retained its electrical cost.");
             var edit=Named<NumericUpDown>(window,"BaseCost0_0");
-            edit.Value=widenedRate+1m;edit.RaiseEvent(new RoutedEventArgs(InputElement.LostFocusEvent));Pump();
+            edit.Value=structureRate+1m;edit.RaiseEvent(new RoutedEventArgs(InputElement.LostFocusEvent));Pump();
             Click(Named<Button>(window,"ResetConstructionCosts"));
-            Check(Math.Abs(Workdays()-widenedRate)<.000001m&&!Controls<NumericUpDown>(window).Any(control=>control.Name=="BaseCost0_3"),
-                "Reset applied width scaling twice to the selected guideway donor, or restored obsolete electrical costs.");
+            Check(Math.Abs(Workdays()-structureRate)<.000001m&&!Controls<NumericUpDown>(window).Any(control=>control.Name=="BaseCost0_3"),
+                "Reset changed the guideway structural rate or restored obsolete electrical costs.");
             SetPower("INTEGRATED");
             Click(Named<Button>(window,"ResetConstructionCosts"));
-            Check(Math.Abs(Workdays()-widenedRate)<.000001m&&Named<NumericUpDown>(window,"BaseCost0_3").Value==.015m,
-                "Reset after restoring integrated power changed the wider structure or the per-length electrical cost.");
+            Check(Math.Abs(Workdays()-structureRate)<.000001m&&Named<NumericUpDown>(window,"BaseCost0_3").Value==.015m,
+                "Reset after restoring integrated power changed the structural rate or the per-length electrical cost.");
         }finally {Close(window);}
     }
 

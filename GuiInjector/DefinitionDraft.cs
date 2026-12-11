@@ -254,7 +254,8 @@ internal sealed class DefinitionDraft
                 throw new IOException("Sleeper material changed outside the editor. Reopen the railway before saving.");
         if(OtherDefinitions().Any())throw new IOException("Each definition must have its own folder. Move this definition and its assets into a separate folder before saving.");
         Layout?.ValidateSave();
-        if (Family == "rail_bridges" && RailBridgeClearance.Calculate(this).WidthError(RailBridgeWidth.Read(this).WidthMetres) is {} widthError)
+        if (Family == "rail_bridges" && !RailDefinitionKind.IsGuidewayClass(Get("RAIL_CLASS")) &&
+            RailBridgeClearance.Calculate(this).WidthError(RailBridgeWidth.Read(this).WidthMetres) is {} widthError)
             throw new IOException(widthError);
         RailBridgeTypeApplication.ValidateSelectedType(this);
         // Catalogue-owned families have no editable definition recipe.

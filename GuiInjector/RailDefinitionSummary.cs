@@ -14,9 +14,11 @@ internal sealed class RailDefinitionSummary : StackPanel
     readonly TextBlock bridgeName = new() { FontWeight = FontWeight.SemiBold };
     readonly TextBlock bridgeLimits = new();
     readonly TextBlock alignment = new() { Name = "RailBridgeAlignment" };
+    readonly bool showTrackWidth;
 
     internal RailDefinitionSummary(Button changeClass, Button? changeBridge)
     {
+        showTrackWidth = changeBridge == null;
         Spacing = 4;
         Grid.SetIsSharedSizeScope(this, true);
         Children.Add(Row("RailClassSummary", "Rail class", changeClass, className, classLimits, classSpeed));
@@ -28,6 +30,8 @@ internal sealed class RailDefinitionSummary : StackPanel
     {
         className.Text = entry == null ? id ?? "Choose a rail class" : $"{entry.Name} ({entry.Id})";
         classLimits.Text = entry == null ? "" : $"Gauge {Number(entry.Gauge)} m";
+        if (entry != null && showTrackWidth)
+            classLimits.Text += $"\nTrack width {Number(entry.TrackWidth)} m";
         classSpeed.Text = entry == null ? "" : $"Maximum track speed {Limit(MainWindow.RailClassMaximumTrackSpeed(entry), "km/h")}";
     }
 

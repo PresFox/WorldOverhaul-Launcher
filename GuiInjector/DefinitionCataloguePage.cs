@@ -213,13 +213,13 @@ public sealed partial class MainWindow
         string root = Path.Combine(ConfigRoot, "infrastructure");
         var key = (root, route);
         if (!catalogueStates.TryGetValue(key, out var state)) catalogueStates[key] = state = new();
-        var entries = new List<DefinitionCatalogueEntry>();
-        foreach (string family in families)
-        {
-            var definitions = InfrastructureDefinitions.Read(root, family);
-            UpdateInfrastructureCount(family, definitions);
-            entries.AddRange(definitions.Select(definition => DefinitionCatalogueEntry.From(family, definition)));
-        }
+        var entries = DefinitionCatalogueEntry.ReadScope(root, families)
+            .Select(item => DefinitionCatalogueEntry.From(item.Family, item.Definition)).ToList();
+        foreach (string family in families) UpdateCatalogueCount(family);
+
+        void UpdateCatalogueCount(string family) => UpdateInfrastructureCount(family, entries
+            .Where(entry => DefinitionCatalogueEntry.BrowserFamily(entry.Family, entry.Definition) == family)
+            .Select(entry => entry.Definition).ToArray());
 
         var frame = AddCatalogueFrame(out var body);
         bool Active() => currentPage == route && page.Children.Contains(frame) && leaveDefinitionEditor == null;
@@ -345,7 +345,8 @@ public sealed partial class MainWindow
                 SetStatus(ex.Message);
                 return;
             }
-            UpdateInfrastructureCount(entry.Family, entries.Where(e => e.Family == entry.Family).Select(e => e.Definition).ToArray());
+            string browserFamily = DefinitionCatalogueEntry.BrowserFamily(entry.Family, entry.Definition);
+            UpdateCatalogueCount(browserFamily);
             RenderCards();
             var updatedCard = cardList.Find(updatedEntry);
             if (updatedCard != null) updatedCard.GetVisualDescendants().OfType<ToggleSwitch>().FirstOrDefault()?.Focus();

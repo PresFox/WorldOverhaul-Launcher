@@ -28,7 +28,8 @@ public sealed partial class MainWindow
     {
         foreach(var family in InfrastructureDefinitions.Families) {
             if(!navButtons.TryGetValue("infra_"+family.Id,out var button))continue;
-            try {UpdateInfrastructureCount(family.Id,InfrastructureDefinitions.Read(Path.Combine(ConfigRoot,"infrastructure"),family.Id));}
+            try {UpdateInfrastructureCount(family.Id,DefinitionCatalogueEntry.ReadScope(Path.Combine(ConfigRoot,"infrastructure"),[family.Id])
+                .Select(item=>item.Definition).ToArray());}
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) {
                 button.Content=menu.Single(m=>m.Id=="infra_"+family.Id).Label;
                 ToolTip.SetTip(button,"Definition counts unavailable");log.WriteException("Could not count "+family.Label+" definitions",ex);

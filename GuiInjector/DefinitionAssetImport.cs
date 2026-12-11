@@ -9,7 +9,7 @@ namespace WorldOverhaul.Injector;
 internal static class DefinitionAssetImport
 {
     private static readonly Regex TextureLine=new(@"(?im)^(?<indent>[ \t]*)\$(?<kind>TEXTURE(?:_NOMIP_MTL|_MTL_NOMIP|_NOMIP|_MTL)?)[ \t]+(?<slot>\d+)[ \t]+(?<file>""[^""\r\n]+""|[^\s;#]+)(?<tail>[^\r\n]*)",RegexOptions.CultureInvariant);
-    internal static string[] Stage(DefinitionDraft draft,IReadOnlyList<string> paths)
+    internal static string[] Stage(DefinitionDraft draft,IReadOnlyList<string> paths,string? assetRoot=null)
     {
         var pending=new Dictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         string Keep(byte[] bytes,string extension) {
@@ -31,6 +31,7 @@ internal static class DefinitionAssetImport
                 // Native media references are installation-relative; keep those intact.
                 if(!kind.Contains("MTL",StringComparison.OrdinalIgnoreCase))return match.Value;
                 string texture=Path.GetFullPath(Path.Combine(folder,match.Groups["file"].Value.Trim('"')));
+                if(assetRoot!=null)texture=Configuration.Within(assetRoot,Path.GetRelativePath(assetRoot,texture));
                 if(!Path.GetExtension(texture).Equals(".dds",StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Material textures must be DDS files.");
                 string name=Keep(Read(texture),".dds");

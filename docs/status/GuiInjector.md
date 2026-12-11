@@ -103,8 +103,15 @@ Offline checks covered 21 class/power combinations and 24 structural models
 from the eight catalogue types. This revision was exercised in the preview
 installation.
 
-The track editor keeps the native preview below both settings and construction
-cost. Track previews use a 64 m specimen. Rail bridges use a
+The Railways catalogue and track editor include the elevated Maglev and
+Monorail guideways. Their storage family and bridge-form geometry are
+preserved. Tracks show their class width and use the full construction page
+with 1920, 1950 and 1980 price buttons. The native preview returns on Settings.
+In the preview installation the Monorail guideway rendered at 10 m elevation,
+and wooden track rendered on the ground. The 1950 estimates for 100 m were
+4,868 RUB and 1,834 RUB respectively.
+
+Ground track previews use a 64 m specimen. Rail bridges use a
 200 m river crossing, the class and definition geometry, and the structure
 planner. Curved spans use the same course for track, equipment and supports.
 Tunnel previews look into the entrance. Generate icon captures the staged
