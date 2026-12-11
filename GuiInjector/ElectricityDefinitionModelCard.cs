@@ -22,7 +22,8 @@ internal sealed class ElectricityDefinitionModelCard : Border, IDisposable
         this.owner = owner; this.runtimeRoot = runtimeRoot; this.draft = draft; this.selectModel = selectModel;
         Name = "ElectricityDefinitionModelCard";
         Background = Brush.Parse("#FFFEF9"); BorderBrush = Brush.Parse("#B6B39F");
-        BorderThickness = new(1); CornerRadius = new(5); Padding = new(10);
+        BorderThickness = new(1); CornerRadius = new(5); Padding = new(8);
+        Width = 320;
     }
 
     internal void Refresh(string era)
@@ -30,24 +31,26 @@ internal sealed class ElectricityDefinitionModelCard : Border, IDisposable
         this.era = era;
         Child = null;
         DisposeImages(images);
-        var body = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 10 };
         string id = draft.Get("ELECTRICITY_MODEL") ?? "";
-        body.Children.Add(Describe(id, images));
         var change = CatalogueAppearanceTable.ActionButton("ChangeElectricityModel", "Change");
-        change.VerticalAlignment = VerticalAlignment.Center;
+        change.HorizontalAlignment = HorizontalAlignment.Right;
         change.Click += async (_, _) => await Choose();
-        Grid.SetColumn(change, 1);
-        body.Children.Add(change);
-        Child = body;
+        Child = Describe(id, images, action: change);
     }
 
-    Control Describe(string id, List<Bitmap> owned, IReadOnlyList<CatalogueFile>? files = null)
+    Control Describe(string id, List<Bitmap> owned, IReadOnlyList<CatalogueFile>? files = null, Button? action = null)
     {
         var details = new StackPanel { Spacing = 4 };
-        var artwork = new Border { Width = 96, Height = 84, Padding = new(3), CornerRadius = new(3),
+        var artwork = new Border { Width = action == null ? 96 : 72, Height = action == null ? 84 : 72, Padding = new(3), CornerRadius = new(3),
             Background = Brush.Parse("#F0EEE5"), Child = Text("No preview", 11) };
-        var row = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 10 };
+        var row = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 8 };
         row.Children.Add(artwork); Grid.SetColumn(details, 1); row.Children.Add(details);
+        if (action != null) {
+            row.RowDefinitions = new("Auto,Auto");
+            row.RowSpacing = 4;
+            Grid.SetRowSpan(artwork, 2);
+            Grid.SetColumn(action, 1); Grid.SetRow(action, 1); row.Children.Add(action);
+        }
         if (string.IsNullOrWhiteSpace(id)) { details.Children.Add(Text("Choose an electricity model", 14, true)); return row; }
         try
         {

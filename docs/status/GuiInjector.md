@@ -1,5 +1,8 @@
 ## Electricity line editor (11 December 2026)
 
+The name field spans both classification columns. The model card is 320 logical
+pixels wide and keeps its Change button below the measurements.
+
 Definition settings shows the selected model's picture, dimensions and wire
 count alongside a compatible model picker. Capacity, pillar distance and
 placement clearance are editable here. Advanced settings holds the remaining
