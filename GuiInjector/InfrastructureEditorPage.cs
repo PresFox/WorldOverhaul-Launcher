@@ -542,7 +542,16 @@ public sealed partial class MainWindow
                 if(electricity&&key=="PLACEMENT_CLEARANCE")label="Placement clearance (m)";
                 if(utility){label=UtilityDefinitionSettings.Label(key);ToolTip.SetTip(input,UtilityDefinitionSettings.Help(key));}
                 var field=Field(label,input,advancedHelp:!draft.IsBasic(key));
-                if(railEditor){((key is "MAX_SPEED" or "MAX_DRIVING_SPEED" or "PILLAR_DISTANCE" or "PILLAR_SPACING" || (key=="DECK_VERTICAL_OFFSET" && !railBridge))?lineFields:advancedFields).Add(field);continue;}
+                if(railEditor) {
+                    var fields=key switch {
+                        "MAX_SPEED" or "MAX_DRIVING_SPEED" or "PILLAR_DISTANCE" or "PILLAR_SPACING"=>lineFields,
+                        "CROSSING_HEIGHT_TOLERANCE" or "MIN_HEIGHT" when elevatedGuideway=>lineFields,
+                        "DECK_VERTICAL_OFFSET" when family=="rails"=>lineFields,
+                        _=>advancedFields
+                    };
+                    fields.Add(field);
+                    continue;
+                }
                 if(utility){(UtilityDefinitionSettings.IsPrimary(family,key)?lineFields:advancedFields).Add(field);continue;}
                 if(electricity&&key is "CAPACITY_MW" or "PILLAR_DISTANCE" or "PLACEMENT_CLEARANCE")lineFields.Add(field);
                 else if(key=="SLEEPER_DISTANCE")modelFields.Add(field);
@@ -793,7 +802,8 @@ public sealed partial class MainWindow
                 void ChangeSpan(){invalid.Add("MAX_SPAN_LENGTH");Attempt(()=>{draft.SetRailBridgeSpan(spanEnabled.IsChecked==true,span.Text);invalid.Remove("MAX_SPAN_LENGTH");});}
                 spanEnabled.IsCheckedChanged+=(_,_)=>{span.IsEnabled=spanEnabled.IsChecked==true;ChangeSpan();};
                 span.TextChanged+=(_,_)=>{if(spanEnabled.IsChecked==true&&(span.Text??"")!=(draft.Get("MAX_SPAN_LENGTH")??""))ChangeSpan();};
-                advancedFields.Add(spanEnabled);advancedFields.Add(Field("Maximum span (m, 0 = unlimited)",span));
+                advancedFields.Add(spanEnabled);
+                (elevatedGuideway?lineFields:advancedFields).Add(Field("Maximum span (m, 0 = unlimited)",span));
             }
             if(family=="airports")foreach(string key in new[]{"SIDE_LIGHT_COLOR","END_LIGHT_COLOR"}) {
                 var colour=new TextBox {Name=key,Text=draft.Get(key),Watermark="R G B A (0–1)"};
@@ -857,7 +867,8 @@ public sealed partial class MainWindow
                 // Keep the operating controls and one bridge geometry row above Advanced.
                 int RailFieldOrder(Control field) => (field.Name??(field as Panel)?.Children.FirstOrDefault(c=>c.Name!=null)?.Name) switch {
                     "Railclass"=>0,"MAX_SPEED" or "MAX_DRIVING_SPEED"=>1,"Electrification"=>2,
-                    "CURVED_ALIGNMENT"=>3,"PILLAR_DISTANCE" or "PILLAR_SPACING"=>4,"DECK_VERTICAL_OFFSET"=>5,_=>6
+                    "CURVED_ALIGNMENT"=>3,"PILLAR_DISTANCE" or "PILLAR_SPACING"=>4,
+                    "CROSSING_HEIGHT_TOLERANCE" or "DECK_VERTICAL_OFFSET"=>5,"MIN_HEIGHT"=>6,"MAX_SPAN_LENGTH"=>7,_=>8
                 };
                 lineFields=lineFields.OrderBy(RailFieldOrder).ToList();
             }

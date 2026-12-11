@@ -502,6 +502,17 @@ void CameraController::set_bridge_asset_view(const ModelBounds& bounds,float asp
         constrain_guideway_zoom();
         return;
     }
+    if(guideway_limit) {
+        const auto& beam=*guideway_limit;
+        // Frame the beam broadside just above centre, with room for the
+        // signal beyond the lead cab on the right.
+        pivot_[0]=(beam.beam_start.x+beam.beam_end.x)*.5f;
+        pivot_[1]=(beam.beam_start.y+beam.beam_end.y)*.5f-4.1f;
+        pivot_[2]=(beam.beam_start.z+beam.beam_end.z)*.5f;
+        const float distance=112.f/(2.f*std::tan(viewer_vertical_fov_radians*.5f)*aspect);
+        apply_orbit(89.f*pi/180.f,17.4f*pi/180.f,std::max(distance,9.f),false);
+        return;
+    }
     const float azimuth=65*pi/180,elevation=19*pi/180;
     const auto centre=orbit_pivot();
     const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};

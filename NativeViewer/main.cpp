@@ -1335,15 +1335,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const bool rail_definition=command=="captureRailDefinitionPreview";
             const bool light_top=command=="captureLightTop";
             const bool model_side=command=="captureModelSide";
-            const bool model_plate=light_top||model_side;
             const bool light_side=command=="captureLightSide";
             const bool active=rail_definition ? rail_loaded&&!road_path.empty()&&rail_class_preview_revision!=road_scene_revision
                 :road_surface?surface_preview_active():asset_preview_revision==road_scene_revision;
             if(!active||request.at("sceneRevision").as_int64()!=static_cast<std::int64_t>(road_scene_revision))
                 throw std::runtime_error("The catalogue preview has changed. Wait for the selected asset before taking its picture.");
             const auto size=dimension(request,"size");
-            if(model_plate && size>4096)throw std::invalid_argument("A model plate must fit in 4096 pixels per side");
-            if(!model_plate && size!=512)throw std::invalid_argument("Catalogue previews are 512 by 512 pixels");
+            if((light_top||model_side) && size>4096)throw std::invalid_argument("A model plate must fit in 4096 pixels per side");
+            if(!light_top&&!model_side && size!=512)throw std::invalid_argument("Catalogue previews are 512 by 512 pixels");
             const auto name=request.string_at("name");
             const auto prior_camera=scene.camera();const auto prior_environment=scene.environment();
             const auto prior_season=scene.season();const auto prior_hour=scene.time_of_day();
@@ -1353,13 +1352,29 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             auto capture_camera=road_surface?native_viewer::road_surface_preview_camera():prior_camera;
             const bool junction_capture=command=="captureAssetPreview"&&junction_asset_active();
             const bool restore_signal_override=junction_capture&&junction_signal_selection.has_value();
+            float plan_width=0;
             if(rail_definition){
                 if(!road_surface_bounds)throw std::runtime_error("Rail preview has no framing bounds");
                 auto fitted=controller;fitted.set_mode("center-orbit");
-                if(bridge_loaded)fitted.set_bridge_asset_view(*road_surface_bounds,1.f);
-                else if(rail_tunnel_loaded)fitted.set_rail_tunnel_view(*road_surface_bounds,1.f);
-                else fitted.set_rail_definition_view(*road_surface_bounds,1.f,true);
-                capture_camera=fitted.camera();
+                if(guideway_zoom) {
+                    // A square menu icon shows the cab and its supporting beam.
+                    // Render them on the same transparent plate used for model icons.
+                    const std::string cab_id="monorail_eps_p30_0";
+                    const auto cab=scene.model_instances_bounds(std::span(&cab_id,1));
+                    const float beam_y=guideway_zoom->beam_start.y;
+                    const float target_z=cab?(cab->minimum.z+cab->maximum.z)*.5f:0.f;
+                    const float target_y=cab?(beam_y-1.5f+cab->maximum.y)*.5f:beam_y-1.f;
+                    const float azimuth=.72f,elevation=.38f,distance=30.f;
+                    plan_width=cab?std::max(8.f,(cab->maximum.z-cab->minimum.z)*1.25f):10.f;
+                    capture_camera={distance*std::sin(azimuth)*std::cos(elevation),
+                        target_y+distance*std::sin(elevation),target_z+distance*std::cos(azimuth)*std::cos(elevation),
+                        azimuth-3.14159265f,-elevation};
+                }else {
+                    if(bridge_loaded)fitted.set_bridge_asset_view(*road_surface_bounds,1.f);
+                    else if(rail_tunnel_loaded)fitted.set_rail_tunnel_view(*road_surface_bounds,1.f);
+                    else fitted.set_rail_definition_view(*road_surface_bounds,1.f,true);
+                    capture_camera=fitted.camera();
+                }
             }else if(junction_capture){
                 auto fitted=controller;
                 fitted.set_mode("center-orbit");
@@ -1376,7 +1391,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 fitted.set_electricity_line_view(*electricity_line_bounds,1.f);
                 capture_camera=fitted.camera();
             }
-            float plan_width=0;
             if(light_top){
                 plan_width=number(request,"worldWidth");
                 if(plan_width<=0)throw std::invalid_argument("A light plan requires a positive width in metres");
@@ -1412,13 +1426,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 // The backbuffer size is independent of the embedded child HWND.
                 if(restore_signal_override)apply_junction_signal_selection(std::nullopt);
                 release_renderer();frame_stream_name.clear();initialize_renderer(size,size);
-                if(road_surface || model_plate){
+                if(road_surface || plan_width>0){
                     scene.set_underground(false);scene.set_season(native_viewer::SceneSeason::Grow);
                     scene.set_environment({road_surface,road_surface,road_surface,"day"});scene.set_time_of_day(12);
                 }
                 scene.set_camera(capture_camera);
                 native_viewer::FrameStream photo(name,size,size,scene.frame_device_resource());
-                if(model_plate){
+                if(plan_width>0){
                     const auto sequence=photo.publish_model_plan(id,[&](std::uint32_t background){
                         scene.render_model_plan(plan_width,background);
                     },light_top);

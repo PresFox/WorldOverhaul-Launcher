@@ -2,6 +2,14 @@
 
 ## Monorail track preview (11 December 2026)
 
+Opening or resetting a guideway frames its centre broadside with room ahead
+for the signal. Generate icon uses a separate daylight close-up of the cab
+and beam on a transparent background. An isolated Monorail editor capture
+confirmed the generated 96 px icon and matching opening and reset poses.
+On the guideway settings page, crossing height tolerance, minimum height
+and maximum span share the definition settings row. Deck vertical offset is
+under Advanced settings.
+
 The Monorail and Maglev track previews use a 200 m beam and a 185 m orbit
 visibility limit. The Monorail fixture adds the installed single 10 m towers,
 the EPS P30 trainset from its vehicle script, and one regular rail-class signal.
