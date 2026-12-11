@@ -1,3 +1,13 @@
+## Rail classes in Content editors (11 December 2026)
+
+The Rail classes card follows Cableway & Fence in the Infrastructure Content
+editors grid. Its violet track-gauge icon opens the existing profile catalogue.
+Configure basic traffic behavior occupies the full Configuration row below it.
+
+The Debug build compiled with zero warnings and errors. The launcher DLL and
+matching symbols were installed in `gameDev` and the launcher was reopened
+in launcher-only mode. No tests ran.
+
 ## Combined road and rail definition catalogues (11 December 2026)
 
 Infrastructure has one Content editors card for roads, footpaths and road

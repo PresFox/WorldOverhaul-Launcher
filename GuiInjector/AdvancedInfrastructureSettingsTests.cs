@@ -411,23 +411,28 @@ internal static class AdvancedInfrastructureSettingsTests
                 ["OpenContentEditors_transport"]=["airplane","helicopter","ship"],
                 ["OpenContentEditors_cableway_fence"]=["cableway","fence"]
             };
-            var contentEditors=InfrastructureDefinitions.EditorGroups.Select(group=>Find<Button>("OpenContentEditors_"+group.Id)).ToArray();
-            Check(contentEditors.Length==editorArtwork.Count&&contentEditors.All(button=>editorArtwork.ContainsKey(button.Name!)),
-                "every Content editor group must use the approved category artwork");
+            var definitionEditors=InfrastructureDefinitions.EditorGroups.Select(group=>Find<Button>("OpenContentEditors_"+group.Id)).ToArray();
+            Check(definitionEditors.Length==editorArtwork.Count&&definitionEditors.All(button=>editorArtwork.ContainsKey(button.Name!)),
+                "every definition editor group must use the approved category artwork");
+            var railClassButton=Find<Button>("OpenInfrastructureRailClasses");
+            var contentEditors=definitionEditors.Append(railClassButton).ToArray();
             CheckSection(editorBody,"InfrastructureContentEditors",contentEditors);
             var editorGrid=Find<Grid>("InfrastructureContentEditorsGrid");
             Check(editorGrid.Children.OfType<Button>().OrderBy(Grid.GetRow).ThenBy(Grid.GetColumn).SequenceEqual(contentEditors)&&
                 contentEditors.Take(2).Select(button=>button.Name).SequenceEqual(new[]{"OpenContentEditors_roads_footpaths","OpenContentEditors_railways"}),
-                "the merged road and railway groups must appear first");
+                "the merged road and railway groups must appear first and Rail classes must appear last");
             Check(AutomationProperties.GetName(contentEditors[0])=="Roads, footpaths & road bridges"&&
                 AutomationProperties.GetName(contentEditors[1])=="Railways & railway bridges",
                 "the merged cards must identify the definition types they open");
             var trafficButton=Find<Button>("OpenInfrastructureTraffic");
-            var railClassButton=Find<Button>("OpenInfrastructureRailClasses");
             Check(AutomationProperties.GetName(trafficButton)=="Configure basic traffic behavior"&&
-                AutomationProperties.GetName(railClassButton)=="Edit rail classes",
-                "basic configuration buttons must describe the settings they open");
-            CheckSection(editorBody,"InfrastructureConfiguration",trafficButton,railClassButton);
+                AutomationProperties.GetName(railClassButton)=="Rail classes",
+                "Traffic and Rail classes must identify the settings or content they open");
+            CheckSection(editorBody,"InfrastructureConfiguration",trafficButton);
+            var configurationGrid=Find<Grid>("InfrastructureConfigurationGrid");
+            Check(configurationGrid.Children.OfType<Button>().SequenceEqual(new[]{trafficButton})&&
+                configurationGrid.ColumnDefinitions.Count==1&&Math.Abs(trafficButton.Bounds.Width-configurationGrid.Bounds.Width)<1,
+                "basic Configuration must contain only Traffic in a single full-width column");
             const string assetButtonPrefix="OpenAssetEditor_infra_asset_";
             string[] assemblyAssetIds=[
                 "conveyors_conveyors","factory_connections_factory_connections","fences_fences","foot_bridges_foot_bridges",
@@ -458,12 +463,12 @@ internal static class AdvancedInfrastructureSettingsTests
             var toolsButton=Find<Button>("OpenInfrastructureTools");
             var renderingButton=Find<Button>("OpenInfrastructureRendering");
             CheckSection(creatorBody,"InfrastructureAdvancedConfiguration",toolsButton,renderingButton);
-            var configurationButtons=new[]{trafficButton,railClassButton,toolsButton,renderingButton};
+            var configurationButtons=new[]{trafficButton,toolsButton,renderingButton};
             var actionButtons=contentEditors.Concat(assetEditors).Concat(configurationButtons).ToArray();
             var tileColours=new Dictionary<Button,Color[]>();
             foreach(var button in actionButtons){
                 bool isContentEditor=contentEditors.Contains(button);
-                Check(button.GetVisualParent() is Grid grid&&grid.ColumnDefinitions.Count>1,
+                Check(button==trafficButton||button.GetVisualParent() is Grid grid&&grid.ColumnDefinitions.Count>1,
                     button.Name+" must be laid out in a multi-column grid");
                 Check(button.Bounds.Height>0&&(isContentEditor||button.Bounds.Width>button.Bounds.Height),
                     button.Name+" must show its full card and stay compact where there is no description");
@@ -539,12 +544,15 @@ internal static class AdvancedInfrastructureSettingsTests
                         layout.TextLines.Count>1&&layout.TextLines.All(line=>!line.HasCollapsed)&&
                         layout.TextLines.Sum(line=>line.Length)>=descriptionText.Length,
                         button.Name+" must show the full description at normal launcher width");
-                    var group=InfrastructureDefinitions.EditorGroups.Single(group=>button.Name=="OpenContentEditors_"+group.Id);
-                    string familyNames=string.Join(", ",group.Families.Select(id=>InfrastructureDefinitions.Families.Single(family=>family.Id==id).Label));
+                    string editorSubject="Rail class profiles";
+                    if(button!=railClassButton){
+                        var group=InfrastructureDefinitions.EditorGroups.Single(group=>button.Name=="OpenContentEditors_"+group.Id);
+                        editorSubject=string.Join(", ",group.Families.Select(id=>InfrastructureDefinitions.Families.Single(family=>family.Id==id).Label));
+                    }
                     string helpText=AutomationProperties.GetHelpText(button)??"";
                     int descriptionStart=helpText.IndexOf(descriptionText,StringComparison.Ordinal);
-                    Check(descriptionStart>=0&&helpText.Remove(descriptionStart,descriptionText.Length).Contains(familyNames,StringComparison.Ordinal),
-                        button.Name+" must announce its description and actual editor families in its accessible help");
+                    Check(descriptionStart>=0&&helpText.Remove(descriptionStart,descriptionText.Length).Contains(editorSubject,StringComparison.Ordinal),
+                        button.Name+" must announce its description and editor subject in its accessible help");
                 }
                 Check(labels.Any(label=>label.Text=="Coming soon")==!button.IsEnabled,
                     button.Name+" must communicate when an editor is unavailable");
@@ -555,8 +563,12 @@ internal static class AdvancedInfrastructureSettingsTests
                 face.Color.R>=220&&face.Color.G>=210&&face.Color.B>=195&&face.Color.R>=face.Color.G&&face.Color.G>=face.Color.B),
                 "available Infrastructure actions must use light, warm card faces");
             var trafficColour=tileColours[trafficButton].Single();
-            Check(trafficColour==tileColours[railClassButton].Single()&&trafficColour.B>trafficColour.R&&trafficColour.B>=trafficColour.G,
-                "basic Traffic and Rail configuration must use the same blue badge colour");
+            var railClassColour=tileColours[railClassButton].Single();
+            Check(trafficColour.B>trafficColour.R&&trafficColour.B>=trafficColour.G,
+                "basic Traffic configuration must use a blue badge");
+            Check(InfrastructureOverviewIcons.TileBrush("rails") is ISolidColorBrush railBrush&&
+                railClassColour==railBrush.Color&&railClassColour!=trafficColour,
+                "the Rail classes editor must use a distinct violet badge");
             void CheckDisclosure(string name,bool expanded)
             {
                 Check(Find<StackPanel>(name+"Body").IsEffectivelyVisible==expanded&&Find<Button>("Toggle"+name).IsEffectivelyVisible&&

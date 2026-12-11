@@ -33,10 +33,13 @@ public sealed partial class MainWindow
             "Infrastructure creator configuration",LauncherMode.ContentCreator);
 
         var editors=AddConfigurationSection(editor,"InfrastructureContentEditors","Content editors");
-        var editorGrid=ComponentActionGrid(InfrastructureDefinitions.EditorGroups.Select(group=>
+        var definitionCards=InfrastructureDefinitions.EditorGroups.Select(group=>
             InfrastructureOverviewAction("OpenContentEditors_"+group.Id,group.Label,"infra_edit_"+group.Id,
                 string.Join(", ", group.Families.Select(id=>InfrastructureDefinitions.Families.First(family=>family.Id==id).Label)),
-                tiles:group.TileNames.Select(ContentEditorTile),visibleDescription:group.Description)),columns:3);
+                tiles:group.TileNames.Select(ContentEditorTile),visibleDescription:group.Description));
+        var railClasses=InfrastructureOverviewAction("OpenInfrastructureRailClasses","Rail classes","infra_rail_classes","Rail class profiles",
+            visibleDescription:"Define the tracks a narrow-gauge freight train or a high-speed passenger train can use. Set the gauge, minimum curve radius and steepest grade for every railway that shares the class.");
+        var editorGrid=ComponentActionGrid(definitionCards.Append(railClasses),columns:3);
         editorGrid.Name="InfrastructureContentEditorsGrid";
         editors.Children.Add(editorGrid);
         AddInfrastructureConfiguration(editor,advanced:false);
@@ -130,9 +133,8 @@ public sealed partial class MainWindow
             }
         }else{
             AddButton("OpenInfrastructureTraffic","Configure basic traffic behavior","infra_traffic","Adjust speeds, following distances and lane changes.");
-            AddButton("OpenInfrastructureRailClasses","Edit rail classes","infra_rail_classes","Edit the track, signals and operating limits of each rail class.");
         }
-        var grid=ComponentActionGrid(buttons);
+        var grid=ComponentActionGrid(buttons,columns:advanced?2:1);
         grid.Name=sectionName+"Grid";
         body.Children.Add(grid);
     }

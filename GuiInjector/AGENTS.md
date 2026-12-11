@@ -305,8 +305,9 @@ workarounds to make injection succeed.
   when absent without writing it on open; edited values must be finite and at least
   18 MW. Preserve an existing value until changed. The four performance-log switches
   live in the Logging subsection.
-  The Content editors grid in Infrastructure Editor configuration uses the seven
-  groups from InfrastructureDefinitions.EditorGroups. Road bridges share a catalogue
+  The Content editors grid in Infrastructure Editor configuration lists the seven
+  definition groups followed by Rail classes. Its violet track-gauge card
+  opens the profile catalogue through infra_rail_classes. Road bridges share a catalogue
   with roads and footpaths. Railway bridges share a catalogue with railways.
   Both catalogues have a separate type filter for each icon. The Content editors cards omit the
   Foot bridges shortcut. Cancellable counts follow the group route.
@@ -319,10 +320,8 @@ workarounds to make injection succeed.
   Factory connections, Heating, Industrial pipes, Markings, Overlays, Plumbing,
   Rail catenaries, Rail materials, Rail wires, Sleeper materials and Sleeper
   models off this grid.
-  The Configuration grid below Content editors contains Configure basic traffic
-  behavior and Configure basic rail class settings. Rail class uses the existing
-  editor through infra_rail_classes so
-  navigation preserves autosave/leave guards. The Advanced Configuration grid in
+  Configure basic traffic behavior spans the Configuration row below Content
+  editors. The Advanced Configuration grid in
   Infrastructure creator configuration contains Rendering, Tool settings
   and any optional component-menu button. Infrastructure
   overview grids use compact paper-coloured cards based on Create content.

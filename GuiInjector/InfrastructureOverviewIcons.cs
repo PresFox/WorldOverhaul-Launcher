@@ -31,7 +31,8 @@ internal static class InfrastructureOverviewIcons
     // Match the subject colours on Create content. Configuration actions share steel blue.
     internal static IBrush TileBrush(string key) => key.ToLowerInvariant() switch
     {
-        "infra_traffic" or "infra_rail_classes" or "infra_rendering" or "infra_tools" or "infra_route_debug"
+        "infra_rail_classes" => RailViolet,
+        "infra_traffic" or "infra_rendering" or "infra_tools" or "infra_route_debug"
             or "infra_component_settings" => SteelBlue,
         "roads" or "road_bridges" or "road_tunnels" or "footpaths" or "foot_bridges" or "foot_tunnels"
             or "infra_asset_road_bridges_bridges" or "infra_asset_foot_bridges_foot_bridges"
