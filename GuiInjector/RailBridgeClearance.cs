@@ -7,7 +7,18 @@ using WorldOverhaul.BuildingEditor.Viewport;
 namespace WorldOverhaul.Injector;
 
 internal sealed record RailBridgeClearanceResult(double MinimumWidth, double EnvelopeWidth,
-    double Left, double Right, string Details);
+    double Left, double Right, string Details)
+{
+    internal double MinimumEditableWidth => Math.Ceiling(MinimumWidth * 100 - 1e-8) / 100;
+
+    internal string? WidthError(double actualWidth)
+    {
+        // Deck bounds come from single-precision NMF vertices. A deck set to
+        // the displayed minimum must also pass when measured from those vertices.
+        if ((float)actualWidth >= (float)MinimumEditableWidth) return null;
+        return $"Bridge width is {actualWidth:0.00} m. The minimum for this rail class and electrification is {MinimumEditableWidth:0.00} m.";
+    }
+}
 
 // Transverse clearance of one centred bridge track, in metres. This follows the
 // launcher-owned rail_preview.cpp, rail_structure.cpp and metro GateOf rules.

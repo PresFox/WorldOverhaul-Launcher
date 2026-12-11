@@ -8,13 +8,13 @@ internal static class RailConstructionRecipe
     const string NarrowWire = "SOVIET_CONSTRUCTION_NGRAIL_WIRING";
     const string Magnets = "SOVIET_CONSTRUCTION_MAGLEV_MAGNETS";
 
-    sealed record Phase(string Token, System.Text.RegularExpressions.Match Block)
+    sealed record Phase(string Token, System.Text.RegularExpressions.Match Block, string Recipe)
     {
         internal IReadOnlyList<(string Key, string Value)> Members => InfrastructureDefinitions.Directives(Block.Value);
     }
 
     static IEnumerable<Phase> Phases(string text) => ConstructionResourceEdits.Phases.Matches(text)
-        .Select(block => new Phase(RoadText.Get(block.Value, "PHASE") ?? "", block));
+        .Select(block => new Phase(RoadText.Get(block.Value, "PHASE") ?? "", block, text));
 
     static bool IsPower(string token) => token is Wire or NarrowWire or Magnets;
     static bool IsManaged(Phase phase, IReadOnlySet<string> required) => required.Contains(phase.Token) || IsPower(phase.Token);
@@ -118,7 +118,9 @@ internal static class RailConstructionRecipe
 
         string newline = next.Contains("\r\n") ? "\r\n" : "\n";
         string Serialize(Phase phase, Phase? current = null) {
-            var members = phase.Members;
+            // Normalize at the donor's original phase ownership before changing
+            // SHOW channels; a combined donor can become a pure track phase.
+            var members = InfrastructureDefinitions.Directives(RailBridgeWidthCosts.NormalizeDonorPhase(phase.Block.Value, phase.Recipe));
             bool isTrack = required.Contains(phase.Token);
             var channels = isTrack && current != null
                 ? current.Members.Where(row => row.Key == "$SHOW").ToArray() : [];
@@ -133,7 +135,8 @@ internal static class RailConstructionRecipe
                     !string.Equals(row.Value.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(),
                         "ecomponents", StringComparison.OrdinalIgnoreCase));
             retained.Add(phase.Token);
-            return string.Concat(rows.Concat(channels).Select(row => row.Key + " " + row.Value + newline));
+            string block = string.Concat(rows.Concat(channels).Select(row => row.Key + " " + row.Value + newline));
+            return draft.Family == "rail_bridges" ? RailBridgeWidthCosts.ScaleDonorPhase(block, next) : block;
         }
         foreach (var (current, replacement) in edits.AsEnumerable().Reverse()) {
             string block = (replacement == null ? "" : Serialize(replacement, current)) +

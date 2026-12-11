@@ -47,7 +47,9 @@ specified. Bridge grade and turn radius come from the selected rail class.
 resize the deck and pillars together in 0.5 m steps and update the preview.
 The minimum fits the widest centred extent of the track and its electric
 equipment across eras, with 10% clearance. The last downward step stops at
-that minimum. Opening an existing definition preserves its authored width.
+the displayed minimum. If the deck is too narrow when you open the definition,
+change the rail class, or change electrification, Save is disabled. Use the
+right arrow to widen the deck to at least the displayed minimum.
 **Deck vertical offset** is in Advanced settings.
 
 The rail bridge catalogue is `vfx/infrastructure/content/rail_bridges/bridges.json`.
@@ -76,6 +78,9 @@ The rail bridge **Construction cost** tab uses the full page. Use the three
 era buttons above **Total** to see the estimate at the corresponding starting
 prices. The total includes the bridge and track phases present in the
 definition, plus any construction resources supplied by the selected rail class.
+Widening the deck increases its structural workdays and materials in proportion
+to the width. Separate track and electrification phases keep their per-metre
+rates. Reset restores the opening construction rates at the current width.
 
 ## Verification carried forward
 

@@ -56,7 +56,7 @@ internal static class RailBridgeTypeApplication
                 throw new IOException("Missing or oversized bridge type icon: " + file.Name);
             icon = DefinitionIcon.Prepare(File.ReadAllBytes(iconPath));
         }
-        string nextText = DefinitionDraft.ClampRailSpeed(draft.Text, draft.ReadRailClass(), type);
+        string nextText = DefinitionDraft.ClampRailSpeed(RailBridgeWidthCosts.ResetType(draft.Text), draft.ReadRailClass(), type);
         string newline = draft.Newline;
         var assets = new Dictionary<string, byte[]>(draft.LayoutAssets, StringComparer.OrdinalIgnoreCase);
         var imported = new Dictionary<string, byte[]>(draft.ImportedAssets, StringComparer.OrdinalIgnoreCase);

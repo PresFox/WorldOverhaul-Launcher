@@ -214,6 +214,7 @@ public sealed partial class MainWindow
                 };
             }
             Action? refreshSaveState=null;
+            RailBridgeWidthControl? bridgeWidthControl=null;
             async Task ObserveViewerInitialization(RoadNativePreview preview)
             {
                 try {
@@ -256,8 +257,17 @@ public sealed partial class MainWindow
                 }catch(Exception ex){error.Text=ex.Message;SetStatus("Definition save failed: "+ex.Message);}
                 finally {savingDefinition=false;editorHost.IsEnabled=true;refreshSaveState?.Invoke();}
             });save.Classes.Add("saveAction");buttons.Children.Add(save);
+            if(railBridge)ToolTip.SetShowOnDisabled(save,true);
             refreshSaveState=()=>{
-                if(!compactRoad||completion.Task.IsCompleted)return;
+                if(completion.Task.IsCompleted)return;
+                if(railBridge) {
+                    string? widthIssue=bridgeWidthControl?.SaveIssue;
+                    save.IsEnabled=bridgeWidthControl!=null && widthIssue==null && !savingDefinition;
+                    ToolTip.SetTip(save,widthIssue);
+                    Avalonia.Automation.AutomationProperties.SetHelpText(save,widthIssue??"Save this rail bridge definition.");
+                    return;
+                }
+                if(!compactRoad)return;
                 string? reason=null;
                 if(viewerInitializing)reason="Waiting for the 3D viewer to initialize.";
                 else if(busy||savingDefinition)reason="Wait for the current operation to finish.";
@@ -330,7 +340,6 @@ public sealed partial class MainWindow
             var lineDefinition=lineEditor?Section("Definition settings",true):null;
             var advanced=ramp?new StackPanel():compactRoad?new StackPanel {Spacing=8}:Section(lineEditor?"Advanced settings":"Advanced edits",false);
             Action? refreshBridgeSummary=null;
-            RailBridgeWidthControl? bridgeWidthControl=null;
             if(lineEditor && windowContent is {} lineContent) {
                 lineLayoutUpdated=(_,_)=> {
                     if(railBridge&&!settingsPage.IsVisible)return;
@@ -700,6 +709,7 @@ public sealed partial class MainWindow
                         string restored=ConstructionResourceEdits.RestoreRecipe(draft.Text,openingRecipe);
                         if(railEditor) {
                             var opening=new DefinitionDraft(root,family,source) {Text=openingRecipe};
+                            if(railBridge)restored=RailBridgeWidthCosts.RestoreRecipeWidth(restored,openingRecipe);
                             restored=RailConstructionRecipe.Update(opening,restored,draft.ReadRailClass());
                         }
                         draft.Text=restored;
@@ -849,7 +859,7 @@ public sealed partial class MainWindow
                     string classId=draft.Get("RAIL_CLASS")??"";
                     railSummary.SetClass(profiles.GetValueOrDefault(classId),classId);
                     if(bridgeButton!=null) {
-                        refreshBridgeSummary=()=>{railSummary.SetBridge(RailBridgeTypeSummary.Read(RuntimeRoot,draft));bridgeWidthControl?.Refresh();};
+                        refreshBridgeSummary=()=>{railSummary.SetBridge(RailBridgeTypeSummary.Read(RuntimeRoot,draft));bridgeWidthControl?.Refresh();refreshSaveState?.Invoke();};
                         refreshBridgeSummary();
                     }
                     Profile(classId);advanced.Children.Add(details);
@@ -895,6 +905,7 @@ public sealed partial class MainWindow
                 if(family=="rail_bridges") {
                     bridgeWidthControl=new RailBridgeWidthControl(draft,Attempt,()=>{
                         assetPreview?.Refresh(previewEra,reloadModel:true);
+                        Costs();
                     });
                     Grid.SetColumn(bridgeWidthControl,3);identity.Children.Add(bridgeWidthControl);
                 }
@@ -1179,6 +1190,7 @@ public sealed partial class MainWindow
                 }else models.Children.Add(assetPreview);
             }
             WalkingSpeedVisibility();
+            if(railBridge)refreshSaveState();
             if(compactRoad) {
                 draft.TextChanged+=()=>{if(!completion.Task.IsCompleted){RefreshProjection();if(roadBridge||footpath)nativePreview?.Refresh();}};
                 void QueueSaveState()=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>refreshSaveState?.Invoke());

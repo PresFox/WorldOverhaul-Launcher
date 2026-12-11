@@ -29,8 +29,8 @@ internal static class RailBridgeWidth
     {
         RequireBridge(draft);
         if (!double.IsFinite(widthMetres) || widthMetres <= 0) throw new IOException("Bridge width must be a positive finite number.");
-        double minimum = RailBridgeClearance.Calculate(draft).MinimumWidth;
-        if (widthMetres + 0.00001 < minimum) throw new IOException($"Bridge width must be at least {minimum:0.###} m for this rail class.");
+        if (RailBridgeClearance.Calculate(draft).WidthError(widthMetres) is {} widthError)
+            throw new IOException(widthError);
         var current = Read(draft);
         if (Math.Abs(current.WidthMetres - widthMetres) < 0.000001) return;
         string runtime = Directory.GetParent(draft.Root)!.Parent!.FullName;
@@ -47,7 +47,7 @@ internal static class RailBridgeWidth
         var assets = new Dictionary<string, byte[]>(draft.LayoutAssets, StringComparer.OrdinalIgnoreCase);
         var imported = new Dictionary<string, byte[]>(draft.ImportedAssets, StringComparer.OrdinalIgnoreCase);
         var overrides = new Dictionary<string, byte[]>(draft.BridgeModels);
-        string next = draft.Text;
+        string next = RailBridgeWidthCosts.Resize(draft.Text, current.WidthMetres, widthMetres);
         foreach (var (key, bytes) in scaled)
         {
             string alias = "rbtype_" + Convert.ToHexString(SHA256.HashData(bytes))[..24].ToLowerInvariant() + ".nmf";

@@ -35,6 +35,14 @@ launcher-only mode. No tests ran.
 
 ## Rail and rail bridge definition editors (11 December 2026)
 
+Rail bridge width now adjusts structural workdays and materials. The editor
+and Save both check the selected class and electrification's minimum deck
+width. In the native Stone preview, increasing the narrow-gauge overhead deck
+from 6.38 to 6.88 m raised the 100 m estimate at 1950 prices from 9,779 to
+10,323 RUB. Narrowing it restored 9,779 RUB. Standard overhead disabled Save
+at 6.38 m and enabled it at its 8.58 m minimum. The isolated production Save
+check rejected an undersized deck and reopened the corrected definition.
+
 Changing a rail class or electrification refreshes the draft's category,
 subcategory and maximum speed. A bridge type supplies the draft icon and caps
 its speed together with the rail class. Lower authored speeds are preserved.
