@@ -1353,20 +1353,21 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const bool junction_capture=command=="captureAssetPreview"&&junction_asset_active();
             const bool restore_signal_override=junction_capture&&junction_signal_selection.has_value();
             float plan_width=0;
-            std::string_view plan_instance_prefix;
+            const bool guideway_photo=rail_definition&&guideway_zoom.has_value();
+            constexpr std::string_view beam_prefix="rail_structure_beam_";
             if(rail_definition){
                 if(!road_surface_bounds)throw std::runtime_error("Rail preview has no framing bounds");
                 auto fitted=controller;fitted.set_mode("center-orbit");
-                if(guideway_zoom) {
-                    plan_instance_prefix="rail_structure_beam_";
+                if(guideway_photo) {
                     std::vector<std::string> beam_ids;
                     for(const auto& instance:scene.model_instances())
-                        if(instance.id.starts_with(plan_instance_prefix))beam_ids.push_back(instance.id);
+                        if(instance.id.starts_with(beam_prefix))beam_ids.push_back(instance.id);
                     if(beam_ids.empty())throw std::runtime_error("Guideway has no beam to photograph");
                     const auto beam=scene.model_instances_bounds(beam_ids).value();
                     const float beam_width=beam.maximum.x-beam.minimum.x,beam_height=beam.maximum.y-beam.minimum.y;
-                    const float azimuth=.68f,elevation=.50f,distance=30.f;
-                    plan_width=std::max({4.f,beam_width*2.15f,beam_height*2.8f});
+                    const float azimuth=.78f,elevation=.17f;
+                    const float frame_width=std::max({4.f,beam_width*2.4f,beam_height*3.f});
+                    const float distance=frame_width/(2.f*std::tan(native_viewer::viewer_vertical_fov_radians*.5f));
                     const float target_x=(beam.minimum.x+beam.maximum.x)*.5f;
                     const float target_y=(beam.minimum.y+beam.maximum.y)*.5f;
                     const float target_z=(beam.minimum.z+beam.maximum.z)*.5f;
@@ -1430,19 +1431,23 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 // The backbuffer size is independent of the embedded child HWND.
                 if(restore_signal_override)apply_junction_signal_selection(std::nullopt);
                 release_renderer();frame_stream_name.clear();initialize_renderer(size,size);
-                if(road_surface || plan_width>0){
+                const bool landscape=road_surface||guideway_photo;
+                if(landscape || plan_width>0){
                     scene.set_underground(false);scene.set_season(native_viewer::SceneSeason::Grow);
-                    scene.set_environment({road_surface,road_surface,road_surface,"day"});scene.set_time_of_day(12);
+                    scene.set_environment({landscape,landscape,landscape,"day"});scene.set_time_of_day(12);
                 }
                 scene.set_camera(capture_camera);
                 native_viewer::FrameStream photo(name,size,size,scene.frame_device_resource());
                 if(plan_width>0){
                     const auto sequence=photo.publish_model_plan(id,[&](std::uint32_t background){
-                        scene.render_model_plan(plan_width,background,plan_instance_prefix);
+                        scene.render_model_plan(plan_width,background);
                     },light_top);
                     response.set("frameSequence",Json::Integer(sequence));
                 }else{
-                    draw_scene(0,true,capture_tree,light_side);
+                    if(guideway_photo){
+                        engine.begin_frame();
+                        scene.render(0,{},{},{},{},true,{},false,beam_prefix);
+                    }else draw_scene(0,true,capture_tree,light_side);
                     response.set("frameSequence",Json::Integer(photo.publish(id)));
                 }
                 response.set("captureCamera",camera_json(capture_camera));

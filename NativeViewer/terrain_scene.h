@@ -97,10 +97,10 @@ public:
                 const std::function<void(unsigned)>& draw_shadow = {},
                 const std::function<void()>& draw_before_structures = {}, bool footpath_icon = false,
                 const std::function<void(const ParticleDepth&)>& draw_particles = {},
-                bool include_photo_lights = false);
+                bool include_photo_lights = false, std::string_view instance_prefix = {});
     // Isolated orthographic model pass for authoring a calibrated transparent plan.
     // Caller controls the square target, camera position, lighting and matte colour.
-    void render_model_plan(float world_width, std::uint32_t background, std::string_view instance_prefix = {});
+    void render_model_plan(float world_width, std::uint32_t background);
     NativeShadow* native_shadows() noexcept;
     ID3D11Resource* frame_device_resource() const;
     // Read the just-composed frame on the render thread before another scene update.

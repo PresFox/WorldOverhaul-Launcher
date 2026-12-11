@@ -4,8 +4,9 @@
 
 Opening or resetting a guideway frames its centre broadside with room ahead
 for the signal. Generate icon renders the middle of the guidebeam diagonally
-through the edges of the 96 px icon. The isolated Monorail editor generated
-the beam-only icon and retained its opening and reset camera poses.
+through the edges of the 96 px icon. A daylight perspective capture shows
+the grass below the beam and sky above the horizon. The isolated Monorail
+editor generated the icon and retained its opening and reset camera poses.
 
 Change rail class is available for track, tunnel, guideway and railway bridge
 definitions. Switching between Monorail and Maglev stages the selected beam,

@@ -912,19 +912,19 @@ ID3D11Resource* TerrainScene::frame_device_resource() const {
 NativeShadow* TerrainScene::native_shadows() noexcept {
     auto& s=*impl_;return s.environment.shadows&&!s.underground_enabled&&s.shadows.ready()?&s.shadows:nullptr;
 }
-void TerrainScene::render_model_plan(float world_width,std::uint32_t background,std::string_view instance_prefix) {
+void TerrainScene::render_model_plan(float world_width,std::uint32_t background) {
     auto& s=*impl_;
     s.host->begin_frame(background);
     s.bind_lighting(s.lighting);
     s.update_camera(world_width);
-    s.draw_model(false,false,false,false,instance_prefix);
-    s.draw_model(false,true,false,false,instance_prefix);
+    s.draw_model();
+    s.draw_model(false,true);
 }
 void TerrainScene::render(float,const std::function<void()>& draw_content,
                          const std::function<void()>& prepare_content,
                          const std::function<void(unsigned)>& draw_shadow,
                          const std::function<void()>& draw_before_structures,bool footpath_icon,
-                         const std::function<void(const ParticleDepth&)>& draw_particles,bool include_photo_lights){
+                         const std::function<void(const ParticleDepth&)>& draw_particles,bool include_photo_lights,std::string_view instance_prefix){
     auto& s=*impl_;
     const float capture_multiplier=std::exchange(s.capture_adapted_multiplier,1.f);
     s.rendered_capture_bloom={};
@@ -970,7 +970,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
             // its position/direction. Keep the regular visibility list and let
             // native terrain.Render apply the reflection frustum, as the game does.
             s.draw_terrain(reflected_camera,true);
-            s.draw_model(false,false,true,footpath_icon);
+            s.draw_model(false,false,true,footpath_icon,instance_prefix);
         },[&]{s.draw_terrain(nullptr,true,true);});
         // NativeWater retains the regular camera and restores the render target.
         s.bind_lighting(s.lighting);
@@ -983,7 +983,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         try{
             for(unsigned cascade=0;cascade<4;++cascade){
                 s.shadows.begin_cascade(cascade);
-                s.draw_model(true,false,false,footpath_icon);
+                s.draw_model(true,false,false,footpath_icon,instance_prefix);
                 if(draw_shadow)draw_shadow(cascade);
             }
         }catch(...){s.shadows.end();throw;}
@@ -1013,8 +1013,8 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         if(draw_before_structures)draw_before_structures();
         // Biased road surfaces do not write depth. Draw their ground pass first
         // so it cannot cover vehicle wheels or pedestrian feet afterward.
-        s.draw_model(false,false,false,footpath_icon);
-        s.draw_model(false,true,false,footpath_icon);
+        s.draw_model(false,false,false,footpath_icon,instance_prefix);
+        s.draw_model(false,true,false,footpath_icon,instance_prefix);
         if(!footpath_icon)s.draw_primitives(true);
         if(draw_content)draw_content();
     };
