@@ -16,6 +16,7 @@
 #include "factory_connection_preview.h"
 #include "rail_preview.h"
 #include "bridge_preview.h"
+#include "bridge_asset_preview.h"
 #include "shader_profile.h"
 #include "terrain_preset.h"
 #include "tree_catalogue.h"
@@ -241,6 +242,49 @@ native_viewer::ModelInstanceState model_instance_value(const Json& j){
         p.seasonal_materials={existing_asset(*v,"grow"),existing_asset(*v,"harvest"),existing_asset(*v,"winter")};
     }
     return p;
+}
+native_viewer::BridgeAssetPlacement bridge_asset_value(const Json& request) {
+    native_viewer::BridgeAssetPlacement bridge;
+    bridge.half_length=number(request,"halfLength");
+    bridge.bank_elevation=number(request,"bankElevation");
+    native_viewer::validate_bridge_asset_terrain({bridge.half_length,bridge.bank_elevation});
+    bridge.curved_alignment=request.at("curvedAlignment").as_bool();
+    bridge.smooth_curves=request.at("smoothCurves").as_bool();
+    auto optional_number=[&](const char* key)->std::optional<float>{
+        const auto* value=request.find(key);
+        if(!value||value->is_null())return std::nullopt;
+        return number(request,key);
+    };
+    bridge.pillar_spacing=optional_number("pillarSpacing");
+    bridge.pillar_distance=optional_number("pillarDistance");
+    bridge.pillar_end_clearance=optional_number("pillarEndClearance");
+    bridge.deck_vertical_offset=optional_number("deckVerticalOffset");
+    bridge.minimum_radius=optional_number("minimumRadius");
+    bridge.surface_vertical_offset=number(request,"surfaceVerticalOffset",true);
+    const auto& offsets=request.at("sideOffsets");
+    if(!offsets.is_array()||(!offsets.items().empty()&&offsets.items().size()!=2))
+        throw std::invalid_argument("Provide both bridge side offsets or an empty array.");
+    for(const auto& offset:offsets.items()) {
+        const double value=offset.as_number();
+        if(!std::isfinite(value)||std::abs(value)>1000000)throw std::invalid_argument("Invalid bridge side offset");
+        bridge.side_offsets.push_back(static_cast<float>(value));
+    }
+    bridge.allow_merge=!bridge.side_offsets.empty();
+    const auto& roles=request.at("instances");
+    const std::map<std::string,std::optional<native_viewer::ModelInstanceState>*> slots{
+        {"bridge-primary",&bridge.primary},{"bridge-secondary",&bridge.secondary},
+        {"bridge-pillar",&bridge.pillar},{"bridge-primary-side",&bridge.primary_side},
+        {"bridge-secondary-side",&bridge.secondary_side}
+    };
+    if(!roles.is_array()||roles.items().size()>slots.size())throw std::invalid_argument("Expected the bridge type's model roles");
+    for(const auto& role:roles.items()){
+        auto model=model_instance_value(role);
+        const auto slot=slots.find(model.id);
+        if(slot==slots.end()||slot->second->has_value())
+            throw std::invalid_argument("Unknown or duplicate bridge model role: "+model.id);
+        slot->second->emplace(std::move(model));
+    }
+    return bridge;
 }
 std::vector<native_viewer::RoadPreviewLayer> surface_layers_value(const Json& values, const native_viewer::EnhancedVisuals& visuals){
     if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("layers must be an array of at most 4096 surface layers");
@@ -663,7 +707,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         };
         const auto junction_asset_active=[&]{return junction_asset_revision==road_scene_revision && junction_asset_bounds.has_value();};
         const auto bridge_asset_active=[&]{return bridge_asset_revision==road_scene_revision &&
-            bridge_asset_bounds.has_value() && scene.terrain_preset()==native_viewer::TerrainPreset::Bridge;};
+            bridge_asset_bounds.has_value() && (scene.terrain_preset()==native_viewer::TerrainPreset::Bridge ||
+            scene.terrain_preset()==native_viewer::TerrainPreset::BridgeAsset);};
         Json surface_preview_layout=Json::Null();
         const auto surface_preview_active=[&]{return surface_preview_revision==road_scene_revision;};
         std::vector<native_viewer::RoadPreviewEditTarget> road_edit_targets;
@@ -1648,13 +1693,20 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;
                     if(!request.find("preserveView")||!request.at("preserveView").as_bool())frame_model();
                 }
-                else if(command=="replaceAssetScene"||command=="setFactoryConnectionPreview"){
+                else if(command=="replaceAssetScene"||command=="setFactoryConnectionPreview"||command=="setBridgeAssetPreview"){
                     const bool factory=command=="setFactoryConnectionPreview";
+                    std::optional<native_viewer::BridgeAssetTerrain> bridge_site;
                     std::vector<native_viewer::ModelInstanceState> instances;
                     std::vector<native_viewer::RoadPreviewLayer> layers;
                     std::vector<native_viewer::PrimitiveState> primitives;
                     std::vector<native_viewer::BillboardState> lights;
-                    if(factory){
+                    if(command=="setBridgeAssetPreview"){
+                        auto placement=bridge_asset_value(request);
+                        bridge_site=native_viewer::BridgeAssetTerrain{placement.half_length,placement.bank_elevation};
+                        instances=native_viewer::place_road_bridge_asset(placement,billboard_constants,
+                            [&](float x,float z){return native_viewer::bridge_asset_height(*bridge_site,x,z);});
+                        if(instances.empty())throw std::invalid_argument("The selected bridge alignment has no drawable deck.");
+                    }else if(factory){
                         native_viewer::FactoryConnectionPreview preview;
                         preview.width=number(request,"width");
                         preview.vertical_offset=number(request,"verticalOffset");
@@ -1682,15 +1734,31 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         for(const auto& value:primitive_values.items()){auto p=primitive_value(value);if(!ids.insert(p.id).second)throw std::runtime_error("Duplicate scene object ID");primitives.push_back(std::move(p));}
                         for(const auto& value:billboard_values.items()){auto p=billboard_value(value);if(!ids.insert(p.id).second)throw std::runtime_error("Duplicate scene object ID");lights.push_back(std::move(p));}
                     }
-                    const bool preserve=request.find("preserveView")?request.at("preserveView").as_bool():!factory;
+                    const bool preserve=request.find("preserveView")?request.at("preserveView").as_bool():!factory&&!bridge_site;
+                    const auto previous_site=scene.bridge_asset_terrain();
+                    const auto previous_terrain=scene.terrain_preset();
+                    const auto previous_water=scene.water();
                     const auto old_instances=scene.model_instances();const auto old_layers=roads->layers();
                     const auto old_primitives=scene.primitives();const auto old_lights=billboards.entries();
                     const auto old_trees=forest?forest->instances():std::vector<native_viewer::TreeInstanceState>{};
                     // Commands execute between frames. Each collection prepares before
                     // publishing; restore earlier collections if a later load rejects.
-                    try{scene.replace_primitives(primitives);billboards.replace(lights);scene.replace_model_instances(instances);roads->replace(layers);if(forest&&!old_trees.empty())forest->replace_instances({});}
+                    try{
+                        if(bridge_site){
+                            scene.set_bridge_asset_terrain(*bridge_site);
+                            if(previous_terrain!=native_viewer::TerrainPreset::BridgeAsset)switch_terrain(native_viewer::TerrainPreset::BridgeAsset);
+                        }
+                        scene.replace_primitives(primitives);billboards.replace(lights);scene.replace_model_instances(instances);roads->replace(layers);if(forest&&!old_trees.empty())forest->replace_instances({});
+                    }
                     catch(...){const auto failure=std::current_exception();
-                        try{scene.replace_primitives(old_primitives);billboards.replace(old_lights);scene.replace_model_instances(old_instances);roads->replace(old_layers);if(forest&&!old_trees.empty())forest->replace_instances(old_trees);}
+                        try{
+                            if(bridge_site){
+                                if(scene.terrain_preset()!=previous_terrain)switch_terrain(previous_terrain);
+                                scene.set_bridge_asset_terrain(previous_site);
+                                scene.set_water(previous_water);
+                            }
+                            scene.replace_primitives(old_primitives);billboards.replace(old_lights);scene.replace_model_instances(old_instances);roads->replace(old_layers);if(forest&&!old_trees.empty())forest->replace_instances(old_trees);
+                        }
                         catch(...){running=false;throw std::runtime_error("Asset scene failed and its previous scene could not be restored");}
                         std::rethrow_exception(failure);
                     }
@@ -1709,7 +1777,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                     // Markers must not enlarge otherwise well-defined asset framing.
                     if(!bounds)for(const auto& p:primitives)if(p.visible)include(p.position);
-                    if(bounds&&scene.terrain_preset()==native_viewer::TerrainPreset::Bridge && asset_preview_revision==road_scene_revision){
+                    if(bounds&&(bridge_site||scene.terrain_preset()==native_viewer::TerrainPreset::Bridge) && asset_preview_revision==road_scene_revision){
                         bridge_asset_bounds=*bounds;bridge_asset_revision=road_scene_revision;
                         auto fitted=controller;
                         fitted.set_bridge_asset_view(*bounds,float(width)/height);
@@ -1942,6 +2010,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("setFrameStream"));
             capabilities.push(Json::String("digTerrain"));
             capabilities.push(Json::String("resetTerrainEdits"));
+            capabilities.push(Json::String("setBridgeAssetPreview"));
             capabilities.push(Json::String("captureEditorFrame"));
             capabilities.push(Json::String("captureFootpathIcon"));
             capabilities.push(Json::String("setRoadSurfacePreview"));

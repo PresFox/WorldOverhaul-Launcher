@@ -609,6 +609,23 @@ internal static class AssemblyCatalogueTests
         Check(File.ReadAllText(file) == before, "Discarding offset edits must preserve the catalogue");
         using (var edit = Edit("road_bridge_concrete"))
         {
+            string rendering = Path.Combine(fixture, "config", "infrastructure", "rendering.ini");
+            byte[]? originalRendering = File.Exists(rendering) ? File.ReadAllBytes(rendering) : null;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(rendering)!);
+                File.WriteAllText(rendering, "[bridges]\nsmooth_curves=0\n");
+                Check(edit.BridgeScene("mid").Bridge is { SmoothCurves: false },
+                    "Bridge specimen must honor the local smooth-curves opt out");
+                File.WriteAllText(rendering, "[bridges]\n# smooth_curves=1\n");
+                Check(edit.BridgeScene("mid").Bridge is { SmoothCurves: true },
+                    "Bridge specimen must use the runtime smoothing default when the setting is absent");
+            }
+            finally
+            {
+                if (originalRendering is {} bytes) File.WriteAllBytes(rendering, bytes);
+                else File.Delete(rendering);
+            }
             var inferred = edit.BridgeRailingOffsets()!.Value;
             var initial = edit.Data.DeepClone();
             edit.SetBridgeRailingOffsets(inferred.Left - 1, inferred.Right + 1);

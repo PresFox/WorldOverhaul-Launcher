@@ -19,7 +19,7 @@ internal sealed record NativeJunctionPreview(string Era, JsonObject Appearance, 
     IReadOnlyDictionary<string,string>? Markings = null);
 internal sealed record NativeAssetScene(IReadOnlyList<NativeAssetModel> Models,
     IReadOnlyList<NativeAssetSurface>? Surfaces = null, IReadOnlyList<NativeViewerPrimitive>? Markers = null,
-    IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null, bool BridgeWater = false,
+    IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null, NativeViewerBridgeSpecimen? Bridge = null,
     NativeJunctionPreview? Junction = null, NativeFactoryConnectionPreview? FactoryConnection = null);
 
 /// <summary>One private native process per editor. Draft files never replace catalogue assets.</summary>
@@ -85,6 +85,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
             Layer = surface.Layer with { Vertices = surface.Layer.Vertices.ToArray(), Indices = surface.Layer.Indices.ToArray() }
         }).ToArray(),
             Markers = scene.Markers?.ToArray(), Lights = scene.Lights?.ToArray(),
+            Bridge = scene.Bridge is {} bridge ? bridge with { SideOffsets = bridge.SideOffsets.ToArray() } : null,
             Junction = scene.Junction is {} junction ? junction with {
                 Appearance = (JsonObject)junction.Appearance.DeepClone(),
                 Emissives = new Dictionary<string,string>(junction.Emissives),
@@ -211,7 +212,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                 async Task SelectTerrain(bool water)
                 {
                     if (water == bridgeWater) return;
-                    await client!.SetTerrainPresetAsync(water ? NativeViewerTerrainPreset.Bridge : NativeViewerTerrainPreset.Flat);
+                    await client!.SetTerrainPresetAsync(water ? NativeViewerTerrainPreset.BridgeAsset : NativeViewerTerrainPreset.Flat);
                     if (client == owned) bridgeWater = water;
                 }
                 try {
@@ -229,8 +230,12 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                         var staged = await Task.Run(() => files.Stage(next!));
                         if (disposed) return;
                         if (current != revision) continue;
-                        await SelectTerrain(next!.BridgeWater);
-                        if (staged.JunctionCatalogue is {} catalogue) {
+                        if (next!.Bridge == null) await SelectTerrain(false);
+                        if (next.Bridge is {} bridge) {
+                            var reply = await client!.SetBridgeAssetPreviewAsync(staged.Models, bridge, preserve);
+                            if (client == owned) bridgeWater = true;
+                            renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
+                        } else if (staged.JunctionCatalogue is {} catalogue) {
                             if (client != owned || current != revision) continue;
                             signal = SignalFor(next);
                             var reply = await client!.SetJunctionPreviewAsync(catalogue, next.Junction!.Era, preserve, signal, default);

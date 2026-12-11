@@ -79,7 +79,7 @@ set(TREE_CATALOGUE_SOURCES tree_catalogue.cpp forest_layer.cpp
   ${TREE_CATALOGUE_ROOT}/assets/tree_types_composer.cpp
   ${TREE_CATALOGUE_ROOT}/assets/asset_paths.cpp
   ${TREE_CATALOGUE_ROOT}/json.cpp)
-set(RAIL_PREVIEW_SOURCES rail_preview.cpp rail_structure_preview.cpp bridge_preview.cpp
+set(RAIL_PREVIEW_SOURCES rail_preview.cpp rail_structure_preview.cpp bridge_preview.cpp bridge_asset_preview.cpp
   ${ROAD_PREVIEW_ROOT}/builder/families/rail/rail_geometry.cpp
   ${ROAD_PREVIEW_ROOT}/builder/families/rail/rail_metro_walls_core.cpp
   ${ROAD_PREVIEW_ROOT}/builder/families/rail/rail_structure.cpp
@@ -182,6 +182,18 @@ target_include_directories(native_viewer_factory_connection_tests PRIVATE .)
 target_compile_features(native_viewer_factory_connection_tests PRIVATE cxx_std_20)
 target_compile_options(native_viewer_factory_connection_tests PRIVATE /UNDEBUG /utf-8)
 add_test(NAME native_viewer_factory_connection COMMAND native_viewer_factory_connection_tests)
+
+add_executable(native_viewer_bridge_asset_tests tests/bridge_asset_preview_test.cpp bridge_asset_preview.cpp road_junction_mesh_parts.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/core/builder_constants_core.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/structure_plan.cpp
+  ${ROAD_PREVIEW_ROOT}/builder/roads/structure_records.cpp)
+target_include_directories(native_viewer_bridge_asset_tests PRIVATE . ${ROAD_PREVIEW_ROOT})
+target_compile_features(native_viewer_bridge_asset_tests PRIVATE cxx_std_20)
+target_compile_definitions(native_viewer_bridge_asset_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(native_viewer_bridge_asset_tests PRIVATE /UNDEBUG /utf-8)
+target_link_libraries(native_viewer_bridge_asset_tests PRIVATE launcher_content)
+set_target_properties(native_viewer_bridge_asset_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_test(NAME native_viewer_bridge_asset COMMAND native_viewer_bridge_asset_tests)
 
 add_executable(native_viewer_rail_profile_names_tests tests/rail_profile_names_test.cpp)
 target_compile_features(native_viewer_rail_profile_names_tests PRIVATE cxx_std_20)

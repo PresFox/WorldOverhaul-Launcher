@@ -1,5 +1,7 @@
+using System.Runtime.InteropServices;
 using WorldOverhaul.BuildingEditor.Formats;
 using WorldOverhaul.BuildingEditor.Viewport;
+using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.Injector;
 
@@ -8,8 +10,12 @@ internal sealed partial class AssemblyDraft
     readonly Dictionary<string, Bounds3> bridgeBounds = new(StringComparer.OrdinalIgnoreCase);
     InfrastructureDefinition[]? bridgeNativeDefinitions;
 
-    // A type catalogue specimen always includes both deck roles. A generated road's
-    // planner can choose only secondary sections for a curved bridge.
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern uint GetPrivateProfileIntW(string section, string key, int fallback, string file);
+
+    internal bool BridgeCurvedAlignment =>
+        AssemblySpecialParts.EffectiveToken(BridgeTokens, "CURVED_ALIGNMENT", BridgeTemplate) != null;
+
     internal NativeAssetScene BridgeScene(string era)
     {
         var view = Appearance(era);
@@ -40,42 +46,49 @@ internal sealed partial class AssemblyDraft
         if (a.Extent.Z <= 0 || b.Extent.Z <= 0 || pier.Extent.Y <= 0)
             throw new IOException("Bridge decks need a positive length and pillars need a positive height.");
 
-        // Leave six metres below the primary structure so tall arches show above
-        // water. The course stays fixed when editing its support depth: as in the
-        // road planner, this offset moves the pier tops relative to the deck.
-        float supportDepth = (float)(BridgeVerticalOffset("DECK_VERTICAL_OFFSET") ?? .5);
-        const float waterbed = -4f;
-        float deckY = Math.Max(8f, 6f - a.Min.Y);
-        float pierTop = deckY - supportDepth;
-        // Keep the meshes at their authored sizes. Account for off-centre NMF origins
-        // when placing the end faces against each other on a straight demonstration span.
-        float start = -(a.Extent.Z + b.Extent.Z) / 2f, seam = start + a.Extent.Z, end = -start;
-        primary = primary with { Position = new(0, deckY, start - a.Min.Z) };
-        secondary = secondary with { Position = new(0, deckY, seam - b.Min.Z) };
-        var models = new List<NativeAssetModel> { primary, secondary };
-
+        var models = new List<NativeAssetModel> { primary, secondary, pillar };
+        float[] sideOffsets = [];
         if (BridgeRailingOffsets() is {} offsets)
         {
-            var primarySide = Mesh("PRIMARY_MODEL_SIDE", "bridge-primary-side");
-            var secondarySide = Mesh("SECONDARY_MODEL_SIDE", "bridge-secondary-side");
-            float[] sides = [(float)offsets.Left, (float)offsets.Right];
-            for (int i = 0; i < sides.Length; i++)
-            {
-                float x = sides[i];
-                models.Add(primarySide with { Id = primarySide.Id + "-" + i, Position = primary.Position with { X = x } });
-                models.Add(secondarySide with { Id = secondarySide.Id + "-" + i, Position = secondary.Position with { X = x } });
-            }
+            models.Add(Mesh("PRIMARY_MODEL_SIDE", "bridge-primary-side"));
+            models.Add(Mesh("SECONDARY_MODEL_SIDE", "bridge-secondary-side"));
+            sideOffsets = [(float)offsets.Left, (float)offsets.Right];
         }
 
-        // Place piers at the ends and the join. Keep their authored size whenever
-        // possible; a short replacement pier can stretch down to the river bed.
-        float scaleY = Math.Max(1f, (pierTop - waterbed) / pier.Extent.Y);
-        float pierY = pierTop - pier.Max.Y * scaleY;
-        float[] stations = [start, seam, end];
-        for (int i = 0; i < stations.Length; i++)
-            models.Add(pillar with { Id = pillar.Id + "-" + i, Position = new(0, pierY, stations[i]),
-                AxisScale = new(1, scaleY, 1) });
-        return new(models, BridgeWater: true);
+        float? Number(string key)
+        {
+            if (Effective(key) is not { Length: > 0 } value) return null;
+            if (!DefinitionFieldContract.ValidNumber(key, value))
+                throw new InvalidDataException("Invalid bridge setting in $" + key + ".");
+            return (float)RoadText.Numeric(value);
+        }
+
+        bool curved = Effective("CURVED_ALIGNMENT") != null;
+        float? spacing = Number("PILLAR_SPACING");
+        float? distance = Number("PILLAR_DISTANCE");
+        float? clearance = Number("PILLAR_END_CLEARANCE");
+        float surfaceOffset = (float)(BridgeVerticalOffset("SURFACE_VERTICAL_OFFSET") ?? 0);
+        float SupportSpan(float? authored, float fallback) => authored is > .1f ? authored.Value : fallback;
+        float straightBay = SupportSpan(spacing, a.Extent.Z);
+        string builderSettings = Configuration.Within(Catalogue.RuntimeRoot, "config/infrastructure/builder_constants.ini");
+        string? sampleValue = File.Exists(builderSettings)
+            ? RoadText.Get(RoadText.BoundedText(builderSettings), "ROAD_STRUCTURE_SAMPLE_DISTANCE") : null;
+        float sampleDistance = DefinitionFieldContract.ValidNumber("SAMPLE_DISTANCE", sampleValue)
+            ? (float)RoadText.Numeric(sampleValue!) : 4f;
+        // The native planner uses explicit pillar distance first. Without it,
+        // curves use the road cadence of five samples; straight spans use bays.
+        float cadence = SupportSpan(distance, curved ? 5f * sampleDistance : straightBay);
+        float endClearance = clearance ?? (curved ? 0f : 10f);
+        float supportLength = 3.35f * cadence + 2f * endClearance;
+        float length = curved ? Math.Max(6.35f * b.Extent.Z, supportLength)
+            : (Math.Max(3f, MathF.Ceiling(supportLength / straightBay)) + .35f) * straightBay;
+        float deckBottom = curved ? b.Min.Y : Math.Min(a.Min.Y, b.Min.Y);
+        float bankElevation = Math.Clamp(6f - deckBottom + surfaceOffset, 8f, 128f);
+        string renderSettings = Configuration.Within(Catalogue.RuntimeRoot, "config/infrastructure/rendering.ini");
+        bool smooth = GetPrivateProfileIntW("bridges", "smooth_curves", 1, renderSettings) != 0;
+        var specimen = new NativeViewerBridgeSpecimen(Math.Clamp(length / 2, 3f, 400f), bankElevation, curved, smooth, spacing, distance, clearance,
+            (float?)BridgeVerticalOffset("DECK_VERTICAL_OFFSET"), sideOffsets, Number("BRIDGE_MINIMUM_RADIUS"), surfaceOffset);
+        return new(models, Bridge: specimen);
     }
 
     Bounds3 BridgeBounds(string path)

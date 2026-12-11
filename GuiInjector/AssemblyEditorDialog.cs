@@ -305,7 +305,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         var alignment = new ComboBox
         {
             Name = "AssemblyBridgeAlignment", ItemsSource = new[] { "Straight", "Curved" },
-            SelectedIndex = string.Equals((string?)draft.Data["bridge_type"], "curved", StringComparison.OrdinalIgnoreCase) ? 1 : 0,
+            SelectedIndex = draft.BridgeCurvedAlignment ? 1 : 0,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
         alignment.SelectionChanged += (_, _) =>

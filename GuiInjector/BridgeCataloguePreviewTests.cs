@@ -24,39 +24,49 @@ internal static class BridgeCataloguePreviewTests
             }
             static bool Close(float a, float b) => Math.Abs(a - b) < .001f;
 
-            var seam = primary.Position.Z + a.Max.Z;
-            Expect(scene.BridgeWater && primary.Position.Y > 0 && primary.Position.Y == secondary.Position.Y &&
-                Close(seam, secondary.Position.Z + b.Min.Z), "the two deck faces must meet above water");
-            float[] ends = [primary.Position.Z + a.Min.Z, seam, secondary.Position.Z + b.Max.Z];
-            float depth = (float)(draft.BridgeVerticalOffset("DECK_VERTICAL_OFFSET") ?? .5);
-            var pier = NmfReader.Read(models["bridge-pillar-0"].Model).Bounds;
-            for (int i = 0; i < ends.Length; i++)
-            {
-                var support = models["bridge-pillar-" + i];
-                float scale = support.AxisScale?.Y ?? 1;
-                Expect(Close(support.Position.Z, ends[i]) &&
-                    Close(support.Position.Y + scale * pier.Max.Y, primary.Position.Y - depth) &&
-                    support.Position.Y + scale * pier.Min.Y <= -3.999f, "a pier missed the deck or river bed");
-            }
+            var specimen = scene.Bridge ?? throw new InvalidOperationException("Missing bridge specimen.");
             var offsets = draft.BridgeRailingOffsets();
-            Expect(models.Count == (offsets == null ? 5 : 9), "incorrect number of railings");
-            if (offsets is {} sides)
-                foreach (var deck in new[] { primary, secondary })
-                    foreach (var (index, x) in new[] { (0, (float)sides.Left), (1, (float)sides.Right) })
-                        Expect(models[deck.Id + "-side-" + index].Position == deck.Position with { X = x },
-                            "railing did not follow its deck and signed offset");
+            string[] expected = offsets == null ? ["bridge-primary", "bridge-secondary", "bridge-pillar"] :
+                ["bridge-primary", "bridge-secondary", "bridge-pillar", "bridge-primary-side", "bridge-secondary-side"];
+            Expect(models.Keys.ToHashSet().SetEquals(expected) &&
+                models.Values.All(model => model.Position == default && model.Rotation == default && model.AxisScale == null),
+                "each native role must be supplied once without a managed transform");
+            float straightBay = specimen.PillarSpacing ?? a.Extent.Z;
+            float cadence = specimen.PillarDistance ?? (specimen.CurvedAlignment ? 20f : straightBay);
+            float clearance = specimen.PillarEndClearance ?? (specimen.CurvedAlignment ? 0f : 10f);
+            float span = 2 * specimen.HalfLength;
+            float deckBottom = specimen.CurvedAlignment ? b.Min.Y : Math.Min(a.Min.Y, b.Min.Y);
+            Expect(span - 2 * clearance > 3 * cadence &&
+                span > (specimen.CurvedAlignment ? 6 * b.Extent.Z : 3 * straightBay) &&
+                Close(specimen.BankElevation, Math.Clamp(6f - deckBottom + specimen.SurfaceVerticalOffset, 8f, 128f)),
+                "specimen needs space for the actual deck roles and several supports above water");
+            Expect(specimen.CurvedAlignment == draft.BridgeCurvedAlignment &&
+                specimen.SurfaceVerticalOffset == (float)(draft.BridgeVerticalOffset("SURFACE_VERTICAL_OFFSET") ?? 0),
+                "alignment or running surface offset was not taken from the draft");
+            Expect(offsets is {} sides ? specimen.SideOffsets.SequenceEqual([(float)sides.Left, (float)sides.Right]) :
+                specimen.SideOffsets.Count == 0, "signed railing offsets did not reach NativeViewer");
 
             var parts = draft.Parts(era);
             var pillarPart = parts.FirstOrDefault(p => p.ModelKey?.TrimStart('$') == "PILLAR_MODEL");
             if (pillarPart != null)
-                Expect(draft.Scene(era, pillarPart)!.Models.Select(m => (m.Id,m.Model,m.Position)).SequenceEqual(
-                    scene.Models.Select(m => (m.Id,m.Model,m.Position))), "selecting a pier hid or moved the decks");
+                Expect(draft.Scene(era, pillarPart)!.Models.Select(m => (m.Id,m.Model)).SequenceEqual(
+                    scene.Models.Select(m => (m.Id,m.Model))), "selecting a pier hid other roles");
+            float depth = specimen.DeckVerticalOffset ?? .5f;
             draft.SetBridgeVerticalOffset("DECK_VERTICAL_OFFSET", depth + 1);
-            var deeper = draft.BridgeScene(era).Models.ToDictionary(m => m.Id);
-            var lowered = deeper["bridge-pillar-1"];
-            Expect(deeper[primary.Id].Position == primary.Position && deeper[secondary.Id].Position == secondary.Position &&
-                Close(lowered.Position.Y + pier.Max.Y * lowered.AxisScale!.Value.Y, primary.Position.Y - depth - 1),
-                "changing support depth must lower the piers without moving the deck");
+            draft.SetBridgeVerticalOffset("SURFACE_VERTICAL_OFFSET", specimen.SurfaceVerticalOffset + .25);
+            draft.SetBridgeAlignment(!specimen.CurvedAlignment);
+            var editedTokens = draft.Data["requiredToken"]!.AsObject();
+            void Set(string key, double value) => editedTokens[AssemblySpecialParts.TokenKey(editedTokens, key)] = value;
+            Set("PILLAR_DISTANCE", 49.5);
+            Set("PILLAR_SPACING", 51.5);
+            Set("PILLAR_END_CLEARANCE", 7.5);
+            Set("BRIDGE_MINIMUM_RADIUS", 22.5);
+            var settings = draft.BridgeScene(era).Bridge!;
+            Expect(settings.DeckVerticalOffset is {} editedDepth && Close(editedDepth, depth + 1) &&
+                Close(settings.SurfaceVerticalOffset, specimen.SurfaceVerticalOffset + .25f) &&
+                settings.CurvedAlignment != specimen.CurvedAlignment && settings.PillarDistance == 49.5f &&
+                settings.PillarSpacing == 51.5f && settings.PillarEndClearance == 7.5f &&
+                settings.MinimumRadius == 22.5f, "effective shape and geometry settings were omitted from the native specimen");
             var secondPart = parts.FirstOrDefault(p => p.ModelKey?.TrimStart('$') == "SECONDARY_MODEL");
             if (secondPart == null) continue;
             draft.ImportModel(era, secondPart, primary.Model);
@@ -67,7 +77,7 @@ internal static class BridgeCataloguePreviewTests
             var edited = changed[secondary.Id];
             Expect(edited.Model == draft.Resolve(secondPart.Model!) && edited.Model != secondary.Model &&
                 edited.MaterialText != secondary.MaterialText && changed[primary.Id].MaterialText == primary.MaterialText &&
-                Close(changed[primary.Id].Position.Z + a.Max.Z, edited.Position.Z + a.Min.Z),
+                edited.Position == default,
                 "model replacement or per-role material edits did not reach the composed draft");
         }
     }

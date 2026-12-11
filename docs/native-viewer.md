@@ -11,6 +11,14 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 
 ## Development direction
 
+The bridge type editor sends the staged deck, pillar and side-wall assets to
+`setBridgeAssetPreview`. The native viewer builds the crossing with the
+Infrastructure span planner. Its two dry banks meet the ends of the deck, and
+the riverbed determines the depth of each pillar stack. Straight road bridges
+use primary spans with secondary pieces at the open ends. Curved types follow
+an arc of secondary sections and use the installed road-bridge smoothing
+setting. The catalogue thumbnail uses the same scene as the editor.
+
 Use the same C3D helper for standalone captures and embedded previews. Keep building selection and edits in the managed editor, and use the viewer for rendering, camera state and frame capture. Compare renderer changes against matching game captures using the same camera, phase, graphics settings and material. Road sheets use the mid era and grow season and report measured and adapted luminance for each pose. [Frame capture and comparison commands](../NativeViewer/README.md#generate-a-road-or-model-sheet)
 
 ## Verification history

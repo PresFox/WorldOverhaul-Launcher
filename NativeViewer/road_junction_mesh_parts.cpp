@@ -13,7 +13,7 @@ constexpr std::uint32_t known_vertex_streams=0x70f3b;
 constexpr std::uint32_t known_extra_streams=0xf38;
 
 std::vector<render::c3d_nodes::MeshPart> read_mesh(
-    const std::filesystem::path& path,bool junction,bool mirror_x) {
+    const std::filesystem::path& path,bool junction,bool mirror_x,bool collect_parts) {
     std::ifstream file(path,std::ios::binary|std::ios::ate);
     if(!file)throw std::runtime_error("NMF mesh cannot be opened.");
     const auto size=file.tellg();
@@ -71,6 +71,7 @@ std::vector<render::c3d_nodes::MeshPart> read_mesh(
         const auto groups=u32(offset+0xe4);
         if((junction&&!groups)||groups>65536)throw std::runtime_error("NMF mesh draw-group count is invalid.");
         auto cursor=offset+0xe8;
+        bool part_drawable=false;
         // Follow the native streams, not record length: authored exporters use
         // both record-byte and historical record-byte-plus-four conventions.
         for(std::uint32_t group=0;group<groups;++group) {
@@ -99,7 +100,7 @@ std::vector<render::c3d_nodes::MeshPart> read_mesh(
                     std::memcpy(&component,bytes.data()+position_start+i*4,sizeof(component));
                     if(!std::isfinite(component))throw std::runtime_error("NMF mesh has a non-finite vertex.");
                 }
-                drawable=drawable||indices>=3;
+                part_drawable=part_drawable||indices>=3;
             }
             cursor+=stream_bytes;
             const std::uint64_t extra_stride=12+((extra_flags&8)?12:0)+((extra_flags&16)?16:0)+((extra_flags&32)?12:0)+
@@ -113,7 +114,8 @@ std::vector<render::c3d_nodes::MeshPart> read_mesh(
             }
         }
         offset=cursor;
-        if(junction) parts.push_back(std::move(part));
+        drawable=drawable||part_drawable;
+        if(junction || (collect_parts&&part_drawable)) parts.push_back(std::move(part));
     }
     if(!junction&&!drawable)throw std::runtime_error("NMF mesh has no drawable triangles.");
     return parts;
@@ -122,11 +124,15 @@ std::vector<render::c3d_nodes::MeshPart> read_mesh(
 
 std::vector<render::c3d_nodes::MeshPart> read_road_junction_mesh_parts(
     const std::filesystem::path& path,bool mirror_x) {
-    return read_mesh(path,true,mirror_x);
+    return read_mesh(path,true,mirror_x,true);
+}
+
+std::vector<render::c3d_nodes::MeshPart> read_preview_nmf_parts(const std::filesystem::path& path) {
+    return read_mesh(path,false,false,true);
 }
 
 void validate_preview_nmf(const std::filesystem::path& path) {
-    (void)read_mesh(path,false,false);
+    (void)read_mesh(path,false,false,false);
 }
 
 } // namespace native_viewer

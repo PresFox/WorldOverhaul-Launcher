@@ -126,6 +126,9 @@ public:
     // selection applies its water default; set_water can then override it.
     TerrainPreset terrain_preset() const noexcept;
     void set_terrain_preset(TerrainPreset preset);
+    // Remember the private bridge editor site across resize and preset changes.
+    BridgeAssetTerrain bridge_asset_terrain() const noexcept;
+    void set_bridge_asset_terrain(BridgeAssetTerrain site);
     bool dig_terrain(float screen_x,float screen_y,float radius,float depth);
     bool reset_terrain_edits();
     WaterState water() const noexcept;

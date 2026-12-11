@@ -30,7 +30,7 @@ public enum NativeViewerSeason { Spring, SummerFall, Winter }
 public enum NativeViewerEra { Old, Mid, Late }
 public enum NativeViewerModelShaderProfile { Generic, Infrastructure, Sleeper, Vehicle }
 public enum NativeViewerSurfaceShaderProfile { Road, BridgeDeck, RailBallast, RailTrack, RailRibbon, RailWire, Wire, Fence }
-public enum NativeViewerTerrainPreset { Flat, River, Coast, Bridge, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder }
+public enum NativeViewerTerrainPreset { Flat, River, Coast, Bridge, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder, BridgeAsset }
 /// <summary>Explicit water override. A null startup option keeps the terrain preset's default.</summary>
 public readonly record struct NativeViewerWater(bool Enabled, float Level = 0);
 public readonly record struct NativeViewerVector(float X, float Y, float Z);
@@ -51,6 +51,9 @@ public sealed record NativeViewerHover(float X, float Y, string HitKind, string?
     NativeViewerRoadEditTarget? EditTarget = null, long SceneRevision = 0);
 
 public readonly record struct NativeViewerCamera(float X, float Y, float Z, float Yaw, float Pitch);
+public sealed record NativeViewerBridgeSpecimen(float HalfLength, float BankElevation, bool CurvedAlignment,
+    bool SmoothCurves, float? PillarSpacing, float? PillarDistance, float? PillarEndClearance, float? DeckVerticalOffset,
+    IReadOnlyList<float> SideOffsets, float? MinimumRadius = null, float SurfaceVerticalOffset = 0);
 public sealed record NativeViewerTree(string Id, string Type, NativeViewerVector Position);
 public sealed record NativeViewerSeasonalMaterials(string Grow, string Harvest, string Winter);
 /// <summary>A mesh instance; positions are absolute scene coordinates, rotation is in radians, and Scale is a positive uniform factor.</summary>
@@ -155,6 +158,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
         NativeViewerTerrainPreset.River => "river",
         NativeViewerTerrainPreset.Coast => "coast",
         NativeViewerTerrainPreset.Bridge => "bridge",
+        NativeViewerTerrainPreset.BridgeAsset => "bridge-asset",
         NativeViewerTerrainPreset.BuildingPlain => "building-plain",
         NativeViewerTerrainPreset.BuildingCoast => "building-coast",
         NativeViewerTerrainPreset.BuildingMountains => "building-mountains",
@@ -403,6 +407,16 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<JsonElement> ReplaceModelInstancesAsync(IEnumerable<NativeViewerModelInstance> instances, CancellationToken token = default) =>
         SendAsync("replaceModelInstances", new { instances = instances.Select(ModelInstance).ToArray() }, token);
     public Task<JsonElement> ClearModelInstancesAsync(CancellationToken token = default) => SendAsync("clearModelInstances", cancellationToken: token);
+    public Task<JsonElement> SetBridgeAssetPreviewAsync(IEnumerable<NativeViewerModelInstance> roles,
+        NativeViewerBridgeSpecimen bridge, bool preserveView = false, CancellationToken token = default) =>
+        SendAsync("setBridgeAssetPreview", new {
+            instances = roles.Select(ModelInstance).ToArray(), preserveView,
+            halfLength = bridge.HalfLength, bankElevation = bridge.BankElevation,
+            curvedAlignment = bridge.CurvedAlignment, smoothCurves = bridge.SmoothCurves,
+            pillarSpacing = bridge.PillarSpacing, pillarDistance = bridge.PillarDistance,
+            pillarEndClearance = bridge.PillarEndClearance, deckVerticalOffset = bridge.DeckVerticalOffset,
+            sideOffsets = bridge.SideOffsets, minimumRadius = bridge.MinimumRadius, surfaceVerticalOffset = bridge.SurfaceVerticalOffset
+        }, token);
     /// <summary>Replaces an editor scene as one native transaction. A rejected load retains the previous scene.</summary>
     public Task<JsonElement> ReplaceAssetSceneAsync(IEnumerable<NativeViewerModelInstance> instances,
         IEnumerable<NativeViewerSurfaceLayer> layers, IEnumerable<NativeViewerPrimitive> primitives,
@@ -574,7 +588,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
 
     static TimeSpan CommandTimeout(string command) => command switch {
         "loadRoad" or "setRoadEra" or "loadRail" or "setRailEra" or "loadBridge" or "setBridgeEra" or "loadModel" or "replaceModelInstances" or
-        "replaceAssetScene" or "setJunctionPreview" or "setRailClassPreview" or "setFactoryConnectionPreview" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or
+        "replaceAssetScene" or "setBridgeAssetPreview" or "setJunctionPreview" or "setRailClassPreview" or "setFactoryConnectionPreview" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or
         "setSeason" or "setTerrainPreset" or "digTerrain" or "resetTerrainEdits" or "resize" or "addBillboard" or "updateBillboard" or
         "clearRoad" or "clearRail" or "clearTrees" or "setEnvironment" or "setUnderground"
             => TimeSpan.FromSeconds(120),

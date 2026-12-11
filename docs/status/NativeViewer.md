@@ -1,5 +1,18 @@
 # NativeViewer status
 
+## Bridge type editor river crossing (2026-12-11)
+
+The road bridge type editor and its saved catalogue thumbnail now use the same
+native crossing between two dry banks. The Infrastructure span planner places
+the draft's deck pieces, side walls and pillar stacks. Curved previews follow
+the installed bridge smoothing setting.
+
+The Release editor showed five primary spans and two end pieces for the straight
+steel truss, and 18 secondary sections for curved concrete. Both met the banks
+and produced a 512 × 512 thumbnail. The catalogue suite, bridge placement,
+terrain, junction mesh and model sheet checks passed. The three installed
+gameDev binaries match the captured build. Verification used the native editor.
+
 ## Model sheets (2026-12-10)
 
 The installed viewer accepts `--model <file.nmf> <file.mtl>` for a sheet of

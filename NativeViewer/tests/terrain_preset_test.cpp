@@ -28,6 +28,39 @@ int main() {
     assert(terrain_preset_height(TerrainPreset::Coast,0,0)==0.f);
     assert(terrain_preset_height(TerrainPreset::Coast,100,0)==-6.f);
     for(float z:{-400.f,0.f,400.f})assert(terrain_preset_height(TerrainPreset::Coast,0,z)==0.f);
+    constexpr auto bridge_asset=TerrainPreset::BridgeAsset;
+    assert(parse_terrain_preset(terrain_preset_name(bridge_asset))==bridge_asset);
+    assert(terrain_preset_default_water(bridge_asset));
+    assert(terrain_preset_height(TerrainPreset::Bridge,0,85)==0.f);
+    for(const BridgeAssetTerrain site: {BridgeAssetTerrain{3.f,.5f}, BridgeAssetTerrain{14.f,8.f},
+                                        BridgeAssetTerrain{42.f,16.f}, BridgeAssetTerrain{400.f,128.f}}) {
+        validate_bridge_asset_terrain(site);
+        for(float x:{-300.f,0.f,300.f}) {
+            assert(bridge_asset_height(site,x,0)==bridge_asset_riverbed_elevation);
+            assert(bridge_asset_height(site,x,site.half_length*.5f)<0);
+            assert(bridge_asset_height(site,x,site.half_length*.75f)>0);
+            for(float direction:{-1.f,1.f}) {
+                const float end=direction*site.half_length;
+                assert(bridge_asset_height(site,x,end)==site.bank_elevation);
+                assert(bridge_asset_height(site,x,end*.95f)==site.bank_elevation);
+                // Native collision interpolates the uploaded samples; even a
+                // very short crossing must reach dry ground on both ends.
+                const float low=std::floor(end/grid)*grid;
+                const float sampled=std::lerp(bridge_asset_height(site,x,low),
+                    bridge_asset_height(site,x,low+grid),(end-low)/grid);
+                assert(sampled>0);
+            }
+        }
+        for(float z=-500.f;z<=500.f;z+=grid) {
+            const float normalized=(bridge_asset_height(site,0,z)-terrain_preset_base(bridge_asset))/
+                terrain_preset_scale(bridge_asset);
+            assert(normalized>=0 && normalized<=1);
+        }
+    }
+    bool invalid_site=false;
+    try {validate_bridge_asset_terrain({20.f,std::numeric_limits<float>::quiet_NaN()});}
+    catch(const std::invalid_argument&) {invalid_site=true;}
+    assert(invalid_site);
     for(auto preset:{TerrainPreset::BuildingPlain,TerrainPreset::BuildingCoast,TerrainPreset::BuildingMountains,TerrainPreset::BuildingBorder}) {
         assert(parse_terrain_preset(terrain_preset_name(preset))==preset);
         assert(terrain_preset_extent(preset)==2000.f);

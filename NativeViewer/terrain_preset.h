@@ -7,9 +7,23 @@
 
 namespace native_viewer {
 class EngineHost;
-enum class TerrainPreset { Flat, River, Coast, Bridge, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder };
+enum class TerrainPreset { Flat, River, Coast, Bridge, BridgeAsset, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder };
 inline constexpr float terrain_preset_base_elevation=-6.f;
 inline constexpr float terrain_preset_height_scale=16.f;
+inline constexpr float bridge_asset_riverbed_elevation=-4.f;
+
+struct BridgeAssetTerrain {
+    float half_length=42.f;
+    float bank_elevation=8.f;
+    bool operator==(const BridgeAssetTerrain&) const=default;
+};
+
+inline void validate_bridge_asset_terrain(BridgeAssetTerrain site) {
+    if(!(site.half_length>=3.f && site.half_length<=400.f))
+        throw std::invalid_argument("Bridge asset terrain half-length must be within 3..400 metres");
+    if(!(site.bank_elevation>=.5f && site.bank_elevation<=128.f))
+        throw std::invalid_argument("Bridge asset terrain bank elevation must be within 0.5..128 metres");
+}
 
 inline constexpr float building_ocean_extent=4000.f;
 inline constexpr float building_plain_elevation=50.f;
@@ -32,12 +46,12 @@ inline constexpr float terrain_preset_base(TerrainPreset preset) {
     return is_building_terrain(preset) ? -14.f : terrain_preset_base_elevation;
 }
 inline constexpr float terrain_preset_scale(TerrainPreset preset) {
-    // Both building pad elevations map exactly into this floating-point height range.
-    return is_building_terrain(preset) ? 256.f : terrain_preset_height_scale;
+    // Both building pad elevations and the bridge asset banks fit in this floating-point height range.
+    return is_building_terrain(preset) || preset==TerrainPreset::BridgeAsset ? 256.f : terrain_preset_height_scale;
 }
 inline constexpr bool terrain_preset_default_water(TerrainPreset preset) {
     return preset==TerrainPreset::River || preset==TerrainPreset::Coast ||
-        preset==TerrainPreset::Bridge || is_building_terrain(preset);
+        preset==TerrainPreset::Bridge || preset==TerrainPreset::BridgeAsset || is_building_terrain(preset);
 }
 
 inline const char* terrain_preset_name(TerrainPreset preset) {
@@ -46,6 +60,7 @@ inline const char* terrain_preset_name(TerrainPreset preset) {
     case TerrainPreset::River:return "river";
     case TerrainPreset::Coast:return "coast";
     case TerrainPreset::Bridge:return "bridge";
+    case TerrainPreset::BridgeAsset:return "bridge-asset";
     case TerrainPreset::BuildingPlain:return "building-plain";
     case TerrainPreset::BuildingCoast:return "building-coast";
     case TerrainPreset::BuildingMountains:return "building-mountains";
@@ -58,11 +73,12 @@ inline TerrainPreset parse_terrain_preset(std::string_view value) {
     if(value=="river")return TerrainPreset::River;
     if(value=="coast")return TerrainPreset::Coast;
     if(value=="bridge")return TerrainPreset::Bridge;
+    if(value=="bridge-asset")return TerrainPreset::BridgeAsset;
     if(value=="building-plain")return TerrainPreset::BuildingPlain;
     if(value=="building-coast")return TerrainPreset::BuildingCoast;
     if(value=="building-mountains")return TerrainPreset::BuildingMountains;
     if(value=="building-border")return TerrainPreset::BuildingBorder;
-    throw std::invalid_argument("Unknown terrain preset: expected flat, river, coast, bridge, building-plain, building-coast, building-mountains or building-border");
+    throw std::invalid_argument("Unknown terrain preset: expected flat, river, coast, bridge, bridge-asset, building-plain, building-coast, building-mountains or building-border");
 }
 
 inline float terrain_smoothstep(float t) {
@@ -149,7 +165,7 @@ inline float building_mountain_relief(float x,float z) {
 // Native water and shoreline shading use absolute sea level zero. Banks remain
 // at the established viewer ground elevation of 10 m. River runs north/south;
 // coast has land west and water east. Bridge crosses water along its Z axis.
-inline float terrain_preset_height(TerrainPreset preset,float x,float z) {
+inline float terrain_preset_height(TerrainPreset preset,float x,float z,BridgeAssetTerrain bridge_asset={}) {
     if(!std::isfinite(x)||!std::isfinite(z))throw std::invalid_argument("Non-finite terrain coordinate");
     switch(preset) {
     case TerrainPreset::BuildingPlain:
@@ -170,8 +186,22 @@ inline float terrain_preset_height(TerrainPreset preset,float x,float z) {
         // The editor's 250 m bridge runs along Z, with 20 m dry approaches.
         // Cross the waterline at +/-85 m and meet the approaches at +/-105 m.
         return std::clamp((std::abs(z)-85.f)*.5f,-4.f,10.f);
+    case TerrainPreset::BridgeAsset: {
+        // The channel runs along X. Place broad, level banks inside the span ends
+        // so dry ground survives interpolation on the native heightmap grid.
+        const float distance=std::abs(z)/bridge_asset.half_length;
+        constexpr float bed_edge=.46f,waterline=.65f,bank_edge=.86f;
+        if(distance<=waterline)
+            return std::lerp(bridge_asset_riverbed_elevation,0.f,
+                std::clamp((distance-bed_edge)/(waterline-bed_edge),0.f,1.f));
+        return bridge_asset.bank_elevation*std::min((distance-waterline)/(bank_edge-waterline),1.f);
+    }
     }
     throw std::invalid_argument("Unknown terrain preset");
+}
+
+inline float bridge_asset_height(const BridgeAssetTerrain& site,float x,float z) {
+    return terrain_preset_height(TerrainPreset::BridgeAsset,x,z,site);
 }
 
 // Each changed site keeps at most one native heightmap's worth of overrides.
@@ -184,7 +214,7 @@ public:
     float sample_lowering(TerrainPreset preset,float x,float z) const;
 private:
     friend bool lower_building_terrain(EngineHost&,void*,TerrainPreset,BuildingTerrainEdits&,float,float,float,float);
-    friend void apply_terrain_preset(EngineHost&,void*,TerrainPreset,const BuildingTerrainEdits*);
+    friend void apply_terrain_preset(EngineHost&,void*,TerrainPreset,const BuildingTerrainEdits*,BridgeAssetTerrain);
     float sample(TerrainPreset preset,float x,float z,bool lowering) const;
 
     TerrainPreset preset_{};
@@ -196,7 +226,8 @@ private:
 
 // Mutates the caller-owned native terrain in memory. Restoring a previously
 // edited site writes its retained samples during the same bulk upload.
-void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,const BuildingTerrainEdits* edits=nullptr);
+void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,const BuildingTerrainEdits* edits=nullptr,
+                          BridgeAssetTerrain bridge_asset={});
 bool lower_building_terrain(EngineHost& host,void* terrain,TerrainPreset preset,BuildingTerrainEdits& edits,
                             float world_x,float world_z,float radius,float depth);
 }

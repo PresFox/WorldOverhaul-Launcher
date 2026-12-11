@@ -47,8 +47,10 @@ float BuildingTerrainEdits::sample(TerrainPreset preset,float x,float z,bool low
                      std::lerp(at(left,bottom),at(right,bottom),u-left),v-top);
 }
 
-void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,const BuildingTerrainEdits* edits) {
+void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,const BuildingTerrainEdits* edits,
+                          BridgeAssetTerrain bridge_asset) {
     (void)terrain_preset_name(preset);
+    if(preset==TerrainPreset::BridgeAsset)validate_bridge_asset_terrain(bridge_asset);
     if(!terrain)throw std::invalid_argument("Terrain preset requires a native terrain");
 
     // Resolve and validate before modifying native state. These are public C3D
@@ -104,7 +106,7 @@ void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,co
         const float world_z=origin_z+static_cast<float>(z)*extent/static_cast<float>(depth);
         const std::size_t index=static_cast<std::size_t>(z)*width+x;
         const float saved=restore ? edits->samples_[index] : -1.f;
-        const float normalized=saved>=0.f ? saved : (terrain_preset_height(preset,world_x,world_z)-base)/scale;
+        const float normalized=saved>=0.f ? saved : (terrain_preset_height(preset,world_x,world_z,bridge_asset)-base)/scale;
         if(!std::isfinite(normalized)||normalized<0||normalized>1)
             throw std::runtime_error("Terrain preset exceeds the native heightmap range");
         heights[index]=normalized;

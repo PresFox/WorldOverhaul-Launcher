@@ -206,7 +206,7 @@ internal static class AssemblyRequiredFieldsTests
         var table = CheckRows(editor, parts);
         var pillar = parts.Single(p => p.Label == "Pillar");
         var composed = draft.Scene("default", pillar)!;
-        Check(composed.BridgeWater && composed.Models.Count > 1 && composed.Models.Any(m=>m.Model == draft.Resolve(pillar.Model!)),
+        Check(composed.Bridge != null && composed.Models.Count > 1 && composed.Models.Any(m=>m.Model == draft.Resolve(pillar.Model!)),
             "The pillar role must display the assembled bridge over water");
         table.Select(pillar.Label); Pump();
         CheckMaterialTarget(editor, draft, "default", pillar);
@@ -262,7 +262,8 @@ internal static class AssemblyRequiredFieldsTests
                 int captures = 0;
                 var editor = new AssemblyEditorDialog(draft) { CaptureBridgeThumbnail = scene => {
                     var pillar = draft.Parts("default").Single(p=>p.Label=="Pillar");
-                    Check(scene.BridgeWater && scene.Models.Any(m=>m.Model==draft.Resolve(pillar.Model!)) &&
+                    Check(scene.Bridge?.CurvedAlignment==draft.BridgeCurvedAlignment &&
+                        scene.Models.Any(m=>m.Model==draft.Resolve(pillar.Model!)) &&
                         scene.Models.Any(m=>m.Model!=draft.Resolve(pillar.Model!)),"capturing selected pillar lost the complete bridge");
                     Check(scene.Models.Where(m=>m.Model==draft.Resolve(pillar.Model!)).Any(m=>
                         m.MaterialText!=null && CatalogueMaterialBlocks.Read(m.MaterialText).Values.Any(block=>
@@ -273,6 +274,8 @@ internal static class AssemblyRequiredFieldsTests
                 } };
                 _=editor.ShowDialog<bool>(owner); Pump();
                 Find<CatalogueModelTable>(editor,"AssemblyModels").Select("Pillar"); Pump();
+                var alignment = Find<ComboBox>(editor,"AssemblyBridgeAlignment");
+                alignment.SelectedIndex = 1 - alignment.SelectedIndex; Pump();
                 Find<Slider>(editor,"CatalogueSpecularStrength").Value = tint/100d;
                 Check(captures==0 && File.ReadAllBytes(unrelated).SequenceEqual(sourceIcon),"selecting or editing a part published a thumbnail");
                 Click(editor,"CatalogueNext"); Click(editor,"SaveAssembly");

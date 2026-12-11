@@ -17,6 +17,14 @@ hashes remain a record of origin, not a claim that modified files are unchanged.
 and `9c0ad1b7621758eddc08a0d3382871f872bf654d346c4620c789cd6a649505fb`,
 respectively). NativeViewer uses its media name and winter variant selection.
 
+`infrastructure/builder/roads/bridge_piece_fit.h` and
+`infrastructure/builder/roads/bridge_side_placement.h` come from Infrastructure
+revision `f36a26c62726b7df29d1541ef77b89244a11dd2a` (SHA-256
+`7554df01e97b3fbf649429cd397e87251b2b44993d132901e6c60894e4e43d94`
+and `6a2fca2975f456101dd1f4564c698ddd06ad808c8df8eb2a8b612b267094df03`,
+respectively). NativeViewer uses them to fit deck pieces and place side pieces
+in the bridge catalogue preview.
+
 `content.cmake` defines the shared `launcher_content` and `launcher_construction`
 libraries. The viewer and definition validator use `registry/offline_content.h`;
 private parser drafts remain in their separately compiled implementation. Native
