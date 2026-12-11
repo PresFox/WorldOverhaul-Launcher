@@ -20,7 +20,8 @@ internal sealed class NewContentDialog : Window
     private readonly Dictionary<Button,Border> frames=[];
     private ContentTemplate? selected;
 
-    internal NewContentDialog(string noun,IReadOnlyList<ContentTemplate> templates,bool props = false,IReadOnlyList<(string Id,string Name)>? blankTypes = null)
+    internal NewContentDialog(string noun,IReadOnlyList<ContentTemplate> templates,bool props = false,IReadOnlyList<(string Id,string Name)>? blankTypes = null,
+        Func<string, Bitmap?>? loadIllustration = null)
     {
         Name="NewContentDialog";Title="Create new " + noun;Width=820;Height=550;MinWidth=470;MinHeight=340;
         CanResize=true;ShowInTaskbar=false;WindowStartupLocation=WindowStartupLocation.CenterOwner;
@@ -66,7 +67,9 @@ internal sealed class NewContentDialog : Window
             empty.IsVisible=available.Length==0;
             foreach(var entry in available){
                 var tileBody=new Grid{RowDefinitions=new("72,32"),RowSpacing=5};
-                Bitmap? bitmap=Thumbnail(entry);
+                var bitmap = loadIllustration?.Invoke(entry.Id);
+                if (bitmap != null) bitmaps.Add(bitmap);
+                else bitmap = Thumbnail(entry);
                 tileBody.Children.Add(new Border{Background=Brush.Parse("#E6DDCA"),ClipToBounds=true,Child=bitmap!=null
                     ?new Image{Source=bitmap,Stretch=Stretch.Uniform}
                     :new TextBlock{Text="No preview",FontSize=12,TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center}});

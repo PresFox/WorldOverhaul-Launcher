@@ -1,3 +1,14 @@
+## Rail class illustrations (11 December 2026)
+
+The rail class catalogue and its copy chooser display Sofia's seven approved
+illustrations by profile ID. The wood and concrete Standard profiles have
+separate artwork, and Monorail has a picture independent of a gameplay badge.
+Other profiles retain their existing preview fallback. The launcher embeds
+the transparent PNGs from Design's rail-class-cards-r01 exports.
+
+The isolated Debug build compiled with zero warnings and errors. The class
+mapping and the embedded bytes of all seven PNGs matched the Design manifest.
+
 ## Rail classes in Content editors (11 December 2026)
 
 The Rail classes card follows Cableway & Fence in the Infrastructure Content

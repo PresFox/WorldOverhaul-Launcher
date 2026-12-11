@@ -1,7 +1,9 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 
 namespace WorldOverhaul.Injector;
 
@@ -85,7 +87,8 @@ public sealed partial class MainWindow
             {
                 var templates = entries.Select(entry => new ContentTemplate(entry.Id, entry.Name,
                     RailClassBadgePath(entry) ?? "")).ToArray();
-                var choice = await new NewContentDialog("rail class", templates) { Icon = Icon }.ShowDialog<NewContentChoice?>(this);
+                var choice = await new NewContentDialog("rail class", templates, loadIllustration: LoadRailClassIllustration)
+                    { Icon = Icon }.ShowDialog<NewContentChoice?>(this);
                 if (choice == null || UiAudience.CurrentMode != LauncherMode.ContentCreator || !Ready()) return;
                 var draft = choice.TemplateId == null ? library.NewDraft() : library.CopyDraft(entries.Single(e => e.Id == choice.TemplateId));
                 await OpenRailClassEditor(library, draft);
@@ -139,6 +142,26 @@ public sealed partial class MainWindow
 
     private static string RailGroupLabel(string token) => token.Equals("HSR", StringComparison.OrdinalIgnoreCase) ? "HSR" : CoreFriendly(token);
 
+    private static Bitmap? LoadRailClassIllustration(string profileId)
+    {
+        string? filename = profileId.ToUpperInvariant() switch
+        {
+            "HSR" => "rail_class_high_speed.png",
+            "MAGLEV" => "rail_class_maglev.png",
+            "METRO" => "rail_class_metro.png",
+            "MONORAIL" => "rail_class_monorail.png",
+            "NARROW_GAUGE" => "rail_class_narrow_gauge.png",
+            "CONVENTIONAL_CONCRETE" => "rail_class_standard_concrete.png",
+            "CONVENTIONAL_WOOD" => "rail_class_standard_wood.png",
+            _ => null
+        };
+        if (filename == null) return null;
+        var uri = new Uri("avares://WorldOverhaul.Injector/assets/rail-class-cards/" + filename);
+        if (!AssetLoader.Exists(uri)) return null;
+        using var stream = AssetLoader.Open(uri);
+        return Bitmap.DecodeToWidth(stream, 480, BitmapInterpolationMode.HighQuality);
+    }
+
     private string? RailClassBadgePath(RailClassEntry entry)
     {
         string? file = entry.Settings.GetValueOrDefault("BADGE");
@@ -152,9 +175,22 @@ public sealed partial class MainWindow
     {
         var body = new Grid { RowDefinitions = new("Auto,Auto,*,Auto") };
         body.Children.Add(CatalogueCardHeader(entry.Name, "rail", "Rail class", false, entry.Id));
-        var badge = CatalogueImage(RailClassBadgePath(entry), false, images);
-        var art = CatalogueArtworkFrame(badge ?? CatalogueTypeIcon("rail", "Rail class", 52, false) as Image,
-            badge == null ? "Rail class" : entry.Name + " badge", false, single: true);
+        Image? picture;
+        string caption;
+        if (LoadRailClassIllustration(entry.Id) is { } illustration)
+        {
+            images.Add(illustration);
+            picture = new Image { Source = illustration, Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapInterpolationMode(picture, BitmapInterpolationMode.HighQuality);
+            caption = CoreFriendly(entry.Id) + " rail class illustration";
+        }
+        else
+        {
+            picture = CatalogueImage(RailClassBadgePath(entry), false, images);
+            caption = picture == null ? "Rail class" : entry.Name + " badge";
+            picture ??= CatalogueTypeIcon("rail", "Rail class", 52, false) as Image;
+        }
+        var art = CatalogueArtworkFrame(picture, caption, false, single: true);
         art.Margin = new(9, 8, 9, 5);
         Grid.SetRow(art, 1);
         body.Children.Add(art);
