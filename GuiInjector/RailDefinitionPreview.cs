@@ -25,6 +25,9 @@ internal sealed class RailDefinitionPreview : Border, IDisposable
     long revision,rendered=-1,sceneRevision;
     bool busy,disposed,loaded;
     bool Bridge=>draft.Family=="rail_bridges";
+    bool Guideway=>RailDefinitionKind.IsElevatedGuideway(draft.Family,draft.Get("RAIL_CLASS"));
+    bool RiverCrossing=>Bridge&&!Guideway;
+    NativeViewerTerrainPreset PreviewTerrain=>RiverCrossing?NativeViewerTerrainPreset.Bridge:NativeViewerTerrainPreset.ElectricityLine;
 
     internal RailDefinitionPreview(DefinitionDraft draft,string gameRoot,bool headless,Action<string> log)
     {
@@ -41,7 +44,7 @@ internal sealed class RailDefinitionPreview : Border, IDisposable
             GameRoot=gameRoot,ContentRoot=Path.Combine(gameRoot,"WorldOverhaul"),
             CameraMode=NativeViewerCameraMode.CenterOrbit,Interactive=true,
             LightControl=true,SeasonControl=true,ResetViewControl=true,Season=NativeViewerSeason.Spring,
-            Terrain=Bridge?NativeViewerTerrainPreset.Bridge:NativeViewerTerrainPreset.ElectricityLine
+            Terrain=PreviewTerrain
         };
         viewport.Ready+=ready=>{
             if(disposed){_ = ready.DisposeAsync();return;}
@@ -85,13 +88,13 @@ internal sealed class RailDefinitionPreview : Border, IDisposable
                 try {
                     staged=Stage(draft.PreviewText());
                     if(!loaded) {
-                        await connection.SetTerrainPresetAsync(Bridge?NativeViewerTerrainPreset.Bridge:NativeViewerTerrainPreset.ElectricityLine);
-                        await connection.SetWaterAsync(Bridge);
+                        await connection.SetTerrainPresetAsync(PreviewTerrain);
+                        await connection.SetWaterAsync(RiverCrossing);
                         if(disposed||client!=connection||viewport?.Client!=connection)return;
                         if(current!=revision)continue;
                     }
                     var reply=Bridge
-                        ?await connection.LoadBridgeAsync(staged,selectedEra,length:200,height:10,sourceDefinition:draft.Source.Path,preserveView:loaded)
+                        ?await connection.LoadBridgeAsync(staged,selectedEra,length:Guideway?80:200,height:10,sourceDefinition:draft.Source.Path,preserveView:loaded)
                         :await connection.LoadRailAsync(staged,selectedEra,length:64,sourceDefinition:(draft.LibrarySource??draft.Source).Path,preserveView:loaded);
                     if(disposed||client!=connection||viewport?.Client!=connection)return;
                     sceneRevision=reply.GetProperty("roadSceneRevision").GetInt64();

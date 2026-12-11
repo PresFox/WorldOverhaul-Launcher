@@ -111,7 +111,9 @@ In the preview installation the Monorail guideway rendered at 10 m elevation,
 and wooden track rendered on the ground. The 1950 estimates for 100 m were
 4,868 RUB and 1,834 RUB respectively.
 
-Ground track previews use a 64 m specimen. Rail bridges use a
+Ground track previews use a 64 m specimen. Elevated guideways use a straight
+80 m section over level grass. In the native editor preview the Monorail and
+Maglev deck tops both measured 10 m above ground. Ordinary rail bridges use a
 200 m river crossing, the class and definition geometry, and the structure
 planner. Curved spans use the same course for track, equipment and supports.
 Tunnel previews look into the entrance. Generate icon captures the staged

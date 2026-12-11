@@ -173,7 +173,9 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const auto interval_count=std::max(class_preview?2u:1u,static_cast<unsigned>(intervals));
     std::vector<float> stations;
     for (unsigned i=0;i<=interval_count;++i) stations.push_back(-length*.5f+length*i/interval_count);
-    const bool curved=bridge&&bridge->curvedAlignment&&!class_preview;
+    // The track editor uses the level line terrain for a straight guideway
+    // specimen. Keep curvedAlignment on the definition for the deck planner.
+    const bool curved=bridge&&bridge->curvedAlignment&&!class_preview&&terrain!=TerrainPreset::ElectricityLine;
     const float minimum_radius=profile.bridgeMinimumCurveRadiusMeters.value_or(profile.minimumCurveRadiusMeters);
     if(curved&&(!std::isfinite(minimum_radius)||minimum_radius<=0))
         throw std::runtime_error("Invalid rail bridge minimum curve radius.");
