@@ -8,6 +8,8 @@ the transparent PNGs from Design's rail-class-cards-r01 exports.
 
 The isolated Debug build compiled with zero warnings and errors. The class
 mapping and the embedded bytes of all seven PNGs matched the Design manifest.
+The matching DLL and symbols were installed in gameDev and the development
+launcher reopened in launcher-only mode. No test suite ran.
 
 ## Rail classes in Content editors (11 December 2026)
 
