@@ -95,7 +95,8 @@ internal sealed class RailDefinitionPreview : Border, IDisposable
                     }
                     var reply=Bridge
                         ?await connection.LoadBridgeAsync(staged,selectedEra,length:200,height:10,sourceDefinition:draft.Source.Path,preserveView:loaded)
-                        :await connection.LoadRailAsync(staged,selectedEra,length:64,sourceDefinition:(draft.LibrarySource??draft.Source).Path,preserveView:loaded);
+                        :await connection.LoadRailAsync(staged,selectedEra,length:string.Equals(draft.Get("FORM"),"TUNNEL",StringComparison.OrdinalIgnoreCase)?64:200,
+                            sourceDefinition:(draft.LibrarySource??draft.Source).Path,preserveView:loaded);
                     if(disposed||client!=connection||viewport?.Client!=connection)return;
                     sceneRevision=reply.GetProperty("roadSceneRevision").GetInt64();
                     if(sceneRevision<=0)throw new IOException("The native rail preview has no current scene revision.");

@@ -1,5 +1,13 @@
 # NativeViewer status
 
+## Surface rail definition preview (11 December 2026)
+
+The definition editor renders a 200 m ground track with the selected signal
+set’s blue chain signal 20 m before the centre and green regular signal 20 m
+after it. Both face the same approach at the rail class’s lateral offset.
+An isolated Concrete railway editor capture confirmed the 200 m length, both
+mid-era signal models, their positions and two active signal billboards.
+
 ## Monorail track preview (11 December 2026)
 
 Opening or resetting a guideway frames its centre broadside with room ahead

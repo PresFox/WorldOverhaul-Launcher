@@ -437,9 +437,12 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     auto result = assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
         media_root, length, requested_form, requested_bridge_height, false, terrain);
     const auto* bridge = std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
-    if (result.elevated_guideway && std::abs(length - 200.f) < .001f && bridge &&
-        reg::NormalizeCatalogueKey(bridge->railClass->internalName) == L"monorail") {
-        const auto& profile = *bridge->railClass;
+    const auto* rail = std::get_if<reg::RailDefinitionData>(&definition.domainData);
+    const bool ground_specimen = rail && !rail->tunnel && terrain == TerrainPreset::ElectricityLine;
+    const bool monorail_specimen = result.elevated_guideway && std::abs(length - 200.f) < .001f && bridge &&
+        reg::NormalizeCatalogueKey(bridge->railClass->internalName) == L"monorail";
+    if (ground_specimen || monorail_specimen) {
+        const auto& profile = ground_specimen ? *rail->railClass : *bridge->railClass;
         const auto signal_id = profile.signalModel.empty() ? configured_rail_signal_set(config_root) : profile.signalModel;
         // The catalogue snapshot only loads one signal set. Bind the class
         // override for this specimen without changing other rail assets.
@@ -454,18 +457,24 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
             const auto selected = select_signal();
             const auto* record = selected ? selected->Find(L"rail_signals", signal_id) : nullptr;
             const auto* signals = record ? record->ResolveAppearance() : nullptr;
-            if (signals && signals->railSignal && signals->railSignal->model) {
-                const auto& signal = *signals->railSignal;
-                validate_preview_nmf(descriptors.asset(signal.model).absolutePath);
-                // The positive-X post faces -Z. This turns the bracket in
-                // toward the beam and the lamp toward the approaching cab.
+            if (signals) {
+                const float lateral = profile.signalPostLateralMeters.value_or(2.f);
                 const float hub_y = result.bridge_height + profile.railBaseHeightMeters + profile.railProfileHeightMeters;
-                constexpr float signal_z = 31.25f; // 14 m beyond the authored EPS P30 nose.
-                append_preview_rail_signal(result, descriptors, signal, "rail_signal_monorail",
-                    L"green", profile.signalPostLateralMeters.value_or(2.f), hub_y, signal_z, 180.f);
+                const float station = std::min(length * .25f, 20.f);
+                // Both posts face the approach from -Z. The chain comes first.
+                if (ground_specimen && signals->chainSignal)
+                    append_preview_rail_signal(result, descriptors, *signals->chainSignal, "rail_signal_chain",
+                        L"blue", lateral, hub_y, -station, 180.f);
+                if (signals->railSignal && signals->railSignal->model) {
+                    validate_preview_nmf(descriptors.asset(signals->railSignal->model).absolutePath);
+                    // The guideway signal stays 14 m beyond the installed EPS P30 nose.
+                    append_preview_rail_signal(result, descriptors, *signals->railSignal,
+                        monorail_specimen ? "rail_signal_monorail" : "rail_signal_regular",
+                        L"green", lateral, hub_y, monorail_specimen ? 31.25f : station, 180.f);
+                }
             }
         } catch (const std::runtime_error&) {
-            // Optional equipment must not prevent the guideway from loading.
+            // Optional equipment must not prevent the track from loading.
         }
     }
     return result;
