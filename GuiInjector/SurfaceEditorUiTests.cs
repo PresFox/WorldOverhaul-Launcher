@@ -309,7 +309,9 @@ internal static partial class SurfaceEditorUiTests
         var viewer = Named<NativeAssetPreview>(editor, "SurfaceNativePreview");
         var name = Named<TextBox>(editor, "SurfaceName");
         var save = Named<Button>(editor, "SaveSurface");
-        Check(viewer.IsEffectivelyVisible && !Named<Grid>(editor, "CatalogueDetails").IsVisible && save.IsEffectivelyVisible,
+        var next = Named<Button>(editor, "CatalogueNext");
+        Check(viewer.IsEffectivelyVisible && !Named<Grid>(editor, "CatalogueDetails").IsVisible &&
+            next.IsEffectivelyVisible && next.IsEffectivelyEnabled && !save.IsEffectivelyVisible,
             "incorrect first page: " + Named<TextBlock>(editor, "CatalogueNotificationMessage").Text);
         Check(Named<TextBlock>(editor, "SurfaceDiffuseFilename").Text == Path.GetFileName(draft.DiffusePath),
             "diffuse row does not show the current file");
@@ -317,8 +319,9 @@ internal static partial class SurfaceEditorUiTests
         double originalStrength = diffuse.Value;
         diffuse.Value = originalStrength > .5 ? .25 : .75;
         Render(editor, Path.Combine(output, "surface-material-sliders.png"), (int)editor.Width, (int)editor.Height);
-        CatalogueTabTests.Details(editor);
-        Check(!viewer.IsEffectivelyVisible && name.IsEffectivelyVisible && save.IsEffectivelyVisible, "incorrect second page");
+        Click(next);
+        Check(!viewer.IsEffectivelyVisible && name.IsEffectivelyVisible && save.IsEffectivelyVisible &&
+            !next.IsEffectivelyVisible, "Next did not open Details with Save");
         Check(Named<TextBox>(editor, "SurfaceIdentifier").IsReadOnly && Named<TextBlock>(editor, "SurfaceSource").Text == entry.Source,
             "the editor must display the original source as a label and keep the catalogue identifier read-only");
         Check(!editor.GetVisualDescendants().OfType<Control>().Any(c => c.Name == "SurfaceSet"), "obsolete Set field is present");
@@ -451,6 +454,10 @@ internal static partial class SurfaceEditorUiTests
         }
         AddPhase();
         Check(!save.IsEnabled, "a phase with no resources allowed Save");
+        Click(Named<Button>(editor, "ResetSurfaceConstruction"));
+        Check(save.IsEnabled && Named<StackPanel>(editor, "SurfacePhaseList").Children.Count == 0,
+            "reset did not restore the blank surface recipe");
+        AddPhase();
         Click(Named<Button>(editor, "AddSurfaceMaterial_0"));
         var picker = Child(editor, "ConstructionResourcePicker");
         var choices = Named<ComboBox>(picker, "ConstructionResourceChoice");
@@ -460,9 +467,16 @@ internal static partial class SurfaceEditorUiTests
         Named<NumericUpDown>(picker, "ConstructionResourceAmount").Value = .25m;
         Click(Named<Button>(picker, "ConfirmConstructionResource"));
         var amount = Named<NumericUpDown>(editor, "SurfaceAmount_0_workers");
-        Check(amount.Value == .25m, "worker amount lost after selection");
+        Check(amount.Value == .25m && amount.Width == 108 && amount.MinHeight == 26 && amount.Increment == .01m &&
+            amount.FormatString == "0.############################", "compact worker input lost its amount or precision");
         Check(Named<Border>(editor, "SurfaceCostRow_0_workers").GetVisualDescendants().OfType<Image>().Any(image => image.Source != null), "worker resource icon missing");
         var phase = Named<Border>(editor, "SurfacePhase_0");
+        var resources = Named<StackPanel>(editor, "SurfacePhaseCosts_0");
+        var resourceScroll = resources.GetVisualAncestors().OfType<ScrollViewer>().First();
+        Check(resources.Orientation == Avalonia.Layout.Orientation.Horizontal &&
+            resourceScroll.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto &&
+            resourceScroll.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled,
+            "construction resources must remain in a single horizontally scrollable row");
         var price = Named<StackPanel>(editor, "SurfaceCostEraButtons");
         var totals = Named<Grid>(editor, "ConstructionTotals");
         var header = Named<Grid>(editor, "SurfaceConstructionTotalsHeader");
@@ -488,9 +502,9 @@ internal static partial class SurfaceEditorUiTests
                 ConstructionCostPresentation.Number(rates.Usd * .25m) }), "wrong workdays or price totals for " + era);
         }
         var changePhase = Named<Button>(editor, "ChangeSurfacePhase_0");
-        Check(Equals(changePhase.Content, "Change phase") && changePhase.MinWidth == 140 && changePhase.Height == 36 &&
+        Check(Equals(changePhase.Content, "Change phase") && changePhase.MinWidth == 0 && changePhase.Height == 30 &&
             changePhase.Background is Avalonia.Media.ISolidColorBrush brush && brush.Color == Avalonia.Media.Color.Parse("#0078D4"),
-            "changing a phase must retain its text and button size with the blue edit colour");
+            "changing a phase must retain its text and blue edit colour in the compact row");
         Check(save.IsEnabled, "valid new surface cannot save: " + Named<TextBlock>(editor, "CatalogueNotificationMessage").Text);
         AddPhase();
         Check(!save.IsEnabled, "incomplete second phase allowed Save");

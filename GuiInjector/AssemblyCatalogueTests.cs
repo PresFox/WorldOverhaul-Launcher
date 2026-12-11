@@ -81,14 +81,14 @@ internal static class AssemblyCatalogueTests
         CheckBridgeAlignment(runtimeRoot, fixture);
         CheckBridgeOffsets(fixture);
         CheckLegacyEraDrafts(runtimeRoot, fixture);
-        Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
+        Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
         CatalogueEditorWindowTests.Run();
         CatalogueNotificationTests.Run();
         AssemblyRequiredFieldsTests.CheckBridgeThumbnail(fixture);
         CheckJunctionThumbnails(runtimeRoot, fixture);
         CheckMaterialOnlyEdit(runtimeRoot, fixture);
-        CheckBridgeRecipes(runtimeRoot, Path.Combine(Path.GetDirectoryName(fixture)!,"bridge-recipes","WorldOverhaul"));
-        AssemblyRequiredFieldsTests.Run(runtimeRoot);
+        CheckCompactRecipes(runtimeRoot, Path.Combine(Path.GetDirectoryName(fixture)!,"compact-recipes","WorldOverhaul"));
+        AssemblyRequiredFieldsTests.Run(runtimeRoot, output);
         CheckMaterialSliders(runtimeRoot, fixture);
         JunctionSignalsEditorTests.Run(runtimeRoot, fixture);
         JunctionMarkingTests.Run(runtimeRoot, fixture);
@@ -279,9 +279,9 @@ internal static class AssemblyCatalogueTests
         }
     }
 
-    private static void CheckBridgeRecipes(string runtimeRoot, string fixture)
+    private static void CheckCompactRecipes(string runtimeRoot, string fixture)
     {
-        foreach (string family in new[] { "road_bridges", "foot_bridges" })
+        foreach (string family in new[] { "road_bridges", "foot_bridges", "fences" })
         {
             var source = new AssemblyCatalogue(runtimeRoot, family);
             var row = source.Entries.First(r => r["construction_phases"]?[0]?["cost"] is JsonObject { Count: >= 2 });

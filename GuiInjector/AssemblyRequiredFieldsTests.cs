@@ -10,7 +10,7 @@ namespace WorldOverhaul.Injector;
 // Exercises the real cards, selectors and controls, without writing the installed catalogue.
 internal static class AssemblyRequiredFieldsTests
 {
-    internal static void Run(string runtimeRoot)
+    internal static void Run(string runtimeRoot, string output)
     {
         var owner = new Window { Width = 1000, Height = 750 };
         owner.Show();
@@ -156,7 +156,10 @@ internal static class AssemblyRequiredFieldsTests
             using var connection = connections.Edit(connections.Entries.First());
             var procedural = new AssemblyEditorDialog(connection);
             _ = procedural.ShowDialog<bool>(owner); Pump();
-            CheckOriginalLayout(procedural);
+            Check(Find<Button>(procedural, "CatalogueNext").IsEffectivelyVisible &&
+                !Find<Button>(procedural, "SaveAssembly").IsEffectivelyVisible &&
+                !procedural.GetVisualDescendants().OfType<Control>().Any(c => c.Name == "ImportFormatHelp"),
+                "Factory connections open on Appearance with Next and material-specific controls");
             var materials = connection.Parts("mid");
             var materialPicker = Find<ComboBox>(procedural, "AssemblyPart");
             Check(!procedural.GetVisualDescendants().OfType<CatalogueModelTable>().Any(t => t.IsEffectivelyVisible) &&
@@ -169,6 +172,9 @@ internal static class AssemblyRequiredFieldsTests
             Check(!Find<Button>(procedural, "ChooseAssemblyModel").IsEffectivelyVisible &&
                 Find<Button>(procedural, "ChooseAssemblyMaterial").IsEffectivelyEnabled,
                 "A material-only part must offer its material editor without requiring a model");
+            Click(procedural,"CatalogueNext");
+            CatalogueTabTests.CheckHeader(procedural,1,"SaveAssembly","CancelAssembly");
+            CatalogueTabTests.Render(procedural,output,"factory-connection-details");
             procedural.Close(false); Pump();
         }
         finally { owner.Close(); }
@@ -309,11 +315,6 @@ internal static class AssemblyRequiredFieldsTests
         Check(save.IsEnabled && JsonNode.DeepEquals(before, draft.Data), "Restoring the three fields must restore authored and inferred offsets");
         editor.Close(false); Pump();
     }
-
-    static void CheckOriginalLayout(Control editor) =>
-        Check(Find<Button>(editor, "SaveAssembly").IsEffectivelyVisible &&
-            !editor.GetVisualDescendants().OfType<Control>().Any(c => c.Name is "CatalogueNext" or "ImportFormatHelp"),
-            "Combined and material-only editors must keep their original layout");
 
     static CatalogueModelTable CheckRows(Control editor, IReadOnlyList<AssemblyPart> parts)
     {

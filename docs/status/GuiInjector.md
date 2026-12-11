@@ -1,3 +1,16 @@
+## Compact construction rows in the catalogue editors (11 December 2026)
+
+The shared catalogue editors show Next on Appearance and Save on Details.
+Each construction phase now keeps workdays, materials and editable amounts
+on one horizontal row, including surface and factory connection recipes.
+Narrow windows can scroll the row. The amount basis and price-era totals
+continue to come from the selected recipe.
+
+The Release assembly, road-content, electricity and surface editor checks
+passed. The installed gameDev launcher also passed the assembly suite against
+96 entries across nine catalogues. Headless captures show the factory
+connection, cable barrier and surface Details pages.
+
 ## Supported spans and factory connection previews (10 December 2026)
 
 The asset editor joins the long and short conveyor, overhead heating pipe and overhead industrial pipe models on supports. Concrete and steel footbridge parts resolve their companions through the installed definitions. The big heating pipe's empty short model leaves one supported span. Choosing another part keeps the assembly in view. Draft edits are included in captures.

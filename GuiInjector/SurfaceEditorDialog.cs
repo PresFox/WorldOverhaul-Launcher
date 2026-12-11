@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Documents;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -29,24 +29,16 @@ internal sealed partial class SurfaceEditorDialog : CatalogueEditorWindow
         internal CostRow(SurfaceEditorDialog owner,string id,string label,double value,int phase)
         {
             Id=id;Label=label.Length>0?label:id;originalValue=value;
-            Amount=new NumericUpDown{Minimum=0m,Maximum=1000000m,Increment=.01m,FormatString="0.############################",Value=value>0?(decimal)value:null,MinHeight=30,MinWidth=170,ShowButtonSpinner=true};
+            Amount=new NumericUpDown{Minimum=0m,Maximum=1000000m,Increment=.01m,Value=value>0?(decimal)value:null,ShowButtonSpinner=true};
             originalAmount=Amount.Value;
             Amount.Name="SurfaceAmount_"+phase+"_"+id;
             AutomationProperties.SetName(Amount,Label);
             var remove=ConstructionCostPresentation.Button("Delete resource","RemoveSurfaceResource_"+phase+"_"+id,"resource");
             remove.Click+=(_,_)=>Removed?.Invoke(this);
-            var body=new Grid{ColumnDefinitions=new("*,180,Auto"),ColumnSpacing=8};
-            var material=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10,VerticalAlignment=VerticalAlignment.Center};
             var resource=owner.resources.FirstOrDefault(item=>item.Id.Equals(id,StringComparison.OrdinalIgnoreCase));
-            if(resource!=null&&File.Exists(resource.IconPath)) {
-                try {using var stream=File.OpenRead(resource.IconPath);var icon=Bitmap.DecodeToWidth(stream,32);owner.previews.Add(icon);material.Children.Add(new Image{Source=icon,Width=32,Height=32});}
-                catch(IOException){} catch(ArgumentException){}
-            }
-            material.Children.Add(new TextBlock{Text=Label,FontSize=14,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap});
-            body.Children.Add(material);
-            Grid.SetColumn(Amount,1);body.Children.Add(Amount);
-            Grid.SetColumn(remove,2);body.Children.Add(remove);
-            Container=new Border{Classes={"panel"},Padding=new(4),Margin=new(0,0,5,2),Child=body};
+            var material=ConstructionCostPresentation.ResourceHeader(Label,resource?.IconPath??"",owner.previews,compact:true);
+            ToolTip.SetTip(Amount,Label);
+            Container=ConstructionCostPresentation.PhaseResource(material,Amount,remove);
             Container.Name="SurfaceCostRow_"+phase+"_"+id;
         }
     }
@@ -56,12 +48,12 @@ internal sealed partial class SurfaceEditorDialog : CatalogueEditorWindow
     private sealed class PhaseRow
     {
         private readonly SurfaceEditorDialog owner;
-        private readonly TextBlock title;
+        private readonly Run title;
         private readonly Button add,remove;
         private string token;
         private readonly Button change;
         internal readonly NumericUpDown Show;
-        internal readonly Avalonia.Controls.Primitives.UniformGrid Costs=new(){Columns=2};
+        internal readonly StackPanel Costs;
         internal readonly Border Container;
         internal readonly List<CostRow> Rows=[];
         internal readonly int Index;
@@ -82,20 +74,21 @@ internal sealed partial class SurfaceEditorDialog : CatalogueEditorWindow
                 }catch(Exception ex){owner.notifications.Error("The construction phase could not be changed: "+ex.Message);}
             };
             Show.ValueChanged+=(_,_)=>owner.RefreshValidation();
-            title=new TextBlock{Text="Phase "+(index+1),FontSize=15,FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center};
+            title=new Run{Text="Phase "+(index+1)};
+            var heading=new TextBlock{FontSize=14,FontWeight=FontWeight.SemiBold,TextWrapping=TextWrapping.Wrap,
+                VerticalAlignment=VerticalAlignment.Center};
+            heading.Inlines!.Add(title);
+            heading.Inlines.Add(new Run{Text="  ·  "+ConstructionCostPresentation.BasisName(PhaseBasis(originalMetadata)),
+                FontSize=12,FontWeight=FontWeight.Normal});
             add=ConstructionCostPresentation.Button("+ Add resource","AddSurfaceMaterial_"+index,"addResource");
             add.Click+=async(_,_)=>await AddMaterial();
             remove=ConstructionCostPresentation.Button("Delete phase","RemoveSurfacePhase_"+index,"danger");
             remove.Click+=(_,_)=>owner.RemovePhase(this);
-            var head=new Grid{ColumnDefinitions=new("*,Auto,Auto,Auto"),ColumnSpacing=8};
-            head.Children.Add(title);
-            Grid.SetColumn(add,1);head.Children.Add(add);
-            Grid.SetColumn(change,2);head.Children.Add(change);
-            Grid.SetColumn(remove,3);head.Children.Add(remove);
-            var body=new StackPanel{Spacing=8};
-            body.Children.Add(head);
-            Costs.Name="SurfacePhaseCosts_"+index;
-            body.Children.Add(Costs);
+            Costs=ConstructionCostPresentation.PhaseResources("SurfacePhaseCosts_"+index);
+            var body=new StackPanel{Spacing=3,Children={
+                ConstructionCostPresentation.PhaseHeader(heading,add,change,remove),
+                ConstructionCostPresentation.ScrollPhaseResources(Costs)
+            }};
             Container=new Border{Classes={"panel"},Padding=new(6),Margin=new(0),Child=body};
             Container.Name="SurfacePhase_"+index;
             if(seed!=null)foreach(var pair in seed.Cost.OrderBy(pair=>pair.Key,StringComparer.OrdinalIgnoreCase))Add(pair.Key,owner.Label(pair.Key),pair.Value);
@@ -277,6 +270,8 @@ internal sealed partial class SurfaceEditorDialog : CatalogueEditorWindow
     }
 
     private static SurfacePhaseDraft ClonePhase(SurfacePhaseDraft phase)=>new(){Token=phase.Token,ShowChannel=phase.ShowChannel,OriginalMetadata=phase.OriginalMetadata?.DeepClone() as System.Text.Json.Nodes.JsonObject,Cost=new(phase.Cost,StringComparer.OrdinalIgnoreCase)};
+    private static string PhaseBasis(System.Text.Json.Nodes.JsonObject? metadata)=>
+        metadata?["amount_basis"]?.ToString()??metadata?["basis"]?.ToString()??"SURFACE_AREA";
 
     private void RefreshConstructionTotals()
     {
@@ -284,8 +279,9 @@ internal sealed partial class SurfaceEditorDialog : CatalogueEditorWindow
         foreach(var image in totalImages)image.Dispose();
         totalImages.Clear();
         constructionTotals.Content=ConstructionCostPresentation.Totals(draft.Phases.Select(phase=>new ConstructionCostPhase(
-            phase.Token,phase.OriginalMetadata?["amount_basis"]?.ToString()??phase.OriginalMetadata?["basis"]?.ToString()??"SURFACE_AREA",
-            phase.Cost.ToDictionary(cost=>cost.Key,cost=>(decimal)cost.Value,StringComparer.OrdinalIgnoreCase))),library.GameRoot,priceEra,totalImages,defaultBasis:"SURFACE_AREA");
+            phase.Token,PhaseBasis(phase.OriginalMetadata),
+            phase.Cost.ToDictionary(cost=>cost.Key,cost=>(decimal)cost.Value,StringComparer.OrdinalIgnoreCase))),
+            library.GameRoot,priceEra,totalImages,defaultBasis:"SURFACE_AREA",compact:true);
     }
 
     private void AddPhase(SurfacePhaseDraft? seed)
@@ -329,6 +325,7 @@ internal sealed partial class SurfaceEditorDialog : CatalogueEditorWindow
 
     internal string Label(string id)
     {
+        if(id.Equals("workers",StringComparison.OrdinalIgnoreCase))return "Workdays";
         var resource=resources.FirstOrDefault(item=>item.Id.Equals(id,StringComparison.OrdinalIgnoreCase));
         if(resource!=null)return resource.Name.Length>0?resource.Name:resource.Id;
         string friendly=CultureInfo.InvariantCulture.TextInfo.ToTitleCase(id.Replace('_',' ').ToLowerInvariant());

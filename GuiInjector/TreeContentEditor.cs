@@ -197,7 +197,7 @@ internal sealed class TreeContentEditor : UserControl,IDisposable
         var viewer=new Grid{Children={nativePreview,missingPreview}};
         Content=new CatalogueEditorLayout(draft.IsNew?"Create tree":"Edit tree",save,cancel,assets,viewer,
             details,adjustments:materials,objectSettings:renderingSettings,eraSelector:seasonControl,status:notifications,
-            nextOnAppearance:true,alignSettings:true);
+            alignSettings:true);
         RefreshPreview();RefreshAssetIssues();RefreshNativePreview();baseline=Signature();
     }
     async Task<bool> ApplySeasonAsync(NativeViewerClient client, NativeViewerSeason season)

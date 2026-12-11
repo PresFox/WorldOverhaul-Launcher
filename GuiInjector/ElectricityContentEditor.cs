@@ -147,7 +147,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
         var cancel=Button("Cancel",cancelled,"CancelElectricityContent","secondaryAction");
         string title=(draft.IsNew?"Create ":"Edit ")+(overhead?"overhead pylon":"underground cable");
         Content=new CatalogueEditorLayout(title,save,cancel,assets,Viewer,details,materialControls,settingsPanel,
-            status:notifications,nextOnAppearance:true,alignSettings:true);
+            status:notifications,alignSettings:true);
         RefreshAssets();RefreshPoints();RefreshRecipe();baseline=Signature();
     }
     private Control Required(string label,Control content,Func<string?> issue) =>

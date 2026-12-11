@@ -75,6 +75,7 @@ internal static partial class SurfaceEditorUiTests
                 "A failed selection changed an existing map.");
         }
 
+        Click(Named<Button>(editor, "CatalogueNext"));
         var save = Named<Button>(editor, "SaveSurface");
         Check(save.IsEffectivelyEnabled, "Maps of the same aspect at different resolutions must allow saving.");
         Click(save);
@@ -102,12 +103,13 @@ internal static partial class SurfaceEditorUiTests
             "The optional maps accepted different aspects before a diffuse map was selected.");
         Select(editor, SurfaceTextureKind.Diffuse, narrow, "Warning", "512 × 2048");
         Dds(cancelled.DiffusePath, 256, 2048, diffuse: true);
-        Check(Named<Button>(editor, "SaveSurface").IsEffectivelyEnabled, "A diffuse quality warning blocked saving.");
         string staged = cancelled.DiffusePath;
         Select(editor, SurfaceTextureKind.Specular, specular, "Error", "aspect ratio");
         Select(editor, SurfaceTextureKind.Normal, normal, "Error", "aspect ratio");
         Check(cancelled.DiffusePath == staged && cancelled.SpecularPath == firstOptional && cancelled.BumpPath == blankNormal,
             "Rejecting 1:4 optional maps on a 1:8 surface lost its diffuse, specular or stock blank normal.");
+        Click(Named<Button>(editor, "CatalogueNext"));
+        Check(Named<Button>(editor, "SaveSurface").IsEffectivelyEnabled, "A diffuse quality warning blocked saving.");
         Click(Named<Button>(editor, "CancelSurface"));
         var confirm = editor.OwnedWindows.Single(w => w.Name == "SurfaceDiscardConfirm");
         Click(Named<Button>(confirm, "DiscardChanges"));

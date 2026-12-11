@@ -1,10 +1,8 @@
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Controls.Documents;
-using Avalonia.VisualTree;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -19,7 +17,6 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
     readonly string priceSelectorName;
     readonly ContentControl priceHeader=new();
     readonly Func<string,string>? newPhaseBasis;
-    readonly bool compactResources;
     readonly JsonNode? original;
     readonly bool originallyPresent;
     readonly StackPanel totals = new();
@@ -47,12 +44,11 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
     }
 
     internal CatalogueRecipeEditor(JsonObject appearance,string title="Construction",string gameRoot="",string initialPriceEra="mid",
-        Func<string,string>? newPhaseBasis=null,string priceSelectorName="CatalogueCostEra",bool compactResources=false)
+        Func<string,string>? newPhaseBasis=null,string priceSelectorName="CatalogueCostEra")
     {
         this.appearance=appearance;heading=title;this.gameRoot=gameRoot;this.newPhaseBasis=newPhaseBasis;
         priceEra=initialPriceEra is "old" or "late" ? initialPriceEra : "mid";
         this.priceSelectorName=priceSelectorName;
-        this.compactResources=compactResources;
         originallyPresent=appearance.ContainsKey("construction_phases");original=appearance["construction_phases"]?.DeepClone();
         Spacing=8;Refresh();
     }
@@ -70,7 +66,7 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
         Children.Clear();
         DisposeResourceImages();
         var resourceDefinitions=new Dictionary<string,ConstructionResources.Resource>(StringComparer.OrdinalIgnoreCase);
-        if(compactResources&&!string.IsNullOrEmpty(gameRoot))
+        if(!string.IsNullOrEmpty(gameRoot))
             try {resourceDefinitions=ConstructionResources.Load(gameRoot).ToDictionary(resource=>resource.Id,StringComparer.OrdinalIgnoreCase);}
             catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException){}
         var header=new Grid{ColumnDefinitions=new("*,Auto,Auto"),ColumnSpacing=8};
@@ -93,60 +89,30 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
         Children.Add(header);
         if(appearance["construction_phases"] is JsonArray phases)
         foreach(var phase in phases.OfType<JsonObject>().ToArray()){
-            var section=new StackPanel{Spacing=compactResources?3:5};
-            var row=new Grid{ColumnDefinitions=new("*,Auto,Auto,Auto"),ColumnSpacing=8};
+            var section=new StackPanel{Spacing=3};
             string phaseLabel=DefinitionDraft.Label((phase["phase"]?.GetValue<string>()??"").Replace("SOVIET_CONSTRUCTION_",""));
             string basis=ConstructionCostPresentation.BasisName(Basis(phase));
-            var phaseHeading=new TextBlock{FontSize=compactResources?14:15,FontWeight=FontWeight.SemiBold,
+            var phaseHeading=new TextBlock{FontSize=14,FontWeight=FontWeight.SemiBold,
                 TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
-            if(compactResources){
-                phaseHeading.Inlines!.Add(new Run{Text=phaseLabel});
-                phaseHeading.Inlines.Add(new Run{Text="  ·  "+basis,FontSize=12,FontWeight=FontWeight.Normal});
-            }else phaseHeading.Text=phaseLabel;
-            row.Children.Add(phaseHeading);
+            phaseHeading.Inlines!.Add(new Run{Text=phaseLabel});
+            phaseHeading.Inlines.Add(new Run{Text="  ·  "+basis,FontSize=12,FontWeight=FontWeight.Normal});
             var change=AsyncAction("Change phase","ChangeCataloguePhase","primary",async()=>{
                 string? selected=await ConstructionPickers.Phase(Owner(),gameRoot,phase["phase"]?.GetValue<string>());
                 if(selected==null)return;phase["phase"]=selected;Refresh();
             });
             var delete=Action("Delete phase","DeleteCataloguePhase","danger",()=>{phases.Remove(phase);Refresh();});
-            Grid.SetColumn(change,2);row.Children.Add(change);
-            Grid.SetColumn(delete,3);row.Children.Add(delete);
-            section.Children.Add(row);
-            if(!compactResources)section.Children.Add(new TextBlock{Text=basis,FontSize=12});
-            var resources=new StackPanel{Orientation=compactResources?Orientation.Horizontal:Orientation.Vertical,Spacing=compactResources?6:4};
-            if(compactResources)resources.Name="CataloguePhaseResources";
+            var resources=ConstructionCostPresentation.PhaseResources("CataloguePhaseResources");
             if(phase["cost"] is JsonObject costs)
             foreach(var resource in costs.ToArray()){
                 var definition=resourceDefinitions.GetValueOrDefault(resource.Key);
                 string label=resource.Key.Equals("workers",StringComparison.OrdinalIgnoreCase)?"Workdays":definition?.Name??DefinitionDraft.Label(resource.Key);
-                var item=new Grid{ColumnDefinitions=new(compactResources?"Auto,Auto,Auto":"*,180,Auto"),ColumnSpacing=compactResources?4:8};
-                item.Children.Add(compactResources
-                    ? ConstructionCostPresentation.ResourceHeader(resource.Key,label,resourceDefinitions,gameRoot,resourceImages,true)
-                    : new TextBlock{Text=label,FontSize=14,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center});
-                var amount=new NumericUpDown{Name="ContentCost_"+resource.Key,Value=(decimal)(resource.Value?.Deserialize<double>()??0),Minimum=0,Maximum=1000000,Increment=.001m,FormatString="0.###",MinHeight=30};
-                if(compactResources){
-                    amount.Width=108;
-                    amount.Height=amount.MinHeight=26;
-                    amount.FontSize=12;
-                    amount.Padding=new(4,1);
-                    amount.VerticalAlignment=VerticalAlignment.Center;
-                    amount.FormatString="0.############################";
-                    ToolTip.SetTip(amount,label);
-                    // The Fluent spinner template reserves 34 DIPs for each arrow.
-                    // Keep the text field wide enough for fractional quantities.
-                    amount.Loaded+=(_,_)=>{
-                        foreach(var arrow in amount.GetVisualDescendants().OfType<RepeatButton>())
-                            arrow.Width=arrow.MinWidth=22;
-                    };
-                }
+                var heading=ConstructionCostPresentation.ResourceHeader(resource.Key,label,resourceDefinitions,gameRoot,resourceImages,true);
+                var amount=new NumericUpDown{Name="ContentCost_"+resource.Key,Value=(decimal)(resource.Value?.Deserialize<double>()??0),Minimum=0,Maximum=1000000,Increment=.001m};
+                ToolTip.SetTip(amount,label);
                 Avalonia.Automation.AutomationProperties.SetName(amount,label);
                 amount.ValueChanged+=(_,_)=>{if(amount.Value is decimal value){costs[resource.Key]=(double)value;RefreshTotals();Changed?.Invoke();}};
-                Grid.SetColumn(amount,1);item.Children.Add(amount);
                 var remove=Action("Delete "+resource.Key,"DeleteCatalogueResource","resource",()=>{costs.Remove(resource.Key);Refresh();});
-                Grid.SetColumn(remove,2);item.Children.Add(remove);
-                var cell=new Border{Classes={"panel"},Padding=compactResources?new(4,1):new(4),Child=item};
-                if(compactResources)cell.Margin=new(0);
-                resources.Children.Add(cell);
+                resources.Children.Add(ConstructionCostPresentation.PhaseResource(heading,amount,remove));
             }
             var addResource=AsyncAction("+ Add resource","AddCatalogueResource","addResource",async()=>{
                 var selected=await ConstructionPickers.Resource(Owner(),gameRoot,(phase["cost"] as JsonObject)?.Select(p=>p.Key)??Enumerable.Empty<string>());
@@ -154,19 +120,9 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
                 if(phase["cost"] is not JsonObject)phase["cost"]=new JsonObject();
                 phase["cost"]!.AsObject()[resource.Id]=(double)resource.Amount;Refresh();
             });
-            Grid.SetColumn(addResource,1);row.Children.Add(addResource);
-            if(compactResources){
-                foreach(var button in new[]{change,delete}){
-                    button.MinWidth=0;
-                    button.Height=30;
-                    button.FontSize=12;
-                }
-                section.Children.Add(new ScrollViewer{Content=resources,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,
-                    VerticalScrollBarVisibility=ScrollBarVisibility.Disabled});
-            }else section.Children.Add(resources);
-            var phasePanel=new Border{Classes={"panel"},Padding=new(6),Child=section};
-            if(compactResources)phasePanel.Margin=new(0);
-            Children.Add(phasePanel);
+            section.Children.Add(ConstructionCostPresentation.PhaseHeader(phaseHeading,addResource,change,delete));
+            section.Children.Add(ConstructionCostPresentation.ScrollPhaseResources(resources));
+            Children.Add(new Border{Classes={"panel"},Padding=new(6),Margin=new(0),Child=section});
         }
         if(!string.IsNullOrEmpty(gameRoot)){
             RefreshPriceHeader();
@@ -185,7 +141,7 @@ internal sealed class CatalogueRecipeEditor : StackPanel, IDisposable
             var phases=(appearance["construction_phases"] as JsonArray)?.OfType<JsonObject>()??Enumerable.Empty<JsonObject>();
             totals.Children.Add(ConstructionCostPresentation.Totals(phases.Select(p=>new ConstructionCostPhase(
                 p["phase"]?.GetValue<string>()??"",Basis(p),
-                (p["cost"] as JsonObject)?.ToDictionary(r=>r.Key,r=>(decimal)(r.Value?.Deserialize<double>()??0))??new Dictionary<string,decimal>())),gameRoot,priceEra,images));
+                (p["cost"] as JsonObject)?.ToDictionary(r=>r.Key,r=>(decimal)(r.Value?.Deserialize<double>()??0))??new Dictionary<string,decimal>())),gameRoot,priceEra,images,compact:true));
         }catch(Exception ex){totals.Children.Add(new TextBlock{Text="Totals unavailable: "+ex.Message,TextWrapping=TextWrapping.Wrap});}
     }
     void DisposeResourceImages(){foreach(var image in resourceImages)image.Dispose();resourceImages.Clear();}

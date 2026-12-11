@@ -5,7 +5,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using System.Text.Json.Nodes;
-using Avalonia.Media.Imaging;
+using static WorldOverhaul.Injector.CatalogueTabTests;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
@@ -98,7 +98,10 @@ internal static partial class RoadContentUiTests
                 CheckReopenedLightPlacement(reopened,library.Edit(saved),oldModel,lightPlacementBefore);
                 CheckOldLightSubmaterial(reopened);
                 Check(Find<NumericUpDown>(reopened,"Lamp1Strength").Value==2.5m,"reopen displays saved old era");Click(Find<Button>(reopened,"CancelRoadContent"));Check(!reopened.IsVisible,"viewing era is not a dirty edit");
-                var barrier=library.Load(RoadContentKind.Barriers).First();var barrierEditor=new RoadContentEditorDialog(library,library.Edit(barrier),runtime);_=barrierEditor.ShowDialog<bool>(owner);Pump();
+                var barrier=library.Load(RoadContentKind.Barriers).First(candidate =>
+                    candidate.Data["construction_phases"]?[0]?["cost"] is JsonObject { Count: >= 2 });
+                var barrierDraft=library.Edit(barrier);
+                var barrierEditor=new RoadContentEditorDialog(library,barrierDraft,runtime);_=barrierEditor.ShowDialog<bool>(owner);Pump();
                 Check(barrierEditor.GetVisualDescendants().OfType<NativeAssetPreview>().Single().InitialLighting==NativeViewerLighting.Day,"barrier preview retains daylight");
                 Check(Find<Button>(barrierEditor,"CatalogueNext").IsEffectivelyVisible&&!Find<Button>(barrierEditor,"SaveRoadContent").IsEffectivelyVisible,"barriers open on Appearance with Next");
                 Check(Find<CatalogueModelTable>(barrierEditor,"ContentModelsTable").SelectedKey=="model"&&
@@ -116,6 +119,22 @@ internal static partial class RoadContentUiTests
                 Check(repeated.Count==3&&Math.Abs(repeated[2].Position.Z-repeated[1].Position.Z-spacing)<.001,"barrier preview follows catalogue repeat length");
                 Render(barrierEditor,output,"barrier-editor");Click(Find<Button>(barrierEditor,"CatalogueNext"));
                 Check(Find<Button>(barrierEditor,"SaveRoadContent").IsEffectivelyVisible,"barrier Details provides Save");
+                barrierEditor.UpdateLayout();
+                var resourceRows=barrierEditor.GetVisualDescendants().OfType<StackPanel>()
+                    .Where(panel=>panel.Name=="CataloguePhaseResources"&&panel.IsEffectivelyVisible).ToArray();
+                var phases=barrierDraft.ActiveData["construction_phases"]!.AsArray();
+                Check(resourceRows.Length==phases.Count,"barrier Details shows one compact resource row per phase");
+                for(int phase=0;phase<phases.Count;phase++)
+                {
+                    var cells=resourceRows[phase].Children;
+                    Check(cells.Count==phases[phase]!["cost"]!.AsObject().Count,
+                        "barrier Details shows each authored resource amount");
+                    for(int resource=1;resource<cells.Count;resource++)
+                        Check(cells[resource].Bounds.Top==cells[0].Bounds.Top &&
+                            cells[resource].Bounds.Left>cells[resource-1].Bounds.Right,
+                            "barrier Details renders phase resources side by side");
+                }
+                Render(barrierEditor,output,"barrier-editor-details-compact");
                 Find<TextBox>(barrierEditor,"ContentName").Text="Unsaved name";Click(Find<Button>(barrierEditor,"CancelRoadContent"));
                 var discard=barrierEditor.OwnedWindows.Single();Click(discard.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()=="Discard changes"));Check(!barrierEditor.IsVisible,"discard closes");
                 Check(library.Load(RoadContentKind.Barriers).Single(e=>e.Id==barrier.Id).Name==barrier.Name,"cancel does not save");
@@ -255,5 +274,4 @@ internal static partial class RoadContentUiTests
     static void Pump()=>Dispatcher.UIThread.RunJobs();
     static void Click(Button b){b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();}
     static void Wait(Func<bool> done){for(int i=0;i<500;i++){Pump();if(done())return;Thread.Sleep(20);}throw new IOException("UI save did not complete.");}
-    static void Render(Window w,string folder,string name){Pump();using var image=new RenderTargetBitmap(new PixelSize((int)w.Bounds.Width,(int)w.Bounds.Height),new Vector(96,96));image.Render(w);image.Save(Path.Combine(folder,name+".png"));}
 }

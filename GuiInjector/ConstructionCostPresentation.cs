@@ -3,6 +3,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using System.Globalization;
 using System.Text.Json;
 
@@ -14,6 +15,60 @@ internal sealed record ConstructionCostPhase(string Token,string Basis,IReadOnly
 internal static class ConstructionCostPresentation
 {
     internal const string ComponentsExplanation="Lamps, props, barriers and trees have their own construction costs. These are added to the base costs and can change with the selected era.";
+
+    internal static Grid PhaseHeader(Control heading, Button add, Button change, Button delete)
+    {
+        var row = new Grid { ColumnDefinitions = new("*,Auto,Auto,Auto"), ColumnSpacing = 8 };
+        row.Children.Add(heading);
+        Grid.SetColumn(add, 1);
+        row.Children.Add(add);
+        Grid.SetColumn(change, 2);
+        row.Children.Add(change);
+        Grid.SetColumn(delete, 3);
+        row.Children.Add(delete);
+        foreach (var button in new[] { change, delete })
+        {
+            button.MinWidth = 0;
+            button.Height = 30;
+            button.FontSize = 12;
+        }
+        return row;
+    }
+
+    internal static StackPanel PhaseResources(string? name = null) =>
+        new() { Name = name, Orientation = Orientation.Horizontal, Spacing = 6 };
+
+    internal static ScrollViewer ScrollPhaseResources(Control resources) => new()
+    {
+        Content = resources,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+    };
+
+    internal static Border PhaseResource(Control label, NumericUpDown amount, Button remove)
+    {
+        amount.Width = 108;
+        amount.MinWidth = 0;
+        amount.Height = amount.MinHeight = 26;
+        amount.FontSize = 12;
+        amount.Padding = new(4, 1);
+        amount.VerticalAlignment = VerticalAlignment.Center;
+        amount.FormatString = "0.############################";
+        // The spinner template reserves 34 DIPs for each arrow.
+        amount.Loaded += (_, _) =>
+        {
+            foreach (var arrow in amount.GetVisualDescendants().OfType<RepeatButton>())
+                arrow.Width = arrow.MinWidth = 22;
+        };
+        var item = new Grid { ColumnDefinitions = new("Auto,Auto,Auto"), ColumnSpacing = 4 };
+        item.Children.Add(label);
+        Grid.SetColumn(amount, 1);
+        item.Children.Add(amount);
+        Grid.SetColumn(remove, 2);
+        item.Children.Add(remove);
+        return new Border { Classes = { "panel" }, Padding = new(4, 1), Margin = new(0), Child = item };
+    }
+
     internal static Grid PriceHeader(string selectorName,string selectedEra,Action<string> selectEra)
     {
         var header=new Grid{ColumnDefinitions=new("*,Auto,Auto"),ColumnSpacing=8};
@@ -165,10 +220,15 @@ internal static class ConstructionCostPresentation
     internal static Control ResourceHeader(string resource,string name,IReadOnlyDictionary<string,ConstructionResources.Resource> definitions,
         string gameRoot,ICollection<Bitmap> images,bool compact)
     {
-        var header=new StackPanel {Orientation=Orientation.Horizontal,Spacing=6};
         string iconPath=definitions.GetValueOrDefault(resource)?.IconPath??"";
         if(iconPath.Length==0 && gameRoot.Length>0 && Path.GetFileName(resource)==resource)
             iconPath=Path.Combine(gameRoot,"media_soviet/resources",resource+".png");
+        return ResourceHeader(name,iconPath,images,compact);
+    }
+
+    internal static Control ResourceHeader(string name,string iconPath,ICollection<Bitmap> images,bool compact)
+    {
+        var header=new StackPanel {Orientation=Orientation.Horizontal,Spacing=6,VerticalAlignment=VerticalAlignment.Center};
         if(File.Exists(iconPath))try {
             var bitmap=new Bitmap(iconPath);images.Add(bitmap);
             header.Children.Add(new Image {Source=bitmap,Width=compact?16:22,Height=compact?16:22});

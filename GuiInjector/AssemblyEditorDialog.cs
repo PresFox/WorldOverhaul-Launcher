@@ -197,7 +197,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         }
         layout = new(Title, save, cancel, assets, viewer, details, adjustments: tuning,
             objectSettings: settings, eraSelector: appearanceChoices, status: notifications,
-            nextOnAppearance: modelEditor, alignSettings: modelEditor, assetSelector: elementPicker, assetAction: junctionModelAction);
+            alignSettings: modelEditor, assetSelector: elementPicker, assetAction: junctionModelAction);
         Content = layout;
         NativeViewerViewport.SetCloseEditorOnInitializationFailure(this, () =>
         {
@@ -350,8 +350,7 @@ internal sealed class AssemblyEditorDialog : CatalogueEditorWindow
         if (!recipes.TryGetValue(appearance, out var recipe))
         {
             recipe = new(appearance, effective == "default" ? "Construction" : "Construction · " + DefinitionDraft.Label(effective),
-                draft.Catalogue.GameRoot, effective, phase=>draft.NewPhaseBasis(effective,phase),
-                compactResources:draft.Catalogue.Family is "road_bridges" or "foot_bridges");
+                draft.Catalogue.GameRoot, effective, phase=>draft.NewPhaseBasis(effective,phase));
             recipe.Changed += UpdateSave;
             recipes.Add(appearance, recipe);
         }

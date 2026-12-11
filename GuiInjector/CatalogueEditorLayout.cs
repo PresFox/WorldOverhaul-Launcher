@@ -21,7 +21,7 @@ internal sealed class CatalogueEditorLayout : Grid
     internal CatalogueEditorLayout(string title, Button save, Button cancel,
         Control assets, Control viewer, Control details, Control? adjustments = null,
         Control? objectSettings = null, Control? eraSelector = null, CatalogueNotificationArea? status = null,
-        bool nextOnAppearance = false, bool alignSettings = false, Control? assetSelector = null, Control? assetAction = null)
+        bool alignSettings = false, Control? assetSelector = null, Control? assetAction = null)
     {
         EditorTitle = title;
         AutomationProperties.SetName(this, title);
@@ -35,13 +35,9 @@ internal sealed class CatalogueEditorLayout : Grid
         appearanceSelector = eraSelector;
         save.Content = "Save";
         cancel.IsCancel = true;
-        Button? next = null;
-        if (nextOnAppearance)
-        {
-            next = new Button { Name = "CatalogueNext", Content = "Next" };
-            next.Click += (_, _) => { tabs.SelectedItem = detailsTab; detailsTab.Focus(); };
-            save.IsVisible = false;
-        }
+        var next = new Button { Name = "CatalogueNext", Content = "Next" };
+        next.Click += (_, _) => { tabs.SelectedItem = detailsTab; detailsTab.Focus(); };
+        save.IsVisible = false;
         var actions = DefinitionEditorHeader.Actions(cancel, save, alignWithTabs: true, next: next);
         Children.Add(new DefinitionEditorHeader.Bar(tabs, eraSelector, actions, allowWrap: true));
 
@@ -118,11 +114,8 @@ internal sealed class CatalogueEditorLayout : Grid
             if (e.Source != tabs) return;
             appearance.IsVisible = tabs.SelectedIndex == 0;
             detailsPage.IsVisible = tabs.SelectedIndex == 1;
-            if (next != null)
-            {
-                next.IsVisible = appearance.IsVisible;
-                save.IsVisible = detailsPage.IsVisible;
-            }
+            next.IsVisible = appearance.IsVisible;
+            save.IsVisible = detailsPage.IsVisible;
             QueueNavigationUpdate();
         };
         AttachedToVisualTree += (_, _) => QueueNavigationUpdate();

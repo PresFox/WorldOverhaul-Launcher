@@ -113,7 +113,7 @@ internal sealed partial class RoadContentEditorDialog : CatalogueEditorWindow
             settings.Name="ContentSettingsPanel";
         }
         layout=new CatalogueEditorLayout(Title,save,cancel,assets,viewer,details,adjustments:materialControls,
-            objectSettings:settings,eraSelector:appearanceControls,status:notifications,nextOnAppearance:true,alignSettings:true);
+            objectSettings:settings,eraSelector:appearanceControls,status:notifications,alignSettings:true);
         Content=layout;
         name.TextChanged+=(_,_)=>RefreshCompletion();
         if(lights)viewer.PointSelected+=HighlightLampCard;

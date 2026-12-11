@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -9,6 +10,15 @@ namespace WorldOverhaul.Injector;
 
 internal static class CatalogueTabTests
 {
+    internal static void Render(Window window, string folder, string name)
+    {
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        using var bitmap = new RenderTargetBitmap(new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height), new Vector(96, 96));
+        bitmap.Render(window);
+        bitmap.Save(Path.Combine(folder, name + ".png"));
+    }
+
     internal static void Appearance(Control editor) => Select(editor, 0);
     internal static void Details(Control editor) => Select(editor, 1);
 
@@ -62,7 +72,7 @@ internal static class CatalogueTabTests
         var strip = Bounds(tabs);
         var first = Bounds(Tab(editor, 0));
         var second = Bounds(Tab(editor, 1));
-        var save = ActionFace(saveName);
+        var save = ActionFace(tabs.SelectedIndex == 0 ? "CatalogueNext" : saveName);
         var cancel = ActionFace(cancelName);
         var page = Bounds(Find<Grid>(editor, tabs.SelectedIndex == 0 ? "CatalogueAppearance" : "CatalogueDetails"));
         Near(first.X, 12, "first tab left inset");
