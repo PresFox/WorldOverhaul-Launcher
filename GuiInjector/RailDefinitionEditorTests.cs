@@ -95,6 +95,9 @@ internal static class RailDefinitionEditorTests
                     Check(late.GetProperty("total").GetArrayLength()>0,"Rail cost projection is empty.");
                     window=Create(path);bool closed=false;window.Closed+=(_,_)=>closed=true;window.Show();Wait(()=>Controls<TabControl>(window).Any(t=>t.Name=="RailDefinitionTabs"),"Rail tabs did not open: "+sample.Id);
                     var tabs=Named<TabControl>(window,"RailDefinitionTabs");
+                    bool integrated=original.Get("FORM")=="TUNNEL"||string.IsNullOrWhiteSpace(original.ReadRailClass()!.Settings.GetValueOrDefault("CATANARY_SET"));
+                    Check(Named<ComboBox>(window,"Electrification").Items.Contains("Integrated")==integrated,
+                        "Integrated power availability does not match the definition form and class catenary set.");
                     Check(tabs.ItemCount==2&&tabs.SelectedIndex==0&&Shown(Named<StackPanel>(window,"RailLineSettings")),"Rail did not open settings tab.");
                     Check(!Shown(Named<StackPanel>(window,"RailConstructionPage")),"Construction tab is initially visible.");
                     Check(!Controls<ComboBox>(window).Any(c=>c.Name=="Railclass"&&Shown(c)),"Rail class must use the dedicated picker, not an inline combo.");
@@ -734,7 +737,11 @@ internal static class RailDefinitionEditorTests
             Click(Named<Button>(window,"ResetConstructionCosts"));
             Check(Math.Abs(Workdays()-structureRate)<.000001m&&!Controls<NumericUpDown>(window).Any(control=>control.Name=="BaseCost0_3"),
                 "Reset changed the guideway structural rate or restored obsolete electrical costs.");
-            SetPower("INTEGRATED");
+            // Reopen the authored integrated guideway. Its assigned catenary set
+            // excludes Integrated from the list of new choices.
+            Close(window);window=Create(path);window.Show();
+            Wait(()=>Controls<TabControl>(window).Any(control=>control.Name=="RailDefinitionTabs"),"Guideway editor did not reopen.");
+            tabs=Named<TabControl>(window,"RailDefinitionTabs");ShowCosts();
             Click(Named<Button>(window,"ResetConstructionCosts"));
             Check(Math.Abs(Workdays()-structureRate)<.000001m&&Named<NumericUpDown>(window,"BaseCost0_3").Value==.015m,
                 "Reset after restoring integrated power changed the structural rate or the per-length electrical cost.");

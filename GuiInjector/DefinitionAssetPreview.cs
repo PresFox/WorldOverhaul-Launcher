@@ -13,6 +13,7 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
     readonly DefinitionDraft draft;
     readonly NativeAssetPreview preview;
     readonly RailDefinitionPreview? railPreview;
+    internal Action<string>? RailEraSelected {get;set;}
     readonly ComboBox selection = new() { Name="DefinitionPreviewAsset", HorizontalAlignment=HorizontalAlignment.Stretch };
     readonly TextBlock status = new() { TextWrapping=Avalonia.Media.TextWrapping.Wrap, FontSize=12 };
     readonly Action<string> log;
@@ -31,7 +32,10 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
         this.draft=draft;this.log=log;Name="DefinitionAssetPreview";
         bool rail=draft.Family is "rails" or "rail_bridges";
         preview=new NativeAssetPreview(gameRoot,headless||rail);
-        if(rail)railPreview=new RailDefinitionPreview(draft,gameRoot,headless,log);
+        if(rail) {
+            railPreview=new RailDefinitionPreview(draft,gameRoot,headless,log);
+            railPreview.EraSelected+=value=>RailEraSelected?.Invoke(value);
+        }
         if(HasAssembledScene(draft.Family)) {
             status.IsVisible=false;
             SetDock(status,Dock.Top);Children.Add(status);

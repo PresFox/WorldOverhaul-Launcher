@@ -158,7 +158,9 @@ internal static class DefinitionExportTests
                 if(sequence%20==0)Console.WriteLine($"UI progress: {results.Count} cases; {results.Count(r=>!r.Passed)} failures");
             }
             var rail=sources.First(x=>x.Family=="rails"&&InfrastructureEdit.Value(x.Definition.Original,"POWER_MODE")=="NONE"&&InfrastructureEdit.Value(x.Definition.Original,"RAIL_CLASS")=="CONVENTIONAL_CONCRETE");
-            foreach(int mode in new[]{1,2})Test(rail,"rail-power-"+mode,e=>{Select("Electrification",mode);e["POWER_MODE"]=mode==1?"OVERHEAD":"INTEGRATED";e["SUBCATEGORY"]="ELECTRIC";if(mode==1)e["PHASE_PRESENT"]="SOVIET_CONSTRUCTION_WIRE_LAYING";});
+            Test(rail,"rail-power-1",e=>{Select("Electrification",1);e["POWER_MODE"]="OVERHEAD";e["SUBCATEGORY"]="ELECTRIC";e["PHASE_PRESENT"]="SOVIET_CONSTRUCTION_WIRE_LAYING";});
+            var tunnel=sources.First(x=>x.Family=="rails"&&InfrastructureEdit.Value(x.Definition.Original,"FORM")=="TUNNEL"&&InfrastructureEdit.Value(x.Definition.Original,"POWER_MODE")=="NONE");
+            Test(tunnel,"rail-power-2",e=>{Select("Electrification",2);e["POWER_MODE"]="INTEGRATED";e["SUBCATEGORY"]="ELECTRIC";});
             var electricRail=sources.First(x=>x.Family=="rails"&&InfrastructureEdit.Value(x.Definition.Original,"POWER_MODE")=="OVERHEAD");
             Test(electricRail,"rail-power-off",e=>{Select("Electrification",0);e["POWER_MODE"]="NONE";e["SUBCATEGORY"]="FUEL";e["PHASE_ABSENT"]="SOVIET_CONSTRUCTION_WIRE_LAYING";});
             Test(rail,"class-and-categories",e=>{

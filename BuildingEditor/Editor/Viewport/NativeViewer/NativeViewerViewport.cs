@@ -354,6 +354,12 @@ public sealed partial class NativeViewerViewport : NativeControlHost
         SetDefinitionEraAsync(era, PreviewDefinitionKind.Bridge, cancellationToken);
 
     enum PreviewDefinitionKind { Road, Rail, Bridge }
+    // Hosts that stage their own definitions also own reloading them on an era change.
+    public void SetDisplayedEra(NativeViewerEra era)
+    {
+        Dispatcher.UIThread.VerifyAccess();
+        ApplySelectedEra(era.ToString().ToLowerInvariant(), ActiveDefinitionKind);
+    }
     PreviewDefinitionKind ActiveDefinitionKind => Bridge is not null ? PreviewDefinitionKind.Bridge : Rail is not null ? PreviewDefinitionKind.Rail : PreviewDefinitionKind.Road;
 
     async Task SetDefinitionEraAsync(string era, PreviewDefinitionKind kind, CancellationToken cancellationToken)

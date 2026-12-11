@@ -5,6 +5,12 @@
 The definition editor renders a 200 m ground track with the selected signal
 set’s blue chain signal 20 m before the centre and green regular signal 20 m
 after it. Both face the same approach at the rail class’s lateral offset.
+Opening or resetting a surface track frames the two signals broadside with
+the rails crossing the lower part of the view. Old, Mid and Late in the
+viewport select the same era as the construction price buttons. The rail
+definition preview uses the grow season. The electrification menu offers
+Integrated on tunnels and on classes without an assigned catenary set.
+Previously authored power modes survive opening the editor.
 An isolated Concrete railway editor capture confirmed the 200 m length, both
 mid-era signal models, their positions and two active signal billboards.
 

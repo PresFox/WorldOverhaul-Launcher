@@ -24,6 +24,7 @@ internal sealed class RailDefinitionPreview : Border, IDisposable
     string? activeStagedFile;
     long revision,rendered=-1,sceneRevision;
     bool busy,disposed,loaded;
+    internal event Action<string>? EraSelected;
     bool Bridge=>draft.Family=="rail_bridges";
     bool Guideway=>RailDefinitionKind.IsElevatedGuideway(draft.Family,draft.Get("RAIL_CLASS"));
     bool RiverCrossing=>Bridge&&!Guideway;
@@ -43,9 +44,10 @@ internal sealed class RailDefinitionPreview : Border, IDisposable
             Name="RailDefinitionNativePreview",ViewerExecutable=Path.Combine(AppContext.BaseDirectory,"WorldOverhaul.NativeViewer.exe"),
             GameRoot=gameRoot,ContentRoot=Path.Combine(gameRoot,"WorldOverhaul"),
             CameraMode=NativeViewerCameraMode.CenterOrbit,Interactive=true,
-            LightControl=true,SeasonControl=true,ResetViewControl=true,Season=NativeViewerSeason.Spring,
+            LightControl=true,EraControl=true,ResetViewControl=true,Season=NativeViewerSeason.Spring,
             Terrain=PreviewTerrain
         };
+        viewport.EraChanged+=value=>EraSelected?.Invoke(value.ToString().ToLowerInvariant());
         viewport.Ready+=ready=>{
             if(disposed){_ = ready.DisposeAsync();return;}
             client=ready;rendered=-1;sceneRevision=0;loaded=false;StartPending();
@@ -68,6 +70,8 @@ internal sealed class RailDefinitionPreview : Border, IDisposable
             .Where(d=>d.Key is not ("$NAME" or "$NAME_STR" or "$ICON" or "$BUILD_COST_MODIFY")&&!d.Key.StartsWith("$COST",StringComparison.Ordinal))
             .Select(d=>d.Key+" "+d.Value));
         era=selectedEra;
+        if(viewport!=null && Enum.TryParse<NativeViewerEra>(era,true,out var selected) && viewport.SelectedEra!=selected)
+            viewport.SetDisplayedEra(selected);
         if(!force&&key==nextKey)return;
         key=nextKey;++revision;debounce.Stop();debounce.Start();
     }

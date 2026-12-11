@@ -83,25 +83,25 @@ internal static class ConstructionCostPresentation
     internal static StackPanel PriceEraButtons(string name,string selectedEra,Action<string> selectEra)
     {
         var group=new StackPanel{Name=name+"Buttons",Orientation=Orientation.Horizontal,Spacing=3,VerticalAlignment=VerticalAlignment.Center};
-        void RefreshButtons()
-        {
-            foreach(var button in group.Children.OfType<ToggleButton>()) {
-                bool selected=Equals(button.Tag,selectedEra);
-                button.IsChecked=selected;
-                button.Background=Brush.Parse(selected?"#E7D8AE":"#F8F3E8");
-                button.Foreground=Brush.Parse("#302D26");
-                button.BorderBrush=Brush.Parse(selected?"#895D2D":"#9D8E73");
-            }
-        }
         foreach(var (year,era) in new[]{("1920","old"),("1950","mid"),("1980","late")}) {
             var button=new ToggleButton{Name=name+year,Content=year,Tag=era,MinWidth=76,Height=28,MinHeight=28,FontSize=12,
                 FontWeight=FontWeight.SemiBold,Padding=new(8,3),HorizontalContentAlignment=HorizontalAlignment.Center};
             ToolTip.SetTip(button,"Construction costs in "+year);
-            button.Click+=(_,_)=>{selectedEra=era;RefreshButtons();selectEra(era);};
+            button.Click+=(_,_)=>{SetPriceEra(group,era);selectEra(era);};
             group.Children.Add(button);
         }
-        RefreshButtons();
+        SetPriceEra(group,selectedEra);
         return group;
+    }
+    internal static void SetPriceEra(StackPanel group,string era)
+    {
+        foreach(var button in group.Children.OfType<ToggleButton>()) {
+            bool selected=Equals(button.Tag,era);
+            button.IsChecked=selected;
+            button.Background=Brush.Parse(selected?"#E7D8AE":"#F8F3E8");
+            button.Foreground=Brush.Parse("#302D26");
+            button.BorderBrush=Brush.Parse(selected?"#895D2D":"#9D8E73");
+        }
     }
     internal static Button Button(string caption,string name,string kind="primary")
     {
