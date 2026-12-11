@@ -1,3 +1,15 @@
+## Definition listing exclusions (11 December 2026)
+
+Infrastructure catalogues, Rail classes and the Core skill and phase lists honour
+`##EDIT_EXCLUDE##` on the first line of a definition INI. Catalogue counts and
+copy choices follow the same rule. References can still resolve hidden entries.
+
+The Windows Debug launcher compiled on main at `3c03130` and on the `5359e84`
+baseline installed in `gameDev`, both with zero warnings and errors. The installed
+build uses the latter baseline to preserve the editor and viewer dependencies.
+The deployed DLL and PDB matched the build, and the launcher-only window opened.
+No test suite or live catalogue check ran.
+
 ## Rail definition Advanced settings (11 December 2026)
 
 Tracks, guideways and rail bridges show definition fields in Advanced settings.

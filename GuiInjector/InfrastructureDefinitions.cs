@@ -57,7 +57,7 @@ internal static class InfrastructureDefinitions
         }
         return (enabled,total);
     }
-    internal static List<InfrastructureDefinition> Read(string root, string family)
+    internal static List<InfrastructureDefinition> Read(string root, string family, bool forListing = false)
     {
         if (!Families.Any(f => f.Id == family)) throw new InvalidDataException("Unknown infrastructure family.");
         string folder = Configuration.Within(root,family);
@@ -66,8 +66,14 @@ internal static class InfrastructureDefinitions
         foreach (string file in Directory.EnumerateFiles(folder,"*.ini",new EnumerationOptions { RecurseSubdirectories=true, AttributesToSkip=FileAttributes.ReparsePoint, MatchCasing=MatchCasing.CaseInsensitive })) {
             try {
                 Configuration.Within(root,Path.GetRelativePath(root,file));
-                if (new FileInfo(file).Length > 1024*1024) throw new IOException("Definition exceeds 1 MiB.");
-                var definition=Parse(file,File.ReadAllText(file),family);
+                using var reader = File.OpenText(file);
+                if (reader.BaseStream.Length > 1024*1024) {
+                    if (forListing && DefinitionListing.IsExcluded(reader)) continue;
+                    throw new IOException("Definition exceeds 1 MiB.");
+                }
+                string text = reader.ReadToEnd();
+                if (forListing && DefinitionListing.IsExcluded(text)) continue;
+                var definition=Parse(file,text,family);
                 if (definition != null) result.Add(definition);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) {
                 result.Add(new(file,Path.GetFileNameWithoutExtension(file),"","",false,"",ex.Message));

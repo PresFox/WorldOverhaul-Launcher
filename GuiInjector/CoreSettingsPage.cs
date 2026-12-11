@@ -282,6 +282,7 @@ public sealed partial class MainWindow
         // Both reads must describe the same original, including when an outside editor is active.
         if(original!=(phases?phaseText:skills))throw new IOException("Core settings changed while opening. Reopen this page.");
         var draft=new CoreSettingsDraft(original,phases);
+        bool excludeCustom=DefinitionListing.IsExcluded(original);
         IReadOnlyList<CoreCatalogueItem> Validate(string candidate,bool fresh)
         {
             string s=fresh?CoreCatalogueValidation.Read(ConfigRoot,"core/vehicle_skills.ini"):skills;
@@ -313,7 +314,7 @@ public sealed partial class MainWindow
         void Render()
         {
             entries.Children.Clear();
-            foreach(var entry in draft.Entries.Where(e=>!e.Removed)){
+            foreach(var entry in draft.Entries.Where(e=>!excludeCustom&&!e.Removed)){
                 string id=entry.Value(phases?"PHASE":"SKILL"),token=entry.Value("NAME");
                 var item=catalogue.FirstOrDefault(c=>c.Kind==(phases?"PHASE":"SKILL")&&c.Token.TrimStart('$').Equals(token.TrimStart('$'),StringComparison.OrdinalIgnoreCase));
                 string? reason=item!=null?protectedItems.GetValueOrDefault(item.Kind+":"+item.Name):null;
@@ -323,7 +324,7 @@ public sealed partial class MainWindow
                 var edit=EditorAsyncButton("Edit",async()=>{try{string? result=await EditCoreEntry(draft,entry,catalogue,reason!=null,text=>{string old=entry.Text;entry.Text=text;try{Commit(draft.Export());}finally{entry.Text=old;}});if(result==null)return;Navigate(phases?"core_phases":"core_skills");}catch(Exception ex){error.Text=ex.Message;}});if(item is {Native:false} && item.Owner!="core"){edit.IsEnabled=false;ToolTip.SetTip(edit,"This entry is supplied by "+item.Owner+"; this old local block is ignored by Core.");}Grid.SetColumn(edit,1);row.Children.Add(edit);
                 var remove=EditorAsyncButton("Remove",async()=>{try{if(!await ConfirmCoreAction(this,"Remove definition",$"Remove {CoreFriendly(id)}? This will save the removal to the configuration file.","Remove"))return;entry.Removed=true;try{Commit(draft.Export());}finally{entry.Removed=false;}Navigate(phases?"core_phases":"core_skills");}catch(Exception ex){error.Text=ex.Message;}});remove.Classes.Add("dangerAction");remove.IsEnabled=reason==null;ToolTip.SetTip(remove,reason??"Confirm removal from the configuration file.");Grid.SetColumn(remove,2);row.Children.Add(remove);entries.Children.Add(Panel(row));
             }
-            if(!draft.Entries.Any(e=>!e.Removed))entries.Children.Add(CoreDescription("No custom definitions. Use Add to create one."));
+            if(entries.Children.Count==0)entries.Children.Add(CoreDescription(excludeCustom?"No custom definitions are shown.":"No custom definitions. Use Add to create one."));
         }
         Render();
         var native=new StackPanel {Spacing=12};
@@ -331,10 +332,12 @@ public sealed partial class MainWindow
         string nativePath=Configuration.Within(ConfigRoot,nativeRelative);
         string? nativeText=File.Exists(nativePath)?CoreCatalogueValidation.Read(ConfigRoot,nativeRelative):null;
         var nativeDraft=nativeText==null?null:new CoreSettingsDraft(nativeText,phases);
+        bool excludeNative=nativeText!=null&&DefinitionListing.IsExcluded(nativeText);
         bool nativeBom=nativeText!=null&&File.ReadAllBytes(nativePath).AsSpan().StartsWith(new byte[]{239,187,191});
         foreach(var item in catalogue.Where(i=>i.Native&&i.Kind==(phases?"PHASE":"SKILL"))){
-            var label=new StackPanel {Spacing=3};label.Children.Add(Text(CoreFriendly(item.Name)));
             var entry=nativeDraft?.Entries.FirstOrDefault(e=>e.Value(phases?"PHASE":"SKILL").Equals(item.Name,StringComparison.OrdinalIgnoreCase));
+            if(excludeNative&&entry!=null)continue;
+            var label=new StackPanel {Spacing=3};label.Children.Add(Text(CoreFriendly(item.Name)));
             bool editable=entry!=null&&(phases||item.Name=="GRAVEL_MINING"||item.Name.StartsWith("CONSTRUCTION_",StringComparison.Ordinal));
             label.Children.Add(CoreDescription(protectedItems.GetValueOrDefault(item.Kind+":"+item.Name)??(editable?"Native definition · identity fixed":"Built into Core · read-only")));
             if(editable)label.Children.Add(EditorAsyncButton("Edit native rules",async()=>{

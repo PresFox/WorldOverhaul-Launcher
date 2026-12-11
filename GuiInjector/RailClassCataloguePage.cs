@@ -27,7 +27,7 @@ public sealed partial class MainWindow
 
         var library = new RailClassLibrary(RuntimeRoot);
         IReadOnlyList<RailClassEntry> entries;
-        try { entries = library.Load(); }
+        try { entries = library.Load(forListing: true); }
         catch (Exception ex) { body.Children.Add(Text("Rail classes could not be loaded: " + ex.Message)); return; }
 
         var key = (RuntimeRoot, "infra_rail_classes");

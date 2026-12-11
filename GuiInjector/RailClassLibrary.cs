@@ -47,9 +47,10 @@ internal sealed class RailClassLibrary(string runtimeRoot)
         using var assets=new RailClassAssets(runtimeRoot,draft);
         return assets.Options(key).Select(option=>option.Reference).ToArray();
     }
-    internal IReadOnlyList<RailClassEntry> Load()
+    internal IReadOnlyList<RailClassEntry> Load(bool forListing = false)
     {
-        var text=Read();return Parse(text);
+        var text=Read();
+        return forListing && DefinitionListing.IsExcluded(text) ? [] : Parse(text);
     }
     private string Read()
     {

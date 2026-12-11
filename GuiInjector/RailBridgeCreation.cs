@@ -13,7 +13,7 @@ internal static class RailBridgeCreation
         if (RoadText.BoundedText(templatePath) != template.Original)
             throw new IOException("The guideway template changed. Reopen Create new.");
 
-        string text = template.Original;
+        string text = DefinitionListing.ForNewDefinition(template.Original);
         foreach (string key in new[] { "NAME", "NAME_STR", "IS_NATIVE", "MAINTYPE", "SUBTYPE" })
             text = BridgeStructure.Remove(text, key);
         text = InfrastructureDefinitions.SetEnabled(text, true);

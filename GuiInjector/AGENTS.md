@@ -537,6 +537,11 @@ workarounds to make injection succeed.
 - Keep progress updates in the UI, but throttle repeated file/byte diagnostics
   to 30-second summaries while retaining stage changes, failures and completion.
 
+- To omit a definition from launcher editing lists, put `##EDIT_EXCLUDE##` on
+  the first line of its INI, in exactly that case and with no surrounding spaces.
+  The marker covers every entry supplied by that file, including copy choices.
+  Other definitions can still reference those entries. Enablement is independent.
+
 - Infrastructure is a definition browser, separate from the removed Components
   UI. Its eight family pages use installed config/infrastructure definitions,
   50-item pages and local icons. Disabled items remain visible. Edit opens the basic definition editor.

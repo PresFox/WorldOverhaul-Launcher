@@ -25,7 +25,7 @@ internal sealed record DefinitionCatalogueEntry(
     {
         var storageFamilies = families.Contains("rails") && !families.Contains("rail_bridges")
             ? families.Append("rail_bridges") : families;
-        return storageFamilies.SelectMany(family => InfrastructureDefinitions.Read(root, family)
+        return storageFamilies.SelectMany(family => InfrastructureDefinitions.Read(root, family, forListing: true)
             .Where(definition => families.Contains(BrowserFamily(family, definition)))
             .Select(definition => (family, definition)));
     }
