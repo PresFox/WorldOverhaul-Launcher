@@ -325,9 +325,11 @@ public sealed partial class MainWindow
             // an INTERNAL_NAME/localization fallback must not create NAME_STR.
             string? displayedName=draft.NewDefinition?draft.Get("NAME_STR")??"":source.Name;
             var name=new TextBox {Name="DefinitionName",Text=displayedName};name.TextChanged+=(_,_)=>{if(name.Text==displayedName)return;displayedName=name.Text;if(name.Text==InfrastructureEdit.Value(draft.Text,"NAME_STR")){invalid.Remove("NAME_STR");return;}invalid.Add("NAME_STR");Attempt(()=>{if(string.IsNullOrWhiteSpace(name.Text)||name.Text.Any(c=>char.IsControl(c)||c=='"'))throw new IOException("Enter a name without quotes or line breaks.");draft.Text=InfrastructureEdit.Set(draft.Text,"NAME_STR","\""+name.Text.Trim()+"\"");invalid.Remove("NAME_STR");});};
-            int iconSize=footpath?76:compactRoad?96:64;
+            int iconSize=footpath?76:compactRoad||electricity?96:64;
             var icon=new Image {Width=iconSize,Height=iconSize,Stretch=Stretch.Uniform};
-            void Preview() {if(draft.IsEmptyNewLayout){icon.Source=null;return;}try {byte[] bare=draft.GeneratedLayoutIcon??DefinitionIcon.Prepare(draft.LoadBare());if(draft.GeneratedLayoutIcon==null&&draft.Get("POWER_MODE") is "OVERHEAD" or "INTEGRATED")bare=DefinitionIcon.Overlay(bare,File.ReadAllBytes(Path.Combine(RuntimeRoot,"vfx/infrastructure/icon_overlays/electric.png")));using var stream=new MemoryStream(bare);var bitmap=new Bitmap(stream);images.Add(bitmap);icon.Source=bitmap;}catch(Exception ex){error.Text=ex.Message;}}
+            // Existing electricity artwork is already authored for the 96 px icon.
+            // Show those bytes intact; import/generation prepares new artwork explicitly.
+            void Preview() {if(draft.IsEmptyNewLayout){icon.Source=null;return;}try {byte[] bare=draft.GeneratedLayoutIcon??(electricity?draft.LoadBare():DefinitionIcon.Prepare(draft.LoadBare()));if(draft.GeneratedLayoutIcon==null&&draft.Get("POWER_MODE") is "OVERHEAD" or "INTEGRATED")bare=DefinitionIcon.Overlay(bare,File.ReadAllBytes(Path.Combine(RuntimeRoot,"vfx/infrastructure/icon_overlays/electric.png")));using var stream=new MemoryStream(bare);var bitmap=new Bitmap(stream);images.Add(bitmap);icon.Source=bitmap;}catch(Exception ex){error.Text=ex.Message;}}
             var iconPanel=new StackPanel {Spacing=5};
             if(!electricity)iconPanel.Children.Add(icon);
             async Task<IReadOnlyList<IStorageFile>> Browse(string title,string extension,bool multiple) => await editorHost.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {Title=title,AllowMultiple=multiple,SuggestedStartLocation=await editorHost.StorageProvider.TryGetFolderFromPathAsync(draft.AssetFolder),FileTypeFilter=[new FilePickerFileType(extension.ToUpperInvariant()+" files"){Patterns=["*"+extension]}]});
@@ -352,7 +354,7 @@ public sealed partial class MainWindow
                         previewFile.ValueKind!=System.Text.Json.JsonValueKind.String||string.IsNullOrWhiteSpace(previewFile.GetString()))
                         throw new IOException("Choose an electricity model with a catalogue preview to generate its icon.");
                     string path=Configuration.Within(asset.Owner,previewFile.GetString()!);
-                    draft.BareIcon=DefinitionIcon.FromElectricityPreview(path,draft.Get("CAPACITY_MW"));
+                    draft.BareIcon=DefinitionIcon.FromElectricityPreview(path,draft.Get("CAPACITY_MW"),RuntimeRoot);
                     draft.GeneratedLayoutIcon=null;
                     Preview();
                 }));

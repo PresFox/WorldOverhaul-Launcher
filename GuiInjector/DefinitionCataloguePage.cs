@@ -77,7 +77,7 @@ public sealed partial class MainWindow
         return heading;
     }
 
-    private static TextBox AddCatalogueSearch(StackPanel body, WrapPanel chips, string initial, string watermark = "Search definitions")
+    internal static TextBox AddCatalogueSearch(StackPanel body, WrapPanel chips, string initial, string watermark = "Search definitions")
     {
         var search = new TextBox
         {
@@ -106,7 +106,7 @@ public sealed partial class MainWindow
         return search;
     }
 
-    private void CatalogueFilters(WrapPanel filters, WrapPanel chips, DefinitionCatalogueState state,
+    internal static void CatalogueFilters(WrapPanel filters, WrapPanel chips, DefinitionCatalogueState state,
         IEnumerable<KeyValuePair<string, string[]>> facets, Action refresh)
     {
         filters.Children.Clear();
@@ -150,7 +150,7 @@ public sealed partial class MainWindow
         Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center
     };
 
-    private static Button AddCatalogueToolbar(StackPanel body, WrapPanel filters, string sortLabel)
+    internal static Button AddCatalogueToolbar(StackPanel body, WrapPanel filters, string sortLabel)
     {
         var sort = CatalogueMenuButton("CatalogueSort", "", sortLabel);
         ToolTip.SetTip(sort, "Choose the current sort again to reverse its order.");
@@ -161,12 +161,15 @@ public sealed partial class MainWindow
         return sort;
     }
 
-    private static void ConfigureCatalogueSort(Button sort, DefinitionCatalogueState state, string[] fields, Action refresh)
+    internal static void ConfigureCatalogueSort(Button sort, DefinitionCatalogueState state, string[] fields, Action refresh)
     {
         string direction = state.Sort switch
         {
             "Last edited" => state.Descending ? "Newest first" : "Oldest first",
-            "Gauge" => state.Descending ? "Widest first" : "Narrowest first",
+            "Gauge" or "Width" => state.Descending ? "Widest first" : "Narrowest first",
+            "Height" => state.Descending ? "Tallest first" : "Shortest first",
+            "Length" => state.Descending ? "Longest first" : "Shortest first",
+            "Wires per span" => state.Descending ? "Most first" : "Fewest first",
             _ => state.Descending ? "Z–A" : "A–Z"
         };
         sort.Content = $"Sort by  {state.Sort} · {direction}  ▾";

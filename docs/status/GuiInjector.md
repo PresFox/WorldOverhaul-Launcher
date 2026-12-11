@@ -1,5 +1,12 @@
 ## Electricity line editor (11 December 2026)
 
+The model chooser searches the catalogue name, model ID and source. It filters
+by height range, wire count and source, and sorts numerically by dimensions or
+wire count. Tiles show the catalogue ID and source beneath the authored name.
+The line icon displays at 96 × 96. Generate icon uses the game's blank parchment
+tile beneath the selected model and capacity. The Debug build was deployed to
+gameDev and launched on the 34 MW line. Tests and visual checks were skipped.
+
 The electricity model chooser uses catalogue tiles. Select model applies the
 highlighted tile to the line draft. Content editors and creators can edit the
 highlighted model. Creators also see Create new as the first tile. The Debug

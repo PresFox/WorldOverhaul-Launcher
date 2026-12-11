@@ -27,6 +27,17 @@ internal sealed partial class ElectricityDefinitionModelCard
             };
             var cards = MainWindow.CatalogueGrid();
             var tiles = new Dictionary<string, (Border Frame, TextBlock Mark)>(StringComparer.OrdinalIgnoreCase);
+            var state = new DefinitionCatalogueState();
+            state.SelectSort("Height");
+            var toolbar = new StackPanel { Spacing = 6 };
+            var chips = new WrapPanel();
+            var search = MainWindow.AddCatalogueSearch(toolbar, chips, "", "Search by name, model ID or source");
+            var filterButtons = new WrapPanel();
+            var sort = MainWindow.AddCatalogueToolbar(toolbar, filterButtons, "Sort electricity models");
+            ModelInfo[] models = [];
+            var modelFilters = new ModelFilters(models);
+            var facets = modelFilters.Options();
+            string? catalogueError = null;
             var message = Text("", 13);
             var edit = PickerAction("Edit model", "EditElectricityModel");
             edit.IsVisible = UiAudience.CurrentMode >= LauncherMode.ContentEditor;
@@ -40,10 +51,11 @@ internal sealed partial class ElectricityDefinitionModelCard
             Grid.SetColumn(cancel, 2); footer.Children.Add(cancel);
             Grid.SetColumn(apply, 3); footer.Children.Add(apply);
             var scroll = new ScrollViewer { Content = cards, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            var body = new Grid { Margin = new(16), RowDefinitions = new("*,Auto,Auto"), RowSpacing = 8 };
-            body.Children.Add(scroll);
-            Grid.SetRow(message, 1); body.Children.Add(message);
-            Grid.SetRow(footer, 2); body.Children.Add(footer);
+            var body = new Grid { Margin = new(16), RowDefinitions = new("Auto,*,Auto,Auto"), RowSpacing = 8 };
+            body.Children.Add(toolbar);
+            Grid.SetRow(scroll, 1); body.Children.Add(scroll);
+            Grid.SetRow(message, 2); body.Children.Add(message);
+            Grid.SetRow(footer, 3); body.Children.Add(footer);
             dialog.Content = body;
 
             void ShowMessage(string? text)
@@ -62,43 +74,77 @@ internal sealed partial class ElectricityDefinitionModelCard
                     tile.Mark.IsVisible = active;
                     AutomationProperties.SetHelpText(tile.Frame.Child!, active ? "Selected model" : "Choose this model");
                 }
-                apply.IsEnabled = !editing && selected != null && tiles.ContainsKey(selected);
+                apply.IsEnabled = !editing && selected != null && tiles.TryGetValue(selected, out var current) && current.Frame.Parent == cards;
                 edit.IsEnabled = edit.IsVisible && apply.IsEnabled;
                 cancel.IsEnabled = cards.IsEnabled = !editing;
             }
 
-            void Reload()
+            void RenderCards()
             {
-                cards.Children.Clear(); tiles.Clear(); DisposeImages(pickerImages);
-                ShowMessage(null);
+                cards.Children.Clear();
                 if (UiAudience.CurrentMode == LauncherMode.ContentCreator)
                 {
                     var create = MainWindow.CatalogueCreateCard(() => _ = OpenEditor(createNew: true));
                     AutomationProperties.SetName(create, "Create new electricity model");
                     cards.Children.Add(create);
                 }
+                var matches = modelFilters.Results(state).ToArray();
+                foreach (var model in matches) cards.Children.Add(tiles[model.Id].Frame);
+                scroll.Offset = default;
+                ShowMessage(catalogueError ?? (matches.Length > 0 ? null : models.Length == 0
+                    ? "No compatible electricity models are available." : "No models match these filters."));
+                UpdateSelection();
+            }
+
+            void RefreshFilters()
+            {
+                MainWindow.CatalogueFilters(filterButtons, chips, state, facets, RefreshFilters);
+                RenderCards();
+            }
+
+            void Reload(string? reveal = null)
+            {
+                cards.Children.Clear(); tiles.Clear(); DisposeImages(pickerImages);
+                catalogueError = null;
                 try
                 {
                     var options = DefinitionCatalogueReferences.Read(runtimeRoot, "electricity", "ELECTRICITY_MODEL", draft.Get("NETWORK_KIND"), draft.Text);
                     var files = CatalogueFiles.Read(runtimeRoot, "electricity");
-                    foreach (var option in options)
+                    models = options.Select(option => ReadModelInfo(option.Id, files)).ToArray();
+                    foreach (var model in models)
                     {
                         var mark = new TextBlock { Text = "✓", Background = Brush.Parse("#78501F"), Foreground = Brushes.White,
                             Padding = new(5, 1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
-                        var content = new Grid { Children = { Describe(option.Id, pickerImages, files), mark } };
-                        var button = new Button { Content = content, Tag = option.Id, Padding = new(7), BorderThickness = new(0),
+                        var content = new Grid { Children = { Describe(model, pickerImages), mark } };
+                        var button = new Button { Content = content, Tag = model.Id, Padding = new(7), BorderThickness = new(0),
                             Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
                             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top };
-                        AutomationProperties.SetName(button, option.Name);
+                        AutomationProperties.SetName(button, model.Name + " " + model.Label);
                         var frame = new Border { CornerRadius = new(5), BorderThickness = new(2), Child = button };
-                        tiles.Add(option.Id, (frame, mark));
-                        cards.Children.Add(frame);
-                        button.Click += (_, _) => { selected = option.Id; ShowMessage(null); UpdateSelection(); };
+                        tiles.Add(model.Id, (frame, mark));
+                        button.Click += (_, _) => { selected = model.Id; ShowMessage(null); UpdateSelection(); };
                     }
-                    if (options.Count == 0) ShowMessage("No compatible electricity models are available.");
                 }
-                catch (Exception ex) when (Unavailable(ex)) { ShowMessage("Catalogue unavailable: " + ex.Message); }
-                UpdateSelection();
+                catch (Exception ex) when (Unavailable(ex)) { models = []; catalogueError = "Catalogue unavailable: " + ex.Message; }
+                modelFilters = new ModelFilters(models);
+                facets = modelFilters.Options();
+                foreach (var (key, values) in state.Filters.ToArray())
+                {
+                    if (facets.TryGetValue(key, out var available)) values.IntersectWith(available);
+                    if (!facets.ContainsKey(key) || values.Count == 0) state.Filters.Remove(key);
+                }
+                if (reveal != null && models.FirstOrDefault(m => m.Id == reveal) is { } saved && !modelFilters.Matches(saved, state))
+                {
+                    state.Filters.Clear();
+                    state.Search = "";
+                    search.Text = "";
+                }
+                string[] sorts = facets.ContainsKey(WireFacet) ? ["Name", "Height", "Width", "Length", WireFacet] : ["Name", "Height", "Width", "Length"];
+                if (!sorts.Contains(state.Sort)) state.SelectSort("Height");
+                MainWindow.ConfigureCatalogueSort(sort, state, sorts, RenderCards);
+                RefreshFilters();
+                if (reveal != null && tiles.TryGetValue(reveal, out var tile))
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => tile.Frame.BringIntoView(), Avalonia.Threading.DispatcherPriority.Loaded);
             }
 
             async Task OpenEditor(bool createNew)
@@ -119,7 +165,7 @@ internal sealed partial class ElectricityDefinitionModelCard
                     if (await ElectricityPickerEditing.OpenAsync(dialog, library, runtimeRoot, entry, category) is not { } saved) return;
                     originalEdited |= string.Equals(original, saved, StringComparison.OrdinalIgnoreCase);
                     selected = saved;
-                    Reload();
+                    Reload(saved);
                 }
                 catch (Exception ex) when (Unavailable(ex)) { ShowMessage(ex.Message); }
                 finally { editing = false; UpdateSelection(); }
@@ -129,6 +175,12 @@ internal sealed partial class ElectricityDefinitionModelCard
             apply.Click += (_, _) => { if (apply.IsEnabled) dialog.Close(selected); };
             cancel.Click += (_, _) => dialog.Close();
             dialog.Closing += (_, e) => { if (editing) e.Cancel = true; };
+            search.TextChanged += (_, _) =>
+            {
+                if (state.Search == (search.Text ?? "")) return;
+                state.Search = search.Text ?? "";
+                RenderCards();
+            };
             Reload();
             var confirmed = await dialog.ShowDialog<string?>(owner);
             if (confirmed != null && confirmed != original) selectModel(confirmed);

@@ -49,24 +49,32 @@ internal static class DefinitionIcon
         return png.ToArray();
     }
 
-    internal static byte[] FromElectricityPreview(string path,string? capacity)
+    internal static byte[] FromElectricityPreview(string path,string? capacity,string runtimeRoot)
     {
         var file=new FileInfo(path);
         if(!file.Exists)throw new IOException("The electricity model’s catalogue preview is missing.");
         if(file.Length>MaxBytes)throw new IOException("The catalogue preview exceeds 8 MiB.");
         byte[] art=Prepare(File.ReadAllBytes(path),requireSquare:false);
-        if(!decimal.TryParse(capacity,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var mw))
-            return art;
-        using var bitmap=SKBitmap.Decode(art);
+        // The native blank tile supplies the parchment and its worn border.
+        string framePath=Path.Combine(Directory.GetParent(runtimeRoot)!.FullName,"media_soviet","editor","blanksquare.png");
+        if(!File.Exists(framePath))throw new IOException("Cannot generate the icon: the game's parchment template is missing: "+framePath+". Restore that game file or use Edit icon to import a PNG. The current icon has been kept.");
+        using var bitmap=SKBitmap.Decode(Prepare(File.ReadAllBytes(framePath)));
+        using var subject=SKBitmap.Decode(art);
         using var canvas=new SKCanvas(bitmap);
-        using var paint=new SKPaint {IsAntialias=true,TextSize=23,TextAlign=SKTextAlign.Center,Typeface=SKTypeface.Default};
-        string label=mw.ToString("G29",System.Globalization.CultureInfo.InvariantCulture);
-        float width=paint.MeasureText(label);
-        if(width>Size-2*Padding-4)paint.TextSize*=(Size-2*Padding-4)/width;
-        paint.Color=SKColors.Black;paint.Style=SKPaintStyle.Stroke;paint.StrokeWidth=3;paint.StrokeJoin=SKStrokeJoin.Round;
-        canvas.DrawText(label,Size/2,Size-Padding-3,paint);
-        paint.Style=SKPaintStyle.Fill;paint.Color=SKColors.White;
-        canvas.DrawText(label,Size/2,Size-Padding-3,paint);
+        using(var subjectPaint=new SKPaint {IsAntialias=true,FilterQuality=SKFilterQuality.Medium})
+            canvas.DrawBitmap(subject,new SKRect(Padding,Padding,Size-Padding,Size-Padding),
+                new SKRect(Padding+4,Padding+4,Size-Padding-4,Size-Padding-4),subjectPaint);
+        if(decimal.TryParse(capacity,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var mw))
+        {
+            using var paint=new SKPaint {IsAntialias=true,TextSize=23,TextAlign=SKTextAlign.Center,Typeface=SKTypeface.Default};
+            string label=mw.ToString("G29",System.Globalization.CultureInfo.InvariantCulture);
+            float width=paint.MeasureText(label);
+            if(width>Size-2*Padding-4)paint.TextSize*=(Size-2*Padding-4)/width;
+            paint.Color=SKColors.Black;paint.Style=SKPaintStyle.Stroke;paint.StrokeWidth=3;paint.StrokeJoin=SKStrokeJoin.Round;
+            canvas.DrawText(label,Size/2,Size-Padding-3,paint);
+            paint.Style=SKPaintStyle.Fill;paint.Color=SKColors.White;
+            canvas.DrawText(label,Size/2,Size-Padding-3,paint);
+        }
         using var image=SKImage.FromBitmap(bitmap);
         using var encoded=image.Encode(SKEncodedImageFormat.Png,100);
         return encoded.ToArray();
