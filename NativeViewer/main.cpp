@@ -1365,8 +1365,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     if(beam_ids.empty())throw std::runtime_error("Guideway has no beam to photograph");
                     const auto beam=scene.model_instances_bounds(beam_ids).value();
                     const float beam_width=beam.maximum.x-beam.minimum.x,beam_height=beam.maximum.y-beam.minimum.y;
-                    const float azimuth=.78f,elevation=.17f;
-                    const float frame_width=std::max({4.f,beam_width*2.4f,beam_height*3.f});
+                    const float azimuth=-2.57f,elevation=.29f;
+                    const float frame_width=std::max({7.f,beam_width*3.4f,beam_height*4.4f});
                     const float distance=frame_width/(2.f*std::tan(native_viewer::viewer_vertical_fov_radians*.5f));
                     const float target_x=(beam.minimum.x+beam.maximum.x)*.5f;
                     const float target_y=(beam.minimum.y+beam.maximum.y)*.5f;
@@ -1434,7 +1434,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 const bool landscape=road_surface||guideway_photo;
                 if(landscape || plan_width>0){
                     scene.set_underground(false);scene.set_season(native_viewer::SceneSeason::Grow);
-                    scene.set_environment({landscape,landscape,landscape,"day"});scene.set_time_of_day(12);
+                    scene.set_environment({landscape,landscape,landscape,"day"});scene.set_time_of_day(guideway_photo?15.5f:12.f);
                 }
                 scene.set_camera(capture_camera);
                 native_viewer::FrameStream photo(name,size,size,scene.frame_device_resource());

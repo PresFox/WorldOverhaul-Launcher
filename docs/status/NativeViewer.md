@@ -4,8 +4,8 @@
 
 Opening or resetting a guideway frames its centre broadside with room ahead
 for the signal. Generate icon renders the middle of the guidebeam diagonally
-through the edges of the 96 px icon. A daylight perspective capture shows
-the grass below the beam and sky above the horizon. The isolated Monorail
+through the edges of the 96 px icon. The camera looks along the beam from
+above its lit side at 15:30, showing its running surface, grass and sky. The isolated Monorail
 editor generated the icon and retained its opening and reset camera poses.
 
 Change rail class is available for track, tunnel, guideway and railway bridge
