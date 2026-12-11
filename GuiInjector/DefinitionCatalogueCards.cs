@@ -78,7 +78,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private static Panel CatalogueGrid() => new DefinitionCardGrid
+    internal static Panel CatalogueGrid() => new DefinitionCardGrid
     {
         Name = "CatalogueGrid", Columns = 1, ColumnSpacing = 10, RowSpacing = 10,
         HorizontalAlignment = HorizontalAlignment.Stretch
@@ -256,7 +256,7 @@ public sealed partial class MainWindow
         return button;
     }
 
-    private static Control CatalogueCreateCard(Action create)
+    internal static Control CatalogueCreateCard(Action create)
     {
         var plus = CatalogueText("+", 31, "#FFFFFF");
         plus.TextAlignment = TextAlignment.Center;

@@ -36,6 +36,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
     private int selected=-1;
     internal bool IsDirty=>baseline!=Signature();
     internal bool IsSaving=>busy;
+    internal ElectricityContentEntry? SavedEntry { get; private set; }
     private string Signature()=>JsonSerializer.Serialize(new{draft.Name,points=draft.Attachments,reference=draft.WireReference,data=draft.Data.ToJsonString(),preview=draft.PendingPreview==null?null:Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(draft.PendingPreview))},new JsonSerializerOptions{IncludeFields=true});
     private static TextBlock Label(string text)=>new(){Text=text,TextWrapping=TextWrapping.Wrap};
     private static TextBlock Filename()=>new(){Text="Not selected",TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center};
@@ -141,7 +142,7 @@ internal sealed class ElectricityContentEditor : UserControl, IDisposable
             busy=true;IsEnabled=false;
             try{
                 if((draft.RequiresSharedSaveConfirmation&&!await confirm())||disposed)return;
-                library.Save(draft);notifications.Success("Catalogue entry saved.");saved();
+                SavedEntry=library.Save(draft);notifications.Success("Catalogue entry saved.");saved();
             }catch(Exception e){notifications.Error(e.Message);}finally{busy=false;if(!disposed)IsEnabled=true;}
         };
         var cancel=Button("Cancel",cancelled,"CancelElectricityContent","secondaryAction");

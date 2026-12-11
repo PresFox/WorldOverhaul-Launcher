@@ -7,7 +7,7 @@ using Avalonia.Media.Imaging;
 
 namespace WorldOverhaul.Injector;
 
-internal sealed class ElectricityDefinitionModelCard : Border, IDisposable
+internal sealed partial class ElectricityDefinitionModelCard : Border, IDisposable
 {
     readonly Window owner;
     readonly string runtimeRoot;
@@ -41,16 +41,17 @@ internal sealed class ElectricityDefinitionModelCard : Border, IDisposable
     Control Describe(string id, List<Bitmap> owned, IReadOnlyList<CatalogueFile>? files = null, Button? action = null)
     {
         var details = new StackPanel { Spacing = 4 };
-        var artwork = new Border { Width = action == null ? 96 : 72, Height = action == null ? 84 : 72, Padding = new(3), CornerRadius = new(3),
+        var artwork = new Border { Width = action == null ? double.NaN : 72, Height = action == null ? 100 : 72, Padding = new(3), CornerRadius = new(3),
             Background = Brush.Parse("#F0EEE5"), Child = Text("No preview", 11) };
-        var row = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 8 };
-        row.Children.Add(artwork); Grid.SetColumn(details, 1); row.Children.Add(details);
+        var row = new Grid { RowDefinitions = new("Auto,Auto"), RowSpacing = 4 };
+        row.Children.Add(artwork); row.Children.Add(details);
         if (action != null) {
-            row.RowDefinitions = new("Auto,Auto");
-            row.RowSpacing = 4;
+            row.ColumnDefinitions = new("Auto,*"); row.ColumnSpacing = 8;
             Grid.SetRowSpan(artwork, 2);
+            Grid.SetColumn(details, 1);
             Grid.SetColumn(action, 1); Grid.SetRow(action, 1); row.Children.Add(action);
         }
+        else Grid.SetRow(details, 1);
         if (string.IsNullOrWhiteSpace(id)) { details.Children.Add(Text("Choose an electricity model", 14, true)); return row; }
         try
         {
@@ -100,43 +101,6 @@ internal sealed class ElectricityDefinitionModelCard : Border, IDisposable
             details.Children.Add(Text("Model details unavailable: " + ex.Message, 12));
         }
         return row;
-    }
-
-    async Task Choose()
-    {
-        if (choosing) return;
-        choosing = true;
-        var pickerImages = new List<Bitmap>();
-        try
-        {
-            var dialog = new Window { Name = "ElectricityModelPicker", Title = "Choose electricity model", Width = 640, Height = 550,
-                MinWidth = 480, MinHeight = 300, ShowInTaskbar = false, Icon = owner.Icon,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Brush.Parse("#F5EFE1") };
-            var body = new DockPanel { Margin = new(16), LastChildFill = true };
-            var cancel = new Button { Content = "Cancel", IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new(0, 10, 0, 0), Classes = { "editorAction", "secondaryAction" } };
-            cancel.Click += (_, _) => dialog.Close(); DockPanel.SetDock(cancel, Dock.Bottom); body.Children.Add(cancel);
-            var choices = new StackPanel { Spacing = 8 };
-            try
-            {
-                var options = DefinitionCatalogueReferences.Read(runtimeRoot, "electricity", "ELECTRICITY_MODEL", draft.Get("NETWORK_KIND"), draft.Text);
-                var files = CatalogueFiles.Read(runtimeRoot, "electricity");
-                foreach (var option in options)
-                {
-                    var button = new Button { Content = Describe(option.Id, pickerImages, files), HorizontalAlignment = HorizontalAlignment.Stretch,
-                        HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new(8),
-                        Background = Brush.Parse("#FFFEF9"), BorderBrush = Brush.Parse("#B6B39F"), BorderThickness = new(1), CornerRadius = new(4) };
-                    button.Click += (_, _) => dialog.Close(option.Id);
-                    choices.Children.Add(button);
-                }
-                if (options.Count == 0) choices.Children.Add(Text("No compatible electricity models are available.", 13));
-            }
-            catch (Exception ex) when (Unavailable(ex)) { choices.Children.Add(Text("Catalogue unavailable: " + ex.Message, 13)); }
-            body.Children.Add(new ScrollViewer { Content = choices, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled });
-            dialog.Content = body;
-            if (await dialog.ShowDialog<string?>(owner) is { Length: > 0 } selected) selectModel(selected);
-        }
-        finally { DisposeImages(pickerImages); choosing = false; }
     }
 
     static TextBlock Text(string text, double size, bool bold = false) => new() { Text = text, FontSize = size,

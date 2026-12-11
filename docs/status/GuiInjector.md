@@ -1,5 +1,11 @@
 ## Electricity line editor (11 December 2026)
 
+The electricity model chooser uses catalogue tiles. Select model applies the
+highlighted tile to the line draft. Content editors and creators can edit the
+highlighted model. Creators also see Create new as the first tile. The Debug
+launcher DLL and symbols were installed in gameDev and the launcher was
+restarted on the 34 MW line. Tests and visual checks were skipped.
+
 The name field spans both classification columns. The model card is 320 logical
 pixels wide and keeps its Change button below the measurements.
 

@@ -685,7 +685,12 @@ public sealed partial class MainWindow
                 basic.Children.Add(identity);
 
                 lineModelCard=new ElectricityDefinitionModelCard(editorHost,RuntimeRoot,draft,reference=>Attempt(()=>{
-                    if(draft.Get("ELECTRICITY_MODEL")==reference)return;
+                    if(draft.Get("ELECTRICITY_MODEL")==reference) {
+                        lineModelCard?.Refresh(previewEra);
+                        assetPreview?.Refresh(previewEra,reloadModel:true);
+                        Costs();
+                        return;
+                    }
                     string original=draft.Text;
                     try {
                         draft.Set("ELECTRICITY_MODEL",reference);

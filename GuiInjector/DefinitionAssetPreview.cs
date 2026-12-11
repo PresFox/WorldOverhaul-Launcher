@@ -37,13 +37,13 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
         Children.Add(preview);
         Refresh(era);
     }
-    internal void Refresh(string era)
+    internal void Refresh(string era, bool reloadModel = false)
     {
         string? previous=(selection.SelectedItem as DefinitionPreviewAsset)?.Id;
         try {
             if(draft.Family=="electricity") {
                 var key=(era,draft.Get("ELECTRICITY_MODEL"),draft.Get("ELECTRICITY_VARIANT"),draft.Get("PILLAR_DISTANCE"),draft.Flag("CATEGORY_"),draft.Flag("SUBCATEGORY_"));
-                if(lineScene==key)return;
+                if(lineScene==key&&!reloadModel)return;
                 preview.ShowScene(ElectricityLinePreviewScene.Build(draft,era),preserveView:false);
                 lineScene=key;
                 status.IsVisible=false;
