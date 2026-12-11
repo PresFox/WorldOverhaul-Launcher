@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Numerics;
 using System.Text.Json.Nodes;
 using WorldOverhaul.BuildingEditor.Formats;
@@ -6,40 +6,58 @@ using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.Injector;
 
+internal sealed class ElectricityLineAppearance
+{
+    readonly string folder, media;
+    readonly JsonObject appearance;
+    internal JsonObject Entry { get; }
+    internal bool Underground => Entry["category"]?.GetValue<string>() == "underground" || Entry["models"]?["cable"] != null;
+
+    internal ElectricityLineAppearance(string runtime, string reference, string era, string? variant)
+    {
+        var found = DefinitionPreviewAssets.Find(runtime, "electricity", reference)
+            ?? throw new IOException("Missing electricity catalogue asset: " + reference);
+        folder = found.Owner;
+        media = Path.Combine(Directory.GetParent(runtime)!.FullName, "media_soviet");
+        var root = JsonNode.Parse(found.Entry.GetRawText())!.AsObject();
+        Entry = root["era"] is JsonObject eras
+            ? (eras[era] ?? eras["default"])?.AsObject() ?? throw new IOException("No electricity appearance for " + era)
+            : root;
+        appearance = Entry;
+        if (!string.IsNullOrEmpty(variant))
+            appearance = (Entry["variants"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(v => v["id"]?.GetValue<string>() == variant)
+                ?? throw new IOException("Unknown electricity appearance: " + variant);
+    }
+
+    internal (string Path, string Text, JsonObject? Tuning) Material(string role)
+    {
+        var binding = appearance["materials"]?[role] ?? Entry["materials"]?[role];
+        string relative = (binding is JsonValue ? binding.GetValue<string>() : binding?["material"]?.GetValue<string>())
+            ?? throw new IOException("Missing electricity material: " + role);
+        string path = Configuration.Within(folder, relative);
+        var tuning = CatalogueMaterialTuning.Records(appearance, role) ?? CatalogueMaterialTuning.Records(Entry, role);
+        return (path, CatalogueMaterialBlocks.ApplyColours(File.ReadAllText(path), tuning), tuning);
+    }
+
+    internal NativeAssetModel Model(string role)
+    {
+        string mesh = Configuration.Within(folder, Entry["models"]?[role]?.GetValue<string>()
+            ?? throw new IOException("Missing electricity model: " + role));
+        var material = Material(role);
+        return new(role, mesh, material.Path, material.Text,
+            NormalMaps: CatalogueMaterialTuning.NormalMaps(material.Tuning, material.Text, material.Path, folder, media));
+    }
+}
+
 internal static class ElectricityLinePreviewScene
 {
     internal static NativeAssetScene Build(DefinitionDraft draft, string era)
     {
         string runtime = Directory.GetParent(draft.Root)!.Parent!.FullName;
         string reference = draft.Get("ELECTRICITY_MODEL") ?? throw new IOException("Choose an electricity model.");
-        var found = DefinitionPreviewAssets.Find(runtime, "electricity", reference)
-            ?? throw new IOException("Missing electricity catalogue asset: " + reference);
-        var entry = JsonNode.Parse(found.Entry.GetRawText())!.AsObject();
-        if (entry["era"] is JsonObject eras)
-            entry = (eras[era] ?? eras["default"])?.AsObject() ?? throw new IOException("No electricity appearance for " + era);
-        var appearance = entry;
-        if (draft.Get("ELECTRICITY_VARIANT") is { Length: > 0 } variant)
-            appearance = (entry["variants"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(v => v["id"]?.GetValue<string>() == variant)
-                ?? throw new IOException("Unknown electricity appearance: " + variant);
+        var appearance = new ElectricityLineAppearance(runtime, reference, era, draft.Get("ELECTRICITY_VARIANT"));
+        var entry = appearance.Entry;
         var models = new List<NativeAssetModel>();
-        (string Path, string Text, JsonObject? Tuning) Material(string role)
-        {
-            var binding = appearance["materials"]?[role] ?? entry["materials"]?[role];
-            string relative = (binding is JsonValue ? binding.GetValue<string>() : binding?["material"]?.GetValue<string>())
-                ?? throw new IOException("Missing electricity material: " + role);
-            string path = Configuration.Within(found.Owner, relative);
-            var tuning = CatalogueMaterialTuning.Records(appearance, role) ?? CatalogueMaterialTuning.Records(entry, role);
-            return (path, CatalogueMaterialBlocks.ApplyColours(File.ReadAllText(path), tuning), tuning);
-        }
-        NativeAssetModel Model(string role)
-        {
-            string mesh = Configuration.Within(found.Owner, entry["models"]?[role]?.GetValue<string>()
-                ?? throw new IOException("Missing electricity model: " + role));
-            var material = Material(role);
-            return new(role, mesh, material.Path, material.Text,
-                NormalMaps: CatalogueMaterialTuning.NormalMaps(material.Tuning, material.Text, material.Path,
-                    found.Owner, Path.Combine(Directory.GetParent(runtime)!.FullName, "media_soviet")));
-        }
         float Number(string key, float fallback)
         {
             string? value = draft.Get(key);
@@ -48,28 +66,21 @@ internal static class ElectricityLinePreviewScene
                 throw new IOException("Invalid " + DefinitionDraft.Label(key));
             return number;
         }
-        if (entry["category"]?.GetValue<string>() == "underground" || entry["models"]?["cable"] != null)
+        if (appearance.Underground)
         {
-            // An exposed specimen keeps buried cable and portal roles visible above the viewer ground.
-            var cable = Model("cable");
-            var bounds = NmfReader.Read(cable.Model).Bounds;
-            if (bounds.IsEmpty || bounds.Extent.Z <= 0) throw new IOException("Cable model has no longitudinal extent.");
-            float length = bounds.Extent.Z;
-            const int count = 6;
-            float y = CatalogueModelInfo.GroundedPreviewY(cable.Model)!.Value;
-            for (int i = 0; i < count; i++)
-                models.Add(cable with { Id = "cable-" + i, Position = new(0, y, (i - count / 2f) * length - bounds.Min.Z) });
-            foreach (var role in entry["models"]!.AsObject().Select(p => p.Key).Where(r => r != "cable"))
-            {
-                var part = Model(role);
-                if (CatalogueModelInfo.GroundedPreviewY(part.Model) is not { } ground) continue;
-                models.Add(part with { Id = role + "-start", Position = new(0, ground, -count * length / 2) });
-                models.Add(part with { Id = role + "-end", Position = new(0, ground, count * length / 2), Rotation = new(0, MathF.PI, 0) });
-            }
-            return new(models, ElectricityLine: true);
+            var undergroundConstantsPath = Path.Combine(runtime, "config", "infrastructure", "builder_constants.ini");
+            string undergroundConstants = File.Exists(undergroundConstantsPath) ? File.ReadAllText(undergroundConstantsPath) : "";
+            string? setbackText = InfrastructureEdit.Value(undergroundConstants, "ELECTRICITY_UNDERGROUND_END_SETBACK");
+            float setback = .3f;
+            if (setbackText != null && (!float.TryParse(setbackText, NumberStyles.Float, CultureInfo.InvariantCulture, out setback) ||
+                !float.IsFinite(setback) || setback <= 0))
+                throw new IOException("Invalid electricity underground end setback.");
+            return BuildUnderground(appearance, groundY: 10, undergroundOffset: Number("UNDERGROUND_OFFSET", -.9f),
+                sampleDistance: Number("SAMPLE_DISTANCE", 2.5f), portalThreshold: Number("PORTAL_TERRAIN_THRESHOLD", 1.5f),
+                endSetback: setback);
         }
 
-        var pylon = Model("pylon");
+        var pylon = appearance.Model("pylon");
         float baseY = CatalogueModelInfo.GroundedPreviewY(pylon.Model) ?? throw new IOException("Pylon model has no geometry.");
         float spacing = Number("PILLAR_DISTANCE", 25);
         if (spacing <= 0) throw new IOException("Pillar distance must be positive.");
@@ -122,7 +133,84 @@ internal static class ElectricityLinePreviewScene
             }
         }
         if (vertices.Count == 0) throw new IOException("The selected pylon has no wire attachments.");
-        var wires = Material("wires");
+        var wires = appearance.Material("wires");
         return new(models, [new(new("electricity-wires", wires.Path, vertices, indices, NativeViewerSurfaceShaderProfile.Wire), wires.Text)], ElectricityLine: true);
     }
+
+    // A representative course using electricity_rules_core's terrain-relative clamp and
+    // utility_blocks_core's cable joins/portal transforms. Both roles come from one appearance.
+    // Keep authored origins: grounding either mesh independently disconnects the portal from its cable.
+    internal static NativeAssetScene BuildUnderground(ElectricityLineAppearance appearance, float groundY = 0,
+        float undergroundOffset = -.9f, float sampleDistance = 2.5f, float portalThreshold = 1.5f,
+        float endSetback = .3f, float length = 30, bool includeEndPortal = true)
+    {
+        if (!appearance.Underground) throw new IOException("Choose an underground electricity appearance.");
+        if (!float.IsFinite(groundY) || !float.IsFinite(undergroundOffset) || undergroundOffset >= 0 ||
+            !float.IsFinite(sampleDistance) || sampleDistance <= 0 || !float.IsFinite(portalThreshold) || portalThreshold < 0 ||
+            !float.IsFinite(endSetback) || endSetback <= 0 || !float.IsFinite(length) || length <= 2 * endSetback)
+            throw new IOException("Invalid underground electricity specimen dimensions.");
+        var cable = appearance.Model("cable");
+        var bounds = NmfReader.Read(cable.Model).Bounds;
+        if (bounds.IsEmpty || !float.IsFinite(bounds.Extent.Z) || bounds.Extent.Z <= 0)
+            throw new IOException("Cable model has no longitudinal extent.");
+        // A deeper definition still needs a visible surface connection in this specimen.
+        // Keep ordinary native-depth courses flat; otherwise descend at a gentle 1:4 grade,
+        // extending the specimen when needed to retain a substantial run at the authored depth.
+        float endpointOffset = -undergroundOffset <= portalThreshold
+            ? undergroundOffset : -MathF.Min(.9f, portalThreshold);
+        float ramp = 4 * (endpointOffset - undergroundOffset);
+        int rampCount = includeEndPortal ? 2 : 1;
+        if (ramp > 0) length = MathF.Max(length, rampCount * ramp + 2 * endSetback + 10);
+        float firstStation = endSetback;
+        float lastStation = length - (includeEndPortal ? endSetback : 0);
+        float countValue = MathF.Ceiling(length / sampleDistance);
+        if (!float.IsFinite(countValue) || countValue > 1024)
+            throw new IOException("Underground electricity specimen has too many samples.");
+        int count = Math.Max(1, (int)countValue);
+        float step = length / count;
+        // Clip the course to its end setbacks. Small samples before the portal are dropped,
+        // rather than producing reversed cable intervals or rejecting a valid sample distance.
+        var stations = new SortedSet<float> { firstStation, lastStation };
+        for (int i = 1; i < count; i++)
+        {
+            float station = i * step;
+            if (station > firstStation && station < lastStation) stations.Add(station);
+        }
+        if (ramp > 0)
+        {
+            stations.Add(firstStation + ramp);
+            if (includeEndPortal) stations.Add(lastStation - ramp);
+        }
+        float Height(float station)
+        {
+            if (ramp <= 0) return groundY + undergroundOffset;
+            float descent = MathF.Min(1, (station - firstStation) / ramp);
+            if (includeEndPortal) descent = MathF.Min(descent, (lastStation - station) / ramp);
+            return groundY + endpointOffset + (undergroundOffset - endpointOffset) * descent;
+        }
+        var points = stations.ToArray();
+        var models = new List<NativeAssetModel>();
+        for (int i = 0; i + 1 < points.Length; i++)
+        {
+            float start = points[i], end = points[i + 1];
+            float startY = Height(start), endY = Height(end);
+            float dz = end - start, dy = endY - startY;
+            if (dz <= 0) continue;
+            // Native cable pieces are centred on each interval and stretched only along local Z.
+            float spanLength = MathF.Sqrt(dz * dz + dy * dy);
+            models.Add(cable with { Id = "cable-" + i,
+                Position = new(0, (startY + endY) / 2, (start + end - length) / 2),
+                Rotation = new(-MathF.Atan2(dy, dz), 0, 0),
+                AxisScale = new(1, 1, spanLength / bounds.Extent.Z) });
+        }
+        var portal = appearance.Model("portal");
+        models.Add(portal with { Id = "portal-start",
+            Position = new(0, groundY + endpointOffset, firstStation - length / 2) });
+        if (includeEndPortal)
+            models.Add(portal with { Id = "portal-end",
+                Position = new(0, groundY + endpointOffset, lastStation - length / 2),
+                Rotation = new(0, MathF.PI, 0) });
+        return new(models, ElectricityLine: true, UndergroundElectricityLine: true);
+    }
+
 }

@@ -18,7 +18,8 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
     IReadOnlyList<DefinitionPreviewAsset> choices=[];
     bool refreshing;
     string? shownId;
-    (string Era,string? Model,string? Variant,string? Distance,string Category,string Subcategory)? lineScene;
+    (string Era,string? Model,string? Variant,string? Distance,string Category,string Subcategory,
+        string? Burial,string? Sampling,string? PortalThreshold)? lineScene;
 
     internal DefinitionAssetPreview(DefinitionDraft draft,string gameRoot,bool headless,Action<string> log,string era="default")
     {
@@ -42,7 +43,8 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
         string? previous=(selection.SelectedItem as DefinitionPreviewAsset)?.Id;
         try {
             if(draft.Family=="electricity") {
-                var key=(era,draft.Get("ELECTRICITY_MODEL"),draft.Get("ELECTRICITY_VARIANT"),draft.Get("PILLAR_DISTANCE"),draft.Flag("CATEGORY_"),draft.Flag("SUBCATEGORY_"));
+                var key=(era,draft.Get("ELECTRICITY_MODEL"),draft.Get("ELECTRICITY_VARIANT"),draft.Get("PILLAR_DISTANCE"),
+                    draft.Flag("CATEGORY_"),draft.Flag("SUBCATEGORY_"),draft.Get("UNDERGROUND_OFFSET"),draft.Get("SAMPLE_DISTANCE"),draft.Get("PORTAL_TERRAIN_THRESHOLD"));
                 if(lineScene==key&&!reloadModel)return;
                 preview.ShowScene(ElectricityLinePreviewScene.Build(draft,era),preserveView:false);
                 lineScene=key;

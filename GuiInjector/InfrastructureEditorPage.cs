@@ -98,7 +98,16 @@ public sealed partial class MainWindow
             Grid? roadTabPages=null;
             Border? laneFilterSlot=null;
             if(fullWindow||electricity) {
-                var content=new Grid {RowDefinitions=new(compactRoad?"Auto,*,Auto,280":electricity?"Auto,3*,2*":"Auto,*"),RowSpacing=compactRoad?DefinitionEditorHeader.ContentSpacing:16,Margin=new(compactRoad?DefinitionEditorHeader.PageInset:24)};
+                var content=new Grid {RowDefinitions=new(compactRoad?"Auto,*,Auto,280":electricity?"Auto,*,220":"Auto,*"),RowSpacing=compactRoad?DefinitionEditorHeader.ContentSpacing:16,Margin=new(compactRoad?DefinitionEditorHeader.PageInset:24)};
+                if(electricity)content.LayoutUpdated+=(_,_)=> {
+                    // Let the ordinary settings fit before giving spare height to the preview.
+                    // Expanded sections and small windows retain the settings scrollbar.
+                    double available=content.Bounds.Height-headerArea.Bounds.Height-2*content.RowSpacing;
+                    if(available<=0)return;
+                    double height=Math.Floor(Math.Clamp(available-editorPage.DesiredSize.Height,160,240));
+                    if(content.RowDefinitions[2].Height.Value!=height)
+                        content.RowDefinitions[2].Height=new GridLength(height);
+                };
                 if(compactRoad){content.RowDefinitions[1].MinHeight=roadBridge?260:220;content.RowDefinitions[3].MinHeight=180;}
                 windowContent=content;
                 content.Children.Add(headerArea);
@@ -347,18 +356,35 @@ public sealed partial class MainWindow
                 }catch(Exception ex){if(!completion.Task.IsCompleted)error.Text=ex.Message;}
             }));
             if(electricity) {
-                var generate=EditorActionButton("Generate icon",()=>Attempt(()=>{
-                    string reference=draft.Get("ELECTRICITY_MODEL")??"";
-                    var asset=DefinitionPreviewAssets.Find(RuntimeRoot,"electricity",reference);
-                    if(asset==null||!asset.Entry.TryGetProperty("preview",out var previewFile)||
-                        previewFile.ValueKind!=System.Text.Json.JsonValueKind.String||string.IsNullOrWhiteSpace(previewFile.GetString()))
-                        throw new IOException("Choose an electricity model with a catalogue preview to generate its icon.");
-                    string path=Configuration.Within(asset.Owner,previewFile.GetString()!);
-                    draft.BareIcon=DefinitionIcon.FromElectricityPreview(path,draft.Get("CAPACITY_MW"),RuntimeRoot);
-                    draft.GeneratedLayoutIcon=null;
-                    Preview();
-                }));
-                ToolTip.SetTip(generate,"Create an icon from the selected electricity model’s catalogue picture and the line’s MW rating.");
+                var generate=new Button { Name="GenerateElectricityIcon", Content="Generate icon", Classes={"editorAction"} };
+                generate.Click+=async (_,_)=>{
+                    if(!settingsPage.IsEnabled||savingDefinition)return;
+                    settingsPage.IsEnabled=save.IsEnabled=false;
+                    generate.Content="Rendering…";
+                    try {
+                        string reference=draft.Get("ELECTRICITY_MODEL")??throw new IOException("Choose an electricity model first.");
+                        string? rating=draft.Get("CAPACITY_MW");
+                        if(invalid.Contains("CAPACITY_MW")||!DefinitionFieldContract.ValidNumber("CAPACITY_MW",rating))
+                            throw new IOException("Enter the line’s capacity in MW before generating its icon.");
+                        double capacity=double.Parse(rating!,NumberStyles.Float,CultureInfo.InvariantCulture);
+                        string runtime=RuntimeRoot, era=previewEra;
+                        string? variant=draft.Get("ELECTRICITY_VARIANT");
+                        var token=initializationWatch.Token;
+                        byte[] result=await Task.Run(()=>ElectricityLineIcon.GenerateAsync(runtime,reference,era,variant,capacity,token),token);
+                        if(completion.Task.IsCompleted)return;
+                        draft.BareIcon=result;
+                        draft.GeneratedLayoutIcon=null;
+                        error.Text="";
+                        Preview();
+                    }catch(Exception ex){if(!completion.Task.IsCompleted)error.Text=ex.Message;}
+                    finally {
+                        if(!completion.Task.IsCompleted){
+                            generate.Content="Generate icon";
+                            settingsPage.IsEnabled=save.IsEnabled=true;
+                        }
+                    }
+                };
+                ToolTip.SetTip(generate,"Render a side view of the selected line model with its capacity in MW.");
                 iconPanel.Children.Add(generate);
             }
             if(footpath) {

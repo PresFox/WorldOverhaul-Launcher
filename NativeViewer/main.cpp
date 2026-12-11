@@ -1306,13 +1306,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         const auto capture_catalogue_preview=[&](const Json& request,std::int64_t id,Json& response,const std::string& command) {
             const bool road_surface=command=="captureRoadSurfacePreview";
             const bool light_top=command=="captureLightTop";
+            const bool model_side=command=="captureModelSide";
+            const bool model_plate=light_top||model_side;
             const bool light_side=command=="captureLightSide";
             const bool active=road_surface?surface_preview_active():asset_preview_revision==road_scene_revision;
             if(!active||request.at("sceneRevision").as_int64()!=static_cast<std::int64_t>(road_scene_revision))
                 throw std::runtime_error("The catalogue preview has changed. Wait for the selected asset before taking its picture.");
             const auto size=dimension(request,"size");
-            if(light_top && size>4096)throw std::invalid_argument("A light plan must fit in 4096 pixels per side");
-            if(!light_top && size!=512)throw std::invalid_argument("Catalogue previews are 512 by 512 pixels");
+            if(model_plate && size>4096)throw std::invalid_argument("A model plate must fit in 4096 pixels per side");
+            if(!model_plate && size!=512)throw std::invalid_argument("Catalogue previews are 512 by 512 pixels");
             const auto name=request.string_at("name");
             const auto prior_camera=scene.camera();const auto prior_environment=scene.environment();
             const auto prior_season=scene.season();const auto prior_hour=scene.time_of_day();
@@ -1341,6 +1343,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 if(!bounds)throw std::runtime_error("The light has no model to photograph");
                 capture_camera={number(request,"centerX"),bounds->maximum.y+10.f,number(request,"centerZ"),0,-1.570796327f};
             }
+            if(model_side){
+                const auto bounds=scene.model_instances_bounds();
+                if(!bounds)throw std::runtime_error("The scene has no models to photograph");
+                const auto& lo=bounds->minimum;const auto& hi=bounds->maximum;
+                plan_width=std::max(hi.y-lo.y,hi.z-lo.z)*1.08f;
+                if(!std::isfinite(plan_width)||plan_width<=0||!std::isfinite(hi.x-lo.x)||hi.x-lo.x>24980.f)
+                    throw std::invalid_argument("Model bounds exceed the orthographic capture range");
+                // Native Right is +X: retain world +Y up, looking toward -X.
+                // Ten metres clearance leaves the full model beyond the near plane.
+                capture_camera={hi.x+10.f,(lo.y+hi.y)*.5f,(lo.z+hi.z)*.5f,-1.570796327f,0};
+            }
             const bool capture_tree=!road_surface&&!tree_instances.empty();
             const auto restore=[&]{
                 release_renderer();frame_stream_name=prior_mapping;
@@ -1358,16 +1371,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 // The backbuffer size is independent of the embedded child HWND.
                 if(restore_signal_override)apply_junction_signal_selection(std::nullopt);
                 release_renderer();frame_stream_name.clear();initialize_renderer(size,size);
-                if(road_surface || light_top){
+                if(road_surface || model_plate){
                     scene.set_underground(false);scene.set_season(native_viewer::SceneSeason::Grow);
                     scene.set_environment({road_surface,road_surface,road_surface,"day"});scene.set_time_of_day(12);
                 }
                 scene.set_camera(capture_camera);
                 native_viewer::FrameStream photo(name,size,size,scene.frame_device_resource());
-                if(light_top){
+                if(model_plate){
                     const auto sequence=photo.publish_model_plan(id,[&](std::uint32_t background){
                         scene.render_model_plan(plan_width,background);
-                    });
+                    },light_top);
                     response.set("frameSequence",Json::Integer(sequence));
                 }else{
                     draw_scene(0,true,capture_tree,light_side);
@@ -1706,6 +1719,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 else if(command=="replaceAssetScene"||command=="setFactoryConnectionPreview"||command=="setBridgeAssetPreview"){
                     const bool factory=command=="setFactoryConnectionPreview";
                     const bool electricity_line=command=="replaceAssetScene"&&request.find("electricityLine")&&request.at("electricityLine").as_bool();
+                    const bool underground_line=electricity_line&&request.find("undergroundElectricityLine")&&request.at("undergroundElectricityLine").as_bool();
                     std::optional<native_viewer::BridgeAssetTerrain> bridge_site;
                     std::vector<native_viewer::ModelInstanceState> instances;
                     std::vector<native_viewer::RoadPreviewLayer> layers;
@@ -1747,6 +1761,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                     const bool preserve=request.find("preserveView")?request.at("preserveView").as_bool():!factory&&!bridge_site;
                     const auto previous_site=scene.bridge_asset_terrain();
+                    const bool previous_underground=scene.underground();
                     const auto previous_terrain=scene.terrain_preset();
                     const auto previous_water=scene.water();
                     const auto old_instances=scene.model_instances();const auto old_layers=roads->layers();
@@ -1755,6 +1770,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     // Commands execute between frames. Each collection prepares before
                     // publishing; restore earlier collections if a later load rejects.
                     try{
+                        if(electricity_line||previous_terrain==native_viewer::TerrainPreset::ElectricityLine)
+                            scene.set_underground(underground_line);
                         if(bridge_site){
                             scene.set_bridge_asset_terrain(*bridge_site);
                             if(previous_terrain!=native_viewer::TerrainPreset::BridgeAsset)switch_terrain(native_viewer::TerrainPreset::BridgeAsset);
@@ -1767,6 +1784,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                     catch(...){const auto failure=std::current_exception();
                         try{
+                            scene.set_underground(previous_underground);
                             if(scene.terrain_preset()!=previous_terrain)switch_terrain(previous_terrain);
                             if(bridge_site){
                                 scene.set_bridge_asset_terrain(previous_site);
@@ -1914,7 +1932,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 else if(command=="captureFootpathIcon"){
                     capture_footpath_icon(request,candidate.as_int64(),response);
                 }
-                else if(command=="captureRoadSurfacePreview"||command=="captureAssetPreview"||command=="captureLightSide"||command=="captureLightTop"){
+                else if(command=="captureRoadSurfacePreview"||command=="captureAssetPreview"||command=="captureLightSide"||command=="captureLightTop"||command=="captureModelSide"){
                     capture_catalogue_preview(request,candidate.as_int64(),response,command);
                 }
                 else if(command=="captureEditorFrame"){
@@ -2054,6 +2072,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("captureAssetPreview"));
             capabilities.push(Json::String("captureLightSide"));
             capabilities.push(Json::String("captureLightTop"));
+            capabilities.push(Json::String("captureModelSide"));
             ready.set("capabilities",std::move(capabilities));commands->send(ready.dump());
         }
         auto previous=std::chrono::steady_clock::now();unsigned frames=0;

@@ -162,7 +162,7 @@ std::int64_t FrameStream::publish(std::int64_t request_id, bool center_crop) {
     return write_pixels(request_id,[&](std::uint32_t* output){pixels.copy_bgra(output,impl_->width);});
 }
 
-std::int64_t FrameStream::publish_model_plan(std::int64_t request_id,const std::function<void(std::uint32_t)>& render_plate) {
+std::int64_t FrameStream::publish_model_plan(std::int64_t request_id,const std::function<void(std::uint32_t)>& render_plate,bool flip_vertical) {
     auto& s=*impl_;
     std::vector<std::uint32_t> black(size_t(s.width)*s.height);
     render_plate(0xff000000);
@@ -173,7 +173,7 @@ std::int64_t FrameStream::publish_model_plan(std::int64_t request_id,const std::
         white.copy_bgra(output,s.width);
         for(size_t i=0;i<black.size();++i)output[i]=light_plan_pixel(black[i],output[i]);
         // The native top camera has world +Z up. The road placement canvas has +Z down.
-        for(unsigned y=0;y<s.height/2;++y){
+        for(unsigned y=0;flip_vertical&&y<s.height/2;++y){
             auto* row=output+size_t(s.width)*y;
             std::swap_ranges(row,row+s.width,output+size_t(s.width)*(s.height-1-y));
         }

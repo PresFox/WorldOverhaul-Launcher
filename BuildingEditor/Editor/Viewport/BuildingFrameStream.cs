@@ -82,6 +82,14 @@ internal sealed class BuildingFrameStream : IDisposable
         return pendingPixels!;
     }
 
+    internal async Task<byte[]> CaptureModelSideAsync(NativeViewerClient client, long sceneRevision, CancellationToken token)
+    {
+        var reply = await client.SendAsync("captureModelSide", new { name, sceneRevision, size = Width }, token);
+        token.ThrowIfCancellationRequested();
+        ReadPublishedPixels(reply);
+        return pendingPixels!; // Straight BGRA, top-to-bottom, with transparent background.
+    }
+
     void ReadPublishedPixels(System.Text.Json.JsonElement reply)
     {
         long sequence = reply.GetProperty("frameSequence").GetInt64();

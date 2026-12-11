@@ -49,57 +49,57 @@ internal static class DefinitionIcon
         return png.ToArray();
     }
 
-    internal static byte[] FromElectricityPreview(string path,string? capacity,string runtimeRoot)
+    internal static byte[] Electricity(SKBitmap subject,double capacity,string runtimeRoot)
     {
-        var file=new FileInfo(path);
-        if(!file.Exists)throw new IOException("The electricity model’s catalogue preview is missing.");
-        if(file.Length>MaxBytes)throw new IOException("The catalogue preview exceeds 8 MiB.");
-        byte[] art=Prepare(File.ReadAllBytes(path),requireSquare:false);
-        // The native blank tile supplies the parchment and its worn border.
         string framePath=Path.Combine(Directory.GetParent(runtimeRoot)!.FullName,"media_soviet","editor","blanksquare.png");
-        if(!File.Exists(framePath))throw new IOException("Cannot generate the icon: the game's parchment template is missing: "+framePath+". Restore that game file or use Edit icon to import a PNG. The current icon has been kept.");
+        if(!File.Exists(framePath))throw new IOException("Cannot generate the icon: the game's parchment template is missing: "+framePath);
         using var bitmap=SKBitmap.Decode(Prepare(File.ReadAllBytes(framePath)));
-        using var subject=SKBitmap.Decode(art);
         using var canvas=new SKCanvas(bitmap);
-        using(var subjectPaint=new SKPaint {IsAntialias=true,FilterQuality=SKFilterQuality.Medium})
-            canvas.DrawBitmap(subject,new SKRect(Padding,Padding,Size-Padding,Size-Padding),
-                new SKRect(Padding+4,Padding+4,Size-Padding-4,Size-Padding-4),subjectPaint);
-        if(decimal.TryParse(capacity,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var mw))
-        {
-            using var paint=new SKPaint {IsAntialias=true,TextSize=23,TextAlign=SKTextAlign.Center,Typeface=SKTypeface.Default};
-            string label=mw.ToString("G29",System.Globalization.CultureInfo.InvariantCulture);
-            float width=paint.MeasureText(label);
-            if(width>Size-2*Padding-4)paint.TextSize*=(Size-2*Padding-4)/width;
-            paint.Color=SKColors.Black;paint.Style=SKPaintStyle.Stroke;paint.StrokeWidth=3;paint.StrokeJoin=SKStrokeJoin.Round;
-            canvas.DrawText(label,Size/2,Size-Padding-3,paint);
-            paint.Style=SKPaintStyle.Fill;paint.Color=SKColors.White;
-            canvas.DrawText(label,Size/2,Size-Padding-3,paint);
-        }
+        var plaque=new SKRect(Padding+3,Padding+3,Size-Padding-3,Padding+24);
+        var modelArea=new SKRect(plaque.Left,plaque.Bottom+2,plaque.Right,Size-Padding-3);
+        var source=VisibleBounds(subject);
+        using var paint=new SKPaint {IsAntialias=true,FilterQuality=SKFilterQuality.Medium};
+        canvas.DrawBitmap(subject,source,modelArea.AspectFit(source.Size),paint);
+
+        paint.Color=new SKColor(52,37,29);
+        canvas.DrawRoundRect(plaque,2,2,paint);
+        using var face=SKTypeface.FromFamilyName("Arial",SKFontStyle.Bold);
+        paint.Typeface=face;paint.TextSize=21;paint.Color=SKColors.White;
+        string label=capacity.ToString("G",System.Globalization.CultureInfo.InvariantCulture)+" MW";
+        SKRect ink=default;
+        paint.MeasureText(label,ref ink);
+        paint.TextSize*=Math.Min(1,Math.Min((plaque.Width-5)/ink.Width,(plaque.Height-4)/ink.Height));
+        paint.MeasureText(label,ref ink);
+        canvas.DrawText(label,plaque.MidX-ink.MidX,plaque.MidY-ink.MidY,paint);
         using var image=SKImage.FromBitmap(bitmap);
         using var encoded=image.Encode(SKEncodedImageFormat.Png,100);
         return encoded.ToArray();
     }
 
-    internal static byte[] Prepare(byte[] bytes)=>Prepare(bytes,requireSquare:true);
+    static SKRect VisibleBounds(SKBitmap source)
+    {
+        int left=source.Width,top=source.Height,right=-1,bottom=-1;
+        for(int y=0;y<source.Height;y++)for(int x=0;x<source.Width;x++) {
+            if(source.GetPixel(x,y).Alpha==0)continue;
+            left=Math.Min(left,x);top=Math.Min(top,y);right=Math.Max(right,x);bottom=Math.Max(bottom,y);
+        }
+        if(right<left)throw new IOException("The icon image contains no visible artwork.");
+        return new(left,top,right+1,bottom+1);
+    }
 
-    static byte[] Prepare(byte[] bytes,bool requireSquare)
+    internal static byte[] Prepare(byte[] bytes)
     {
         if(bytes.Length>MaxBytes||bytes.Length<8||!bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}))throw new IOException("Select a PNG icon up to 8 MiB.");
         using var data=SKData.CreateCopy(bytes);
         using var codec=SKCodec.Create(data);
         if(codec==null||codec.EncodedFormat!=SKEncodedImageFormat.Png)throw new IOException("The selected PNG cannot be read.");
         int width=codec.Info.Width,height=codec.Info.Height;
-        if(requireSquare&&width!=height)throw new IOException("The PNG must be square (equal width and height).");
+        if(width!=height)throw new IOException("The PNG must be square (equal width and height).");
         if(width is <1 or >4096||height is <1 or >4096)throw new IOException("The PNG must be between 1 and 4096 pixels on each side.");
         using var source=SKBitmap.Decode(bytes);
         if(source==null)throw new IOException("The selected PNG cannot be decoded.");
-        int left=width,top=height,right=-1,bottom=-1;
-        for(int y=0;y<height;y++)for(int x=0;x<width;x++) {
-            if(source.GetPixel(x,y).Alpha==0)continue;
-            left=Math.Min(left,x);top=Math.Min(top,y);right=Math.Max(right,x);bottom=Math.Max(bottom,y);
-        }
-        if(right<left)throw new IOException("The PNG is completely transparent. Choose an icon with visible artwork.");
-        float contentWidth=right-left+1,contentHeight=bottom-top+1;
+        var bounds=VisibleBounds(source);
+        float contentWidth=bounds.Width,contentHeight=bounds.Height;
         float scale=(Size-2*Padding)/Math.Max(contentWidth,contentHeight);
         float outputWidth=contentWidth*scale,outputHeight=contentHeight*scale;
         using var output=new SKBitmap(new SKImageInfo(Size,Size,SKColorType.Rgba8888,SKAlphaType.Premul));
@@ -108,7 +108,7 @@ internal static class DefinitionIcon
             using var paint=new SKPaint {IsAntialias=true,FilterQuality=SKFilterQuality.High};
             // Clip the artwork box so interpolation cannot bleed into the transparent border.
             canvas.ClipRect(new SKRect(Padding,Padding,Size-Padding,Size-Padding));
-            canvas.DrawBitmap(source,new SKRect(left,top,right+1,bottom+1),new SKRect((Size-outputWidth)/2,(Size-outputHeight)/2,(Size+outputWidth)/2,(Size+outputHeight)/2),paint);
+            canvas.DrawBitmap(source,bounds,new SKRect((Size-outputWidth)/2,(Size-outputHeight)/2,(Size+outputWidth)/2,(Size+outputHeight)/2),paint);
         }
         using var image=SKImage.FromBitmap(output);using var encoded=image.Encode(SKEncodedImageFormat.Png,100);
         return encoded.ToArray();

@@ -20,7 +20,8 @@ internal sealed record NativeJunctionPreview(string Era, JsonObject Appearance, 
 internal sealed record NativeAssetScene(IReadOnlyList<NativeAssetModel> Models,
     IReadOnlyList<NativeAssetSurface>? Surfaces = null, IReadOnlyList<NativeViewerPrimitive>? Markers = null,
     IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null, NativeViewerBridgeSpecimen? Bridge = null,
-    NativeJunctionPreview? Junction = null, NativeFactoryConnectionPreview? FactoryConnection = null, bool ElectricityLine = false);
+    NativeJunctionPreview? Junction = null, NativeFactoryConnectionPreview? FactoryConnection = null, bool ElectricityLine = false,
+    bool UndergroundElectricityLine = false);
 
 /// <summary>One private native process per editor. Draft files never replace catalogue assets.</summary>
 internal sealed class NativeAssetPreview : Border, IDisposable
@@ -39,7 +40,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
     long renderedSceneRevision;
     long frameRequest, framed;
     long focusRequest;
-    bool busy, loaded, disposed, bridgeWater;
+    bool busy, loaded, disposed, bridgeWater, underground;
     Task pending = Task.CompletedTask;
     internal NativeViewerViewport? Viewport { get; }
     internal NativeViewerLighting InitialLighting { get; }
@@ -66,7 +67,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
             Interactive = true, Lighting = InitialLighting, LightControl = lightControl, SeasonControl = seasonControl,
             EraControl = eraControl, ResetViewControl = true, Season = NativeViewerSeason.Spring };
         Viewport.Ready += client => {
-            owned = client; loaded = false; bridgeWater = false; rendered = -1; renderedSceneRevision = 0;
+            owned = client; loaded = false; bridgeWater = false; underground = false; rendered = -1; renderedSceneRevision = 0;
             appliedSignal = null;
             if (!busy) pending = FlushAsync();
         };
@@ -209,6 +210,13 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                 long frame = frameRequest;
                 bool preserve = loaded && frame == framed;
                 bool previousWater = bridgeWater;
+                bool previousUnderground = underground;
+                async Task SelectUnderground(bool enabled)
+                {
+                    if (enabled == underground) return;
+                    await client!.SetUndergroundAsync(enabled);
+                    if (client == owned) underground = enabled;
+                }
                 async Task SelectTerrain(bool water)
                 {
                     if (water == bridgeWater) return;
@@ -222,15 +230,22 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                     else if (tree is {} species) {
                         string catalogue = await Task.Run(() => files.StageTree(species.Data, species.Assets));
                         if (disposed) return;
-                        if (current != revision) continue;
+                        if (client != owned || current != revision) continue;
                         await SelectTerrain(false);
+                        await SelectUnderground(false);
+                        if (client != owned || current != revision) continue;
                         var reply = await client!.RefreshTreesAsync(catalogue, [new("tree", "preview", new(0,10,0))], preserveView:preserve);
                         renderedSceneRevision = reply.TryGetProperty("roadSceneRevision",out var value) ? value.GetInt64() : 0;
                     } else {
                         var staged = await Task.Run(() => files.Stage(next!));
                         if (disposed) return;
-                        if (current != revision) continue;
+                        if (client != owned || current != revision) continue;
                         if (next!.Bridge == null) await SelectTerrain(false);
+                        // Asset replacements carry mode in their native transaction. The other
+                        // preview commands restore normal mode before they frame their scene.
+                        if (next.Bridge != null || staged.JunctionCatalogue != null || staged.FactoryMaterials != null || staged.RoadSurfaceMaterial != null)
+                            await SelectUnderground(false);
+                        if (client != owned || current != revision) continue;
                         if (next.Bridge is {} bridge) {
                             var reply = await client!.SetBridgeAssetPreviewAsync(staged.Models, bridge, preserve);
                             if (client == owned) bridgeWater = true;
@@ -248,7 +263,9 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                             var reply = await client!.SetRoadSurfacePreviewAsync(material, preserve);
                             renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
                         } else {
-                            var reply = await client!.ReplaceAssetSceneAsync(staged.Models, staged.Surfaces, next!.Markers ?? [], staged.Lights, preserve, next.ElectricityLine, default);
+                            var reply = await client!.ReplaceAssetSceneAsync(staged.Models, staged.Surfaces, next!.Markers ?? [], staged.Lights, preserve,
+                                next.ElectricityLine, next.UndergroundElectricityLine, default);
+                            if (client == owned) underground = next.ElectricityLine && next.UndergroundElectricityLine;
                             // Older helpers can display a model, but cannot take a revision-checked catalogue image.
                             renderedSceneRevision = reply.TryGetProperty("roadSceneRevision",out var value) ? value.GetInt64() : 0;
                         }
@@ -261,7 +278,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                 } catch (Exception error) {
                     if (disposed) return;
                     if (client != owned) continue;
-                    try { await SelectTerrain(previousWater); }
+                    try { await SelectTerrain(previousWater); await SelectUnderground(previousUnderground); }
                     catch (Exception restoreError) { Fail(restoreError); break; }
                     if (current == revision) { Fail(error); break; }
                 }

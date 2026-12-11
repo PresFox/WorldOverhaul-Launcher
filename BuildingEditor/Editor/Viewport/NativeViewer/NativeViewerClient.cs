@@ -383,6 +383,16 @@ public sealed class NativeViewerClient : IAsyncDisposable
         return await frame.CaptureLightTopAsync(this, sceneRevision, centerX, centerZ, worldWidth, token);
     }
 
+    /// <summary>Transparent orthographic Right (+X) elevation of all loaded models.
+    /// Returns square straight BGRA rows, top-to-bottom, with world +Y upward.</summary>
+    public async Task<byte[]> CaptureModelSideAsync(long sceneRevision, int size, CancellationToken token = default)
+    {
+        if (sceneRevision <= 0) throw new ArgumentOutOfRangeException(nameof(sceneRevision));
+        if (size is < 16 or > 4096) throw new ArgumentOutOfRangeException(nameof(size));
+        using var frame = new BuildingFrameStream(size, size);
+        return await frame.CaptureModelSideAsync(this, sceneRevision, token);
+    }
+
     async Task<byte[]> CaptureCataloguePreviewAsync(string command,long sceneRevision,CancellationToken token)
     {
         if (sceneRevision <= 0) throw new ArgumentOutOfRangeException(nameof(sceneRevision));
@@ -425,9 +435,13 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<JsonElement> ReplaceAssetSceneAsync(IEnumerable<NativeViewerModelInstance> instances,
         IEnumerable<NativeViewerSurfaceLayer> layers, IEnumerable<NativeViewerPrimitive> primitives,
         IEnumerable<NativeViewerBillboard> billboards, bool preserveView, bool electricityLine, CancellationToken token) =>
+        ReplaceAssetSceneAsync(instances, layers, primitives, billboards, preserveView, electricityLine, false, token);
+    public Task<JsonElement> ReplaceAssetSceneAsync(IEnumerable<NativeViewerModelInstance> instances,
+        IEnumerable<NativeViewerSurfaceLayer> layers, IEnumerable<NativeViewerPrimitive> primitives,
+        IEnumerable<NativeViewerBillboard> billboards, bool preserveView, bool electricityLine, bool undergroundElectricityLine, CancellationToken token) =>
         SendAsync("replaceAssetScene", new { instances = instances.Select(ModelInstance).ToArray(),
             layers = layers.Select(SurfaceLayer).ToArray(), primitives = primitives.Select(Primitive).ToArray(),
-            billboards = billboards.Select(Billboard).ToArray(), preserveView, electricityLine }, token);
+            billboards = billboards.Select(Billboard).ToArray(), preserveView, electricityLine, undergroundElectricityLine }, token);
     /// <summary>Reloads a private draft species catalogue through native Forestry, retaining season.</summary>
     public Task<JsonElement> RefreshTreesAsync(string catalogue, IEnumerable<NativeViewerTree> trees, CancellationToken token = default, bool preserveView = true) =>
         SendAsync("refreshTrees", new { catalogue = Path.GetFullPath(catalogue), trees = trees.Select(Tree).ToArray(), preserveView }, token);
@@ -592,7 +606,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
 
     static TimeSpan CommandTimeout(string command) => command switch {
         "loadRoad" or "setRoadEra" or "loadRail" or "setRailEra" or "loadBridge" or "setBridgeEra" or "loadModel" or "replaceModelInstances" or
-        "replaceAssetScene" or "setBridgeAssetPreview" or "setJunctionPreview" or "setRailClassPreview" or "setFactoryConnectionPreview" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or
+        "replaceAssetScene" or "setBridgeAssetPreview" or "setJunctionPreview" or "setRailClassPreview" or "setFactoryConnectionPreview" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or "captureModelSide" or
         "setSeason" or "setTerrainPreset" or "digTerrain" or "resetTerrainEdits" or "resize" or "addBillboard" or "updateBillboard" or
         "clearRoad" or "clearRail" or "clearTrees" or "setEnvironment" or "setUnderground"
             => TimeSpan.FromSeconds(120),

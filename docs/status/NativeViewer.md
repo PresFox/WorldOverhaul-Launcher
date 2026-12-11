@@ -2,6 +2,11 @@
 
 ## Electricity line terrain and framing (2026-12-11)
 
+Cable line previews switch to the native underground lighting and translucent
+surface pass. The model-side capture command fits an orthographic right-side
+view to the loaded meshes and returns transparent BGRA pixels for line icons.
+The Debug build was installed in gameDev. Tests and visual checks were skipped.
+
 The electricity definition preview uses a level 4 km × 4 km grow-season grass
 field. Opening the preview or pressing Reset view fits the full line side-on,
 including the outer towers and the wires. Resizing the default view refits the

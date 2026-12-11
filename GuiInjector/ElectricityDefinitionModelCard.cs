@@ -32,10 +32,12 @@ internal sealed partial class ElectricityDefinitionModelCard : Border, IDisposab
         Child = null;
         DisposeImages(images);
         string id = draft.Get("ELECTRICITY_MODEL") ?? "";
-        var change = CatalogueAppearanceTable.ActionButton("ChangeElectricityModel", "Change");
+        var model = ReadModelInfo(id);
+        var change = CatalogueAppearanceTable.ActionButton("ChangeElectricityModel", model.IsUnderground ? "Change cable set" : "Change");
+        if (model.IsUnderground) ToolTip.SetTip(change, "Choose the cable and its matching portal together.");
         change.HorizontalAlignment = HorizontalAlignment.Right;
         change.Click += async (_, _) => await Choose();
-        Child = Describe(ReadModelInfo(id), images, action: change);
+        Child = Describe(model, images, action: change);
     }
 
     private sealed record ModelSize(string Role, double? Height, double? Width, double? Length);
