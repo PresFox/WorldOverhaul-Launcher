@@ -86,7 +86,7 @@ struct RoadPreviewData {
     std::wstring internal_name;
     float length{},width{};
     bool junction_scene{},footpath_scene{};
-    bool bridge_scene{},rail_scene{},rail_tunnel_scene{};
+    bool bridge_scene{},rail_scene{},rail_tunnel_scene{},elevated_guideway{};
     float bridge_height{};
     std::optional<RailBridgeTerrain> rail_bridge_terrain;
     // Illustrative crossings in the editor only; stations use the centred road

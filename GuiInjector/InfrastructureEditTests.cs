@@ -181,14 +181,12 @@ internal static class InfrastructureEditTests
             string profileFile=Path.Combine(profilesFolder,"rail_classes.ini");
             const string profileText="$RAIL_CLASS_PROFILE CONVENTIONAL\n$GAUGE 1.435\n$BRIDGE_MAXIMUM_GRADE 8\n$BRIDGE_MINIMUM_RADIUS 40\n$RAIL_CLASS_PROFILE_ADD\n$RAIL_CLASS_PROFILE HSR\n$BRIDGE_MAXIMUM_GRADE 6\n$BRIDGE_MINIMUM_RADIUS 60\n$RAIL_CLASS_PROFILE_ADD\n$RAIL_CLASS_PROFILE DEFAULT\n$RAIL_CLASS_PROFILE_ADD\n";
             File.WriteAllText(profileFile,profileText);window.Navigate("infra_rail_bridges");Dispatcher.UIThread.RunJobs();Click(window,"Edit");
-            var inheritedGrade=Find<TextBox>(window,"InheritedBridgeGrade");var inheritedRadius=Find<TextBox>(window,"InheritedBridgeRadius");
-            Check(inheritedGrade.IsReadOnly&&inheritedRadius.IsReadOnly&&inheritedGrade.Text=="8"&&inheritedRadius.Text=="40","Rail bridge limits not inherited/read-only");
-            var railClass=Find<ComboBox>(window,"Railclass");railClass.SelectedIndex=1;Dispatcher.UIThread.RunJobs();
-            Check(inheritedGrade.Text=="6"&&inheritedRadius.Text=="60","Rail class selection did not refresh bridge limits");
-            railClass.SelectedIndex=2;Dispatcher.UIThread.RunJobs();Check(inheritedGrade.Text=="Runtime default"&&inheritedRadius.Text=="Runtime default","Missing class bridge limits invented values");
-            railClass.SelectedIndex=0;Dispatcher.UIThread.RunJobs();Click(window,"Cancel");
+            Check(Find<Border>(window,"RailClassSummary").IsEffectivelyVisible,"Rail class summary missing");
+            Check(!window.GetVisualDescendants().OfType<TextBox>().Any(c=>c.Name is "InheritedBridgeGrade" or "InheritedBridgeRadius"),
+                "Rail definition editor exposes rail-class limits");
+            Click(window,"Cancel");
             Check(window.OwnedWindows.Count==0&&File.ReadAllText(profileFile)==profileText,"Inherited controls dirtied or wrote rail profiles");
-            Console.WriteLine("PASS: editor dialog, icon import, cancel preservation, cost preview, bridge limit controls/save and read-only rail class limits.");
+            Console.WriteLine("PASS: editor dialog, icon import, cancel preservation, cost preview, bridge limit controls/save and rail class summary.");
         }finally{window.Close();}
     }
 }

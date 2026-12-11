@@ -147,9 +147,9 @@ internal static class RailDefinitionEditorTests
                     Check(Named<TextBox>(window,"DefinitionName").Text==draftName,"Accepting class lost the existing draft.");
                     Check(File.ReadAllText(path)==untouched,"Class picker wrote the definition before Save.");
                     Click(advanced);
-                    var modelDetails=Controls<Expander>(advancedBody).Single(e=>e.Header?.ToString()=="Models & textures");
-                    modelDetails.IsExpanded=true;Pump();
-                    Check(advancedBody.IsVisible&&Shown(modelDetails),"Model controls are not available under Advanced > Models & textures.");
+                    Check(advancedBody.IsVisible,"Rail Advanced did not expand.");
+                    Check(!Controls<Expander>(advancedBody).Any(e=>e.Header?.ToString()=="Models & textures")
+                        && !Controls<RailUpgradeEditor>(advancedBody).Any(),"Rail Advanced still contains asset or upgrade controls.");
                     foreach(var field in Controls<TextBox>(advancedBody).Where(c=>c.IsEffectivelyEnabled&&!c.IsReadOnly&&!string.IsNullOrEmpty(c.Name)))
                         Check(original.Get(field.Name!)!=null,"Rail Advanced invented an unauthored property: "+field.Name);
                     if(bridge) {
@@ -165,8 +165,8 @@ internal static class RailDefinitionEditorTests
                         var alignment=Named<TextBlock>(window,"RailBridgeAlignment");
                         Check(Shown(alignment)&&alignment.Text?.Contains(original.Get("CURVED_ALIGNMENT")!=null?"curved":"straight",StringComparison.OrdinalIgnoreCase)==true,"Read-only bridge alignment does not describe the definition.");
                         Check(!Controls<CheckBox>(window).Any(c=>c.Name=="CURVED_ALIGNMENT"&&c.IsEnabled),"Bridge alignment must not be editable.");
-                        foreach(var inheritedLimit in Controls<TextBox>(window).Where(c=>c.Name is "InheritedBridgeGrade" or "InheritedBridgeRadius"))
-                            Check(inheritedLimit.IsReadOnly,"Class bridge limits must be read-only.");
+                        Check(!Controls<TextBox>(window).Any(c=>c.Name is "InheritedBridgeGrade" or "InheritedBridgeRadius"),
+                            "Inherited rail class limits appeared in the definition editor.");
                     }
                     Check(string.IsNullOrEmpty(Named<TextBlock>(window,"DefinitionEditorError").Text),"Class selection failed: "+Named<TextBlock>(window,"DefinitionEditorError").Text);
                     Named<TextBox>(window,"MAX_SPEED").Text="81";

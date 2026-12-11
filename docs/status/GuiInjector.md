@@ -1,3 +1,11 @@
+## Rail definition Advanced settings (11 December 2026)
+
+Tracks, guideways and rail bridges show definition fields in Advanced settings.
+Upgrade targets, direct model and material pickers, and the inherited profile
+listing were removed from the page. The class summary stays in Definition
+settings. The Windows Debug launcher compiled and the isolated rail editor
+suite passed, including edits, saves and reopening nine definitions.
+
 ## Rail class illustrations (11 December 2026)
 
 The rail class catalogue and its copy chooser display Sofia's seven approved

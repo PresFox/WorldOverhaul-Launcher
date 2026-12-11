@@ -22,6 +22,49 @@ bool finite(const CameraState& c) {
     return std::isfinite(c.x)&&std::isfinite(c.y)&&std::isfinite(c.z)&&std::isfinite(c.yaw)&&std::isfinite(c.pitch)
         &&std::abs(c.x)<=1000000&&std::abs(c.y)<=1000000&&std::abs(c.z)<=1000000&&std::abs(c.pitch)<=pi/2;
 }
+std::optional<double> guideway_zoom_offset(const GuidewayVisibilityLimit& guideway,
+                                           const CameraState& origin,float aspect,double requested_offset) {
+    const double yaw=origin.yaw,pitch=origin.pitch;
+    const double sin_yaw=std::sin(yaw),cos_yaw=std::cos(yaw);
+    const double sin_pitch=std::sin(pitch),cos_pitch=std::cos(pitch);
+    const double vertical_tangent=std::tan(viewer_vertical_fov_radians*.5);
+    const double horizontal_tangent=vertical_tangent*aspect;
+    constexpr double near_plane=1.0; // Native viewer perspective near plane.
+    const auto plane_distances=[&](SceneVector point){
+        const double x=double(point.x)-origin.x,y=double(point.y)-origin.y,z=double(point.z)-origin.z;
+        const double along_yaw=x*sin_yaw+z*cos_yaw;
+        const double depth=along_yaw*cos_pitch+y*sin_pitch;
+        const double horizontal=(x*cos_yaw-z*sin_yaw)/horizontal_tangent;
+        const double vertical=(y*cos_pitch-along_yaw*sin_pitch)/vertical_tangent;
+        return std::array{depth-near_plane,depth+horizontal,depth-horizontal,depth+vertical,depth-vertical};
+    };
+    const auto start=plane_distances(guideway.beam_start);
+    const auto end=plane_distances(guideway.beam_end);
+    const double length=std::hypot(double(guideway.beam_end.x)-guideway.beam_start.x,
+        double(guideway.beam_end.y)-guideway.beam_start.y,double(guideway.beam_end.z)-guideway.beam_start.z);
+    if(length<=guideway.max_visible_length)return std::nullopt;
+    const auto visible_length=[&](double offset){
+        double first=0,last=1;
+        for(std::size_t plane=0;plane<start.size();++plane){
+            const double a=start[plane]+offset,b=end[plane]+offset;
+            if(a<0&&b<0)return 0.0;
+            if(a<0)first=std::max(first,a/(a-b));
+            if(b<0)last=std::min(last,a/(a-b));
+        }
+        return std::max(0.0,last-first)*length;
+    };
+    if(visible_length(requested_offset)<=guideway.max_visible_length)return std::nullopt;
+    // Moving backward adds the same depth to all five planes, so the clipped
+    // interval can only grow. The lower bracket puts both ends behind the near plane.
+    double low=-std::max(start.front(),end.front())-1,high=requested_offset;
+    const double safe_length=std::max(0.0,double(guideway.max_visible_length)-.001);
+    for(int step=0;step<40;++step){
+        const double mid=(low+high)*.5;
+        if(visible_length(mid)<=safe_length)low=mid;
+        else high=mid;
+    }
+    return low;
+}
 }
 void CameraController::set_mode(std::string_view mode) {
     CameraMode next;
@@ -44,7 +87,7 @@ void CameraController::set_mode(std::string_view mode) {
         camera_=eye;
     }
     else if(mode_==CameraMode::Orbit&&has_model_){derive_orbit();apply_orbit(azimuth_,elevation_,radius_);}
-    else if(mode_==CameraMode::CenterOrbit&&has_model_){align_center_orbit();derive_orbit();}
+    else if(mode_==CameraMode::CenterOrbit&&has_model_){align_center_orbit();derive_orbit();constrain_guideway_zoom();}
 }
 const char* CameraController::mode_name() const noexcept {
     switch(mode_){case CameraMode::Free:return "Free";case CameraMode::Off:return "Off";case CameraMode::Orbit:return "Orbit";case CameraMode::ZoomOnly:return "ZoomOnly";case CameraMode::PointOrbit:return "PointOrbit";case CameraMode::CenterOrbit:return "CenterOrbit";case CameraMode::Ground:return "Ground";case CameraMode::FirstPersonEditor:return "FirstPersonEditor";}
@@ -58,6 +101,7 @@ void CameraController::set_camera(const CameraState& state) {
     camera_=next;
     has_point_orbit_pivot_=false;
     if(has_model_){if(mode_==CameraMode::CenterOrbit)align_center_orbit();derive_orbit();}
+    constrain_guideway_zoom();
 }
 void CameraController::set_editor_camera(const CameraState& state) {
     if(mode_!=CameraMode::Off)throw std::invalid_argument("Editor camera requires camera mode Off");
@@ -79,6 +123,7 @@ void CameraController::set_ground_query(std::function<float(float,float)> query)
     if(next.y!=camera_.y)has_point_orbit_pivot_=false;
     camera_=next;
     if(has_model_){if(mode_==CameraMode::CenterOrbit)align_center_orbit();derive_orbit();}
+    constrain_guideway_zoom();
 }
 SceneVector CameraController::orbit_pivot() const {
     SceneVector pivot{pivot_[0],pivot_[1],pivot_[2]};
@@ -133,6 +178,30 @@ void CameraController::set_aspect_ratio(float aspect) {
     aspect_=aspect;
     constrain_road_zoom(camera_);
     if(has_model_)derive_orbit();
+    constrain_guideway_zoom();
+}
+void CameraController::constrain_guideway_zoom() {
+    if(mode_!=CameraMode::CenterOrbit||!guideway_limit_)return;
+    const auto offset=guideway_zoom_offset(*guideway_limit_,camera_,aspect_,0);
+    if(!offset)return;
+    auto next=camera_;
+    const double yaw=next.yaw,pitch=next.pitch;
+    next.x-=float(*offset*std::sin(yaw)*std::cos(pitch));
+    next.y-=float(*offset*std::sin(pitch));
+    next.z-=float(*offset*std::cos(yaw)*std::cos(pitch));
+    if(constrain_ground(next)&&!guideway_zoom_offset(*guideway_limit_,next,aspect_,0)){
+        camera_=next;
+        align_center_orbit();
+        derive_orbit();
+        return;
+    }
+    // The resized or externally supplied sightline can meet terrain before
+    // reaching the limit. In that case orbit around the beam itself.
+    const auto& beam=*guideway_limit_;
+    pivot_[0]=(beam.beam_start.x+beam.beam_end.x)*.5f;
+    pivot_[1]=(beam.beam_start.y+beam.beam_end.y)*.5f;
+    pivot_[2]=(beam.beam_start.z+beam.beam_end.z)*.5f;
+    apply_orbit(azimuth_,elevation_,radius_);
 }
 void CameraController::align_center_orbit() {
     const auto pivot=orbit_pivot();
@@ -147,8 +216,8 @@ void CameraController::align_center_orbit() {
     pivot_[1]=camera_.y+forward.y*distance;
     pivot_[2]=camera_.z+forward.z*distance;
 }
-float CameraController::road_pan_distance(float distance) const {
-    if(!road_zoom_limit_)return 0;
+float CameraController::center_orbit_pan_distance(float distance) const {
+    if(!road_zoom_limit_&&!guideway_limit_)return 0;
     const float vertical_tangent=std::tan(viewer_vertical_fov_radians*.5f);
     const float horizontal_tangent=vertical_tangent*aspect_;
     const SceneVector forward{std::sin(camera_.yaw)*std::cos(camera_.pitch),std::sin(camera_.pitch),std::cos(camera_.yaw)*std::cos(camera_.pitch)};
@@ -189,11 +258,10 @@ float CameraController::road_pan_distance(float distance) const {
             maximum=std::max(maximum,polygon[i].x-polygon[i].z*horizontal_tangent);
         }
     }
-    // Keep both horizontal view edges within the road's projected span.
+    // Keep both horizontal view edges within the subject's projected span.
     // At full fit the interval closes; zooming in opens more travel. A width
-    // edit, rotation or resize can make the projected road narrower than the
-    // view while it is still off-centre. Allow travel back toward its centre
-    // in that case instead of locking both keys until the user zooms in.
+    // edit, rotation or resize can make the projected subject narrower than
+    // the view while it is off-centre. Allow travel back toward its centre.
     if(minimum>maximum) {
         const float recenter=(minimum+maximum)*.5f;
         return std::clamp(distance,std::min(0.0f,recenter),std::max(0.0f,recenter));
@@ -221,8 +289,17 @@ bool CameraController::apply_orbit(float azimuth,float elevation,float radius,bo
         // Evaluate at the pivot to obtain the radius directly. Subtracting
         // two large distances loses precision after a large wheel gesture.
         auto origin=candidate;origin.x=pivot.x;origin.y=pivot.y;origin.z=pivot.z;
-        const float limited_radius=limit_zoom&&mode_==CameraMode::CenterOrbit&&road_zoom_limit_
+        float limited_radius=limit_zoom&&mode_==CameraMode::CenterOrbit&&road_zoom_limit_
             ?std::min(radius,std::max(.1f,-bounds_fit_inset(origin))):radius;
+        if(mode_==CameraMode::CenterOrbit&&guideway_limit_){
+            if(const auto offset=guideway_zoom_offset(*guideway_limit_,origin,aspect_,limited_radius)){
+                if(*offset<.1){
+                    if(angle==limit)break;
+                    continue;
+                }
+                limited_radius=float(*offset);
+            }
+        }
         candidate.x=pivot.x+std::sin(azimuth)*horizontal*limited_radius;
         candidate.y=pivot.y+std::sin(angle)*limited_radius;
         candidate.z=pivot.z+std::cos(azimuth)*horizontal*limited_radius;
@@ -244,6 +321,7 @@ void CameraController::set_model_bounds(const float* minimum,const float* maximu
     const bool retain_pivot=!auto_frame&&preserve_camera&&has_model_&&mode_==CameraMode::CenterOrbit;
     if(!retain_pivot)for(int i=0;i<3;++i)pivot_[i]=(minimum[i]+maximum[i])*.5f;
     aspect_=aspect;road_zoom_limit_=road_zoom_limit;
+    guideway_limit_.reset();
     zoom_bounds_={{minimum[0],minimum[1],minimum[2]},{maximum[0],maximum[1],maximum[2]}};
     has_model_=true;has_point_orbit_pivot_=false;
     if(mode_==CameraMode::CenterOrbit&&!auto_frame&&!retain_pivot)align_center_orbit();
@@ -264,7 +342,7 @@ void CameraController::update(float forward,float right,float seconds,float spee
     seconds=std::clamp(seconds,0.0f,.1f);
     if(mode_==CameraMode::CenterOrbit){
         if(!has_model_||right==0||!std::isfinite(right)||!std::isfinite(seconds)||!std::isfinite(speed))return;
-        const float distance=road_pan_distance(std::clamp(right,-1.0f,1.0f)*speed*seconds);
+        const float distance=center_orbit_pan_distance(std::clamp(right,-1.0f,1.0f)*speed*seconds);
         if(distance==0)return;
         const float dx=std::cos(camera_.yaw)*distance,dz=-std::sin(camera_.yaw)*distance;
         auto next=camera_;next.x+=dx;next.z+=dz;
@@ -274,6 +352,7 @@ void CameraController::update(float forward,float right,float seconds,float spee
         if(!finite(next)||!std::isfinite(ground)||next.y<ground+clearance||!std::isfinite(target_ground)||pivot.y<target_ground+clearance)return;
         camera_=next;pivot_[0]=pivot.x+dx;pivot_[1]=pivot.y;pivot_[2]=pivot.z+dz;
         derive_orbit();
+        constrain_guideway_zoom();
         return;
     }
     if(mode_==CameraMode::Orbit){
@@ -334,7 +413,7 @@ void CameraController::wheel(float notches) {
             }
             // Rotation can leave the view beyond the new directional limit.
             // An outward wheel gesture must then stop, not jump inward.
-            if(mode_==CameraMode::CenterOrbit&&notches<0&&radius_<previous_radius){
+            if(mode_==CameraMode::CenterOrbit&&!guideway_limit_&&notches<0&&radius_<previous_radius){
                 camera_=previous;radius_=previous_radius;elevation_=previous_elevation;
             }
         }
@@ -392,6 +471,7 @@ void CameraController::set_top_view() {
     if(!finite(next))throw std::invalid_argument("Top camera position exceeds supported range");
     camera_=next;
     if(has_model_)derive_orbit();
+    constrain_guideway_zoom();
 }
 void CameraController::set_bridge_view(float aspect,bool preserve_camera) {
     const float low[]{-20.f,10.f,-125.f},high[]{20.f,10.f,125.f};
@@ -406,15 +486,27 @@ void CameraController::set_bridge_view(float aspect,bool preserve_camera) {
         125.f/(std::tan(viewer_vertical_fov_radians*.5f)*aspect)+20.f;
     apply_orbit(pi/2,angle,distance,false);
 }
-void CameraController::set_bridge_asset_view(const ModelBounds& bounds,float aspect,bool preserve_camera) {
+void CameraController::set_bridge_asset_view(const ModelBounds& bounds,float aspect,bool preserve_camera,
+                                              std::optional<GuidewayVisibilityLimit> guideway_limit) {
+    if(guideway_limit){
+        const auto valid_endpoint=[](SceneVector p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);};
+        if(!valid_endpoint(guideway_limit->beam_start)||!valid_endpoint(guideway_limit->beam_end)||
+            !std::isfinite(guideway_limit->max_visible_length)||guideway_limit->max_visible_length<=0)
+            throw std::invalid_argument("Invalid guideway visibility limit");
+    }
     const float low[]{bounds.minimum.x,std::min(bounds.maximum.y,std::max(0.f,bounds.minimum.y)),bounds.minimum.z};
     const float high[]{bounds.maximum.x,bounds.maximum.y,bounds.maximum.z};
     set_model_bounds(low,high,aspect,!preserve_camera,preserve_camera);
-    if(preserve_camera)return;
+    guideway_limit_=guideway_limit;
+    if(preserve_camera){
+        constrain_guideway_zoom();
+        return;
+    }
     const float azimuth=65*pi/180,elevation=19*pi/180;
     const auto centre=orbit_pivot();
     const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
     apply_orbit(azimuth,elevation,std::max(2.f,-bounds_fit_inset(origin)*1.12f),false);
+    constrain_guideway_zoom();
 }
 void CameraController::set_rail_definition_view(const ModelBounds& bounds,float aspect,bool icon) {
     const float low[]{bounds.minimum.x,bounds.minimum.y,bounds.minimum.z};

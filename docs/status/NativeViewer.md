@@ -1,5 +1,16 @@
 # NativeViewer status
 
+## Monorail track preview (11 December 2026)
+
+The Monorail and Maglev track previews use a 200 m beam and a 185 m orbit
+visibility limit. The Monorail fixture adds the installed single 10 m towers,
+the EPS P30 trainset from its vehicle script, and one regular rail-class signal.
+An isolated native render showed six cars seated on the beam with a green
+signal facing the lead cab 14 m ahead. The rail definitions stay in the
+preview fixture throughout the capture. The isolated guideway camera assertions
+passed. The full camera policy test still stops at its earlier width-based
+road framing assertion. The current top-road camera fits the road length.
+
 ## Utility definition previews (11 December 2026)
 
 The definition editors use the line terrain and native underground mode for

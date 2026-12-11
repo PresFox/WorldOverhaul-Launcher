@@ -94,7 +94,7 @@ internal sealed class RailDefinitionPreview : Border, IDisposable
                         if(current!=revision)continue;
                     }
                     var reply=Bridge
-                        ?await connection.LoadBridgeAsync(staged,selectedEra,length:Guideway?80:200,height:10,sourceDefinition:draft.Source.Path,preserveView:loaded)
+                        ?await connection.LoadBridgeAsync(staged,selectedEra,length:200,height:10,sourceDefinition:draft.Source.Path,preserveView:loaded)
                         :await connection.LoadRailAsync(staged,selectedEra,length:64,sourceDefinition:(draft.LibrarySource??draft.Source).Path,preserveView:loaded);
                     if(disposed||client!=connection||viewport?.Client!=connection)return;
                     sceneRevision=reply.GetProperty("roadSceneRevision").GetInt64();

@@ -2,7 +2,9 @@
 #include "rail_preview_descriptors.h"
 #include "rail_class_equipment.h"
 #include "rail_structure_preview.h"
+#include "preview_nmf_validation.h"
 #include "terrain_scene.h"
+#include "vehicle_preview.h"
 #include "registry/offline_content.h"
 #include "builder/core/builder_constants.h"
 #include "builder/families/rail/rail_geometry.h"
@@ -11,6 +13,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <limits>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 
@@ -26,6 +30,67 @@ constexpr float pi = 3.14159265358979323846f;
 thread_local const constants::Table* active_constants{};
 const constants::Table* current_constants() noexcept { return active_constants; }
 std::mutex prepare_mutex;
+
+// Single 10 m Monorail power pillar. The NMF foundation sits at local Y=0,
+// its seat is at Y=10, and building.ini places the guideway at Y=11.75.
+constexpr float monorail_tower_guideway_height = 11.75f;
+
+std::optional<RoadPreviewAccessory> monorail_endpoint_tower(const std::filesystem::path& media_root) {
+    const auto pack = media_root / "workshop_wip/9000000045";
+    const auto building = pack / "mr_power_single_10";
+    RoadPreviewAccessory tower;
+    tower.mesh_path = building / "custom.nmf";
+    tower.material_path = building / "custom.mtl";
+    const auto available = [](const std::filesystem::path& path) {
+        std::error_code error;
+        return std::filesystem::is_regular_file(path, error);
+    };
+    if (!available(tower.mesh_path) || !available(tower.material_path)) return std::nullopt;
+    const auto textures = pack / "mr_power_shared/textures";
+    for (const auto* name : {"mpp_concrete_d.dds", "mpp_concrete_s.dds", "mpp_concrete_n.dds",
+                            "mpp_neutral_white.dds", "mpp_flat_n.dds"})
+        if (!available(textures / name)) return std::nullopt;
+    try {
+        validate_preview_nmf(tower.mesh_path);
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+    return tower;
+}
+
+void append_eps_p30(RoadPreviewData& result, const std::filesystem::path& media_root,
+    const RailPreviewCourse& course, float beam_top) {
+    const auto consist = load_eps_p30_preview(media_root);
+    if (!consist) return;
+    std::map<std::filesystem::path, float> tire_bottoms;
+    std::vector<RoadPreviewAccessory> cars;
+    for (const auto& part : consist->parts) {
+        auto [bottom, inserted] = tire_bottoms.try_emplace(part.mesh_path, std::numeric_limits<float>::infinity());
+        if (inserted) {
+            try {
+                for (const auto& mesh_part : read_preview_nmf_parts(part.mesh_path))
+                    if (mesh_part.name.starts_with("tire"))
+                        bottom->second = std::min(bottom->second, mesh_part.minimum.y);
+            } catch (const std::runtime_error&) {
+                return;
+            }
+            if (!std::isfinite(bottom->second)) return;
+        }
+        const auto frame = course.at(part.z);
+        RoadPreviewAccessory car;
+        car.id = "monorail_eps_p30_" + std::to_string(cars.size());
+        car.mesh_path = part.mesh_path;
+        car.material_path = part.material_path;
+        car.mirror_x = part.mirror_x;
+        car.x = frame.x;
+        car.y = beam_top - bottom->second;
+        car.z = frame.z;
+        car.yaw_degrees = frame.yaw * 180.f / pi + part.yaw_degrees;
+        car.shader_profile = ModelShaderProfile::Vehicle;
+        cars.push_back(std::move(car));
+    }
+    for (auto& car : cars) result.accessories.push_back(std::move(car));
+}
 
 RoadPreviewLayer layer(const RailPreviewAssetLookup& assets, void* material,
     std::string id, SurfaceShaderProfile shader, bool ground = true) {
@@ -163,7 +228,16 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
         !std::isfinite(definition.structure.minHeight) || !std::isfinite(definition.structure.maximumEndHeightMeters) ||
         definition.structure.minHeight > definition.structure.maximumEndHeightMeters))
         throw std::runtime_error("Invalid rail bridge height or authored height limits.");
-    const float bridge_height=bridge?std::clamp(requested_bridge_height,definition.structure.minHeight,definition.structure.maximumEndHeightMeters):0;
+    const auto class_id = reg::NormalizeCatalogueKey(profile.internalName);
+    const bool elevated_guideway = bridge && !class_preview && terrain == TerrainPreset::ElectricityLine &&
+        (class_id == L"monorail" || class_id == L"maglev");
+    const bool monorail_specimen = elevated_guideway && class_id == L"monorail" && std::abs(length - 200.f) < .001f;
+    const bool fits_towers = monorail_specimen &&
+        definition.structure.minHeight <= monorail_tower_guideway_height &&
+        definition.structure.maximumEndHeightMeters >= monorail_tower_guideway_height;
+    const auto tower = fits_towers ? monorail_endpoint_tower(media_root) : std::nullopt;
+    const float preferred_height = tower ? monorail_tower_guideway_height : requested_bridge_height;
+    const float bridge_height=bridge?std::clamp(preferred_height,definition.structure.minHeight,definition.structure.maximumEndHeightMeters):0;
     const float course_height=height_offset+bridge_height;
     const float track_height=course_height+(bridge?bridge->trackOffset:0);
     const float half_width=profile.trackWidthMeters*.5f;
@@ -183,6 +257,7 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const RailPreviewCourse course(stations,curved?std::max(minimum_radius,length/.8f):0.f);
     RoadPreviewData result;result.internal_name=definition.internalName;result.length=length;result.width=profile.trackWidthMeters;
     result.rail_scene=true;result.rail_tunnel_scene=rail&&rail->tunnel;result.bridge_scene=bridge!=nullptr;result.bridge_height=bridge_height;
+    result.elevated_guideway = elevated_guideway;
     if(bridge&&!class_preview&&terrain==TerrainPreset::Bridge) {
         const auto& start=course.samples.front();
         const auto& end=course.samples.back();
@@ -316,10 +391,31 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     // Structure meshes stay rigid: their planner receives the same curved samples,
     // rather than bending already-built decks or pillars after the fact.
     append_rail_structures(result,definition,profile,descriptors,course_height,length,course,terrain);
+    if (tower) {
+        auto start_tower = *tower;
+        start_tower.id = "monorail_endpoint_tower_start";
+        start_tower.x = course.samples.front().x;
+        start_tower.z = course.samples.front().z;
+        // Local +Z faces out of the specimen at both ends.
+        start_tower.yaw_degrees = 180.f;
+        auto end_tower = *tower;
+        end_tower.id = "monorail_endpoint_tower_end";
+        end_tower.x = course.samples.back().x;
+        end_tower.z = course.samples.back().z;
+        result.accessories.push_back(std::move(start_tower));
+        result.accessories.push_back(std::move(end_tower));
+    }
+    if (monorail_specimen) {
+        const auto mesh = bridge->curvedAlignment && bridge->secondary ? bridge->secondary : bridge->primary;
+        if (const auto& bounds = descriptors.asset(mesh).meshLocalBounds)
+            append_eps_p30(result, media_root, course, course_height + bounds->maximum.y);
+    }
     if (!class_preview&&result.layers.empty()&&result.accessories.empty()) throw std::runtime_error("Rail definition has no enabled geometry.");
     if (result.accessories.size()>4096) throw std::runtime_error("Rail model count exceeds the viewer limit.");
     return result;
 }
+static std::wstring configured_rail_signal_set(const std::filesystem::path& root);
+
 RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file,const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root,const std::wstring& era,float length,
@@ -338,8 +434,41 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     auto profiles=reg::BuildInfrastructureRegistry(paths,false,&loader,catalogue.registry);
     if (!profiles.registry) throw std::runtime_error("Rail profiles unavailable.");
     const auto definition=reg::ReadRailPreviewDefinition(paths,definition_file,source_definition,*catalogue.registry,*profiles.registry,loader);
-    return assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
+    auto result = assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
         media_root, length, requested_form, requested_bridge_height, false, terrain);
+    const auto* bridge = std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
+    if (result.elevated_guideway && std::abs(length - 200.f) < .001f && bridge &&
+        reg::NormalizeCatalogueKey(bridge->railClass->internalName) == L"monorail") {
+        const auto& profile = *bridge->railClass;
+        const auto signal_id = profile.signalModel.empty() ? configured_rail_signal_set(config_root) : profile.signalModel;
+        // The catalogue snapshot only loads one signal set. Bind the class
+        // override for this specimen without changing other rail assets.
+        try {
+            const auto select_signal = [&] {
+                if (reg::NormalizeCatalogueKey(catalogue.registry->SelectedSets().railSignalsId) ==
+                    reg::NormalizeCatalogueKey(signal_id)) return catalogue.registry;
+                auto sets = catalogue.registry->SelectedSets();
+                sets.railSignalsId = signal_id;
+                return reg::BuildCatalogueAssetRegistry(paths,loader,1,era,sets).registry;
+            };
+            const auto selected = select_signal();
+            const auto* record = selected ? selected->Find(L"rail_signals", signal_id) : nullptr;
+            const auto* signals = record ? record->ResolveAppearance() : nullptr;
+            if (signals && signals->railSignal && signals->railSignal->model) {
+                const auto& signal = *signals->railSignal;
+                validate_preview_nmf(descriptors.asset(signal.model).absolutePath);
+                // The positive-X post faces -Z. This turns the bracket in
+                // toward the beam and the lamp toward the approaching cab.
+                const float hub_y = result.bridge_height + profile.railBaseHeightMeters + profile.railProfileHeightMeters;
+                constexpr float signal_z = 31.25f; // 14 m beyond the authored EPS P30 nose.
+                append_preview_rail_signal(result, descriptors, signal, "rail_signal_monorail",
+                    L"green", profile.signalPostLateralMeters.value_or(2.f), hub_y, signal_z, 180.f);
+            }
+        } catch (const std::runtime_error&) {
+            // Optional equipment must not prevent the guideway from loading.
+        }
+    }
+    return result;
 }
 
 static std::wstring configured_rail_signal_set(const std::filesystem::path& root) {

@@ -293,5 +293,58 @@ int main(){
  capped.clear_model();capped.set_camera({0,1000,0,-half_pi,-half_pi});assert(near(capped.camera().y,1000));
  capped.set_model_bounds(capped_low,capped_high,4,false,true);capped.set_camera({0,1000,0,-half_pi,-half_pi});
  assert(near(capped.camera().y,1000));
+
+ const ModelBounds guideway_bounds{{-2,0,-100},{2,12,100}};
+ const GuidewayVisibilityLimit guideway_limit{{0,10,-100},{0,10,100},185};
+ CameraController guideway;
+ guideway.set_mode("CenterOrbit");
+ const auto assert_guideway_clip=[&](float aspect){
+   const auto pose=guideway.camera();
+   const double sin_yaw=std::sin(pose.yaw),cos_yaw=std::cos(pose.yaw);
+   const double sin_pitch=std::sin(pose.pitch),cos_pitch=std::cos(pose.pitch);
+   int visible_samples=0;
+   constexpr int samples=20000;
+   for(int sample=0;sample<samples;++sample){
+     const double z=-100+200*(sample+.5)/samples-pose.z;
+     const double y=10-pose.y,x=-pose.x;
+     const double along_yaw=x*sin_yaw+z*cos_yaw;
+     const double depth=along_yaw*cos_pitch+y*sin_pitch;
+     if(depth<1)continue;
+     const double ndc_x=(x*cos_yaw-z*sin_yaw)/(depth*tan_half_fov*aspect);
+     const double ndc_y=(y*cos_pitch-along_yaw*sin_pitch)/(depth*tan_half_fov);
+     if(std::abs(ndc_x)<=1&&std::abs(ndc_y)<=1)++visible_samples;
+   }
+   assert(visible_samples<=18501);
+ };
+ for(float aspect:{.25f,1.f,4.f}){
+   guideway.set_bridge_asset_view(guideway_bounds,aspect,false,guideway_limit);
+   assert_guideway_clip(aspect);
+   guideway.wheel(-100);
+   assert_guideway_clip(aspect);
+   guideway.drag(220,-190);
+   assert_guideway_clip(aspect);
+   guideway.set_camera({0,1000,0,-half_pi,-half_pi});
+   const float top_depth=guideway.camera().y-10;
+   assert(std::abs(2*top_depth*tan_half_fov*aspect-185)<.01f);
+   guideway.wheel(1);
+   assert(std::abs(guideway.camera().y-6-(top_depth+4)*.85f)<.01f);
+   guideway.set_aspect_ratio(8);
+   assert_guideway_clip(8);
+ }
+ guideway.set_mode("Ground");
+ guideway.set_mode("CenterOrbit");
+ guideway.set_camera({0,1000,0,0,-half_pi});
+ assert(std::abs(2*(guideway.camera().y-10)*tan_half_fov-185)<.01f);
+ guideway.set_camera({0,1000,0,-half_pi,-half_pi});
+ guideway.wheel(4);
+ guideway.update(0,1,.1f,2000);
+ assert(guideway.camera().z>50);
+ assert_guideway_clip(8);
+ guideway.update(0,-1,.1f,2000);
+ assert(guideway.camera().z<-50);
+ assert_guideway_clip(8);
+ guideway.clear_scene_zoom_limits();
+ guideway.set_camera({0,1000,0,0,-half_pi});
+ assert(near(guideway.camera().y,1000));
  std::cout<<"Camera policy checks passed\n";
 }

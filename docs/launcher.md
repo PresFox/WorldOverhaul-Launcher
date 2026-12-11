@@ -41,6 +41,14 @@ by the rail class. Regular tracks and guideways have no minimum-width Save
 check. Guideways retain their elevated geometry, support settings and
 construction recipes. Their INIs stay in the game's `rail_bridges` family.
 To start a guideway, choose **Create new → Elevated guideway** under Railways.
+The preview shows a straight 200 m beam. At maximum zoom-out, up to 185 m
+is visible. Pan along the beam to inspect either end. With the Monorail
+assets installed, a six-car EPS P30 sits between two 10 m towers, facing
+the green regular signal selected by the rail class for the preview era.
+
+Rail **Advanced settings** shows the definition's own fields, including
+support and span rules where applicable. The rail class summary is in
+**Definition settings**.
 
 **Change rail class** opens a grid of classes that support the definition’s
 form. For a bridge with a catalogue type, the grid shows only classes that

@@ -725,6 +725,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         bool hover_published{};
         auto next_hover=std::chrono::steady_clock::now();
         native_viewer::CameraController controller;
+        std::optional<native_viewer::GuidewayVisibilityLimit> guideway_zoom;
+        const auto clear_scene_zoom_limits=[&](){guideway_zoom.reset();controller.clear_scene_zoom_limits();};
         controller.set_ground_query([&](float x,float z){
             if(bridge_loaded&&!bridge_walk_profile.empty()&&
                 (controller.mode()==native_viewer::CameraMode::Ground||controller.mode()==native_viewer::CameraMode::FirstPersonEditor)) {
@@ -835,7 +837,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             road_trees.clear();road_base_instances.clear();for(auto& season:road_citizen_instances)season.clear();road_user_diagnostics.clear();
             roads->clear();scene.clear_model_instances();
             for(const auto& id:road_lights)billboards.remove(id);road_lights.clear();road_light_states.clear();road_path.clear();road_source_path.clear();
-            rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
+            rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
         };
         const auto pick_scene=[&](float x,float y){
             auto hit=scene.pick(x,y);
@@ -1047,6 +1049,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     if(!b.managed_road_lamp)road_light_states.push_back(b);}}
             road_path=file.string();road_source_path=source_file;road_era=era;road_length=length;road_junction_scene=junction_scene;
             rail_loaded=rail_geometry;bridge_loaded=is_bridge;rail_tunnel_loaded=data.rail_tunnel_scene;
+            if(data.elevated_guideway && length>15.f){
+                const float beam_top=ground_base+data.bridge_height;
+                guideway_zoom=native_viewer::GuidewayVisibilityLimit{{0,beam_top,-length*.5f},{0,beam_top,length*.5f},length-15.f};
+            }else if(guideway_zoom)clear_scene_zoom_limits();
             bridge_walk_profile.clear();
             if(is_bridge)for(const auto& layer:data.layers)if(layer.road_user_surface)for(const auto& vertex:layer.vertices) {
                 const auto [entry,inserted]=bridge_walk_profile.emplace(vertex.z,vertex.y);
@@ -1073,7 +1079,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 fitted.set_junction_asset_view(*junction_bounds,float(width)/height);
             }
             else if(rail_geometry&&!class_preview) {
-                if(data.bridge_scene)fitted.set_bridge_asset_view(camera_bounds,float(width)/height);
+                if(data.bridge_scene)fitted.set_bridge_asset_view(camera_bounds,float(width)/height,false,guideway_zoom);
                 else if(data.rail_tunnel_scene)fitted.set_rail_tunnel_view(camera_bounds,float(width)/height);
                 else fitted.set_rail_definition_view(camera_bounds,float(width)/height);
             }
@@ -1085,7 +1091,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 fitted.set_top_road_view(surface_low,surface_high);
             }
             reset_camera=fitted.camera();
-            if(junction_bounds||(rail_geometry&&!class_preview)){if(!preserve_current_view)controller=fitted;}
+            if(junction_bounds||(rail_geometry&&!class_preview)){
+                if(!preserve_current_view)controller=fitted;
+                else if(guideway_zoom)controller.set_bridge_asset_view(camera_bounds,float(width)/height,true,guideway_zoom);
+            }
             else if(bridge_crossing)controller.set_bridge_view(float(width)/height,true);
             else controller.set_model_bounds(low,high,float(width)/height,false,true,controller.mode()==native_viewer::CameraMode::CenterOrbit);
             road_surface_bounds=main_surface_bounds;footpath_loaded=data.footpath_scene;
@@ -1166,7 +1175,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 controller=*editor_return_controller;controller.set_mode("center-orbit");editor_return_controller.reset();
             }
             else if(was_editor&&controller.mode()==native_viewer::CameraMode::CenterOrbit)controller.set_camera(ground_return_camera.value_or(reset_camera));
-            if(controller.mode()==native_viewer::CameraMode::CenterOrbit&&scene.terrain_preset()==native_viewer::TerrainPreset::Bridge&&!bridge_asset_active())
+            if(controller.mode()==native_viewer::CameraMode::CenterOrbit&&guideway_zoom&&road_surface_bounds)
+                controller.set_bridge_asset_view(*road_surface_bounds,float(width)/height,true,guideway_zoom);
+            else if(controller.mode()==native_viewer::CameraMode::CenterOrbit&&scene.terrain_preset()==native_viewer::TerrainPreset::Bridge&&!bridge_asset_active())
                 controller.set_bridge_view(float(width)/height,true);
             else if(controller.mode()==native_viewer::CameraMode::CenterOrbit&&!road_path.empty()&&road_surface_bounds){
                 const auto& b=*road_surface_bounds;
@@ -1689,7 +1700,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     if(junction_asset_active())set_junction_overview();
                     else if(rail_loaded&&rail_class_preview_revision!=road_scene_revision&&road_surface_bounds){
                         if(ground_mode||editor_mode)change_camera_mode("center-orbit");
-                        if(bridge_loaded)controller.set_bridge_asset_view(*road_surface_bounds,float(width)/height);
+                        if(bridge_loaded)controller.set_bridge_asset_view(*road_surface_bounds,float(width)/height,false,guideway_zoom);
                         else if(rail_tunnel_loaded)controller.set_rail_tunnel_view(*road_surface_bounds,float(width)/height);
                         else controller.set_rail_definition_view(*road_surface_bounds,float(width)/height);
                         reset_camera=controller.camera();ground_return_camera.reset();
@@ -1837,7 +1848,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                     if(electricity_line&&previous_terrain!=native_viewer::TerrainPreset::ElectricityLine)electricity_return_terrain=previous_terrain;
                     else if(!electricity_line)electricity_return_terrain.reset();
-                    scene.clear_model();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
+                    scene.clear_model();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
                     road_base_instances.clear();for(auto& season:road_citizen_instances)season.clear();road_lights.clear();road_light_states.clear();road_light_factor=-1;
                     tree_instances.clear();road_trees.clear();
                     asset_light_states.clear();asset_light_factor=-1;
@@ -1887,7 +1898,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     try{replace_forest_instances(all,true);}catch(...){tree_catalogue_path=previous_path;throw;}
                     tree_instances=std::move(candidate);response.set("treeCount",Json::Integer(all.size()));
                     scene.clear_model();scene.clear_model_instances();scene.replace_primitives({});roads->clear();billboards.replace({});
-                    scene.set_rail_bridge_terrain({});road_trees.clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
+                    scene.set_rail_bridge_terrain({});road_trees.clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
                     road_base_instances.clear();for(auto& season:road_citizen_instances)season.clear();road_lights.clear();road_light_states.clear();road_light_factor=-1;
                     asset_light_states.clear();asset_light_factor=-1;
                     if(!tree_instances.empty()){
@@ -1909,13 +1920,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     const auto& values=request.at("instances");if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("instances must be an array of at most 4096 models");
                     std::vector<native_viewer::ModelInstanceState> candidate;candidate.reserve(values.items().size());
                     for(const auto& value:values.items())candidate.push_back(model_instance_value(value));
-                    scene.replace_model_instances(candidate);scene.set_rail_bridge_terrain({});clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
+                    scene.replace_model_instances(candidate);scene.set_rail_bridge_terrain({});clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
                 }
-                else if(command=="clearModelInstances"){scene.set_rail_bridge_terrain({});scene.clear_model_instances();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();}
+                else if(command=="clearModelInstances"){scene.set_rail_bridge_terrain({});scene.clear_model_instances();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();}
                 else if(command=="replaceSurfaceLayers"){
-                    auto candidate=surface_layers_value(request.at("layers"),visuals);roads->replace(candidate);scene.set_rail_bridge_terrain({});clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
+                    auto candidate=surface_layers_value(request.at("layers"),visuals);roads->replace(candidate);scene.set_rail_bridge_terrain({});clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
                 }
-                else if(command=="clearSurfaceLayers"){scene.set_rail_bridge_terrain({});roads->clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();}
+                else if(command=="clearSurfaceLayers"){scene.set_rail_bridge_terrain({});roads->clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();}
                 else if(command=="clearModel"){scene.clear_model();controller.clear_model();if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;}
                 else if(command=="setTerrainPreset"){
                     const auto preset=native_viewer::parse_terrain_preset(request.string_at("preset"));switch_terrain(preset);
@@ -2046,7 +2057,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         if(rail_loaded&&rail_class_preview_revision!=road_scene_revision&&road_surface_bounds){
                             auto fitted=controller;
                             if(ground_mode||editor_mode)fitted.set_mode("center-orbit");
-                            if(bridge_loaded)fitted.set_bridge_asset_view(*road_surface_bounds,float(width)/height);
+                            if(bridge_loaded)fitted.set_bridge_asset_view(*road_surface_bounds,float(width)/height,false,guideway_zoom);
                             else if(rail_tunnel_loaded)fitted.set_rail_tunnel_view(*road_surface_bounds,float(width)/height);
                             else fitted.set_rail_definition_view(*road_surface_bounds,float(width)/height);
                             reset_camera=fitted.camera();
