@@ -60,6 +60,9 @@ rail class, power mode and construction recipe. A bridge with local geometry
 can still be edited without a matching catalogue entry.
 
 The native preview stays visible while editing settings and construction costs.
+It keeps the camera when you change bridge type or width. You can inspect the
+new geometry immediately after changing rail class, even while its construction
+recipe is incomplete. Save still checks the phases required by that class.
 **Generate icon** captures the assembled draft.
 
 ## Verification carried forward

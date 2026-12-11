@@ -128,9 +128,11 @@ static InfrastructureDefinition ReadRailPreviewDefinitionImpl(
         if (railClass->minBridgeHeight > 0) bridge->minHeight = railClass->minBridgeHeight;
     } else fail("This preview requires a rail or rail bridge definition.");
     draft.phases.insert(draft.phases.end(), railClass->catalogueConstruction.begin(), railClass->catalogueConstruction.end());
-    for (const auto& required : railClass->requiredPhases)
-        if (std::none_of(draft.phases.begin(), draft.phases.end(), [&](const auto& phase) { return Upper(phase.phaseToken) == required; }))
-            throw std::runtime_error("Rail recipe lacks required phase: " + ToUtf8(required));
+    // A class change can leave its construction recipe incomplete while the user
+    // edits the draft. Geometry does not consume that recipe: keep rendering the
+    // current class and staged models instead of leaving the previous scene on
+    // screen. The registry build used for Save/cost validation still checks the
+    // required phases; this preview adapter neither fills nor rewrites them.
     std::vector<LoadedAsset> assets;
     std::wstring loadError;
     InfrastructureIcon icon;

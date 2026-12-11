@@ -35,6 +35,18 @@ launcher-only mode. No tests ran.
 
 ## Rail and rail bridge definition editors (11 December 2026)
 
+The geometry preview accepts a rail class change with an incomplete construction
+recipe. Switching bridge types keeps the same viewer and camera. In the native
+Stone editor, a narrow-gauge draft missing its track-laying phase narrowed from
+5.879 to 5.379 m, then switched between straight and curved structures three
+times with the same viewer and draft. Save and cost projection still validate
+the recipe separately.
+
+The staged Stone type and its preview definition use the model's natural arch
+spacing. Its previous 40 m pillar interval missed the arch joints. A 200 m
+Stone specimen rendered 12 primary spans and 13 supports at the joints about
+16.56 m apart. These checks ran in the launcher preview installation.
+
 The rail bridge definition editor reads the eight-type rail bridge catalogue.
 It has class and structure pickers, a compact type summary, and deck width
 controls in Basic settings. The minimum uses the track and electric equipment

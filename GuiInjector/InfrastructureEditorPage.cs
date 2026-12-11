@@ -40,16 +40,19 @@ public sealed partial class MainWindow
             if(await dialog.ShowDialog<bool>(definitionEditorOwner??this)){definitionDirty=null;leave();}
         } finally {discardPrompt=false;}
     }
-    internal async Task<bool> EditInfrastructure(string root,string family,InfrastructureDefinition source,DefinitionDraft? pendingDraft=null,string? returnRoute=null)
+    private sealed record RetainedRailEditor(Grid Host, DefinitionAssetPreview Preview, string Era);
+    internal Task<bool> EditInfrastructure(string root,string family,InfrastructureDefinition source,DefinitionDraft? pendingDraft=null,string? returnRoute=null)
+        => EditInfrastructureCore(root,family,source,pendingDraft,returnRoute);
+    private async Task<bool> EditInfrastructureCore(string root,string family,InfrastructureDefinition source,DefinitionDraft? pendingDraft,string? returnRoute,RetainedRailEditor? retainedRail=null)
     {
         bool basicOnly=family is "roads" or "footpaths" or "road_bridges" or "road_tunnels" or "foot_tunnels" or "foot_bridges";
         bool ramp=family=="road_bridges"&&InfrastructureDefinitions.Directives(source.Original).Any(d=>d.Key=="$IS_RAMP");
-        if(busy){SetStatus("Wait for installation preparation to finish before editing definitions.");return false;}
+        if(busy&&retainedRail==null){SetStatus("Wait for installation preparation to finish before editing definitions.");return false;}
         var images=new List<Bitmap>();
         var modelImports=new List<ModelImportFiles>();
         bool editorFinished=false;
-        bool inlinePageMounted=false;
-        Grid? inlineLinePage=null;
+        bool inlinePageMounted=retainedRail!=null&&!editorOnly;
+        Grid? inlineLinePage=editorOnly?null:retainedRail?.Host;
         void RemoveInlineLinePage() {
             if(inlineLinePage==null)return;
             editorContentArea.Children.Remove(inlineLinePage);
@@ -61,11 +64,13 @@ public sealed partial class MainWindow
         SleeperMaterialEditor? sleeperEditor=null;
         RoadNativePreview? nativePreview=null;
         RoadTopPreviewPanel? topPreview=null;
-        DefinitionAssetPreview? assetPreview=null;
+        DefinitionAssetPreview? assetPreview=retainedRail?.Preview;
+        Grid? railHost=retainedRail?.Host;
+        EventHandler? lineLayoutUpdated=null;
         ElectricityDefinitionModelCard? lineModelCard=null;
         UtilityDefinitionModelCard? utilityModelCard=null;
         RailDefinitionSummary? railSummary=null;
-        string previewEra="default";
+        string previewEra=retainedRail?.Era??"default";
         Window? roadWindow=null;
         DefinitionDraft? nextDraft=null;
         bool rebuildRailDraft=false;
@@ -104,9 +109,14 @@ public sealed partial class MainWindow
             Grid? roadTabPages=null;
             Border? laneFilterSlot=null;
             if(fullWindow||lineEditor) {
-                var content=new Grid {RowDefinitions=new(compactRoad?"Auto,*,Auto,280":lineEditor?"Auto,*,220":"Auto,*"),RowSpacing=compactRoad?DefinitionEditorHeader.ContentSpacing:16,Margin=new(compactRoad?DefinitionEditorHeader.PageInset:24)};
+                var content=retainedRail?.Host??new Grid {RowDefinitions=new(compactRoad?"Auto,*,Auto,280":lineEditor?"Auto,*,220":"Auto,*"),RowSpacing=compactRoad?DefinitionEditorHeader.ContentSpacing:16,Margin=new(compactRoad?DefinitionEditorHeader.PageInset:24)};
                 if(compactRoad){content.RowDefinitions[1].MinHeight=roadBridge?260:220;content.RowDefinitions[3].MinHeight=180;}
                 windowContent=content;
+                if(family=="rail_bridges")railHost=content;
+                // Keep the native host attached while replacing type-dependent controls.
+                // Detaching it destroys the child HWND and starts a second viewer process.
+                if(retainedRail!=null)
+                    foreach(var child in content.Children.Where(child=>child!=assetPreview).ToArray())content.Children.Remove(child);
                 content.Children.Add(headerArea);
                 if(compactRoad) {
                     roadTabPages=new Grid();
@@ -121,7 +131,7 @@ public sealed partial class MainWindow
                     var scroll=new ScrollViewer {Name="RoadDefinitionScroll",Content=editorPage,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
                     Grid.SetRow(scroll,1);content.Children.Add(scroll);
                 }
-                if(fullWindow)editorHost.Content=content;
+                if(fullWindow&&retainedRail==null)editorHost.Content=content;
             }
             definitionEditorOwner=editorHost;
             bool closeApproved=false,completing=false;
@@ -129,7 +139,7 @@ public sealed partial class MainWindow
             void Complete(bool saved) {
                 if(completing||completion.Task.IsCompleted)return;
                 completing=true;
-                RemoveInlineLinePage();
+                if(!rebuildRailDraft)RemoveInlineLinePage();
                 layoutEditor?.InvalidateIconCapture();
                 definitionDirty=null;leaveDefinitionEditor=null;closeApproved=true;
                 if(editorOnly&&nextDraft==null)editorOnlyCloseApproved=true;
@@ -163,7 +173,7 @@ public sealed partial class MainWindow
                 if(lineEditor) {
                     inlineLinePage=windowContent!;
                     pageScroll.IsVisible=false;
-                    editorContentArea.Children.Add(inlineLinePage);
+                    if(retainedRail==null)editorContentArea.Children.Add(inlineLinePage);
                 }
             }
             var buttons=new StackPanel {Orientation=compactRoad?Orientation.Vertical:Orientation.Horizontal,Spacing=8};
@@ -311,18 +321,21 @@ public sealed partial class MainWindow
             var advanced=ramp?new StackPanel():compactRoad?new StackPanel {Spacing=8}:Section(lineEditor?"Advanced settings":"Advanced edits",false);
             Action? refreshBridgeSummary=null;
             RailBridgeWidthControl? bridgeWidthControl=null;
-            if(lineEditor && windowContent is {} lineContent)lineContent.LayoutUpdated+=(_,_)=> {
-                double available=lineContent.Bounds.Height-headerArea.Bounds.Height-2*lineContent.RowSpacing;
-                if(available<=0)return;
-                // Reserve the ordinary rows and the Advanced heading. Its expanded fields can scroll.
-                double required=editorPage.DesiredSize.Height;
-                if(settingsPage.IsVisible && advanced.IsVisible)required-=advanced.DesiredSize.Height;
-                double height=Math.Floor(settingsPage.IsVisible
-                    ? Math.Max(utility||railEditor?150:0,available-required)
-                    : Math.Clamp(available-required,160,240));
-                if(lineContent.RowDefinitions[2].Height.Value!=height)
-                    lineContent.RowDefinitions[2].Height=new GridLength(height);
-            };
+            if(lineEditor && windowContent is {} lineContent) {
+                lineLayoutUpdated=(_,_)=> {
+                    double available=lineContent.Bounds.Height-headerArea.Bounds.Height-2*lineContent.RowSpacing;
+                    if(available<=0)return;
+                    // Reserve the ordinary rows and the Advanced heading. Its expanded fields can scroll.
+                    double required=editorPage.DesiredSize.Height;
+                    if(settingsPage.IsVisible && advanced.IsVisible)required-=advanced.DesiredSize.Height;
+                    double height=Math.Floor(settingsPage.IsVisible
+                        ? Math.Max(utility||railEditor?150:0,available-required)
+                        : Math.Clamp(available-required,160,240));
+                    if(lineContent.RowDefinitions[2].Height.Value!=height)
+                        lineContent.RowDefinitions[2].Height=new GridLength(height);
+                };
+                lineContent.LayoutUpdated+=lineLayoutUpdated;
+            }
             var models=ramp||lineEditor?new StackPanel():compactRoad?new StackPanel {Spacing=8}:Section("Models & textures",false);
             if(!lineEditor) {
                 var warning=Text("Warning: changing models and textures without modding experience has a high chance of making this definition unusable or causing crashes.");warning.Foreground=Brush.Parse("#B02018");models.Children.Add(warning);
@@ -545,7 +558,7 @@ public sealed partial class MainWindow
             }
             string[] costEras=utility||railEditor?["old","mid","late"]:["default","old","mid","late"];
             var eraChoice=new ComboBox{Name="ConstructionViewingEra",ItemsSource=costEras.Select(DefinitionDraft.Label).ToArray(),
-                SelectedIndex=compactRoad||utility||railEditor?Array.IndexOf(costEras,"mid"):0,Width=160};
+                SelectedIndex=retainedRail!=null?Math.Max(0,Array.IndexOf(costEras,previewEra)):compactRoad||utility||railEditor?Array.IndexOf(costEras,"mid"):0,Width=160};
             if(utility||railEditor)previewEra=costEras[eraChoice.SelectedIndex];
             bool catalogueCosts=family is "conveyors" or "factory_connections";
             if(catalogueCosts) {
@@ -1069,11 +1082,12 @@ public sealed partial class MainWindow
                 },Avalonia.Interactivity.RoutingStrategies.Tunnel);
                 roadTabs!.SelectionChanged+=(_,e)=>{if(e.Source==roadTabs)ShowTabPreview();};ShowTabPreview();
             }else if(!ramp) {
-                assetPreview=new DefinitionAssetPreview(draft,gameRoot,ReviewDefinitionExports,message=>log.Write(message),previewEra);
+                assetPreview??=new DefinitionAssetPreview(draft,gameRoot,ReviewDefinitionExports,message=>log.Write(message),previewEra);
+                if(retainedRail!=null)assetPreview.Refresh(previewEra,reloadModel:true);
                 NativeViewerViewport.SetCloseEditorOnInitializationFailure(assetPreview,()=>Complete(false));
                 if(lineEditor) {
                     Grid.SetRow(assetPreview,2);
-                    windowContent!.Children.Add(assetPreview);
+                    if(retainedRail==null)windowContent!.Children.Add(assetPreview);
                 }else models.Children.Add(assetPreview);
             }
             WalkingSpeedVisibility();
@@ -1091,6 +1105,7 @@ public sealed partial class MainWindow
             if(nativePreview!=null&&!ReviewDefinitionExports)_=ObserveViewerInitialization(nativePreview);
             savedResult=await completion.Task;
         }catch(Exception ex){
+            rebuildRailDraft=false;
             log.WriteException("Definition editor unavailable",ex);
             if(inlinePageMounted){
                 definitionDirty=null;
@@ -1099,8 +1114,19 @@ public sealed partial class MainWindow
             SetStatus(ex.Message);
             return false;
         }
-        finally {RemoveInlineLinePage();editorFinished=true;foreach(var import in modelImports)import.Dispose();initializationWatch.Cancel();definitionDirty=null;definitionEditorOwner=null;if(roadWindow?.IsVisible==true)roadWindow.Close(false);nativePreview?.Dispose();topPreview?.Dispose();assetPreview?.Dispose();lineModelCard?.Dispose();utilityModelCard?.Dispose();layoutEditor?.Dispose();upgradeEditor?.Dispose();sleeperEditor?.Dispose();foreach(var image in images)image.Dispose();}
-        if(rebuildRailDraft&&nextDraft!=null)return await EditInfrastructure(root,family,source,nextDraft,returnRoute);
+        finally {
+            if(railHost!=null&&lineLayoutUpdated!=null)railHost.LayoutUpdated-=lineLayoutUpdated;
+            if(!rebuildRailDraft)RemoveInlineLinePage();
+            editorFinished=true;
+            foreach(var import in modelImports)import.Dispose();
+            initializationWatch.Cancel();definitionDirty=null;definitionEditorOwner=null;
+            if(roadWindow?.IsVisible==true)roadWindow.Close(false);
+            nativePreview?.Dispose();topPreview?.Dispose();
+            if(!rebuildRailDraft)assetPreview?.Dispose();
+            lineModelCard?.Dispose();utilityModelCard?.Dispose();layoutEditor?.Dispose();upgradeEditor?.Dispose();sleeperEditor?.Dispose();
+            foreach(var image in images)image.Dispose();
+        }
+        if(rebuildRailDraft&&nextDraft!=null)return await EditInfrastructureCore(root,family,source,nextDraft,returnRoute,new(railHost!,assetPreview!,previewEra));
         if(savedResult&&nextDraft!=null)await EditInfrastructure(nextDraft.Root,nextDraft.Family,nextDraft.Source,nextDraft,returnRoute);
         return savedResult;
     }
