@@ -7,8 +7,7 @@ using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.Injector;
 
-// Asset inspection only: this deliberately does not imply an assembled bridge or railway.
-internal sealed class DefinitionAssetPreview : StackPanel, IDisposable
+internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
 {
     readonly DefinitionDraft draft;
     readonly NativeAssetPreview preview;
@@ -19,25 +18,45 @@ internal sealed class DefinitionAssetPreview : StackPanel, IDisposable
     IReadOnlyList<DefinitionPreviewAsset> choices=[];
     bool refreshing;
     string? shownId;
+    (string Era,string? Model,string? Variant,string? Distance,string Category,string Subcategory)? lineScene;
 
-    internal DefinitionAssetPreview(DefinitionDraft draft,string gameRoot,bool headless,Action<string> log)
+    internal DefinitionAssetPreview(DefinitionDraft draft,string gameRoot,bool headless,Action<string> log,string era="default")
     {
-        this.draft=draft;this.log=log;Spacing=6;Name="DefinitionAssetPreview";
-        Children.Add(new TextBlock {Text="Selected asset preview",FontSize=17});
-        Children.Add(selection);Children.Add(status);
-        preview=new NativeAssetPreview(gameRoot,headless) {Height=280};Children.Add(preview);
-        selection.SelectionChanged+=(_,_)=>{if(!refreshing)Show();};
-        Refresh("default");
+        this.draft=draft;this.log=log;Name="DefinitionAssetPreview";
+        preview=new NativeAssetPreview(gameRoot,headless);
+        if(draft.Family=="electricity") {
+            status.IsVisible=false;
+            SetDock(status,Dock.Top);Children.Add(status);
+        }else {
+            var controls=new StackPanel {Spacing=6,Margin=new(0,0,0,6),Children={
+                new TextBlock {Text="Selected asset preview",FontSize=17},selection,status}};
+            SetDock(controls,Dock.Top);Children.Add(controls);
+            preview.Height=280;
+            selection.SelectionChanged+=(_,_)=>{if(!refreshing)Show();};
+        }
+        Children.Add(preview);
+        Refresh(era);
     }
     internal void Refresh(string era)
     {
         string? previous=(selection.SelectedItem as DefinitionPreviewAsset)?.Id;
         try {
+            if(draft.Family=="electricity") {
+                var key=(era,draft.Get("ELECTRICITY_MODEL"),draft.Get("ELECTRICITY_VARIANT"),draft.Get("PILLAR_DISTANCE"),draft.Flag("CATEGORY_"),draft.Flag("SUBCATEGORY_"));
+                if(lineScene==key)return;
+                preview.ShowScene(ElectricityLinePreviewScene.Build(draft,era),preserveView:false);
+                lineScene=key;
+                status.IsVisible=false;
+                return;
+            }
             choices=DefinitionPreviewAssets.Read(draft,era,scratch);
             refreshing=true;selection.ItemsSource=choices;
             selection.SelectedItem=choices.FirstOrDefault(x=>x.Id==previous)??choices.FirstOrDefault();
             refreshing=false;Show();
-        } catch(Exception error) {refreshing=false;status.Text="Asset preview unavailable: "+error.Message;log(status.Text);}
+        } catch(Exception error) {
+            refreshing=false;status.IsVisible=true;status.Text="Asset preview unavailable: "+error.Message;log(status.Text);
+            if(draft.Family=="electricity"){lineScene=null;preview.ShowScene(new([]));}
+        }
     }
     void Show()
     {

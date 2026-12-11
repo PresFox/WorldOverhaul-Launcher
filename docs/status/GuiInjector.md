@@ -1,5 +1,10 @@
 ## Electricity line editor (11 December 2026)
 
+Both tabs share a pinned native viewer below the scrollable settings. Overhead
+lines show three pylons and two wired spans at the definition's spacing. The
+catalogue supplies the wire attachment points and materials. Underground lines
+show the cable and portals. The individual asset selectors have been removed.
+
 Line settings puts Edit icon and Generate icon beside the preview. The shorter
 name field sits above category and subcategory. Generate icon uses the selected
 model's catalogue picture and the line's stored MW rating. Construction cost
