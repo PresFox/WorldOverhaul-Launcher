@@ -729,7 +729,7 @@ public sealed partial class MainWindow
                     lineModelCard?.Refresh(previewEra);
                     Costs();
                 }));
-                lineDefinition!.Children.Add(new WrapPanel { Children = { lineModelCard } });
+                lineDefinition!.Children.Add(lineModelCard);
                 lineModelCard.Refresh(previewEra);
                 var limits=new Grid {ColumnDefinitions=new("*,*,*"),ColumnSpacing=12};
                 for(int i=0;i<lineFields.Count;i++){Grid.SetColumn(lineFields[i],i);limits.Children.Add(lineFields[i]);}

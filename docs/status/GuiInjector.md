@@ -21,8 +21,10 @@ highlighted model. Creators also see Create new as the first tile. The Debug
 launcher DLL and symbols were installed in gameDev and the launcher was
 restarted on the 34 MW line. Tests and visual checks were skipped.
 
-The name field spans both classification columns. The model card is 320 logical
-pixels wide and keeps its Change button below the measurements.
+The name field spans both classification columns. Definition settings uses a
+full-width row with one compact block per model in the catalogue entry. The
+cable and portal each show their own dimensions. A single Change model button
+selects the whole entry for both underground and overhead lines.
 
 Definition settings shows the selected model's picture, dimensions and wire
 count alongside a compatible model picker. Capacity, pillar distance and

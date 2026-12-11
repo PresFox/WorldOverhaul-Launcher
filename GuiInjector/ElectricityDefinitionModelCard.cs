@@ -21,9 +21,6 @@ internal sealed partial class ElectricityDefinitionModelCard : Border, IDisposab
     {
         this.owner = owner; this.runtimeRoot = runtimeRoot; this.draft = draft; this.selectModel = selectModel;
         Name = "ElectricityDefinitionModelCard";
-        Background = Brush.Parse("#FFFEF9"); BorderBrush = Brush.Parse("#B6B39F");
-        BorderThickness = new(1); CornerRadius = new(5); Padding = new(8);
-        Width = 320;
     }
 
     internal void Refresh(string era)
@@ -33,14 +30,14 @@ internal sealed partial class ElectricityDefinitionModelCard : Border, IDisposab
         DisposeImages(images);
         string id = draft.Get("ELECTRICITY_MODEL") ?? "";
         var model = ReadModelInfo(id);
-        var change = CatalogueAppearanceTable.ActionButton("ChangeElectricityModel", model.IsUnderground ? "Change cable set" : "Change");
+        var change = CatalogueAppearanceTable.ActionButton("ChangeElectricityModel", "Change model");
         if (model.IsUnderground) ToolTip.SetTip(change, "Choose the cable and its matching portal together.");
         change.HorizontalAlignment = HorizontalAlignment.Right;
         change.Click += async (_, _) => await Choose();
-        Child = Describe(model, images, action: change);
+        Child = SelectedModelRow(model, change);
     }
 
-    private sealed record ModelSize(string Role, double? Height, double? Width, double? Length);
+    private sealed record ModelSize(string Role, string FileName, double? Height, double? Width, double? Length);
 
     private sealed record ModelInfo(string Id, string Name, string Source, double? Height, double? Width,
         double? Length, int? Wires, bool IsUnderground)
@@ -73,24 +70,30 @@ internal sealed partial class ElectricityDefinitionModelCard : Border, IDisposab
             info = info with { Name = String(root, "name") ?? id, Source = source, IsUnderground = underground,
                 Label = "Model " + labelId + (string.IsNullOrWhiteSpace(source) ? "" : " · " + source) };
             var sizes = new List<ModelSize>();
-            foreach (string role in underground ? new[] { "cable", "portal" } : new[] { "pylon" })
+            if (models.ValueKind == JsonValueKind.Object)
             {
-                var metadata = Property(Property(entry, "model_dimensions"), role);
-                double? height = Number(metadata, "height_m"), width = Number(metadata, "width_m"), length = Number(metadata, "length_m");
-                if ((height == null || width == null || length == null) && String(models, role) is { } model)
+                foreach (var part in models.EnumerateObject())
                 {
-                    try
+                    string? path = part.Value.ValueKind == JsonValueKind.String ? part.Value.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(path)) continue;
+                    string role = part.Name;
+                    var metadata = Property(Property(entry, "model_dimensions"), role);
+                    double? height = Number(metadata, "height_m"), width = Number(metadata, "width_m"), length = Number(metadata, "length_m");
+                    if (height == null || width == null || length == null)
                     {
-                        var size = NmfDimensions.Read(Configuration.Within(found.Owner, model));
-                        height ??= size.Height; width ??= size.Width; length ??= size.Length;
+                        try
+                        {
+                            var size = NmfDimensions.Read(Configuration.Within(found.Owner, path));
+                            height ??= size.Height; width ??= size.Width; length ??= size.Length;
+                        }
+                        catch (Exception ex) when (Unavailable(ex)) { }
                     }
-                    catch (Exception ex) when (Unavailable(ex)) { }
+                    sizes.Add(new(role, Path.GetFileName(path), height, width, length));
                 }
-                sizes.Add(new(role, height, width, length));
             }
-            var primary = sizes[0]; // Underground filters describe the cable, with portal sizes shown separately.
+            var primary = sizes.Find(size => size.Role == (underground ? "cable" : "pylon"));
             var wires = Property(entry, "wire_attachments");
-            info = info with { Height = primary.Height, Width = primary.Width, Length = primary.Length, Sizes = sizes,
+            info = info with { Height = primary?.Height, Width = primary?.Width, Length = primary?.Length, Sizes = sizes,
                 Wires = !underground && wires.ValueKind == JsonValueKind.Array ? wires.GetArrayLength() : null };
             string? preview = String(entry, "preview") ?? String(root, "preview");
             if (!string.IsNullOrWhiteSpace(preview))
@@ -103,23 +106,42 @@ internal sealed partial class ElectricityDefinitionModelCard : Border, IDisposab
         catch (Exception ex) when (Unavailable(ex)) { return info with { Error = "Model details unavailable: " + ex.Message }; }
     }
 
-    Control Describe(ModelInfo info, List<Bitmap> owned, Button? action = null)
+    Control SelectedModelRow(ModelInfo info, Button action)
     {
-        var details = new StackPanel { Spacing = 4 };
-        var artwork = new Border { Width = action == null ? double.NaN : 72, Height = action == null ? 100 : 72, Padding = new(3), CornerRadius = new(3),
-            Background = Brush.Parse("#F0EEE5"), Child = Text("No preview", 11) };
-        var row = new Grid { RowDefinitions = new("Auto,Auto"), RowSpacing = 4 };
-        row.Children.Add(artwork); row.Children.Add(details);
-        if (action != null) {
-            row.ColumnDefinitions = new("Auto,*"); row.ColumnSpacing = 8;
-            Grid.SetRowSpan(artwork, 2);
-            Grid.SetColumn(details, 1);
-            Grid.SetColumn(action, 1); Grid.SetRow(action, 1); row.Children.Add(action);
+        var row = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
+        var parts = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        var identity = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new(0, 2, 10, 2) };
+        identity.Children.Add(Artwork(info, images, 44, 44));
+        var title = new StackPanel { MaxWidth = 188, VerticalAlignment = VerticalAlignment.Center };
+        title.Children.Add(Text(string.IsNullOrWhiteSpace(info.Id) ? "Choose an electricity model" : info.Name, 13, true));
+        if (info.Label.Length > 0) title.Children.Add(Text(info.Label, 11));
+        if (info.Error != null) title.Children.Add(Text(info.Error, 11));
+        identity.Children.Add(title);
+        parts.Children.Add(identity);
+        foreach (var size in info.Sizes)
+        {
+            var details = new StackPanel { Spacing = 1 };
+            string role = DefinitionDraft.Label(size.Role);
+            details.Children.Add(Text(role + " · " + size.FileName, 12, true));
+            details.Children.Add(Text($"H {Metres(size.Height)} · W {Metres(size.Width)} · L {Metres(size.Length)}", 11));
+            if (size.Role == "pylon") details.Children.Add(Text(WireCount(info), 11));
+            var block = new Border { Background = Brush.Parse("#FFFEF9"), BorderBrush = Brush.Parse("#B6B39F"),
+                BorderThickness = new(1), CornerRadius = new(4), Padding = new(8, 3), Margin = new(0, 2, 6, 2),
+                VerticalAlignment = VerticalAlignment.Center, Child = details };
+            ToolTip.SetTip(block, Dimensions(size));
+            parts.Children.Add(block);
         }
-        else Grid.SetRow(details, 1);
-        if (string.IsNullOrWhiteSpace(info.Id)) { details.Children.Add(Text("Choose an electricity model", 14, true)); return row; }
-        details.Children.Add(Text(info.Name, 14, true));
-        if (!string.IsNullOrWhiteSpace(info.Label)) details.Children.Add(Text(info.Label, 12));
+        row.Children.Add(parts);
+        action.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(action, 1);
+        row.Children.Add(action);
+        return row;
+    }
+
+    static Border Artwork(ModelInfo info, List<Bitmap> owned, double width, double height)
+    {
+        var artwork = new Border { Width = width, Height = height, Padding = new(3), CornerRadius = new(3),
+            Background = Brush.Parse("#F0EEE5"), Child = Text("No preview", 11) };
         if (info.PreviewPath is { } preview)
         {
             try
@@ -129,13 +151,30 @@ internal sealed partial class ElectricityDefinitionModelCard : Border, IDisposab
             }
             catch (Exception ex) when (Unavailable(ex)) { }
         }
+        return artwork;
+    }
+
+    static string Dimensions(ModelSize size) =>
+        $"Height {Metres(size.Height)} · Width {Metres(size.Width)} · Length {Metres(size.Length)}";
+    static string WireCount(ModelInfo info) => info.Wires.HasValue ? $"Wires per span  {info.Wires.Value}" : "Wire count unavailable";
+
+    static Control Describe(ModelInfo info, List<Bitmap> owned)
+    {
+        var details = new StackPanel { Spacing = 4 };
+        var row = new Grid { RowDefinitions = new("Auto,Auto"), RowSpacing = 4 };
+        row.Children.Add(Artwork(info, owned, double.NaN, 100));
+        Grid.SetRow(details, 1);
+        row.Children.Add(details);
+        if (string.IsNullOrWhiteSpace(info.Id)) { details.Children.Add(Text("Choose an electricity model", 14, true)); return row; }
+        details.Children.Add(Text(info.Name, 14, true));
+        if (!string.IsNullOrWhiteSpace(info.Label)) details.Children.Add(Text(info.Label, 12));
         foreach (var size in info.Sizes)
         {
             string label = info.IsUnderground ? CultureInfo.CurrentCulture.TextInfo.ToTitleCase(size.Role) + ": " : "";
-            details.Children.Add(Text(label + "Height " + Metres(size.Height) + " · Width " + Metres(size.Width) + " · Length " + Metres(size.Length), 12));
+            details.Children.Add(Text(label + Dimensions(size), 12));
         }
         if (info.Sizes.Count > 0 && !info.IsUnderground)
-            details.Children.Add(Text(info.Wires.HasValue ? $"Wires per span  {info.Wires.Value}" : "Wire count unavailable", 12));
+            details.Children.Add(Text(WireCount(info), 12));
         if (info.Error != null) details.Children.Add(Text(info.Error, 12));
         return row;
     }
