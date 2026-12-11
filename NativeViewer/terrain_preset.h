@@ -7,7 +7,7 @@
 
 namespace native_viewer {
 class EngineHost;
-enum class TerrainPreset { Flat, River, Coast, Bridge, BridgeAsset, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder };
+enum class TerrainPreset { Flat, River, Coast, Bridge, BridgeAsset, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder, ElectricityLine };
 inline constexpr float terrain_preset_base_elevation=-6.f;
 inline constexpr float terrain_preset_height_scale=16.f;
 inline constexpr float bridge_asset_riverbed_elevation=-4.f;
@@ -40,6 +40,7 @@ inline constexpr float building_terrain_pad_elevation(TerrainPreset preset) {
     return preset==TerrainPreset::BuildingCoast ? building_coast_elevation : building_plain_elevation;
 }
 inline constexpr float terrain_preset_extent(TerrainPreset preset) {
+    if(preset==TerrainPreset::ElectricityLine)return 4000.f;
     return is_building_terrain(preset) ? 2000.f : 1000.f;
 }
 inline constexpr float terrain_preset_base(TerrainPreset preset) {
@@ -65,6 +66,7 @@ inline const char* terrain_preset_name(TerrainPreset preset) {
     case TerrainPreset::BuildingCoast:return "building-coast";
     case TerrainPreset::BuildingMountains:return "building-mountains";
     case TerrainPreset::BuildingBorder:return "building-border";
+    case TerrainPreset::ElectricityLine:return "electricity-line";
     }
     throw std::invalid_argument("Unknown terrain preset");
 }
@@ -78,7 +80,8 @@ inline TerrainPreset parse_terrain_preset(std::string_view value) {
     if(value=="building-coast")return TerrainPreset::BuildingCoast;
     if(value=="building-mountains")return TerrainPreset::BuildingMountains;
     if(value=="building-border")return TerrainPreset::BuildingBorder;
-    throw std::invalid_argument("Unknown terrain preset: expected flat, river, coast, bridge, bridge-asset, building-plain, building-coast, building-mountains or building-border");
+    if(value=="electricity-line")return TerrainPreset::ElectricityLine;
+    throw std::invalid_argument("Unknown terrain preset: expected flat, river, coast, bridge, bridge-asset, building-plain, building-coast, building-mountains, building-border or electricity-line");
 }
 
 inline float terrain_smoothstep(float t) {
@@ -173,7 +176,8 @@ inline float terrain_preset_height(TerrainPreset preset,float x,float z,BridgeAs
     case TerrainPreset::BuildingCoast:return building_island_height(preset,x,z);
     case TerrainPreset::BuildingMountains:
         return building_island_height(preset,x,z)+building_mountain_relief(x,z);
-    case TerrainPreset::Flat:return 10.f;
+    case TerrainPreset::Flat:
+    case TerrainPreset::ElectricityLine:return 10.f;
     case TerrainPreset::River: {
         const float distance=std::abs(x);
         // Linear banks cross zero at +/-30 m even when the crossing lies

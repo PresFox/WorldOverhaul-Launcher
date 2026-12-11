@@ -679,6 +679,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::optional<std::uint64_t> surface_preview_revision,asset_preview_revision;
         std::optional<native_viewer::ModelBounds> bridge_asset_bounds;
         std::optional<std::uint64_t> bridge_asset_revision;
+        std::optional<native_viewer::ModelBounds> electricity_line_bounds;
+        std::optional<std::uint64_t> electricity_line_revision;
+        std::optional<native_viewer::TerrainPreset> electricity_return_terrain;
         std::optional<native_viewer::ModelBounds> junction_asset_bounds;
         std::optional<native_viewer::ModelBounds> junction_marking_bounds;
         std::optional<std::uint64_t> junction_asset_revision;
@@ -706,6 +709,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             road_lights=std::move(next_road_lights);
         };
         const auto junction_asset_active=[&]{return junction_asset_revision==road_scene_revision && junction_asset_bounds.has_value();};
+        const auto electricity_line_active=[&]{return electricity_line_revision==road_scene_revision &&
+            electricity_line_bounds.has_value() && scene.terrain_preset()==native_viewer::TerrainPreset::ElectricityLine;};
         const auto bridge_asset_active=[&]{return bridge_asset_revision==road_scene_revision &&
             bridge_asset_bounds.has_value() && (scene.terrain_preset()==native_viewer::TerrainPreset::Bridge ||
             scene.terrain_preset()==native_viewer::TerrainPreset::BridgeAsset);};
@@ -1639,6 +1644,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 else if(command=="resetView"){
                     if(junction_asset_active())set_junction_overview();
+                    else if(electricity_line_active()){
+                        if(ground_mode||editor_mode)change_camera_mode("center-orbit");
+                        controller.set_electricity_line_view(*electricity_line_bounds,float(width)/height);
+                        reset_camera=controller.camera();ground_return_camera.reset();
+                    }
                     else if(bridge_asset_active()){
                         if(ground_mode||editor_mode)change_camera_mode("center-orbit");
                         controller.set_bridge_asset_view(*bridge_asset_bounds,float(width)/height);
@@ -1695,6 +1705,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 else if(command=="replaceAssetScene"||command=="setFactoryConnectionPreview"||command=="setBridgeAssetPreview"){
                     const bool factory=command=="setFactoryConnectionPreview";
+                    const bool electricity_line=command=="replaceAssetScene"&&request.find("electricityLine")&&request.at("electricityLine").as_bool();
                     std::optional<native_viewer::BridgeAssetTerrain> bridge_site;
                     std::vector<native_viewer::ModelInstanceState> instances;
                     std::vector<native_viewer::RoadPreviewLayer> layers;
@@ -1747,21 +1758,27 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         if(bridge_site){
                             scene.set_bridge_asset_terrain(*bridge_site);
                             if(previous_terrain!=native_viewer::TerrainPreset::BridgeAsset)switch_terrain(native_viewer::TerrainPreset::BridgeAsset);
+                        }else if(electricity_line){
+                            if(previous_terrain!=native_viewer::TerrainPreset::ElectricityLine)switch_terrain(native_viewer::TerrainPreset::ElectricityLine);
+                        }else if(previous_terrain==native_viewer::TerrainPreset::ElectricityLine){
+                            switch_terrain(electricity_return_terrain.value_or(native_viewer::TerrainPreset::Flat));
                         }
                         scene.replace_primitives(primitives);billboards.replace(lights);scene.replace_model_instances(instances);roads->replace(layers);if(forest&&!old_trees.empty())forest->replace_instances({});
                     }
                     catch(...){const auto failure=std::current_exception();
                         try{
+                            if(scene.terrain_preset()!=previous_terrain)switch_terrain(previous_terrain);
                             if(bridge_site){
-                                if(scene.terrain_preset()!=previous_terrain)switch_terrain(previous_terrain);
                                 scene.set_bridge_asset_terrain(previous_site);
-                                scene.set_water(previous_water);
                             }
+                            scene.set_water(previous_water);
                             scene.replace_primitives(old_primitives);billboards.replace(old_lights);scene.replace_model_instances(old_instances);roads->replace(old_layers);if(forest&&!old_trees.empty())forest->replace_instances(old_trees);
                         }
                         catch(...){running=false;throw std::runtime_error("Asset scene failed and its previous scene could not be restored");}
                         std::rethrow_exception(failure);
                     }
+                    if(electricity_line&&previous_terrain!=native_viewer::TerrainPreset::ElectricityLine)electricity_return_terrain=previous_terrain;
+                    else if(!electricity_line)electricity_return_terrain.reset();
                     scene.clear_model();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();controller.clear_road_zoom_limit();
                     road_base_instances.clear();for(auto& season:road_citizen_instances)season.clear();road_lights.clear();road_light_states.clear();road_light_factor=-1;
                     tree_instances.clear();road_trees.clear();
@@ -1777,7 +1794,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                     // Markers must not enlarge otherwise well-defined asset framing.
                     if(!bounds)for(const auto& p:primitives)if(p.visible)include(p.position);
-                    if(bounds&&(bridge_site||scene.terrain_preset()==native_viewer::TerrainPreset::Bridge) && asset_preview_revision==road_scene_revision){
+                    if(bounds&&electricity_line){
+                        const bool retain_view=preserve&&electricity_line_revision&&*electricity_line_revision+1==road_scene_revision;
+                        electricity_line_bounds=*bounds;electricity_line_revision=road_scene_revision;
+                        auto fitted=controller;
+                        if(ground_mode||editor_mode)fitted.set_mode("center-orbit");
+                        fitted.set_electricity_line_view(*bounds,float(width)/height);
+                        reset_camera=fitted.camera();
+                        if(retain_view)controller.set_electricity_line_view(*bounds,float(width)/height,true);
+                        else {if(ground_mode||editor_mode)change_camera_mode("center-orbit");controller=fitted;}
+                        scene.set_camera(controller.camera());
+                    }else if(bounds&&(bridge_site||scene.terrain_preset()==native_viewer::TerrainPreset::Bridge) && asset_preview_revision==road_scene_revision){
                         bridge_asset_bounds=*bounds;bridge_asset_revision=road_scene_revision;
                         auto fitted=controller;
                         fitted.set_bridge_asset_view(*bounds,float(width)/height);
@@ -1958,7 +1985,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         try{initialize_renderer(w,h);}
                         catch(...){running=false;throw;}
                         width=w;height=h;controller.set_aspect_ratio(float(width)/height);
-                        if(bridge_asset_active()){
+                        if(electricity_line_active()){
+                            auto fitted=controller;
+                            if(ground_mode||editor_mode)fitted.set_mode("center-orbit");
+                            fitted.set_electricity_line_view(*electricity_line_bounds,float(width)/height);
+                            reset_camera=fitted.camera();
+                            if(at_reset)controller=fitted;
+                        }else if(bridge_asset_active()){
                             auto fitted=controller;
                             fitted.set_bridge_asset_view(*bridge_asset_bounds,float(width)/height);
                             reset_camera=fitted.camera();

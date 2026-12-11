@@ -20,7 +20,7 @@ internal sealed record NativeJunctionPreview(string Era, JsonObject Appearance, 
 internal sealed record NativeAssetScene(IReadOnlyList<NativeAssetModel> Models,
     IReadOnlyList<NativeAssetSurface>? Surfaces = null, IReadOnlyList<NativeViewerPrimitive>? Markers = null,
     IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null, NativeViewerBridgeSpecimen? Bridge = null,
-    NativeJunctionPreview? Junction = null, NativeFactoryConnectionPreview? FactoryConnection = null);
+    NativeJunctionPreview? Junction = null, NativeFactoryConnectionPreview? FactoryConnection = null, bool ElectricityLine = false);
 
 /// <summary>One private native process per editor. Draft files never replace catalogue assets.</summary>
 internal sealed class NativeAssetPreview : Border, IDisposable
@@ -248,7 +248,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                             var reply = await client!.SetRoadSurfacePreviewAsync(material, preserve);
                             renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
                         } else {
-                            var reply = await client!.ReplaceAssetSceneAsync(staged.Models, staged.Surfaces, next!.Markers ?? [], staged.Lights, preserve);
+                            var reply = await client!.ReplaceAssetSceneAsync(staged.Models, staged.Surfaces, next!.Markers ?? [], staged.Lights, preserve, next.ElectricityLine, default);
                             // Older helpers can display a model, but cannot take a revision-checked catalogue image.
                             renderedSceneRevision = reply.TryGetProperty("roadSceneRevision",out var value) ? value.GetInt64() : 0;
                         }

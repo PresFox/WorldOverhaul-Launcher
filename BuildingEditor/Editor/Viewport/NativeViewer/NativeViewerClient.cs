@@ -421,9 +421,13 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<JsonElement> ReplaceAssetSceneAsync(IEnumerable<NativeViewerModelInstance> instances,
         IEnumerable<NativeViewerSurfaceLayer> layers, IEnumerable<NativeViewerPrimitive> primitives,
         IEnumerable<NativeViewerBillboard> billboards, bool preserveView = true, CancellationToken token = default) =>
+        ReplaceAssetSceneAsync(instances, layers, primitives, billboards, preserveView, false, token);
+    public Task<JsonElement> ReplaceAssetSceneAsync(IEnumerable<NativeViewerModelInstance> instances,
+        IEnumerable<NativeViewerSurfaceLayer> layers, IEnumerable<NativeViewerPrimitive> primitives,
+        IEnumerable<NativeViewerBillboard> billboards, bool preserveView, bool electricityLine, CancellationToken token) =>
         SendAsync("replaceAssetScene", new { instances = instances.Select(ModelInstance).ToArray(),
             layers = layers.Select(SurfaceLayer).ToArray(), primitives = primitives.Select(Primitive).ToArray(),
-            billboards = billboards.Select(Billboard).ToArray(), preserveView }, token);
+            billboards = billboards.Select(Billboard).ToArray(), preserveView, electricityLine }, token);
     /// <summary>Reloads a private draft species catalogue through native Forestry, retaining season.</summary>
     public Task<JsonElement> RefreshTreesAsync(string catalogue, IEnumerable<NativeViewerTree> trees, CancellationToken token = default, bool preserveView = true) =>
         SendAsync("refreshTrees", new { catalogue = Path.GetFullPath(catalogue), trees = trees.Select(Tree).ToArray(), preserveView }, token);

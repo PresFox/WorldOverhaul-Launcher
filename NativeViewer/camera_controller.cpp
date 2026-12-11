@@ -416,6 +416,20 @@ void CameraController::set_bridge_asset_view(const ModelBounds& bounds,float asp
     const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
     apply_orbit(azimuth,elevation,std::max(2.f,-bounds_fit_inset(origin)*1.12f),false);
 }
+void CameraController::set_electricity_line_view(const ModelBounds& bounds,float aspect,bool preserve_camera) {
+    const float low[]{bounds.minimum.x,bounds.minimum.y,bounds.minimum.z};
+    const float high[]{bounds.maximum.x,bounds.maximum.y,bounds.maximum.z};
+    set_model_bounds(low,high,aspect,false,true);
+    if(preserve_camera)return;
+    for(int axis=0;axis<3;++axis)pivot_[axis]=(low[axis]+high[axis])*.5f;
+    // Broadside keeps the complete line horizontal, including the end towers.
+    const float azimuth=(high[2]-low[2]>=high[0]-low[0])?pi/2:pi;
+    const float elevation=15*pi/180;
+    const auto centre=orbit_pivot();
+    const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
+    const float distance=std::max(2.f,-native_viewer::bounds_fit_inset(bounds,origin,aspect,.92f,1.f));
+    apply_orbit(azimuth,elevation,distance,false);
+}
 void CameraController::set_junction_asset_view(const ModelBounds& bounds,float aspect) {
     // Look along the signal-controlled street with the separate zebra on the left.
     const float low[]{bounds.minimum.x-3.f,bounds.minimum.y,bounds.minimum.z-4.f};

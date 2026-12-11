@@ -1,5 +1,16 @@
 # NativeViewer status
 
+## Electricity line terrain and framing (2026-12-11)
+
+The electricity definition preview uses a level 4 km × 4 km grow-season grass
+field. Opening the preview or pressing Reset view fits the full line side-on,
+including the outer towers and the wires. Resizing the default view refits the
+line to the new viewport. Manual orbit and zoom remain available.
+
+The Debug viewer and managed editor assemblies built and were deployed to
+gameDev. The launcher was restarted on the 34 MW line. Tests and visual checks
+were skipped for this quick fix.
+
 ## Bridge type editor river crossing (2026-12-11)
 
 The road bridge type editor and its saved catalogue thumbnail now use the same

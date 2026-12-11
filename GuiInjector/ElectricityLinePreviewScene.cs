@@ -66,7 +66,7 @@ internal static class ElectricityLinePreviewScene
                 models.Add(part with { Id = role + "-start", Position = new(0, ground, -count * length / 2) });
                 models.Add(part with { Id = role + "-end", Position = new(0, ground, count * length / 2), Rotation = new(0, MathF.PI, 0) });
             }
-            return new(models);
+            return new(models, ElectricityLine: true);
         }
 
         var pylon = Model("pylon");
@@ -123,6 +123,6 @@ internal static class ElectricityLinePreviewScene
         }
         if (vertices.Count == 0) throw new IOException("The selected pylon has no wire attachments.");
         var wires = Material("wires");
-        return new(models, [new(new("electricity-wires", wires.Path, vertices, indices, NativeViewerSurfaceShaderProfile.Wire), wires.Text)]);
+        return new(models, [new(new("electricity-wires", wires.Path, vertices, indices, NativeViewerSurfaceShaderProfile.Wire), wires.Text)], ElectricityLine: true);
     }
 }

@@ -32,6 +32,7 @@ public:
     void set_junction_asset_view(const ModelBounds& bounds,float aspect);
     bool set_junction_element_view(const ModelBounds& bounds,SceneVector forward,float aspect);
     void set_bridge_asset_view(const ModelBounds& bounds,float aspect,bool preserve_camera=false);
+    void set_electricity_line_view(const ModelBounds& bounds,float aspect,bool preserve_camera=false);
     void clear_model() noexcept { has_model_=false;has_point_orbit_pivot_=false;road_zoom_limit_=false; }
     bool set_point_orbit_pivot(const SceneVector& pivot);
     void clear_point_orbit_pivot() noexcept { has_point_orbit_pivot_=false; }

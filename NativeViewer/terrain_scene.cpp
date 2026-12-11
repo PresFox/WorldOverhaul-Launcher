@@ -544,13 +544,15 @@ struct TerrainScene::Impl {
     }
     void apply_terrain_appearance(TerrainPreset next) {
         void* mask=original_terrain_mask;
-        if(next==TerrainPreset::Flat || is_building_terrain(next)) {
+        if(next==TerrainPreset::Flat || next==TerrainPreset::ElectricityLine || is_building_terrain(next)) {
             auto& cached=terrain_masks[next];
             if(!cached) {
                 // The road's exposed soil is (0,255,0,0) in the game's RGBA terrain
                 // mask. A constant texel covers the flat site at every viewing angle.
                 constexpr std::uint32_t exposed_soil=0x0000ff00;
-                const std::uint32_t* pixels=&exposed_soil;
+                // Zero blend weights select the game's base grass layer.
+                constexpr std::uint32_t grass=0;
+                const std::uint32_t* pixels=next==TerrainPreset::ElectricityLine?&grass:&exposed_soil;
                 unsigned side=1;
                 if(is_building_terrain(next)) {
                     auto& rgba=building_mask_pixels[next];
