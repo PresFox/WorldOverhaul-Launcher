@@ -64,6 +64,7 @@ public sealed partial class MainWindow
         DefinitionAssetPreview? assetPreview=null;
         ElectricityDefinitionModelCard? lineModelCard=null;
         UtilityDefinitionModelCard? utilityModelCard=null;
+        RailDefinitionModelCards? railModelCards=null;
         string previewEra="default";
         Window? roadWindow=null;
         DefinitionDraft? nextDraft=null;
@@ -74,7 +75,8 @@ public sealed partial class MainWindow
             bool footpath=family=="footpaths";
             bool electricity=family=="electricity";
             bool utility=UtilityDefinitionSettings.Supports(family);
-            bool lineEditor=electricity||utility;
+            bool railEditor=family is "rails" or "rail_bridges";
+            bool lineEditor=electricity||utility||railEditor;
             bool roadBridge=family=="road_bridges"&&!ramp;
             if(footpath||roadBridge) {
                 draft.Layout??=new RoadLayoutDraft(draft,new RoadCatalogue(RuntimeRoot,footpath:footpath));
@@ -174,10 +176,11 @@ public sealed partial class MainWindow
             var settingsPage=editorPage;
             StackPanel? lineCosts=null;
             if(lineEditor) {
-                lineTabs=DefinitionEditorHeader.TabStrip(electricity?"ElectricityDefinitionTabs":"UtilityDefinitionTabs",
-                    DefinitionEditorHeader.Tab("Line settings"),DefinitionEditorHeader.Tab("Construction cost"));
-                settingsPage=new StackPanel {Name=electricity?"ElectricityLineSettings":"UtilityLineSettings",Spacing=8};
-                lineCosts=new StackPanel {Name=electricity?"ElectricityConstructionPage":"UtilityConstructionPage",Spacing=8,Margin=new(10)};
+                lineTabs=DefinitionEditorHeader.TabStrip(electricity?"ElectricityDefinitionTabs":railEditor?"RailDefinitionTabs":"UtilityDefinitionTabs",
+                    DefinitionEditorHeader.Tab(family switch { "rails" => "Rail settings", "rail_bridges" => "Rail bridge settings", _ => "Line settings" }),
+                    DefinitionEditorHeader.Tab("Construction cost"));
+                settingsPage=new StackPanel {Name=electricity?"ElectricityLineSettings":railEditor?"RailLineSettings":"UtilityLineSettings",Spacing=8};
+                lineCosts=new StackPanel {Name=electricity?"ElectricityConstructionPage":railEditor?"RailConstructionPage":"UtilityConstructionPage",Spacing=8,Margin=new(10)};
                 var costPage=new Border {IsVisible=false,Background=Brush.Parse("#F5EFE1"),
                     BorderBrush=Brush.Parse("#C9BFA4"),BorderThickness=new(1),Child=lineCosts};
                 headerArea.Children.Add(lineTabs);
@@ -305,6 +308,7 @@ public sealed partial class MainWindow
             var cost=lineCosts??Section("Construction cost",true);
             var lineDefinition=lineEditor?Section("Definition settings",true):null;
             var advanced=ramp?new StackPanel():compactRoad?new StackPanel {Spacing=8}:Section(lineEditor?"Advanced settings":"Advanced edits",false);
+            Expander? railAssetDetails=null;
             if(lineEditor && windowContent is {} lineContent)lineContent.LayoutUpdated+=(_,_)=> {
                 double available=lineContent.Bounds.Height-headerArea.Bounds.Height-2*lineContent.RowSpacing;
                 if(available<=0)return;
@@ -312,7 +316,7 @@ public sealed partial class MainWindow
                 double required=editorPage.DesiredSize.Height;
                 if(settingsPage.IsVisible && advanced.IsVisible)required-=advanced.DesiredSize.Height;
                 double height=Math.Floor(settingsPage.IsVisible
-                    ? Math.Max(utility?150:0,available-required)
+                    ? Math.Max(utility||railEditor?150:0,available-required)
                     : Math.Clamp(available-required,160,240));
                 if(lineContent.RowDefinitions[2].Height.Value!=height)
                     lineContent.RowDefinitions[2].Height=new GridLength(height);
@@ -393,8 +397,8 @@ public sealed partial class MainWindow
                 ToolTip.SetTip(generate,"Render a side view of the selected line model with its capacity in MW.");
                 iconPanel.Children.Add(generate);
             }
-            if(utility) {
-                var generate=new Button {Name="GenerateUtilityIcon",Content="Generate icon",Classes={"editorAction"}};
+            if(utility||railEditor) {
+                var generate=new Button {Name=railEditor?"GenerateRailIcon":"GenerateUtilityIcon",Content="Generate icon",Classes={"editorAction"}};
                 generate.Click+=async (_,_)=> {
                     if(!settingsPage.IsEnabled||savingDefinition||assetPreview==null)return;
                     settingsPage.IsEnabled=save.IsEnabled=false;generate.Content="Rendering…";
@@ -463,10 +467,10 @@ public sealed partial class MainWindow
                 }
                 if(ramp&&!draft.IsBasic(key))continue;
                 bool newRoadSpeed=draft.NewDefinition&&family is "roads" or "road_bridges" or "footpaths"&&key is "MAX_DRIVING_SPEED" or "MAX_WALKING_SPEED";
-                string? value=draft.Get(key);if(utility&&value==null)continue;if(value==null&&!optionalScalars.Contains(key)&&!newRoadSpeed&&!(electricity&&key=="CAPACITY_MW"))continue;
+                string? value=draft.Get(key);if((utility||railEditor)&&value==null)continue;if(value==null&&!optionalScalars.Contains(key)&&!newRoadSpeed&&!(electricity&&key=="CAPACITY_MW"))continue;
                 bool slopePercent=compactRoad&&key=="MAX_SLOPE_COMPONENT";
                 string? displayedValue=value!=null?(slopePercent?DefinitionFieldContract.RoadSlopeDisplay(value):value):(roadSettings?DefinitionFieldContract.RoadDefault(draft,key):null);
-                var input=new TextBox {Name=key,Text=displayedValue,Watermark=!utility&&!roadSettings&&optionalScalars.Contains(key)?"Default":null};
+                var input=new TextBox {Name=key,Text=displayedValue,Watermark=!utility&&!railEditor&&!roadSettings&&optionalScalars.Contains(key)?"Default":null};
                 if(roadSettings)refreshRoadDefaults.Add(()=>{
                     if((!roadBridge&&key!="MAX_DRIVING_SPEED"&&draft.Get(key)!=null)||invalid.Contains(key)||input.IsKeyboardFocusWithin)return;
                     displayedValue=draft.Get(key)??DefinitionFieldContract.RoadDefault(draft,key);input.Text=displayedValue;
@@ -495,6 +499,7 @@ public sealed partial class MainWindow
                 if(electricity&&key=="PLACEMENT_CLEARANCE")label="Placement clearance (m)";
                 if(utility){label=UtilityDefinitionSettings.Label(key);ToolTip.SetTip(input,UtilityDefinitionSettings.Help(key));}
                 var field=Field(label,input,advancedHelp:!draft.IsBasic(key));
+                if(railEditor){((key is "MAX_SPEED" or "MAX_DRIVING_SPEED" or "PILLAR_DISTANCE" or "PILLAR_SPACING" or "DECK_VERTICAL_OFFSET")?lineFields:advancedFields).Add(field);continue;}
                 if(utility){(UtilityDefinitionSettings.IsPrimary(family,key)?lineFields:advancedFields).Add(field);continue;}
                 if(electricity&&key is "CAPACITY_MW" or "PILLAR_DISTANCE" or "PLACEMENT_CLEARANCE")lineFields.Add(field);
                 else if(key=="SLEEPER_DISTANCE")modelFields.Add(field);
@@ -513,7 +518,7 @@ public sealed partial class MainWindow
             }
             ComboBox? subcategory=null;
             var refreshReferences=new List<Action>();
-            void RefreshReferences(){foreach(var refresh in refreshReferences)refresh();utilityModelCard?.Refresh(previewEra);}
+            void RefreshReferences(){foreach(var refresh in refreshReferences)refresh();utilityModelCard?.Refresh(previewEra);railModelCards?.Refresh(previewEra);}
             var categoryFields=new List<Control>();
             TextBox? automaticCategory=null,automaticSubcategory=null;
             void RefreshRoadClassification() {
@@ -522,7 +527,7 @@ public sealed partial class MainWindow
                 automaticSubcategory!.Text=DefinitionDraft.Label(draft.Layout.AutomaticSubcategory["SUBCATEGORY_".Length..]);
             }
             var definitions=InfrastructureDefinitions.Read(root,family);
-            if(family is "rails" or "rail_bridges") {
+            if(railEditor) {
                 string classes=Path.Combine(root,"rails/profiles/rail_classes.ini");
                 upgradeEditor=new RailUpgradeEditor(draft,InfrastructureDefinitions.Read(root,"rails").Concat(InfrastructureDefinitions.Read(root,"rail_bridges")).ToList(),File.Exists(classes)?RailClassLibrary.Parse(File.ReadAllText(classes)):[],family);
             }
@@ -536,10 +541,10 @@ public sealed partial class MainWindow
                 var combo=Choice(prefix=="CATEGORY_"?"Category":"Subcategory",options,draft.Flag(prefix),v=>{draft.SetFlag(prefix,v);RefreshReferences();},categoryFields,v=>DefinitionDraft.Label(v[prefix.Length..]));
                 if(prefix=="SUBCATEGORY_")subcategory=combo;
             }
-            string[] costEras=utility?["old","mid","late"]:["default","old","mid","late"];
+            string[] costEras=utility||railEditor?["old","mid","late"]:["default","old","mid","late"];
             var eraChoice=new ComboBox{Name="ConstructionViewingEra",ItemsSource=costEras.Select(DefinitionDraft.Label).ToArray(),
-                SelectedIndex=compactRoad||utility?Array.IndexOf(costEras,"mid"):0,Width=160};
-            if(utility)previewEra=costEras[eraChoice.SelectedIndex];
+                SelectedIndex=compactRoad||utility||railEditor?Array.IndexOf(costEras,"mid"):0,Width=160};
+            if(utility||railEditor)previewEra=costEras[eraChoice.SelectedIndex];
             bool catalogueCosts=family is "conveyors" or "factory_connections";
             if(catalogueCosts) {
                 cost.Children.Add(new StackPanel {Orientation=Orientation.Horizontal,Spacing=8,Children={new TextBlock {Text="Viewing era",VerticalAlignment=VerticalAlignment.Center},eraChoice}});
@@ -571,17 +576,17 @@ public sealed partial class MainWindow
                     decimal projectedModifier=projection.RootElement.GetProperty("costBuildModify").GetDecimal();
                     foreach(var (key,title) in catalogueCosts?new[]{("total","Catalogue construction (total)")}:new[]{("eraAdditions","Era additions"),("total","Total")}) {
                         if(key=="eraAdditions") {
-                            if(utility&&projection.RootElement.GetProperty(key).GetArrayLength()==0)continue;
-                            string explanation=utility?"Selected catalogue models can add construction costs to this definition. These costs can change with the selected era.":"Lamps, props, barriers and trees have their own construction costs. These are added to the road's base costs and can change with the selected era.";
+                            if((utility||railEditor)&&projection.RootElement.GetProperty(key).GetArrayLength()==0)continue;
+                            string explanation=utility||railEditor?"Selected catalogue models can add construction costs to this definition. These costs can change with the selected era.":"Lamps, props, barriers and trees have their own construction costs. These are added to the road's base costs and can change with the selected era.";
                             var info=ConstructionCostPresentation.Info("ComponentConstructionCostsInfo",explanation);
-                            projectedCosts.Children.Add(new StackPanel {Orientation=Orientation.Horizontal,Spacing=6,Children={new TextBlock {Text=utility?"Additional model construction costs":"Added costs for special infrastructure components",FontWeight=FontWeight.Bold},info}});
+                            projectedCosts.Children.Add(new StackPanel {Orientation=Orientation.Horizontal,Spacing=6,Children={new TextBlock {Text=utility||railEditor?"Additional model construction costs":"Added costs for special infrastructure components",FontWeight=FontWeight.Bold},info}});
                         }else if(compactRoad)projectedCosts.Children.Add(new StackPanel {Orientation=Orientation.Horizontal,Spacing=14,Children={new TextBlock{Text=title,FontWeight=FontWeight.Bold,VerticalAlignment=VerticalAlignment.Center},
                             ConstructionCostPresentation.PriceEraButtons("ConstructionEra",era,selected=>eraChoice.SelectedIndex=Array.IndexOf(costEras,selected))}});
                         else projectedCosts.Children.Add(new TextBlock{Text=title,FontWeight=FontWeight.Bold});
                         var phases=projection.RootElement.GetProperty(key);
                         if(key=="total") {CostTable(phases,projectedModifier,era);continue;}
                         var componentArtwork=new List<Bitmap>();
-                        projectedCosts.Children.Add(ConstructionCostPresentation.Components(phases,gameRoot,RuntimeRoot,era,projectedModifier,componentArtwork,compact:compactRoad||utility));
+                        projectedCosts.Children.Add(ConstructionCostPresentation.Components(phases,gameRoot,RuntimeRoot,era,projectedModifier,componentArtwork,compact:compactRoad||utility||railEditor));
                         costSummaryImages.AddRange(componentArtwork);images.AddRange(componentArtwork);
                     }
                 }catch(Exception ex){if(revision==projectionRevision&&!completion.Task.IsCompleted){if(!parsed){checkedSaveText=projectedText;saveCheckError=ex.Message;}refreshSaveState?.Invoke();ClearProjection();projectedCosts.Children.Add(Text("Cost calculation unavailable: "+ex.Message,true));}}
@@ -592,13 +597,13 @@ public sealed partial class MainWindow
                     phase.GetProperty("resources").EnumerateArray().GroupBy(resource=>resource.GetProperty("resource").GetString()!,StringComparer.OrdinalIgnoreCase)
                         .ToDictionary(group=>group.Key,group=>group.Sum(resource=>resource.GetProperty("amount").GetDecimal()),StringComparer.OrdinalIgnoreCase)));
                 var artwork=new List<Bitmap>();
-                var table=ConstructionCostPresentation.Totals(projected,gameRoot,era,artwork,modifier,compact:compactRoad||utility);
+                var table=ConstructionCostPresentation.Totals(projected,gameRoot,era,artwork,modifier,compact:compactRoad||utility||railEditor);
                 if(compactRoad)table.Name="RoadConstructionTotals";
                 costSummaryImages.AddRange(artwork);images.AddRange(artwork);projectedCosts.Children.Add(table);
             }
             eraChoice.SelectionChanged+=(_,_)=>{
                 string era=costEras[Math.Max(0,eraChoice.SelectedIndex)];
-                previewEra=era;Attempt(()=>{layoutEditor?.ViewEra(era);lineModelCard?.Refresh(era);utilityModelCard?.Refresh(era);});nativePreview?.ViewEra(era);RefreshProjection();
+                previewEra=era;Attempt(()=>{layoutEditor?.ViewEra(era);lineModelCard?.Refresh(era);utilityModelCard?.Refresh(era);railModelCards?.Refresh(era);});nativePreview?.ViewEra(era);RefreshProjection();
             };
             var phasePanel=new StackPanel {Spacing=7};
             var slider=new Slider {Name="CostModifier",Orientation=Orientation.Vertical,MinHeight=165,VerticalAlignment=VerticalAlignment.Stretch,HorizontalAlignment=HorizontalAlignment.Center,Minimum=10,Maximum=200,TickFrequency=10,SmallChange=10,LargeChange=10,IsSnapToTickEnabled=true,Value=(double)(InfrastructureEdit.Modifier(draft.Text)*100)};
@@ -679,9 +684,9 @@ public sealed partial class MainWindow
                     resources.Children.Insert(resources.Children.Count-1,row);
                 }
             }
-            if(family is "rails" or "rail_bridges") {
+            if(railEditor) {
                 string[] modes=["NONE","OVERHEAD","INTEGRATED"];
-                Choice("Electrification",modes,draft.Get("POWER_MODE"),v=>{string before=draft.Text;try {if(v=="INTEGRATED"){draft.Set("POWER_MODE",v);draft.SetFlag("SUBCATEGORY_","SUBCATEGORY_ELECTRIC");}else draft.Electrify(v!="NONE");if(subcategory!=null)subcategory.SelectedItem=DefinitionDraft.Label(draft.Flag("SUBCATEGORY_")[12..]);Costs();Preview();}catch{draft.Text=before;throw;}},basicFields);
+                Choice("Electrification",modes,draft.Get("POWER_MODE"),v=>{string before=draft.Text;try {if(v=="INTEGRATED"){draft.Set("POWER_MODE",v);draft.SetFlag("SUBCATEGORY_","SUBCATEGORY_ELECTRIC");}else draft.Electrify(v!="NONE");if(subcategory!=null)subcategory.SelectedItem=DefinitionDraft.Label(draft.Flag("SUBCATEGORY_")[12..]);Costs();Preview();railModelCards?.Refresh(previewEra);}catch{draft.Text=before;throw;}},lineFields);
             }
             if(family=="pipes")Choice("Network kind",["WATER","SEWAGE"],draft.Get("NETWORK_KIND"),v=>{draft.Set("NETWORK_KIND",v);RefreshReferences();Costs();},lineFields);
             foreach(string key in new[]{"FENCE_STYLE","TRANSPORT_FAMILY","PIPE_MEDIUM","AIRPORT_KIND","SURFACE_CLASS"}) {
@@ -690,7 +695,7 @@ public sealed partial class MainWindow
             }
             if(!ramp&&!roadBridge&&(family is "road_bridges" or "rail_bridges")) {
                 var curved=new CheckBox {Name="CURVED_ALIGNMENT",Content="Curved alignment",IsChecked=draft.Get("CURVED_ALIGNMENT")!=null};
-                curved.IsCheckedChanged+=(_,_)=>Attempt(()=>draft.SetPresence("CURVED_ALIGNMENT",curved.IsChecked==true));advancedFields.Add(curved);
+                curved.IsCheckedChanged+=(_,_)=>Attempt(()=>draft.SetPresence("CURVED_ALIGNMENT",curved.IsChecked==true));(railEditor?lineFields:advancedFields).Add(curved);
             }
             if(family=="rail_bridges") {
                 var spanEnabled=new CheckBox {Name="PILLARS_INSIDE_BUILDINGS_ONLY",Content="Supports only inside buildings",IsChecked=draft.Get("PILLARS_INSIDE_BUILDINGS_ONLY")!=null};
@@ -712,6 +717,35 @@ public sealed partial class MainWindow
                         draft.Set(key,string.Join(' ',values));invalid.Remove(key);
                     });
                 };advancedFields.Add(Field(DefinitionDraft.Label(key)+" (RGBA)",colour));
+            }
+            if(railEditor) {
+                string profilePath=Path.Combine(root,"rails/profiles/rail_classes.ini");
+                if(File.Exists(profilePath)) {
+                    var profiles=RailClassLibrary.Parse(File.ReadAllText(profilePath)).ToDictionary(p=>p.Id,StringComparer.OrdinalIgnoreCase);
+                    var inheritedGrade=new TextBox {Name="InheritedBridgeGrade",IsReadOnly=true};
+                    var inheritedRadius=new TextBox {Name="InheritedBridgeRadius",IsReadOnly=true};
+                    var details=new TextBlock();void Profile(string value){
+                        if(!profiles.TryGetValue(value,out var profile)){details.Text="Profile unavailable";inheritedGrade.Text=inheritedRadius.Text="Profile unavailable";return;}
+                        details.Text=string.Join('\n',InfrastructureDefinitions.Directives(profile.Block)
+                            .Where(d=>!d.Key.StartsWith("$RAIL_CLASS_PROFILE",StringComparison.Ordinal)&&!DefinitionDraft.IsBridgeLimit(d.Key[1..]))
+                            .Select(d=>DefinitionDraft.Label(d.Key[1..])+": "+d.Value));
+                        inheritedGrade.Text=profile.BridgeMaximumGrade.ToString("0.###",CultureInfo.CurrentCulture);
+                        inheritedRadius.Text=profile.BridgeMinimumRadius.ToString("0.###",CultureInfo.CurrentCulture);
+                    }
+                    var list=new List<Control>();Choice("Rail class",profiles.Keys.ToArray(),draft.Get("RAIL_CLASS"),v=>{draft.Set("RAIL_CLASS",v);Profile(v);upgradeEditor?.Refresh();railModelCards?.Refresh(previewEra);Costs();},list,v=>profiles[v].Name+" ("+v+")");Profile(draft.Get("RAIL_CLASS")??"");lineFields.Insert(0,list[0]);advanced.Children.Add(details);
+                    if(family=="rail_bridges") {
+                        advancedFields.Add(Field("Class maximum slope (%)",inheritedGrade));advancedFields.Add(Field("Class minimum turn radius (m)",inheritedRadius));
+                        advanced.Children.Add(Text("Inherited from the selected rail class. These limits are read-only.",true));
+                    }
+                }
+            }
+            if(railEditor) {
+                // Keep the operating controls and one bridge geometry row above Advanced.
+                int RailFieldOrder(Control field) => (field.Name??(field as Panel)?.Children.FirstOrDefault(c=>c.Name!=null)?.Name) switch {
+                    "Railclass"=>0,"MAX_SPEED" or "MAX_DRIVING_SPEED"=>1,"Electrification"=>2,
+                    "CURVED_ALIGNMENT"=>3,"PILLAR_DISTANCE" or "PILLAR_SPACING"=>4,"DECK_VERTICAL_OFFSET"=>5,_=>6
+                };
+                lineFields=lineFields.OrderBy(RailFieldOrder).ToList();
             }
             void Rows(StackPanel target,List<Control> fields) {for(int i=0;i<fields.Count;i+=2)target.Children.Add(Pair(fields[i],i+1<fields.Count?fields[i+1]:new Border()));}
             if(compactRoad||lineEditor) {
@@ -760,6 +794,15 @@ public sealed partial class MainWindow
                     }));
                     lineDefinition!.Children.Add(lineModelCard);
                     lineModelCard.Refresh(previewEra);
+                }else if(railEditor) {
+                    railModelCards=new RailDefinitionModelCards(RuntimeRoot,draft,
+                        ()=>{
+                            if(!advanced.IsVisible&&advanced.Parent is StackPanel group)
+                                group.Children.OfType<Button>().FirstOrDefault()?.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                            if(railAssetDetails!=null){railAssetDetails.IsExpanded=true;railAssetDetails.BringIntoView();}
+                        });
+                    lineDefinition!.Children.Add(railModelCards);
+                    railModelCards.Refresh(previewEra);
                 }else {
                     utilityModelCard=new UtilityDefinitionModelCard(editorHost,RuntimeRoot,draft,(key,reference)=>Attempt(()=>{
                         if(draft.Get(key)!=reference)draft.Set(key,reference);
@@ -803,27 +846,6 @@ public sealed partial class MainWindow
             if(!catalogueCosts)phaseContent=new StackPanel {Name="ConstructionPhasesSection",Spacing=4,Margin=new(0,3,0,0),Children={new TextBlock {Text="Construction Phases",FontSize=13,FontWeight=FontWeight.Bold},phasePanel}};
             var costGrid=new Grid {ColumnDefinitions=new("100,*"),ColumnSpacing=10};costGrid.Children.Add(new Border {Child=sliderPanel,BorderBrush=Brush.Parse("#C9BFA4"),BorderThickness=new(0,0,1,0),Padding=new(0,0,12,0)});Grid.SetColumn(phaseContent,1);costGrid.Children.Add(phaseContent);cost.Children.Add(costGrid);cost.Children.Add(projectedCosts);
             slider.PropertyChanged+=(_,e)=>{if(e.Property==Slider.ValueProperty)Attempt(()=>{decimal value=(decimal)Math.Round(slider.Value/10)/10;if(value!=InfrastructureEdit.Modifier(draft.Text))draft.Set("COST_BUILD_MODIFY",value.ToString("0.0",CultureInfo.InvariantCulture));Costs();});};Costs();
-            if(family is "rails" or "rail_bridges") {
-                string profilePath=Path.Combine(root,"rails/profiles/rail_classes.ini");
-                if(File.Exists(profilePath)) {
-                    var profiles=new Dictionary<string,List<(string Key,string Value)>>();List<(string Key,string Value)>? current=null;
-                    foreach(var d in InfrastructureDefinitions.Directives(File.ReadAllText(profilePath))) {if(d.Key=="$RAIL_CLASS_PROFILE"){current=[];profiles[d.Value]=current;}else if(d.Key=="$RAIL_CLASS_PROFILE_ADD")current=null;else current?.Add(d);}
-                    var inheritedGrade=new TextBox {Name="InheritedBridgeGrade",IsReadOnly=true};
-                    var inheritedRadius=new TextBox {Name="InheritedBridgeRadius",IsReadOnly=true};
-                    var details=new TextBlock();void Profile(string value){
-                        if(!profiles.TryGetValue(value,out var values)){details.Text="Profile unavailable";inheritedGrade.Text=inheritedRadius.Text="Profile unavailable";return;}
-                        details.Text=string.Join('\n',values.Where(d=>!DefinitionDraft.IsBridgeLimit(d.Key[1..])).Select(d=>DefinitionDraft.Label(d.Key[1..])+": "+d.Value));
-                        inheritedGrade.Text=values.FirstOrDefault(d=>d.Key=="$BRIDGE_MAXIMUM_GRADE").Value??"Default";
-                        inheritedRadius.Text=values.FirstOrDefault(d=>d.Key=="$BRIDGE_MINIMUM_RADIUS").Value??"Default";
-                    }
-                    var classNames=RailClassLibrary.Parse(File.ReadAllText(profilePath)).ToDictionary(p=>p.Id,p=>p.Name,StringComparer.OrdinalIgnoreCase);
-                    var list=new List<Control>();Choice("Rail class",profiles.Keys.ToArray(),draft.Get("RAIL_CLASS"),v=>{draft.Set("RAIL_CLASS",v);Profile(v);upgradeEditor?.Refresh();Costs();},list,v=>classNames.GetValueOrDefault(v,DefinitionDraft.Label(v))+" ("+v+")");Profile(draft.Get("RAIL_CLASS")??"");advanced.Children.Add(Pair(list[0],details));
-                    if(family=="rail_bridges") {
-                        advanced.Children.Add(Pair(Field("Maximum slope (%)",inheritedGrade),Field("Minimum turn radius (m)",inheritedRadius)));
-                        advanced.Children.Add(Text("Inherited from the selected rail class. These limits are read-only.",true));
-                    }
-                }
-            }
             Rows(advanced,advancedFields);
             if(roadBridge) {
                 void ArrangeBridgeFields(){foreach(var field in advancedFields)if(field.Parent is Panel parent)parent.Children.Remove(field);advanced.Children.Clear();Rows(advanced,advancedFields.Where(field=>field.IsVisible).ToList());}
@@ -832,7 +854,7 @@ public sealed partial class MainWindow
             if(upgradeEditor!=null)advanced.Children.Add(upgradeEditor);
             var assetInputs=new Dictionary<string,TextBox>(StringComparer.Ordinal);
             foreach(var directive in InfrastructureDefinitions.Directives(basicOnly?RoadLayoutDraft.WithoutLaneContent(source.Original):source.Original).Distinct()) {
-                if(ramp||roadSettings||lineEditor)break;
+                if(ramp||roadSettings||electricity||utility)break;
                 string key=directive.Key[1..];
                 if(DefinitionCatalogueReferences.IsReference(family,key)) {
                     if(InfrastructureDefinitions.Directives(source.Original).Count(d=>d.Key==directive.Key)!=1)continue;
@@ -874,14 +896,14 @@ public sealed partial class MainWindow
                         var staged=DefinitionAssetImport.Stage(draft,importedPaths);
                         draft.Set(key,staged[0]);input.Text=staged[0];
                         if(staged.Length>1){draft.Set(pairedMaterial,staged[1]);if(assetInputs.TryGetValue(pairedMaterial,out var materialInput))materialInput.Text=staged[1];}
-                        sleeperEditor?.RefreshPreview();assetPreview?.Refresh(previewEra);error.Text="";return;
+                        sleeperEditor?.RefreshPreview();assetPreview?.Refresh(previewEra);railModelCards?.Refresh(previewEra);error.Text="";return;
                     }
                     var files=await Browse("Choose "+DefinitionDraft.Label(key),extension,key=="SLEEPER_MODEL");if(files.Count==0)return;
                     var paths=files.Select(f=>f.TryGetLocalPath()??throw new IOException("Choose local files.")).ToArray();
                     foreach(string p in paths)if(!Path.GetExtension(p).Equals(extension,StringComparison.OrdinalIgnoreCase))throw new IOException("Choose "+extension+" files.");
                     var relative=draft.NewDefinition?DefinitionAssetImport.Stage(draft,paths):paths.Select(p=>Path.GetRelativePath(Path.GetDirectoryName(source.Path)!,Configuration.Within(Path.GetDirectoryName(source.Path)!,Path.GetRelativePath(Path.GetDirectoryName(source.Path)!,p)))).ToArray();
                     if(relative.Any(p=>p.Any(char.IsWhiteSpace)))throw new IOException("Asset paths must not contain spaces.");draft.Set(key,string.Join(' ',relative));input.Text=string.Join(' ',relative);
-                    if(key=="SLEEPER_MESH_MATERIAL")sleeperEditor?.Reload();else sleeperEditor?.RefreshPreview();assetPreview?.Refresh(previewEra);
+                    if(key=="SLEEPER_MESH_MATERIAL")sleeperEditor?.Reload();else sleeperEditor?.RefreshPreview();assetPreview?.Refresh(previewEra);railModelCards?.Refresh(previewEra);
                 }catch(Exception ex){error.Text=ex.Message;}});browse.Classes.Add("secondaryAction");
                 var row=new Grid {ColumnDefinitions=new("*,Auto"),ColumnSpacing=5};row.Children.Add(input);Grid.SetColumn(browse,1);row.Children.Add(browse);modelFields.Add(Field(DefinitionDraft.Label(key),row));
             }
@@ -891,6 +913,7 @@ public sealed partial class MainWindow
                 NativeViewerViewport.SetCloseEditorOnInitializationFailure(sleeperEditor,()=>Complete(false));
                 models.Children.Add(Pair(files,sleeperEditor));
             }else Rows(models,modelFields);
+            if(railEditor){railAssetDetails=new Expander {Header="Models & textures",Content=models,HorizontalAlignment=HorizontalAlignment.Stretch};advanced.Children.Add(RememberExpander(SectionKey("Models & textures"),railAssetDetails));}
             if(footpath&&modelFields.Count>0) {
                 const string title="Models & textures";
                 basic.Children.Add(RememberExpander(SectionKey(title),new Expander {Header=title,Content=models,HorizontalAlignment=HorizontalAlignment.Stretch}));
@@ -1045,7 +1068,7 @@ public sealed partial class MainWindow
             SetStatus(ex.Message);
             return false;
         }
-        finally {RemoveInlineLinePage();editorFinished=true;foreach(var import in modelImports)import.Dispose();initializationWatch.Cancel();definitionDirty=null;definitionEditorOwner=null;if(roadWindow?.IsVisible==true)roadWindow.Close(false);nativePreview?.Dispose();topPreview?.Dispose();assetPreview?.Dispose();lineModelCard?.Dispose();utilityModelCard?.Dispose();layoutEditor?.Dispose();upgradeEditor?.Dispose();sleeperEditor?.Dispose();foreach(var image in images)image.Dispose();}
+        finally {RemoveInlineLinePage();editorFinished=true;foreach(var import in modelImports)import.Dispose();initializationWatch.Cancel();definitionDirty=null;definitionEditorOwner=null;if(roadWindow?.IsVisible==true)roadWindow.Close(false);nativePreview?.Dispose();topPreview?.Dispose();assetPreview?.Dispose();lineModelCard?.Dispose();utilityModelCard?.Dispose();railModelCards?.Dispose();layoutEditor?.Dispose();upgradeEditor?.Dispose();sleeperEditor?.Dispose();foreach(var image in images)image.Dispose();}
         if(savedResult&&nextDraft!=null)await EditInfrastructure(nextDraft.Root,nextDraft.Family,nextDraft.Source,nextDraft,returnRoute);
         return savedResult;
     }

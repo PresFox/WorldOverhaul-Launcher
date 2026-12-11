@@ -135,7 +135,7 @@ RoadPreviewAccessory RailPreviewAssetLookup::model(void* handle,std::string id,f
 static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition& definition,
     const std::filesystem::path& config_root, const reg::CatalogueAssetRegistry& catalogue,
     const RailDescriptors& descriptors, const std::filesystem::path& media_root, float length,
-    std::string_view requested_form, float requested_bridge_height, bool class_preview = false) {
+    std::string_view requested_form, float requested_bridge_height, bool class_preview = false, TerrainPreset terrain = TerrainPreset::Flat) {
     const auto* rail=std::get_if<reg::RailDefinitionData>(&definition.domainData);
     const auto* bridge=std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
     const auto& profile=*(rail?rail->railClass:bridge->railClass);
@@ -172,8 +172,14 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const auto interval_count=std::max(class_preview?2u:1u,static_cast<unsigned>(intervals));
     std::vector<float> stations;
     for (unsigned i=0;i<=interval_count;++i) stations.push_back(-length*.5f+length*i/interval_count);
+    const bool curved=bridge&&bridge->curvedAlignment&&!class_preview;
+    const float minimum_radius=profile.bridgeMinimumCurveRadiusMeters.value_or(profile.minimumCurveRadiusMeters);
+    if(curved&&(!std::isfinite(minimum_radius)||minimum_radius<=0))
+        throw std::runtime_error("Invalid rail bridge minimum curve radius.");
+    // About 46 degrees across the specimen, relaxed when the authored minimum is larger.
+    const RailPreviewCourse course(stations,curved?std::max(minimum_radius,length/.8f):0.f);
     RoadPreviewData result;result.internal_name=definition.internalName;result.length=length;result.width=profile.trackWidthMeters;
-    result.rail_scene=true;result.bridge_scene=bridge!=nullptr;result.bridge_height=bridge_height;
+    result.rail_scene=true;result.rail_tunnel_scene=rail&&rail->tunnel;result.bridge_scene=bridge!=nullptr;result.bridge_height=bridge_height;
     const bool rails_on=profile.railProfileMaterial&&!disabled(catalogue,profile,L"RAIL_MATERIAL",L"rail_materials");
     const bool sleepers_on=!surfaces.sleeperMeshes.empty()&&!disabled(catalogue,profile,L"SLEEPER_MODEL",L"sleeper_models");
     const bool ballast_on=surfaces.ballast.normal&&!disabled(catalogue,profile,L"BALLAST_MATERIAL",L"ballast");
@@ -275,7 +281,24 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
                 if (surfaces.pole) result.accessories.push_back(descriptors.model(surfaces.pole,"rail_holder_"+std::to_string(index),0,course_height,stations[static_cast<std::size_t>(index)+1]));
     }
     if (rail&&rail->tunnel) append_tube(result,descriptors,*rail,course_height,stations,profile.sampleDistanceMeters);
-    append_rail_structures(result,definition,profile,descriptors,course_height,length);
+    if(course.curved) {
+        for(auto& output:result.layers)for(auto& v:output.vertices) {
+            const auto frame=course.at(v.z);const float c=std::cos(frame.yaw),s=std::sin(frame.yaw);
+            v.z=frame.z-v.x*s;v.x=frame.x+v.x*c;
+            const float nx=v.normal_x,tx=v.tangent_x;
+            v.normal_x=nx*c+v.normal_z*s;v.normal_z=-nx*s+v.normal_z*c;
+            v.tangent_x=tx*c+v.tangent_z*s;v.tangent_z=-tx*s+v.tangent_z*c;
+        }
+        for(auto& instance:result.accessories) {
+            const auto frame=course.at(instance.z);
+            instance.z=frame.z-instance.x*std::sin(frame.yaw);
+            instance.x=frame.x+instance.x*std::cos(frame.yaw);
+            instance.yaw_degrees+=frame.yaw*180.f/pi;
+        }
+    }
+    // Structure meshes stay rigid: their planner receives the same curved samples,
+    // rather than bending already-built decks or pillars after the fact.
+    append_rail_structures(result,definition,profile,descriptors,course_height,length,course,terrain);
     if (!class_preview&&result.layers.empty()&&result.accessories.empty()) throw std::runtime_error("Rail definition has no enabled geometry.");
     if (result.accessories.size()>4096) throw std::runtime_error("Rail model count exceeds the viewer limit.");
     return result;
@@ -283,7 +306,7 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
 RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file,const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root,const std::wstring& era,float length,
-    const std::filesystem::path& source_definition,std::string_view requested_form, float requested_bridge_height) {
+    const std::filesystem::path& source_definition,std::string_view requested_form, float requested_bridge_height, TerrainPreset terrain) {
     if (!std::isfinite(length)||length<1||length>1000) throw std::runtime_error("Rail length must be 1..1000 metres.");
     if (era!=L"default"&&era!=L"old"&&era!=L"mid"&&era!=L"late") throw std::runtime_error("Rail era must be default, old, mid or late.");
     if (requested_form!="auto"&&requested_form!="ground"&&requested_form!="surface"&&requested_form!="bridge"&&requested_form!="tunnel")
@@ -299,7 +322,7 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     if (!profiles.registry) throw std::runtime_error("Rail profiles unavailable.");
     const auto definition=reg::ReadRailPreviewDefinition(paths,definition_file,source_definition,*catalogue.registry,*profiles.registry,loader);
     return assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
-        media_root, length, requested_form, requested_bridge_height);
+        media_root, length, requested_form, requested_bridge_height, false, terrain);
 }
 
 static std::wstring configured_rail_signal_set(const std::filesystem::path& root) {

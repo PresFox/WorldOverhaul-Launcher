@@ -78,7 +78,7 @@ RoadPreviewData prepare_bridge_preview(const std::filesystem::path& config_root,
     if(!profiles.registry)throw std::runtime_error("Bridge profiles unavailable.");
     const auto definition=reg::ReadBridgePreviewDefinition(paths,definition_file,source_definition,*catalogue.registry,*profiles.registry,loader);
     if(std::holds_alternative<reg::RailBridgeDefinitionData>(definition.domainData))
-        return prepare_rail_preview(config_root,definition_file,vfx_root,media_root,era,length,source_definition,"bridge",height);
+        return prepare_rail_preview(config_root,definition_file,vfx_root,media_root,era,length,source_definition,"bridge",height,terrain_preset);
     const auto* bridge=std::get_if<reg::RoadBridgeDefinitionData>(&definition.domainData);
     if(!bridge||!bridge->primary)throw std::runtime_error("Road bridge requires a primary model.");
     const auto& limits=definition.structure;

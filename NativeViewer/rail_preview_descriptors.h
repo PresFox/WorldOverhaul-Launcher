@@ -126,6 +126,14 @@ struct RailDescriptors final : RailPreviewAssetLookup {
                 const auto model=material_role.rfind(L"MODEL");
                 if(model==std::wstring::npos)continue;
                 material_role.replace(model,5,L"MATERIAL");
+                // Road/foot tunnels pair ENTRANCE_MODEL with ENTRANCE_MATERIAL;
+                // rail FORM TUNNEL instead requires PORTAL_MATERIAL. Keep the
+                // ordinary pair when present and never replace explicit mesh
+                // material roles/overrides with this parser-contract fallback.
+                if(asset.role==L"ENTRANCE_MODEL" &&
+                    std::none_of(assets.begin(),assets.end(),[](const auto& sibling){
+                        return sibling.role==L"ENTRANCE_MATERIAL" && sibling.kind==reg::AssetKind::Material;
+                    })) material_role=L"PORTAL_MATERIAL";
             }
             for(const auto& sibling:assets) if(sibling.role==material_role &&
                 sibling.kind==reg::AssetKind::Material && sibling.nativeObject) {

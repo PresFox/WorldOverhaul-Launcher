@@ -1,7 +1,9 @@
 #pragma once
 
 #include "road_preview.h"
+#include "terrain_preset.h"
 #include "rail_preview_assets.h"
+#include "rail_preview_course.h"
 
 namespace native_viewer {
 
@@ -10,6 +12,7 @@ namespace native_viewer {
 void append_rail_structures(RoadPreviewData& result,
     const wo_infrastructure::registry::InfrastructureDefinition& definition,
     const wo_infrastructure::registry::RailClassDefinition& rail_class,
-    const RailPreviewAssetLookup& assets, float course_height, float length);
+    const RailPreviewAssetLookup& assets, float course_height, float length,
+    const RailPreviewCourse& course, TerrainPreset terrain = TerrainPreset::Flat);
 
 }

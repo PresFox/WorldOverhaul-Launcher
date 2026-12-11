@@ -416,6 +416,41 @@ void CameraController::set_bridge_asset_view(const ModelBounds& bounds,float asp
     const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
     apply_orbit(azimuth,elevation,std::max(2.f,-bounds_fit_inset(origin)*1.12f),false);
 }
+void CameraController::set_rail_definition_view(const ModelBounds& bounds,float aspect,bool icon) {
+    const float low[]{bounds.minimum.x,bounds.minimum.y,bounds.minimum.z};
+    const float high[]{bounds.maximum.x,bounds.maximum.y,bounds.maximum.z};
+    set_model_bounds(low,high,aspect,false,true);
+    for(int axis=0;axis<3;++axis)pivot_[axis]=(low[axis]+high[axis])*.5f;
+    // Mostly broadside in a wide editor pane, but close enough to read both
+    // rails and sleeper depth. Keep the complete short specimen in the frame.
+    auto subject=bounds;
+    if(icon) {
+        // A 96px catalogue icon needs a few readable sleepers and both rails.
+        subject.minimum.z=std::max(low[2],pivot_[2]-6.f);
+        subject.maximum.z=std::min(high[2],pivot_[2]+6.f);
+    }
+    const float azimuth=(icon?35.f:105.f)*pi/180,elevation=(icon?50.f:22.f)*pi/180;
+    const auto centre=orbit_pivot();
+    const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
+    const float distance=std::max(2.f,-native_viewer::bounds_fit_inset(subject,origin,aspect,.9f,1.f));
+    apply_orbit(azimuth,elevation,distance,false);
+}
+void CameraController::set_rail_tunnel_view(const ModelBounds& bounds,float aspect) {
+    const float low[]{bounds.minimum.x,bounds.minimum.y,bounds.minimum.z};
+    const float high[]{bounds.maximum.x,bounds.maximum.y,bounds.maximum.z};
+    // Retain full geometry bounds for orbit/pan, but compose the near portal and
+    // its first stretch. Nothing is cut from the production tunnel geometry.
+    set_model_bounds(low,high,aspect,false,true);
+    auto entrance=bounds;
+    entrance.maximum.z=std::min(high[2],low[2]+std::max(18.f,(high[0]-low[0])*3.f));
+    pivot_[0]=(low[0]+high[0])*.5f;pivot_[1]=(low[1]+high[1])*.5f;
+    pivot_[2]=(entrance.minimum.z+entrance.maximum.z)*.5f;
+    const float azimuth=200*pi/180,elevation=12*pi/180;
+    const auto centre=orbit_pivot();
+    const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
+    const float distance=std::max(2.f,-native_viewer::bounds_fit_inset(entrance,origin,aspect,.9f,1.f));
+    apply_orbit(azimuth,elevation,distance,false);
+}
 void CameraController::set_electricity_line_view(const ModelBounds& bounds,float aspect,bool preserve_camera) {
     const float low[]{bounds.minimum.x,bounds.minimum.y,bounds.minimum.z};
     const float high[]{bounds.maximum.x,bounds.maximum.y,bounds.maximum.z};

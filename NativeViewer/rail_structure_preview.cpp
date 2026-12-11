@@ -1,4 +1,5 @@
 #include "rail_structure_preview.h"
+#include "terrain_scene.h"
 
 #include "builder/families/rail/rail_structure.h"
 #include "builder/roads/structure_plan.h"
@@ -17,11 +18,14 @@ namespace sp = wo_infrastructure::builder::road_builder::structure_plan;
 namespace sr = wo_infrastructure::builder::road_builder::structure_records;
 namespace rail_structure = wo_infrastructure::builder::builder_core::family::rail::structure;
 
-// Like the existing straight road fixture, the definition preview sits over a
-// level ground plane. No game world, live bridge store or obstacle graph exists.
+// Sample the same preview terrain as the renderer, including the bridge channel.
+// No game world, live bridge store or obstacle graph exists.
 class PreviewTerrain final : public sp::TerrainSource {
 public:
-    float TerrainHeight(float, float) const noexcept override { return 0; }
+    explicit PreviewTerrain(TerrainPreset preset):preset_(preset) {}
+    float TerrainHeight(float x, float z) const noexcept override { return terrain_preset_height(preset_,x,z); }
+private:
+    TerrainPreset preset_;
 };
 
 std::optional<sp::MeshBounds> bounds_of(const RailPreviewAssetLookup& assets, void* mesh) {
@@ -78,9 +82,13 @@ sp::StructureInputs bridge_inputs(const reg::InfrastructureDefinition& definitio
 
 void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition& definition,
     const reg::RailBridgeDefinitionData& bridge, const reg::RailClassDefinition& rail_class,
-    const RailPreviewAssetLookup& assets, float course_height, float length) {
+    const RailPreviewAssetLookup& assets, float course_height, float length,
+    const RailPreviewCourse& course, TerrainPreset terrain_preset) {
     if (!bridge.primary) throw std::runtime_error("Rail bridge requires a primary model.");
     const auto inputs = bridge_inputs(definition, bridge, rail_class, assets);
+    // Planner water level and pillar foot floor are world heights. Publish local
+    // geometry afterwards for load_road's common +ground elevation translation.
+    const float world_course_height = course_height + preview_ground_elevation;
     sp::StructureRequest request;
     request.key = 1;
     request.manager = 1;
@@ -88,19 +96,14 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
     request.inputs = inputs;
     request.familyHeightOffsetMeters = rail_class.railBaseHeightMeters + rail_class.railProfileHeightMeters;
     request.course.halfWidthMeters = rail_class.trackWidthMeters * .5f;
-    if (!std::isfinite(rail_class.sampleDistanceMeters) || rail_class.sampleDistanceMeters <= 0)
-        throw std::runtime_error("Rail bridge sample distance must be positive.");
-    const auto intervals = static_cast<std::size_t>(std::ceil(length / rail_class.sampleDistanceMeters));
-    if (intervals == 0 || intervals > 100000)
-        throw std::runtime_error("Rail bridge sample count is outside the preview limit.");
-    for (std::size_t i = 0; i <= intervals; ++i)
-        request.course.samples.push_back({0, course_height, -length * .5f + length * static_cast<float>(i) / static_cast<float>(intervals)});
+    for (const auto& point:course.samples)
+        request.course.samples.push_back({point.x,world_course_height,point.z});
     for (auto& end : request.ends) {
         end.kind = sp::EndKind::Free;
-        end.groundSurfaceY = 0;
+        end.groundSurfaceY = preview_ground_elevation;
         end.requestedHeightMeters = course_height - request.familyHeightOffsetMeters;
     }
-    const PreviewTerrain terrain;
+    const PreviewTerrain terrain(terrain_preset);
     const auto plan = sp::PlanStructure(request, {}, terrain);
     if (!plan.valid) {
         const std::string reason = plan.refusal && plan.refusal->reason ? plan.refusal->reason : "unknown";
@@ -108,8 +111,8 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
     }
     // A caller must select a valid preview height up front: quietly clamping
     // just the structure would separate its deck from the rails above it.
-    if (std::any_of(plan.deckSamples.begin(), plan.deckSamples.end(), [course_height](const auto& p) {
-        return std::abs(p.y - course_height) > .001f;
+    if (std::any_of(plan.deckSamples.begin(), plan.deckSamples.end(), [world_course_height](const auto& p) {
+        return std::abs(p.y - world_course_height) > .001f;
     })) throw std::runtime_error("Rail bridge preview height is outside the definition's supported range.");
     const auto records = sr::Build(plan, inputs, {1, rail_class.placementMode == reg::RailPlacementMode::Metro});
     if (!plan.records.empty() && records.empty())
@@ -121,7 +124,7 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
         if (!mesh) throw std::runtime_error("Rail bridge plan references a missing structure model.");
         const float yaw = std::atan2(record.direction.x, record.direction.z) * 180.f / 3.14159265358979323846f;
         auto instance = assets.model(mesh, "rail_structure_" + std::to_string(index++),
-            record.position.x, record.position.y, record.position.z, yaw);
+            record.position.x, record.position.y - preview_ground_elevation, record.position.z, yaw);
         instance.axis_scale = {record.scale.x, record.scale.y, record.scale.z};
         instance.pitch_degrees = -std::atan2(record.direction.y,
             std::hypot(record.direction.x, record.direction.z)) * 180.f / 3.14159265358979323846f;
@@ -152,9 +155,9 @@ void append_portals(RoadPreviewData& result, const reg::RailDefinitionData& rail
 
 void append_rail_structures(RoadPreviewData& result, const reg::InfrastructureDefinition& definition,
     const reg::RailClassDefinition& rail_class, const RailPreviewAssetLookup& assets,
-    float course_height, float length) {
+    float course_height, float length, const RailPreviewCourse& course, TerrainPreset terrain) {
     if (const auto* bridge = std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData))
-        append_bridge(result, definition, *bridge, rail_class, assets, course_height, length);
+        append_bridge(result, definition, *bridge, rail_class, assets, course_height, length, course, terrain);
     else if (const auto* rail = std::get_if<reg::RailDefinitionData>(&definition.domainData); rail && rail->tunnel)
         append_portals(result, *rail, assets, course_height, length);
 }

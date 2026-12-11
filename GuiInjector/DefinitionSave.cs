@@ -24,7 +24,12 @@ internal sealed class DefinitionSave
         return Task.Run(()=> {
             if(era is not ("default" or "old" or "mid" or "late"))throw new IOException("Unknown viewing era.");
             string runtime=Directory.GetParent(root)!.Parent!.FullName;
-            string staging=Path.Combine(Path.GetTempPath(),"WorldOverhaul-costs-"+Guid.NewGuid().ToString("N"));
+            // Like Save, keep copied definition/profile assets beside the runtime.
+            // The native reader expresses their C3D paths relative to game media;
+            // Windows TEMP may be on a different drive and has no relative path.
+            string stagingRoot=Path.Combine(runtime,"cache/gui_injector/definition-costs");
+            string operation=Guid.NewGuid().ToString("N");
+            string staging=Configuration.Within(stagingRoot,operation);
             string config=Path.Combine(staging,"config");
             try {
                 string candidate=Configuration.Within(config,Path.GetRelativePath(root,source))+".candidate.bak";
@@ -45,7 +50,9 @@ internal sealed class DefinitionSave
                 string error=stderr.GetAwaiter().GetResult();stdout.GetAwaiter().GetResult();
                 if(process.ExitCode!=0)throw new IOException(error.Trim());
                 return File.ReadAllText(report);
-            } finally {if(Directory.Exists(staging))Directory.Delete(staging,true);}
+            } finally {
+                if(Directory.Exists(staging)&&Path.GetFullPath(staging)==Configuration.Within(stagingRoot,operation))Directory.Delete(staging,true);
+            }
         });
     }
     private readonly string root,source,original,text,family;

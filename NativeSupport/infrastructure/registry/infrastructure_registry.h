@@ -495,6 +495,8 @@ struct RailClassDefinition {
     bool allowSplitAndMerge{};
     bool constructionWithoutTrackBuilder{};
     bool bridgeCanCrossBuildings{};
+    // Class bridge side clearance in metres, nonnegative; default zero.
+    float bridgeBuildingSideClearanceMeters{};
     std::wstring badgeFilename;
     std::wstring badgeRelativePath;
     C3DAPI_TEXTURE* badge{};

@@ -665,7 +665,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::string road_path;std::filesystem::path road_source_path;std::vector<std::string> road_lights;
         // Road and rail previews share resource owners; this tag identifies
         // the active definition without maintaining a second scene lifecycle.
-        bool rail_loaded=false,bridge_loaded=false,footpath_loaded=false;
+        bool rail_loaded=false,bridge_loaded=false,footpath_loaded=false,rail_tunnel_loaded=false;
         std::vector<native_viewer::ModelInstanceState> road_base_instances;
         std::array<std::vector<native_viewer::ModelInstanceState>,3> road_citizen_instances;
         std::vector<std::string> road_user_diagnostics;
@@ -898,7 +898,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             // preceding draft even when the old geometry remains visible.
             clear_edit_targets();footpath_loaded=false;
             auto data=class_preview?std::move(*class_preview):is_bridge?native_viewer::prepare_bridge_preview(runtime/"config/infrastructure",file,runtime/"vfx/infrastructure",root/"media_soviet",era,length,source_file,requested_bridge_height,scene.terrain_preset())
-                :is_rail?native_viewer::prepare_rail_preview(runtime/"config/infrastructure",file,runtime/"vfx/infrastructure",root/"media_soviet",era,length,source_file,form)
+                :is_rail?native_viewer::prepare_rail_preview(runtime/"config/infrastructure",file,runtime/"vfx/infrastructure",root/"media_soviet",era,length,source_file,form,6.f,scene.terrain_preset())
                 :native_viewer::prepare_road_preview(runtime/"config/infrastructure",file,runtime/"vfx/infrastructure",root/"media_soviet",era,length,source_file,junction_scene,staged_junction_catalogue);
             const bool rail_geometry=is_rail||data.rail_scene;
             const bool structure_geometry=rail_geometry||data.bridge_scene;
@@ -1037,7 +1037,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     billboards.add(b);road_lights.push_back(b.id);
                     if(!b.managed_road_lamp)road_light_states.push_back(b);}}
             road_path=file.string();road_source_path=source_file;road_era=era;road_length=length;road_junction_scene=junction_scene;
-            rail_loaded=rail_geometry;bridge_loaded=is_bridge;
+            rail_loaded=rail_geometry;bridge_loaded=is_bridge;rail_tunnel_loaded=data.rail_tunnel_scene;
             bridge_walk_profile.clear();
             if(is_bridge)for(const auto& layer:data.layers)if(layer.road_user_surface)for(const auto& vertex:layer.vertices) {
                 const auto [entry,inserted]=bridge_walk_profile.emplace(vertex.z,vertex.y);
@@ -1063,19 +1063,24 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 fitted.set_junction_asset_view(*junction_bounds,float(width)/height);
             }
+            else if(rail_geometry&&!class_preview) {
+                if(data.bridge_scene)fitted.set_bridge_asset_view(camera_bounds,float(width)/height);
+                else if(data.rail_tunnel_scene)fitted.set_rail_tunnel_view(camera_bounds,float(width)/height);
+                else fitted.set_rail_definition_view(camera_bounds,float(width)/height);
+            }
             else if(bridge_crossing)fitted.set_bridge_view(float(width)/height);
             else fitted.set_model_bounds(low,high,float(width)/height,!initial_top,true,controller.mode()==native_viewer::CameraMode::CenterOrbit);
-            if(initial_top&&!bridge_crossing&&!catalogue_junction){
+            if(initial_top&&!bridge_crossing&&!catalogue_junction&&(!rail_geometry||class_preview)){
                 const float surface_low[]{main_surface_bounds.minimum.x,main_surface_bounds.minimum.y,main_surface_bounds.minimum.z};
                 const float surface_high[]{main_surface_bounds.maximum.x,main_surface_bounds.maximum.y,main_surface_bounds.maximum.z};
                 fitted.set_top_road_view(surface_low,surface_high);
             }
             reset_camera=fitted.camera();
-            if(junction_bounds){if(!preserve_current_view)controller=fitted;}
+            if(junction_bounds||(rail_geometry&&!class_preview)){if(!preserve_current_view)controller=fitted;}
             else if(bridge_crossing)controller.set_bridge_view(float(width)/height,true);
             else controller.set_model_bounds(low,high,float(width)/height,false,true,controller.mode()==native_viewer::CameraMode::CenterOrbit);
             road_surface_bounds=main_surface_bounds;footpath_loaded=data.footpath_scene;
-            if(!explicit_camera&&!preserve_current_view){auto initial=reset_camera;if(ground_mode||editor_mode)initial.pitch=0;controller.set_camera(initial);}
+            if(!explicit_camera&&!preserve_current_view){auto initial=reset_camera;if((ground_mode||editor_mode)&&(!rail_geometry||class_preview))initial.pitch=0;controller.set_camera(initial);}
             scene.set_camera(controller.camera());
             if(!rail_geometry){
                 road_edit_targets=std::move(data.edit_targets);
@@ -1305,11 +1310,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         };
         const auto capture_catalogue_preview=[&](const Json& request,std::int64_t id,Json& response,const std::string& command) {
             const bool road_surface=command=="captureRoadSurfacePreview";
+            const bool rail_definition=command=="captureRailDefinitionPreview";
             const bool light_top=command=="captureLightTop";
             const bool model_side=command=="captureModelSide";
             const bool model_plate=light_top||model_side;
             const bool light_side=command=="captureLightSide";
-            const bool active=road_surface?surface_preview_active():asset_preview_revision==road_scene_revision;
+            const bool active=rail_definition ? rail_loaded&&!road_path.empty()&&rail_class_preview_revision!=road_scene_revision
+                :road_surface?surface_preview_active():asset_preview_revision==road_scene_revision;
             if(!active||request.at("sceneRevision").as_int64()!=static_cast<std::int64_t>(road_scene_revision))
                 throw std::runtime_error("The catalogue preview has changed. Wait for the selected asset before taking its picture.");
             const auto size=dimension(request,"size");
@@ -1324,7 +1331,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             auto capture_camera=road_surface?native_viewer::road_surface_preview_camera():prior_camera;
             const bool junction_capture=command=="captureAssetPreview"&&junction_asset_active();
             const bool restore_signal_override=junction_capture&&junction_signal_selection.has_value();
-            if(junction_capture){
+            if(rail_definition){
+                if(!road_surface_bounds)throw std::runtime_error("Rail preview has no framing bounds");
+                auto fitted=controller;fitted.set_mode("center-orbit");
+                if(bridge_loaded)fitted.set_bridge_asset_view(*road_surface_bounds,1.f);
+                else if(rail_tunnel_loaded)fitted.set_rail_tunnel_view(*road_surface_bounds,1.f);
+                else fitted.set_rail_definition_view(*road_surface_bounds,1.f,true);
+                capture_camera=fitted.camera();
+            }else if(junction_capture){
                 auto fitted=controller;
                 fitted.set_mode("center-orbit");
                 fitted.set_junction_asset_view(*junction_asset_bounds,1.f);
@@ -1641,27 +1655,34 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     const auto era=request.find("era")?request.string_at("era"):"default";
                     const auto source=request.find("sourceDefinition")?std::filesystem::u8path(request.string_at("sourceDefinition")):std::filesystem::path{};
                     const auto form=request.find("form")?request.string_at("form"):"auto";
-                    load_road(std::filesystem::u8path(request.string_at("definition")),std::wstring(era.begin(),era.end()),request.find("length")?number(request,"length"):200.f,request.find("preserveView")&&request.at("preserveView").as_bool(),source,false,true,form);reset_input();
+                    load_road(std::filesystem::u8path(request.string_at("definition")),std::wstring(era.begin(),era.end()),request.find("length")?number(request,"length"):200.f,request.find("preserveView")&&request.at("preserveView").as_bool(),source,false,true,form);response.set("roadSceneRevision",Json::Integer(road_scene_revision));reset_input();
                 }
                 else if(command=="setRailEra"){
                     const auto era=request.string_at("era");
                     if(road_path.empty()||!rail_loaded||bridge_loaded||rail_class_preview_revision==road_scene_revision)
                         throw std::runtime_error("No standalone rail definition is loaded");
-                    load_road(std::filesystem::u8path(road_path),std::wstring(era.begin(),era.end()),rail_length,true,road_source_path,false,true,rail_form);reset_input();
+                    load_road(std::filesystem::u8path(road_path),std::wstring(era.begin(),era.end()),rail_length,true,road_source_path,false,true,rail_form);response.set("roadSceneRevision",Json::Integer(road_scene_revision));reset_input();
                 }
                 else if(command=="loadBridge"){
                     const auto era=request.find("era")?request.string_at("era"):"default";
                     const auto source=request.find("sourceDefinition")?std::filesystem::u8path(request.string_at("sourceDefinition")):std::filesystem::path{};
                     load_road(std::filesystem::u8path(request.string_at("definition")),std::wstring(era.begin(),era.end()),request.find("length")?number(request,"length"):200.f,
-                        request.find("preserveView")&&request.at("preserveView").as_bool(),source,false,false,"auto",true,request.find("height")?number(request,"height"):6.f);reset_input();
+                        request.find("preserveView")&&request.at("preserveView").as_bool(),source,false,false,"auto",true,request.find("height")?number(request,"height"):6.f);response.set("roadSceneRevision",Json::Integer(road_scene_revision));reset_input();
                 }
                 else if(command=="setBridgeEra"){
                     if(road_path.empty()||!bridge_loaded)throw std::runtime_error("No bridge is loaded");
                     const auto era=request.string_at("era");
-                    load_road(std::filesystem::u8path(road_path),std::wstring(era.begin(),era.end()),bridge_length,true,road_source_path,false,false,"auto",true,bridge_height);reset_input();
+                    load_road(std::filesystem::u8path(road_path),std::wstring(era.begin(),era.end()),bridge_length,true,road_source_path,false,false,"auto",true,bridge_height);response.set("roadSceneRevision",Json::Integer(road_scene_revision));reset_input();
                 }
                 else if(command=="resetView"){
                     if(junction_asset_active())set_junction_overview();
+                    else if(rail_loaded&&rail_class_preview_revision!=road_scene_revision&&road_surface_bounds){
+                        if(ground_mode||editor_mode)change_camera_mode("center-orbit");
+                        if(bridge_loaded)controller.set_bridge_asset_view(*road_surface_bounds,float(width)/height);
+                        else if(rail_tunnel_loaded)controller.set_rail_tunnel_view(*road_surface_bounds,float(width)/height);
+                        else controller.set_rail_definition_view(*road_surface_bounds,float(width)/height);
+                        reset_camera=controller.camera();ground_return_camera.reset();
+                    }
                     else if(electricity_line_active()){
                         if(ground_mode||editor_mode)change_camera_mode("center-orbit");
                         controller.set_electricity_line_view(*electricity_line_bounds,float(width)/height);
@@ -1937,7 +1958,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 else if(command=="captureFootpathIcon"){
                     capture_footpath_icon(request,candidate.as_int64(),response);
                 }
-                else if(command=="captureRoadSurfacePreview"||command=="captureAssetPreview"||command=="captureLightSide"||command=="captureLightTop"||command=="captureModelSide"){
+                else if(command=="captureRoadSurfacePreview"||command=="captureAssetPreview"||command=="captureRailDefinitionPreview"||command=="captureLightSide"||command=="captureLightTop"||command=="captureModelSide"){
                     capture_catalogue_preview(request,candidate.as_int64(),response,command);
                 }
                 else if(command=="captureEditorFrame"){
@@ -1994,7 +2015,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     const auto w=dimension(request,"width"),h=dimension(request,"height");
                     if(w!=width||h!=height){
                         const auto prior_camera=controller.camera();
-                        const bool at_reset=!ground_mode&&!editor_mode&&
+                        const bool at_reset=((!ground_mode&&!editor_mode)||(rail_loaded&&rail_class_preview_revision!=road_scene_revision))&&
                             std::abs(prior_camera.x-reset_camera.x)<.001f&&std::abs(prior_camera.y-reset_camera.y)<.001f&&
                             std::abs(prior_camera.z-reset_camera.z)<.001f&&std::abs(prior_camera.yaw-reset_camera.yaw)<.00001f&&
                             std::abs(prior_camera.pitch-reset_camera.pitch)<.00001f;
@@ -2008,7 +2029,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         try{initialize_renderer(w,h);}
                         catch(...){running=false;throw;}
                         width=w;height=h;controller.set_aspect_ratio(float(width)/height);
-                        if(electricity_line_active()){
+                        if(rail_loaded&&rail_class_preview_revision!=road_scene_revision&&road_surface_bounds){
+                            auto fitted=controller;
+                            if(ground_mode||editor_mode)fitted.set_mode("center-orbit");
+                            if(bridge_loaded)fitted.set_bridge_asset_view(*road_surface_bounds,float(width)/height);
+                            else if(rail_tunnel_loaded)fitted.set_rail_tunnel_view(*road_surface_bounds,float(width)/height);
+                            else fitted.set_rail_definition_view(*road_surface_bounds,float(width)/height);
+                            reset_camera=fitted.camera();
+                            if(at_reset)controller=fitted;
+                        }else if(electricity_line_active()){
                             auto fitted=controller;
                             if(ground_mode||editor_mode)fitted.set_mode("center-orbit");
                             fitted.set_electricity_line_view(*electricity_line_bounds,float(width)/height);
@@ -2075,6 +2104,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("focusJunctionElement"));
             capabilities.push(Json::String("setJunctionSignalPhase"));
             capabilities.push(Json::String("captureAssetPreview"));
+            capabilities.push(Json::String("captureRailDefinitionPreview"));
             capabilities.push(Json::String("captureLightSide"));
             capabilities.push(Json::String("captureLightTop"));
             capabilities.push(Json::String("captureModelSide"));

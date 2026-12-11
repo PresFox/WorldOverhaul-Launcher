@@ -85,7 +85,7 @@ struct RoadPreviewData {
     std::wstring internal_name;
     float length{},width{};
     bool junction_scene{},footpath_scene{};
-    bool bridge_scene{},rail_scene{};
+    bool bridge_scene{},rail_scene{},rail_tunnel_scene{};
     float bridge_height{};
     // Illustrative crossings in the editor only; stations use the centred road
     // coordinate. Nothing here registers a junction or changes the definition.

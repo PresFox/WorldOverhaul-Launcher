@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -30,7 +30,7 @@ public enum NativeViewerSeason { Spring, SummerFall, Winter }
 public enum NativeViewerEra { Old, Mid, Late }
 public enum NativeViewerModelShaderProfile { Generic, Infrastructure, Sleeper, Vehicle }
 public enum NativeViewerSurfaceShaderProfile { Road, BridgeDeck, RailBallast, RailTrack, RailRibbon, RailWire, Wire, Fence }
-public enum NativeViewerTerrainPreset { Flat, River, Coast, Bridge, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder, BridgeAsset }
+public enum NativeViewerTerrainPreset { Flat, River, Coast, Bridge, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder, BridgeAsset, ElectricityLine }
 /// <summary>Explicit water override. A null startup option keeps the terrain preset's default.</summary>
 public readonly record struct NativeViewerWater(bool Enabled, float Level = 0);
 public readonly record struct NativeViewerVector(float X, float Y, float Z);
@@ -155,6 +155,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
     };
     static string TerrainPresetToken(NativeViewerTerrainPreset preset) => preset switch {
         NativeViewerTerrainPreset.Flat => "flat",
+        NativeViewerTerrainPreset.ElectricityLine => "electricity-line",
         NativeViewerTerrainPreset.River => "river",
         NativeViewerTerrainPreset.Coast => "coast",
         NativeViewerTerrainPreset.Bridge => "bridge",
@@ -370,6 +371,11 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<byte[]> CaptureAssetPreviewAsync(long sceneRevision, CancellationToken token = default) =>
         CaptureCataloguePreviewAsync("captureAssetPreview",sceneRevision,token);
 
+    /// <summary>Photographs the loaded finished rail or rail bridge, fitted to a square frame.
+    /// Rejects stale revisions and restores the editor camera after capture.</summary>
+    public Task<byte[]> CaptureRailDefinitionPreviewAsync(long sceneRevision, CancellationToken token = default) =>
+        CaptureCataloguePreviewAsync("captureRailDefinitionPreview", sceneRevision, token);
+
     public Task<byte[]> CaptureLightSideAsync(long sceneRevision, CancellationToken token = default) =>
         CaptureCataloguePreviewAsync("captureLightSide",sceneRevision,token);
 
@@ -507,8 +513,19 @@ public sealed class NativeViewerClient : IAsyncDisposable
         var values = new Dictionary<string, object> { ["definition"] = Path.GetFullPath(definition),
             ["era"] = RailEraToken(era), ["length"] = RailLengthValue(length), ["form"] = RailFormToken(form), ["preserveView"] = preserveView };
         if (sourceDefinition is not null) values["sourceDefinition"] = Path.GetFullPath(sourceDefinition);
-        return SendAsync("loadRail", values, token);
+        return SendRailSceneAsync("loadRail", values, token);
     }
+    async Task<JsonElement> SendRailSceneAsync(string command, object values, CancellationToken token)
+    {
+        var response = await SendAsync(command, values, token);
+        if (!response.TryGetProperty("roadSceneRevision", out var revision) ||
+            !revision.TryGetInt64(out long value) || value <= 0)
+            throw new IOException("The native rail preview did not acknowledge its scene revision.");
+        // The shared response reader publishes this before completing SendAsync.
+        // Require the same explicit contract for every rail/bridge load and era change.
+        return response;
+    }
+
     public Task<JsonElement> ClearRailAsync(CancellationToken token = default) => SendAsync("clearRail", cancellationToken: token);
     public Task<JsonElement> SetRailClassPreviewAsync(string profileFile, string classId, string era,
         IReadOnlyList<NativeViewerRailCatalogueDraft> catalogueDrafts, string section, bool preserveView, string? tramPoleId,
@@ -523,7 +540,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<JsonElement> SetRailEraAsync(NativeViewerEra era, CancellationToken token = default) =>
         SetRailEraAsync(era.ToString().ToLowerInvariant(), token);
     public Task<JsonElement> SetRailEraAsync(string era, CancellationToken token = default) =>
-        SendAsync("setRailEra", new { era = RailEraToken(era) }, token);
+        SendRailSceneAsync("setRailEra", new { era = RailEraToken(era) }, token);
     /// <summary>Loads a road or rail bridge definition, replacing the model/road/rail preview. Height is clamped natively to the authored range.</summary>
     public Task<JsonElement> LoadBridgeAsync(string definition, string era = "default", float length = 200, float height = 6,
         CancellationToken token = default, string? sourceDefinition = null, bool preserveView = false)
@@ -532,13 +549,13 @@ public sealed class NativeViewerClient : IAsyncDisposable
             ["era"] = BridgeEraToken(era), ["length"] = BridgeLengthValue(length), ["height"] = BridgeHeightValue(height),
             ["preserveView"] = preserveView };
         if (sourceDefinition is not null) values["sourceDefinition"] = Path.GetFullPath(sourceDefinition);
-        return SendAsync("loadBridge", values, token);
+        return SendRailSceneAsync("loadBridge", values, token);
     }
     public Task<JsonElement> ClearBridgeAsync(CancellationToken token = default) => SendAsync("clearBridge", cancellationToken: token);
     public Task<JsonElement> SetBridgeEraAsync(NativeViewerEra era, CancellationToken token = default) =>
         SetBridgeEraAsync(era.ToString().ToLowerInvariant(), token);
     public Task<JsonElement> SetBridgeEraAsync(string era, CancellationToken token = default) =>
-        SendAsync("setBridgeEra", new { era = BridgeEraToken(era) }, token);
+        SendRailSceneAsync("setBridgeEra", new { era = BridgeEraToken(era) }, token);
     public Task<JsonElement> ResetViewAsync(CancellationToken token = default) => SendAsync("resetView", cancellationToken: token);
     public Task<JsonElement> ListTreeTypesAsync(CancellationToken token = default) => SendAsync("listTreeTypes", cancellationToken: token);
     static object Tree(NativeViewerTree tree) => new { id = tree.Id, type = tree.Type, position = Vector(tree.Position) };

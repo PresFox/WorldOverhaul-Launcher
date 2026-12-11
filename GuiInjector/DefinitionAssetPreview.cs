@@ -12,6 +12,7 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
 {
     readonly DefinitionDraft draft;
     readonly NativeAssetPreview preview;
+    readonly RailDefinitionPreview? railPreview;
     readonly ComboBox selection = new() { Name="DefinitionPreviewAsset", HorizontalAlignment=HorizontalAlignment.Stretch };
     readonly TextBlock status = new() { TextWrapping=Avalonia.Media.TextWrapping.Wrap, FontSize=12 };
     readonly Action<string> log;
@@ -20,7 +21,7 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
     bool refreshing, refreshQueued, disposed;
     string currentEra="default";
     string? utilityScene;
-    static bool HasAssembledScene(string family) => family=="electricity" || UtilityDefinitionSettings.Supports(family);
+    static bool HasAssembledScene(string family) => family is "electricity" or "rails" or "rail_bridges" || UtilityDefinitionSettings.Supports(family);
     string? shownId;
     (string Era,string? Model,string? Variant,string? Distance,string Category,string Subcategory,
         string? Burial,string? Sampling,string? PortalThreshold)? lineScene;
@@ -28,7 +29,9 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
     internal DefinitionAssetPreview(DefinitionDraft draft,string gameRoot,bool headless,Action<string> log,string era="default")
     {
         this.draft=draft;this.log=log;Name="DefinitionAssetPreview";
-        preview=new NativeAssetPreview(gameRoot,headless);
+        bool rail=draft.Family is "rails" or "rail_bridges";
+        preview=new NativeAssetPreview(gameRoot,headless||rail);
+        if(rail)railPreview=new RailDefinitionPreview(draft,gameRoot,headless,log);
         if(HasAssembledScene(draft.Family)) {
             status.IsVisible=false;
             SetDock(status,Dock.Top);Children.Add(status);
@@ -39,7 +42,7 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
             preview.Height=280;
             selection.SelectionChanged+=(_,_)=>{if(!refreshing)Show();};
         }
-        Children.Add(preview);
+        Children.Add(railPreview is {} railControl ? railControl : preview);
         Refresh(era);
         if(HasAssembledScene(draft.Family))draft.TextChanged+=QueueRefresh;
     }
@@ -58,6 +61,10 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
         currentEra=era;
         string? previous=(selection.SelectedItem as DefinitionPreviewAsset)?.Id;
         try {
+            if(railPreview!=null) {
+                railPreview.Refresh(era,reloadModel);
+                return;
+            }
             if(draft.Family=="electricity") {
                 var key=(era,draft.Get("ELECTRICITY_MODEL"),draft.Get("ELECTRICITY_VARIANT"),draft.Get("PILLAR_DISTANCE"),
                     draft.Flag("CATEGORY_"),draft.Flag("SUBCATEGORY_"),draft.Get("UNDERGROUND_OFFSET"),draft.Get("SAMPLE_DISTANCE"),draft.Get("PORTAL_TERRAIN_THRESHOLD"));
@@ -87,6 +94,7 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
     internal Task<byte[]> CaptureModelPreviewAsync()
     {
         Refresh(currentEra);
+        if(railPreview!=null)return railPreview.CaptureModelPreviewAsync();
         if (utilityScene == null)
             throw new InvalidOperationException("Choose a valid model before generating an icon.");
         return preview.CaptureModelPreviewAsync();
@@ -107,6 +115,7 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
         if(disposed)return;
         disposed=true;
         draft.TextChanged-=QueueRefresh;
+        railPreview?.Dispose();
         preview.Dispose();
         // The native host owns immutable copies before upload. Deferred reads may still
         // be staging; deleting source scratch is best-effort and never affects authored files.

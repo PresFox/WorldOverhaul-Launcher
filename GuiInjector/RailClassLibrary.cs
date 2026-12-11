@@ -34,7 +34,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
     private readonly string path=Configuration.Within(runtimeRoot,"config/infrastructure/rails/profiles/rail_classes.ini");
     private static readonly Regex Blocks=new(@"(?ms)^[\t ]*\$RAIL_CLASS_PROFILE[\t ]+([^\r\n]+)\r?\n.*?^[\t ]*\$RAIL_CLASS_PROFILE_ADD[\t ]*(?:\r?\n|$)");
     private static readonly Regex Token=new(@"^[A-Za-z0-9_]+$");
-    internal static readonly string[] NumericSettings=["SLEEPER_DISTANCE","BALLAST_HEIGHT","BALLAST_EDGE_HEIGHT","SLEEPER_HEIGHT","RAIL_BASE_HEIGHT","RAIL_PROFILE_HEIGHT","RAIL_PROFILE_HALF_WIDTH","MIN_BRIDGE_HEIGHT","CATANARY_DISTANCE","CATENARY_OFFSET","SAMPLE_DISTANCE","MAX_SAMPLE_TURN_ANGLE","INITIAL_CURVE_RADIUS","MAXIMUM_SELECTABLE_RADIUS","METRO_STRIP_INNER_OFFSET","METRO_STRIP_LOWER_HEIGHT","METRO_STRIP_OUTER_OFFSET","METRO_STRIP_UPPER_HEIGHT","METRO_WALL_HEIGHT","METRO_WALL_OFFSET","METRO_WALL_VERTICAL_OFFSET"];
+    internal static readonly string[] NumericSettings=["SLEEPER_DISTANCE","BALLAST_HEIGHT","BALLAST_EDGE_HEIGHT","SLEEPER_HEIGHT","RAIL_BASE_HEIGHT","RAIL_PROFILE_HEIGHT","RAIL_PROFILE_HALF_WIDTH","MIN_BRIDGE_HEIGHT","BRIDGE_BUILDING_SIDE_CLEARANCE","CATANARY_DISTANCE","CATENARY_OFFSET","SAMPLE_DISTANCE","MAX_SAMPLE_TURN_ANGLE","INITIAL_CURVE_RADIUS","MAXIMUM_SELECTABLE_RADIUS","METRO_STRIP_INNER_OFFSET","METRO_STRIP_LOWER_HEIGHT","METRO_STRIP_OUTER_OFFSET","METRO_STRIP_UPPER_HEIGHT","METRO_WALL_HEIGHT","METRO_WALL_OFFSET","METRO_WALL_VERTICAL_OFFSET"];
     internal static readonly string[] BooleanSettings=["ALLOW_SPLIT_AND_MERGE","CONSTRUCTION_WITHOUT_TRACK_BUILDER","BRIDGE_CAN_CROSS_BUILDINGS"];
     internal static readonly string[] AssetSettings=["RAIL_TEXTURE","BALLAST_MATERIAL","RAIL_MATERIAL","SLEEPER_MODEL","SLEEPER_MATERIAL","CATANARY_SET","WIRE_MATERIAL","SIGNAL_MODEL","BADGE","UPGRADE_CATEGORY","FORM_SUPPORT","COMPATIBLE_CONNECTION"];
     internal IReadOnlyList<string> Choices(string key)
@@ -102,6 +102,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
         foreach(var pair in d.Settings) {
             if(pair.Value.Any(c=>c is '\r' or '\n' or '\0'))throw new InvalidDataException("Invalid value for "+pair.Key);
             if(NumericSettings.Contains(pair.Key)&&(!double.TryParse(pair.Value,NumberStyles.Float,CultureInfo.InvariantCulture,out var n)||!double.IsFinite(n)||Math.Abs(n)>float.MaxValue))throw new InvalidDataException("Enter a finite number for "+pair.Key);
+            if(pair.Key=="BRIDGE_BUILDING_SIDE_CLEARANCE"&&double.Parse(pair.Value,CultureInfo.InvariantCulture)<0)throw new InvalidDataException("Bridge building side clearance must be zero or greater.");
             if(BooleanSettings.Contains(pair.Key)&&pair.Value is not ("0" or "1"))throw new InvalidDataException("Choose on or off for "+pair.Key);
         }
         if(string.IsNullOrWhiteSpace(name)||name.Length>120||name.Any(char.IsControl)||name.Contains('"'))throw new InvalidDataException("Enter a name of up to 120 characters without double quotes.");

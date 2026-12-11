@@ -1,3 +1,24 @@
+## Rail and rail bridge definition editors (11 December 2026)
+
+The shared two-tab editor keeps the native preview below both settings and
+construction cost. Track previews use a 64 m specimen. Rail bridges use a
+200 m river crossing, the class and definition geometry, and the structure
+planner. Curved spans use the same course for track, equipment and supports.
+Tunnel previews look into the entrance. Generate icon captures the staged
+scene. Class assets and definition-local model/material pairs are identified
+separately. Cost projection stages connection artwork on the runtime volume.
+
+The launcher, Building Editor client, native viewer and definition validator
+were built and deployed to gameDev. All 36 installed definitions passed native
+validation. Thirty-five assembled in the offline native preview checks. The
+disabled surface Maglev definition requests a form its bridge-only class
+does not support. Eleven representative definitions rendered on both tabs
+using C3D on a private desktop. An additional camera and icon check covered
+wood track, the standard tunnel and a curved bridge. Save/reopen passed for
+six rail definitions and eight utility cases. The editor-token suite passed,
+including the monorail profile. The launcher family browser and direct editor
+entry points were exercised. Testing ran outside the game.
+
 ## Utility definition editors (11 December 2026)
 
 Water, sewage, heating, industrial pipes, aggregate conveyors, bulk conveyors

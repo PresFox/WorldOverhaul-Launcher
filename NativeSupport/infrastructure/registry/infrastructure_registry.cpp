@@ -993,12 +993,14 @@ bool LoadRailClasses(const fs::path& path, std::vector<RailClassDefinition>& out
             }
             continue;
         }
-        if (active && (directive.token == L"MIN_BRIDGE_HEIGHT" || directive.token == L"FORM_SUPPORT")) {
+        if (active && (directive.token == L"MIN_BRIDGE_HEIGHT" || directive.token == L"BRIDGE_BUILDING_SIDE_CLEARANCE" ||
+                directive.token == L"FORM_SUPPORT")) {
             bool valid = active->optionalFields.insert(directive.token).second;
-            if (directive.token == L"MIN_BRIDGE_HEIGHT") {
+            if (directive.token != L"FORM_SUPPORT") {
                 const auto value = directive.arguments.size() == 1 ? ParseFloat(directive.arguments.front()) : std::nullopt;
                 valid = valid && value && *value >= 0.0f;
-                if (valid) active->value.minBridgeHeight = *value;
+                if (valid) (directive.token == L"MIN_BRIDGE_HEIGHT" ? active->value.minBridgeHeight :
+                    active->value.bridgeBuildingSideClearanceMeters) = *value;
             } else {
                 valid = valid && !directive.arguments.empty() && directive.arguments.size() <= 3;
                 std::vector<RailForm> forms;
@@ -1014,7 +1016,7 @@ bool LoadRailClasses(const fs::path& path, std::vector<RailClassDefinition>& out
             }
             if (!valid) {
                 Issue(issues, path, directive.line, active->value.internalName + L" -> $" + directive.token +
-                    (directive.token == L"MIN_BRIDGE_HEIGHT" ? L" expects one finite nonnegative number and may occur once" :
+                    (directive.token != L"FORM_SUPPORT" ? L" expects one finite nonnegative number and may occur once" :
                         L" expects 1-3 distinct SURFACE, BRIDGE or TUNNEL values and may occur once"));
                 active->invalid = true;
             }

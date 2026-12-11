@@ -7,6 +7,26 @@ int ValidateEditorDefinition(const std::filesystem::path&, const std::filesystem
     const std::wstring&, bool);
 }
 int main() {
+    for (const auto& [extra, expected] : std::vector<std::pair<std::string, bool>>{
+        {"$BRIDGE_BUILDING_SIDE_CLEARANCE 0\n",true},
+        {"$BRIDGE_BUILDING_SIDE_CLEARANCE 1\n",true},
+        {"$BRIDGE_BUILDING_SIDE_CLEARANCE -1\n",false},
+        {"$BRIDGE_BUILDING_SIDE_CLEARANCE nan\n",false},
+        {"$BRIDGE_BUILDING_SIDE_CLEARANCE inf\n",false},
+        {"$BRIDGE_BUILDING_SIDE_CLEARANCE 1\n$BRIDGE_BUILDING_SIDE_CLEARANCE 1\n",false}}) {
+        reg::testing::RegistryFixture fixture;
+        fixture.RailClasses();
+        const auto path=fixture.root/"config/rails/profiles/rail_classes.ini";
+        std::ifstream input(path);
+        std::string text((std::istreambuf_iterator<char>(input)),{}); input.close();
+        text.insert(text.find("$RAIL_CLASS_PROFILE_ADD"),extra);
+        fixture.Write("config/rails/profiles/rail_classes.ini",text);
+        const auto result=reg::testing::BuildFixtureRegistry(fixture.Paths());
+        const auto* profile=result.registry?result.registry->FindRailClass(L"CONVENTIONAL"):nullptr;
+        if((profile!=nullptr)!=expected) return 91;
+        if(profile&&profile->bridgeBuildingSideClearanceMeters!=(extra.find(" 0")!=std::string::npos?0.0f:1.0f))return 92;
+    }
+    std::cout<<"6 rail class building side clearance cases passed\n";
     struct Case { const char* extra; bool bridge; bool valid; };
     const Case cases[] = {
         {"",true,true},

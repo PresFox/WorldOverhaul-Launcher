@@ -33,6 +33,16 @@ The native viewer renders a representative run beneath both tabs. Construction
 cost contains the recipe and cost modifier. Aggregate and bulk conveyors take
 their recipes from their catalogue entry for the selected era.
 
+## Rail and rail bridge definitions
+
+Choose a rail class to set the gauge and inherited track assets. Expand
+**Inherited track assets** to inspect them. Definition-owned models, including
+tunnel portals, bridge decks and pillars, appear separately in Definition
+settings. **Change model** opens the local asset controls. Bridge grade and
+turn radius come from the selected class. The preview stays visible while you
+edit settings or construction costs, and **Generate icon** photographs the
+assembled draft. Save writes the definition and its local assets.
+
 ## Verification carried forward
 
 On 5 December 2026 the new checkout's development build paths were checked for
