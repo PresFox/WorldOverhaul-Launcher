@@ -1,5 +1,10 @@
 ## Electricity line editor (11 December 2026)
 
+Definition settings shows the selected model's picture, dimensions and wire
+count alongside a compatible model picker. Capacity, pillar distance and
+placement clearance are editable here. Advanced settings holds the remaining
+geometry controls. End heights and pillar end clearance are hidden.
+
 Both tabs share a pinned native viewer below the scrollable settings. Overhead
 lines show three pylons and two wired spans at the definition's spacing. The
 catalogue supplies the wire attachment points and materials. Underground lines

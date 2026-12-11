@@ -153,9 +153,9 @@ internal static class DefinitionPreviewAssets
     {
         internal JsonElement Entry=>EntryData;
     }
-    internal static CatalogueAsset? Find(string runtime,string catalogue,string reference)
+    internal static CatalogueAsset? Find(string runtime,string catalogue,string reference,IReadOnlyList<CatalogueFile>? files=null)
     {
-        foreach(var file in CatalogueFiles.Read(runtime,catalogue))foreach(var entry in file.Entries.EnumerateArray())
+        foreach(var file in files??CatalogueFiles.Read(runtime,catalogue))foreach(var entry in file.Entries.EnumerateArray())
             if(CatalogueIdentity.Reference(entry)==reference)
                 return new(Configuration.Within(file.Folder,String(entry,"asset_directory")??reference),entry);
         return null;
