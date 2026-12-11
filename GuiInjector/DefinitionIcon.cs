@@ -49,15 +49,40 @@ internal static class DefinitionIcon
         return png.ToArray();
     }
 
-    internal static byte[] Prepare(byte[] bytes)
+    internal static byte[] FromElectricityPreview(string path,string? capacity)
+    {
+        var file=new FileInfo(path);
+        if(!file.Exists)throw new IOException("The electricity model’s catalogue preview is missing.");
+        if(file.Length>MaxBytes)throw new IOException("The catalogue preview exceeds 8 MiB.");
+        byte[] art=Prepare(File.ReadAllBytes(path),requireSquare:false);
+        if(!decimal.TryParse(capacity,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var mw))
+            return art;
+        using var bitmap=SKBitmap.Decode(art);
+        using var canvas=new SKCanvas(bitmap);
+        using var paint=new SKPaint {IsAntialias=true,TextSize=23,TextAlign=SKTextAlign.Center,Typeface=SKTypeface.Default};
+        string label=mw.ToString("G29",System.Globalization.CultureInfo.InvariantCulture);
+        float width=paint.MeasureText(label);
+        if(width>Size-2*Padding-4)paint.TextSize*=(Size-2*Padding-4)/width;
+        paint.Color=SKColors.Black;paint.Style=SKPaintStyle.Stroke;paint.StrokeWidth=3;paint.StrokeJoin=SKStrokeJoin.Round;
+        canvas.DrawText(label,Size/2,Size-Padding-3,paint);
+        paint.Style=SKPaintStyle.Fill;paint.Color=SKColors.White;
+        canvas.DrawText(label,Size/2,Size-Padding-3,paint);
+        using var image=SKImage.FromBitmap(bitmap);
+        using var encoded=image.Encode(SKEncodedImageFormat.Png,100);
+        return encoded.ToArray();
+    }
+
+    internal static byte[] Prepare(byte[] bytes)=>Prepare(bytes,requireSquare:true);
+
+    static byte[] Prepare(byte[] bytes,bool requireSquare)
     {
         if(bytes.Length>MaxBytes||bytes.Length<8||!bytes.AsSpan(0,8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}))throw new IOException("Select a PNG icon up to 8 MiB.");
         using var data=SKData.CreateCopy(bytes);
         using var codec=SKCodec.Create(data);
         if(codec==null||codec.EncodedFormat!=SKEncodedImageFormat.Png)throw new IOException("The selected PNG cannot be read.");
         int width=codec.Info.Width,height=codec.Info.Height;
-        if(width!=height)throw new IOException("The PNG must be square (equal width and height).");
-        if(width<1||width>4096)throw new IOException("The square PNG must be between 1 and 4096 pixels on each side.");
+        if(requireSquare&&width!=height)throw new IOException("The PNG must be square (equal width and height).");
+        if(width is <1 or >4096||height is <1 or >4096)throw new IOException("The PNG must be between 1 and 4096 pixels on each side.");
         using var source=SKBitmap.Decode(bytes);
         if(source==null)throw new IOException("The selected PNG cannot be decoded.");
         int left=width,top=height,right=-1,bottom=-1;

@@ -1,8 +1,10 @@
 ## Electricity line editor (11 December 2026)
 
-Line settings groups name, capacity and classification beside the icon. Construction
-cost has its own page in the same draft. The Debug launcher DLL and matching PDB
-were built and deployed to gameDev. No tests or runtime checks were run for this fix.
+Line settings puts Edit icon and Generate icon beside the preview. The shorter
+name field sits above category and subcategory. Generate icon uses the selected
+model's catalogue picture and the line's stored MW rating. Construction cost
+has its own page. The Debug launcher DLL and symbols were deployed to gameDev.
+The launcher was started on the 34 MW line. Tests and runtime checks were skipped.
 
 ## Rail classes catalogue (11 December 2026)
 

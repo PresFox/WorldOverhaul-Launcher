@@ -307,10 +307,11 @@ public sealed partial class MainWindow
             // an INTERNAL_NAME/localization fallback must not create NAME_STR.
             string? displayedName=draft.NewDefinition?draft.Get("NAME_STR")??"":source.Name;
             var name=new TextBox {Name="DefinitionName",Text=displayedName};name.TextChanged+=(_,_)=>{if(name.Text==displayedName)return;displayedName=name.Text;if(name.Text==InfrastructureEdit.Value(draft.Text,"NAME_STR")){invalid.Remove("NAME_STR");return;}invalid.Add("NAME_STR");Attempt(()=>{if(string.IsNullOrWhiteSpace(name.Text)||name.Text.Any(c=>char.IsControl(c)||c=='"'))throw new IOException("Enter a name without quotes or line breaks.");draft.Text=InfrastructureEdit.Set(draft.Text,"NAME_STR","\""+name.Text.Trim()+"\"");invalid.Remove("NAME_STR");});};
-            int iconSize=footpath?76:compactRoad?96:electricity?48:64;
+            int iconSize=footpath?76:compactRoad?96:64;
             var icon=new Image {Width=iconSize,Height=iconSize,Stretch=Stretch.Uniform};
             void Preview() {if(draft.IsEmptyNewLayout){icon.Source=null;return;}try {byte[] bare=draft.GeneratedLayoutIcon??DefinitionIcon.Prepare(draft.LoadBare());if(draft.GeneratedLayoutIcon==null&&draft.Get("POWER_MODE") is "OVERHEAD" or "INTEGRATED")bare=DefinitionIcon.Overlay(bare,File.ReadAllBytes(Path.Combine(RuntimeRoot,"vfx/infrastructure/icon_overlays/electric.png")));using var stream=new MemoryStream(bare);var bitmap=new Bitmap(stream);images.Add(bitmap);icon.Source=bitmap;}catch(Exception ex){error.Text=ex.Message;}}
-            var iconPanel=new StackPanel {Spacing=5};iconPanel.Children.Add(icon);
+            var iconPanel=new StackPanel {Spacing=5};
+            if(!electricity)iconPanel.Children.Add(icon);
             async Task<IReadOnlyList<IStorageFile>> Browse(string title,string extension,bool multiple) => await editorHost.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {Title=title,AllowMultiple=multiple,SuggestedStartLocation=await editorHost.StorageProvider.TryGetFolderFromPathAsync(draft.AssetFolder),FileTypeFilter=[new FilePickerFileType(extension.ToUpperInvariant()+" files"){Patterns=["*"+extension]}]});
             async Task<byte[]?> ChooseIcon() {
                 var files=await Browse("Choose square PNG icon",".png",false);
@@ -319,12 +320,27 @@ public sealed partial class MainWindow
                 if(new FileInfo(path).Length>DefinitionIcon.MaxBytes)throw new IOException("Icon exceeds 8 MiB.");
                 return DefinitionIcon.Prepare(await File.ReadAllBytesAsync(path));
             }
-            if(!roadSettings)iconPanel.Children.Add(EditorAsyncButton("Change icon",async()=>{
+            if(!roadSettings)iconPanel.Children.Add(EditorAsyncButton(electricity?"Edit icon":"Change icon",async()=>{
                 try {
                     if(footpath&&layoutEditor!=null)await layoutEditor.ImportFootpathIconAsync(ChooseIcon);
                     else if(await ChooseIcon() is {} bytes&&!completion.Task.IsCompleted){draft.BareIcon=bytes;draft.GeneratedLayoutIcon=null;Preview();}
                 }catch(Exception ex){if(!completion.Task.IsCompleted)error.Text=ex.Message;}
             }));
+            if(electricity) {
+                var generate=EditorActionButton("Generate icon",()=>Attempt(()=>{
+                    string reference=draft.Get("ELECTRICITY_MODEL")??"";
+                    var asset=DefinitionPreviewAssets.Find(RuntimeRoot,"electricity",reference);
+                    if(asset==null||!asset.Entry.TryGetProperty("preview",out var previewFile)||
+                        previewFile.ValueKind!=System.Text.Json.JsonValueKind.String||string.IsNullOrWhiteSpace(previewFile.GetString()))
+                        throw new IOException("Choose an electricity model with a catalogue preview to generate its icon.");
+                    string path=Configuration.Within(asset.Owner,previewFile.GetString()!);
+                    draft.BareIcon=DefinitionIcon.FromElectricityPreview(path,draft.Get("CAPACITY_MW"));
+                    draft.GeneratedLayoutIcon=null;
+                    Preview();
+                }));
+                ToolTip.SetTip(generate,"Create an icon from the selected electricity model’s catalogue picture and the line’s MW rating.");
+                iconPanel.Children.Add(generate);
+            }
             if(footpath) {
                 var generateIcon=EditorAsyncButton("Generate icon",async()=>{
                     try {if(layoutEditor!=null){error.Text="";await layoutEditor.GenerateIconAsync();}}
@@ -353,6 +369,7 @@ public sealed partial class MainWindow
             var optionalScalars=draft.OptionalScalars().ToHashSet(StringComparer.Ordinal);
             var refreshRoadDefaults=new List<Action>();
             foreach(string key in DefinitionDraft.Scalars.Concat(optionalScalars).Distinct()) {
+                if(electricity&&key=="CAPACITY_MW")continue;
                 if(key is "ACTIVE_FROM_YEAR" or "ACTIVE_BEFORE_YEAR")continue; // These gates belong to their construction phase.
                 if(roadSettings&&key is "SAMPLE_DISTANCE" or "TEXTURE_V_SCALE" or "VERTICAL_OFFSET" or "MAX_SAMPLE_TURN_ANGLE" or "EARTHWORK_SLOPE_ANGLE" or "MAX_CROSS_SLOPE_ANGLE")continue;
                 if(roadBridge&&key is "DECK_VERTICAL_OFFSET" or "MESH_WIDTH_FACTOR" or "PLACEMENT_CLEARANCE" or "MAX_SLOPE_COMPONENT" or "MAXIMUM_SELECTABLE_RADIUS" or "MINIMUM_RADIUS" or "INITIAL_CURVE_RADIUS")continue;
@@ -627,13 +644,18 @@ public sealed partial class MainWindow
                 foreach(var button in iconPanel.Children.OfType<Button>()){button.FontSize=11;button.MinHeight=26;button.Padding=new(7,3);}
             }
             if(electricity) {
+                foreach(var button in iconPanel.Children.OfType<Button>()){
+                    button.Width=104;button.Height=28;
+                }
                 iconPanel.VerticalAlignment=VerticalAlignment.Center;
-                var identity=new Grid {ColumnDefinitions=new("Auto,*"),ColumnSpacing=12};
-                identity.Children.Add(iconPanel);
+                var identity=new Grid {ColumnDefinitions=new("Auto,Auto,*"),ColumnSpacing=14};
+                identity.ColumnDefinitions[2].MaxWidth=560;
+                identity.Children.Add(icon);
+                Grid.SetColumn(iconPanel,1);identity.Children.Add(iconPanel);
                 var fields=new StackPanel {Spacing=4};
                 Rows(fields,[nameField,..basicFields]);
                 Rows(fields,categoryFields);
-                Grid.SetColumn(fields,1);identity.Children.Add(fields);
+                Grid.SetColumn(fields,2);identity.Children.Add(fields);
                 basic.Children.Add(identity);
             }else if(compactRoad) {
                 var compact=new Grid {Name="RoadBasicSettings",ColumnDefinitions=new(footpath?"Auto,3*,2*":"110,*"),ColumnSpacing=10};
