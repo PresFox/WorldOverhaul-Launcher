@@ -305,9 +305,10 @@ workarounds to make injection succeed.
   when absent without writing it on open; edited values must be finite and at least
   18 MW. Preserve an existing value until changed. The four performance-log switches
   live in the Logging subsection.
-  The Content editors grid in Infrastructure Editor configuration uses the nine
-  groups from InfrastructureDefinitions.EditorGroups, including separate Road
-  bridges and Railway bridges groups. The Content editors cards omit the
+  The Content editors grid in Infrastructure Editor configuration uses the seven
+  groups from InfrastructureDefinitions.EditorGroups. Road bridges share a catalogue
+  with roads and footpaths. Railway bridges share a catalogue with railways.
+  Both catalogues have a separate type filter for each icon. The Content editors cards omit the
   Foot bridges shortcut. Cancellable counts follow the group route.
   The Asset editors grid in Infrastructure creator configuration is discovered from immediate
   content/<group>/*.json catalogues plus Core's trees.json. Reuse existing asset
@@ -332,8 +333,8 @@ workarounds to make injection succeed.
   Each Content editors card has a visible paragraph under its title. Ground
   the examples in definitions the editor can open and describe what the
   author can customise. Let the paragraph wrap and the card grow to fit.
-  Roads & Footpaths shows road and pedestrian. Road bridges shows a single
-  centred bridge. Use the subject palette for asset editors and a common
+  The road card shows the road, pedestrian and road bridge icons. The railway
+  card shows the rail and railway bridge icons. Use the subject palette for asset editors and a common
   steel blue for configuration. Expose descriptions through automation help
   text and draw a visible ring for keyboard focus. Unavailable editors keep
   a muted card, subdued icon tile and visible Coming soon label.

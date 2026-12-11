@@ -1,3 +1,15 @@
+## Combined road and rail definition catalogues (11 December 2026)
+
+Infrastructure has one Content editors card for roads, footpaths and road
+bridges, and one for railways and railway bridges. Each icon has its own type
+switch on the selection screen. The road and footpath switches include their
+tunnels. Form filters surface, tunnel and bridge definitions. Road bridge
+filters distinguish ramps from spans, and both bridge families expose alignment.
+
+The Debug launcher compiled with zero warnings and errors. Its managed DLL and
+matching symbols were installed in `gameDev` and the launcher was reopened in
+launcher-only mode. No tests ran.
+
 ## Rail and rail bridge definition editors (11 December 2026)
 
 The shared two-tab editor keeps the native preview below both settings and

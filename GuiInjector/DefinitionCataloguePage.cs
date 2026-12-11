@@ -296,7 +296,7 @@ public sealed partial class MainWindow
         void RenderFilters()
         {
             var options = state.Options(entries, families);
-            string[] order = ["Category", "Subcategory", "Lanes", "Access", "Surface", "Direction"];
+            string[] order = ["Form", "Access", "Rail class", "Power", "Structure", "Alignment", "Category", "Subcategory", "Lanes", "Surface", "Direction"];
             var ordered = order.Where(options.ContainsKey).Concat(options.Keys.Except(order.Append("Source")).Order()).Append("Source");
             CatalogueFilters(filters, chips, state, ordered.Select(facet => KeyValuePair.Create(facet, options[facet])), () =>
             {

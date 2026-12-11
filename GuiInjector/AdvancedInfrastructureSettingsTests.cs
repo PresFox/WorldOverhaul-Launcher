@@ -403,10 +403,8 @@ internal static class AdvancedInfrastructureSettingsTests
             Render("infrastructure-player-traffic");
             overviewBack.BringIntoView();
             var editorArtwork=new Dictionary<string,string[]>(StringComparer.Ordinal){
-                ["OpenContentEditors_roads_footpaths"]=["road","pedestrian"],
-                ["OpenContentEditors_road_footpath_bridges"]=["road_bridge"],
-                ["OpenContentEditors_railways"]=["rail"],
-                ["OpenContentEditors_railway_bridges"]=["rail_bridge"],
+                ["OpenContentEditors_roads_footpaths"]=["road","pedestrian","road_bridge"],
+                ["OpenContentEditors_railways"]=["rail","rail_bridge"],
                 ["OpenContentEditors_electricity"]=["high_voltage","low_voltage"],
                 ["OpenContentEditors_plumbing"]=["water","sewage","heating"],
                 ["OpenContentEditors_industrial"]=["conveyor","cargo_connection","industrial_pipes"],
@@ -419,11 +417,11 @@ internal static class AdvancedInfrastructureSettingsTests
             CheckSection(editorBody,"InfrastructureContentEditors",contentEditors);
             var editorGrid=Find<Grid>("InfrastructureContentEditorsGrid");
             Check(editorGrid.Children.OfType<Button>().OrderBy(Grid.GetRow).ThenBy(Grid.GetColumn).SequenceEqual(contentEditors)&&
-                contentEditors.Take(4).Select(button=>button.Name).SequenceEqual(new[]{"OpenContentEditors_roads_footpaths",
-                    "OpenContentEditors_road_footpath_bridges","OpenContentEditors_railways","OpenContentEditors_railway_bridges"}),
-                "the bridge shortcuts must follow the corresponding road and railway groups");
-            Check(AutomationProperties.GetName(contentEditors[1])=="Road bridges"&&
-                AutomationProperties.GetName(contentEditors[3])=="Railway bridges","bridge shortcuts must identify the bridge types they open");
+                contentEditors.Take(2).Select(button=>button.Name).SequenceEqual(new[]{"OpenContentEditors_roads_footpaths","OpenContentEditors_railways"}),
+                "the merged road and railway groups must appear first");
+            Check(AutomationProperties.GetName(contentEditors[0])=="Roads, footpaths & road bridges"&&
+                AutomationProperties.GetName(contentEditors[1])=="Railways & railway bridges",
+                "the merged cards must identify the definition types they open");
             var trafficButton=Find<Button>("OpenInfrastructureTraffic");
             var railClassButton=Find<Button>("OpenInfrastructureRailClasses");
             Check(AutomationProperties.GetName(trafficButton)=="Configure basic traffic behavior"&&
@@ -697,22 +695,38 @@ internal static class AdvancedInfrastructureSettingsTests
                     !window.GetVisualDescendants().OfType<Button>().Any(button=>button.Name?.StartsWith("OpenFamily_",StringComparison.Ordinal)==true),
                     title+" must have one heading and open without an intermediate family picker");
             }
-            void CheckGroupRoute(string groupId,params string[] familyIds)
+            void CheckGroupRoute(string groupId,string[] familyIds,(string Tile,string Family)? bridge=null)
             {
-                Click("OpenContentEditors_"+groupId);
-                CheckCatalogue(InfrastructureDefinitions.EditorGroups.Single(group=>group.Id==groupId).Label,familyIds);
+                string cardName="OpenContentEditors_"+groupId;
+                Click(cardName);
+                string title=InfrastructureDefinitions.EditorGroups.Single(group=>group.Id==groupId).Label;
+                CheckCatalogue(title,familyIds);
+                if(bridge is { } bridgeType){
+                    var catalogue=Find<Border>("InfrastructureCatalogue");
+                    var selectors=catalogue.GetVisualDescendants().OfType<ToggleButton>()
+                        .Where(button=>button.Name?.StartsWith("CatalogueType_",StringComparison.Ordinal)==true);
+                    Check(selectors.Select(button=>button.Tag as string).SequenceEqual(editorArtwork[cardName]),
+                        title+" must offer the matching type selectors in card artwork order");
+                    string selectorName="CatalogueType_"+bridgeType.Tile;
+                    var selector=Find<ToggleButton>(selectorName);
+                    Check(selector.IsChecked==true,title+" must show bridges initially");
+                    selector.IsChecked=false;
+                    Dispatcher.UIThread.RunJobs();
+                    CheckCatalogue(title,familyIds.Where(family=>family!=bridgeType.Family));
+                    Find<ToggleButton>(selectorName).IsChecked=true;
+                    Dispatcher.UIThread.RunJobs();
+                    CheckCatalogue(title,familyIds);
+                }
                 Click("CatalogueBack");
                 Check(Find<Border>(playerName)!=null,groupId+" Back must return to the Infrastructure overview");
             }
-            CheckGroupRoute("roads_footpaths","roads","road_tunnels","footpaths","foot_tunnels");
-            CheckGroupRoute("road_footpath_bridges","road_bridges");
-            CheckGroupRoute("railways","rails");
-            CheckGroupRoute("railway_bridges","rail_bridges");
-            CheckGroupRoute("electricity","electricity");
-            CheckGroupRoute("plumbing","pipes","heating");
-            CheckGroupRoute("industrial","conveyors","factory_connections","industrial_pipes");
-            CheckGroupRoute("transport","airports");
-            CheckGroupRoute("cableway_fence","cableways","fences");
+            CheckGroupRoute("roads_footpaths",["roads","road_tunnels","footpaths","foot_tunnels","road_bridges"],("road_bridge","road_bridges"));
+            CheckGroupRoute("railways",["rails","rail_bridges"],("rail_bridge","rail_bridges"));
+            CheckGroupRoute("electricity",["electricity"]);
+            CheckGroupRoute("plumbing",["pipes","heating"]);
+            CheckGroupRoute("industrial",["conveyors","factory_connections","industrial_pipes"]);
+            CheckGroupRoute("transport",["airports"]);
+            CheckGroupRoute("cableway_fence",["cableways","fences"]);
             void CheckAssetGroup(string groupId,params (string Id,string Label,string AddButton)[] members)
             {
                 Click(assetButtonPrefix+"group_"+groupId);

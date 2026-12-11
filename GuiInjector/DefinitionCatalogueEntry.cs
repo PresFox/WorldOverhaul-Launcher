@@ -46,6 +46,12 @@ internal sealed record DefinitionCatalogueEntry(
             case "footpaths":
             case "foot_bridges":
             case "foot_tunnels":
+                Facet("Form", family switch
+                {
+                    "road_bridges" or "foot_bridges" => "Bridge",
+                    "road_tunnels" or "foot_tunnels" => "Tunnel",
+                    _ => "Surface"
+                });
                 var lanes = ReadLanes(directives);
                 bool walking = family.StartsWith("foot", StringComparison.Ordinal);
                 var vehicleLanes = lanes.Where(lane => lane.IsVehicleLane).ToArray();
@@ -71,7 +77,10 @@ internal sealed record DefinitionCatalogueEntry(
                 var surfaceLanes = vehicleLanes.Length == 0 ? lanes : vehicleLanes;
                 Facet("Surface", surfaceLanes.Select(lane => SurfaceLabel(lane.Surface)).ToArray());
                 if (family == "road_bridges")
+                {
                     Facet("Structure", Has("IS_RAMP") || Has("CATEGORY_ROAD_BRIDGE_RAMP") ? "Ramp" : "Span");
+                    Facet("Alignment", Has("CURVED_ALIGNMENT") ? "Curves supported" : "Straight only");
+                }
                 if (family == "foot_bridges")
                 {
                     string deck = CatalogueIdentifier(Value("PRIMARY_MODEL"));
@@ -91,9 +100,9 @@ internal sealed record DefinitionCatalogueEntry(
                 };
                 Facet("Rail class", railClass);
                 Facet("Power", power);
+                Facet("Form", family == "rail_bridges" ? "Bridge" : Label(Value("FORM")));
                 if (family == "rail_bridges")
                     Facet("Alignment", Has("CURVED_ALIGNMENT") ? "Curves supported" : "Straight only");
-                else Facet("Form", Label(Value("FORM")));
                 Number("Speed", "MAX_SPEED", " km/h");
                 Fact("Rail class", railClass);
                 if (family == "rail_bridges") Number("Pillar spacing", "PILLAR_DISTANCE", " m");

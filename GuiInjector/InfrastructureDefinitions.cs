@@ -9,14 +9,10 @@ internal static class InfrastructureDefinitions
     internal const int PageSize = 50;
     internal static readonly InfrastructureEditorGroup[] EditorGroups =
     [
-        new("roads_footpaths", "Roads & Footpaths", ["roads", "road_tunnels", "footpaths", "foot_tunnels"], ["road", "pedestrian"],
-            "Turn a quiet residential street into a tree-lined avenue, lane by lane. Choose surfaces for roads and footpaths, or take traffic and pedestrians underground with custom tunnels."),
-        new("road_footpath_bridges", "Road bridges", ["road_bridges"], ["road_bridge"],
-            "Design a timber crossing for a country road or carry a busy tram line across a river. Choose the deck and piers, then set the clearance beneath the span."),
-        new("railways", "Railways", ["rails"], ["rail"],
-            "Design tracks for narrow-gauge freight trains, high-speed services or an underground metro. Set the rail class, speed limit and electrification to suit the trains that will use them."),
-        new("railway_bridges", "Railway bridges", ["rail_bridges"], ["rail_bridge"],
-            "Carry freight trains across a valley or lift a metro line above the streets. Choose a steel or concrete deck and set the spacing between the piers."),
+        new("roads_footpaths", "Roads, footpaths & road bridges", ["roads", "road_tunnels", "footpaths", "foot_tunnels", "road_bridges"], ["road", "pedestrian", "road_bridge"],
+            "Lay out a tree-lined avenue, take a footpath underground or carry a tram line across a river. Choose lanes and surfaces for the approach, then set the deck and piers for the crossing."),
+        new("railways", "Railways & railway bridges", ["rails", "rail_bridges"], ["rail", "rail_bridge"],
+            "Design a narrow-gauge freight line, a metro tunnel or a high-speed crossing over a valley. Choose the track class and electrification, then set the spacing of the bridge piers."),
         new("electricity", "Electricity", ["electricity"], ["high_voltage", "low_voltage"],
             "Bring power across open country on tall pylons or tuck cables beneath a city street. Design high- and low-voltage lines and decide how much power each can carry."),
         new("plumbing", "Plumbing", ["pipes", "heating"], ["water", "sewage", "heating"],
