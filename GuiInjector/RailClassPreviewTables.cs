@@ -14,6 +14,7 @@ internal sealed class RailClassPreviewTables : Grid
     readonly TextBlock era = Label("Mid era");
     readonly ScrollViewer appearance = Table("RailClassAppearanceTable");
     readonly bool guideway;
+    internal Control WireMaterial { get; }
 
     internal RailClassPreviewTables(string runtime, RailClassLibrary library, RailClassDraft draft,
         NumericUpDown? mastOffset, NumericUpDown signalOffset, Action changed)
@@ -71,6 +72,8 @@ internal sealed class RailClassPreviewTables : Grid
             appearance.Content = rows;
         }
 
+        WireMaterial = Pack("WIRE_MATERIAL", "Wire material");
+        WireMaterial.Margin = new Thickness(0, 4, 0, 0);
         var equipment = new Grid { ColumnDefinitions = new("*,172"), Background = Edge,
             RowSpacing = 1, ColumnSpacing = 1 };
         era.HorizontalAlignment = HorizontalAlignment.Right;

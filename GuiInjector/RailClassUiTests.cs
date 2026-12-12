@@ -80,6 +80,16 @@ internal static class RailClassUiTests
             var settingsTabs = Controls<TabControl>().Single(t => t.Name == "RailClassSettingsTabs");
             var sharedPreview = Controls<RailClassAssetPreview>().Single();
             Check(settingsTabs.SelectedIndex == 0 && settingsTabs.Items.Count == 2, "Open on Basic.");
+            var initial = Controls<NumericUpDown>().Single(n => n.Name == "RailClass_InitialCurveRadius");
+            var maximum = Controls<NumericUpDown>().Single(n => n.Name == "RailClass_MaximumSelectableRadius");
+            Check(initial.IsEffectivelyVisible && maximum.IsEffectivelyVisible &&
+                Controls<Button>().Single(b => b.Name == "RailClassEdit_WIRE_MATERIAL").IsEffectivelyVisible,
+                "Both radii and wire material belong on Basic.");
+            decimal? originalMaximum = maximum.Value;
+            maximum.Value = initial.Value - 1;
+            Check(!save.IsEnabled, "An initial curve radius above the maximum was accepted.");
+            maximum.Value = originalMaximum;
+            Check(save.IsEnabled, "Restoring a valid maximum did not clear the error.");
             settingsTabs.SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();
             var advanced = Controls<ScrollViewer>().Single(s => s.Name == "RailClassAdvancedSettings");
@@ -87,7 +97,9 @@ internal static class RailClassUiTests
                 .Where(t => t.Name?.StartsWith("RailClassAdvanced_") == true).ToDictionary(t => t.Name!, t => t.Text);
             Check(advanced.IsEffectivelyVisible && !speed.IsEffectivelyVisible &&
                 !advanced.GetVisualDescendants().Any(c => c is TextBox or NumericUpDown or CheckBox or ComboBox) &&
-                readout.Count == 40 && readout["RailClassAdvanced_GAUGE"] == SettingsTokens.Read(entries[0].Block, "GAUGE") &&
+                readout.Count == 34 && !new[] { "INITIAL_CURVE_RADIUS", "MAXIMUM_SELECTABLE_RADIUS", "WIRE_MATERIAL",
+                    "BADGE", "TUTORIAL_NAME", "CONSTRUCTION_WITHOUT_TRACK_BUILDER" }.Any(k => readout.ContainsKey("RailClassAdvanced_" + k)) &&
+                readout["RailClassAdvanced_GAUGE"] == SettingsTokens.Read(entries[0].Block, "GAUGE") &&
                 readout["RailClassAdvanced_REQUIRED_PHASE"] == string.Join(Environment.NewLine, entries[0].RequiredPhases) &&
                 readout["RailClassAdvanced_ADHESION"] == (SettingsTokens.Read(entries[0].Block, "ADHESION") ?? "—"),
                 "Advanced must show the authored values without editing them.");

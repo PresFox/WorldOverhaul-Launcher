@@ -116,13 +116,19 @@ internal static class RailClassLibraryTests
                 Reject(()=>library.SaveBasicAsync(basic).GetAwaiter().GetResult(),"missing catalogue reference");
                 Check(File.ReadAllBytes(file).SequenceEqual(originalBytes),"rejected reference changed the profile catalogue");
                 basic.Settings["BALLAST_MATERIAL"]=profiles[0].Settings["BALLAST_MATERIAL"];
+                basic.Settings["WIRE_MATERIAL"]="missing_basic_editor_test";
+                Reject(()=>library.SaveBasicAsync(basic).GetAwaiter().GetResult(),"missing wire material");
+                basic.Settings["WIRE_MATERIAL"]=profiles[0].Settings["WIRE_MATERIAL"];
+                basic.Settings["INITIAL_CURVE_RADIUS"]="60";
+                basic.Settings["MAXIMUM_SELECTABLE_RADIUS"]="2700";
                 double oldSpeed=double.Parse(basic.Settings.GetValueOrDefault("MAX_TRACK_SPEED","100"),System.Globalization.CultureInfo.InvariantCulture);
                 basic.Settings["MAX_TRACK_SPEED"]=(oldSpeed+1).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 string expected=profiles[0].Snapshot.Replace(profiles[0].Block,RailClassLibrary.BasicProfileText(basic));
                 library.SaveBasicAsync(basic).GetAwaiter().GetResult();
                 var reopened=library.Load()[0];
                 Check(File.ReadAllBytes(file).SequenceEqual(new UTF8Encoding(true).GetPreamble().Concat(Encoding.UTF8.GetBytes(expected))) &&
-                    reopened.Name==profiles[0].Name && reopened.Settings["RAIL_TEXTURE"]==nextDds && reopened.Settings["SIGNAL_MODEL"]==basicSignal,
+                    reopened.Name==profiles[0].Name && reopened.Settings["RAIL_TEXTURE"]==nextDds && reopened.Settings["SIGNAL_MODEL"]==basicSignal &&
+                    reopened.Settings["INITIAL_CURVE_RADIUS"]=="60" && reopened.Settings["MAXIMUM_SELECTABLE_RADIUS"]=="2700",
                     "basic profile save and byte preservation");
                 using var inherited=library.EditBasic(reopened);
                 inherited.Settings.Remove("SIGNAL_MODEL");
@@ -185,6 +191,7 @@ internal static class RailClassLibraryTests
     private static void CheckBasicDraft(RailClassLibrary library,string file,string text)
     {
         string selected=text.Replace("$GAUGE 1.435\r\n","\t$GAUGE\t1.435  ; keep gauge\n")
+            .Replace("$RAIL_TEXTURE rail.dds","$RAIL_TEXTURE rail.dds\r\n$WIRE_MATERIAL original_wire # retain\r\n$BADGE test.png\r\n$TUTORIAL_NAME intro")
             .Replace("$ALLOW_SPLIT_AND_MERGE 1", "$ALLOW_SPLIT_AND_MERGE 1\r\n$BRIDGE_BUILDING_SIDE_CLEARANCE 1.50 # keep\r\n$BRIDGE_CAN_CROSS_BUILDINGS 0")
             .Replace("$MIN_BRIDGE_HEIGHT 3\r\n","$MIN_BRIDGE_HEIGHT 3.000\t// keep clearance\r\n")
             .Replace("# retained note\r\n","# retained note\r\n$NAME \"Rail #1\" # name note\n")
@@ -210,19 +217,31 @@ internal static class RailClassLibraryTests
         draft.Settings["ALLOW_SPLIT_AND_MERGE"]="0";
         draft.Settings["BRIDGE_BUILDING_SIDE_CLEARANCE"]="3";
         draft.Settings["BRIDGE_CAN_CROSS_BUILDINGS"]="1";
-        draft.Settings["WIRE_MATERIAL"]="disallowed_edit";
+        draft.Settings["BADGE"]="disallowed_edit.png";
+        draft.Settings["TUTORIAL_NAME"]="disallowed_edit";
+        draft.Settings["WIRE_MATERIAL"]="existing_wire";
         draft.Settings["BALLAST_MATERIAL"]="existing_ballast-2";
         draft.Settings["SLEEPER_MATERIAL"]="existing_sleeper";
         draft.Settings.Remove("SIGNAL_MODEL");
         draft.Settings["MIN_BRIDGE_HEIGHT"]="3";
         draft.Settings["SIGNAL_POST_LATERAL"]="2.25";
         string expected=draft.Block.Replace("$MINIMUM_RADIUS 40","$MINIMUM_RADIUS 45")
+            .Replace("$WIRE_MATERIAL original_wire","$WIRE_MATERIAL existing_wire")
             .Replace("$BRIDGE_CAN_CROSS_BUILDINGS 0","$BRIDGE_CAN_CROSS_BUILDINGS 1")
             .Replace("$BALLAST_MATERIAL ballast_1","$BALLAST_MATERIAL existing_ballast-2")
             .Replace("\t$SIGNAL_MODEL native_2  # signal note","\t  # signal note")
             .Replace("$RAIL_CLASS_PROFILE_ADD","$SIGNAL_POST_LATERAL 2.25\r\n$SLEEPER_MATERIAL existing_sleeper\r\n$RAIL_CLASS_PROFILE_ADD");
         Check(RailClassLibrary.BasicProfileText(draft)==expected && source.SequenceEqual(File.ReadAllBytes(file)),
             "basic draft changed formatting, altered unsupported fields or wrote its preview");
+        draft.Settings["INITIAL_CURVE_RADIUS"]="0";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"zero initial radius");
+        draft.Settings["INITIAL_CURVE_RADIUS"]="2501";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"initial radius above the default maximum");
+        draft.Settings["INITIAL_CURVE_RADIUS"]="40";
+        draft.Settings["MAXIMUM_SELECTABLE_RADIUS"]="42";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"maximum selectable radius below the class minimum");
+        draft.Settings.Remove("INITIAL_CURVE_RADIUS");
+        draft.Settings.Remove("MAXIMUM_SELECTABLE_RADIUS");
         draft.Settings["RAIL_TEXTURE"]="../rail.dds";
         Reject(()=>RailClassLibrary.BasicProfileText(draft),"profile DDS path traversal");
         draft.Settings["RAIL_TEXTURE"]="rail.dds";

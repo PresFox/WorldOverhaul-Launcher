@@ -10,7 +10,11 @@ width and construction without a track builder stay as authored. Save validates
 and patches only the selected profile in `config/infrastructure/rails/profiles/rail_classes.ini`.
 The direct route is `worldOverhaul.exe --edit-asset rail_classes CONVENTIONAL_CONCRETE`.
 
-Basic opens by default. Advanced shows 40 additional read-only rail class
+Basic opens by default. Track includes the initial and maximum selectable curve
+radii. Both must be positive, and the maximum must cover the minimum and initial
+radii. Equipment can select an installed wire material. The editor leaves the
+track builder bypass, badge and tutorial directives untouched and hides them.
+Advanced shows 34 additional read-only rail class
 settings grouped by purpose. Hovering over a row shows its INI token. A dash
 means the directive is absent. Switching tabs preserves the draft and camera.
 The nine train dynamics values are optional and absent from the seven current
@@ -37,10 +41,11 @@ when the class permits splitting and merging. The crossover is a viewer example
 with a compact curve radius range, independent of in-game switch operation.
 
 An isolated native run rendered all seven installed classes. The revised
-controls were checked on concrete and monorail. On a copied concrete profile,
+controls were checked on concrete, monorail, narrow gauge and metro. Only metro
+produced the wall and strip layers in those runs. On a copied concrete profile,
 choosing wooden sleepers changed the rendered model and increasing the signal
 offset by 0.2 m moved all four signals. Save and reopen preserved just those
-edits, a speed change and the explicit signal pack. The launcher rail class
+edits, the two curve radius changes, a speed change and the explicit signal pack. The launcher rail class
 UI and editor-token tests also passed.
 
 ## Railway crossing catalogue editor (12 December 2026)

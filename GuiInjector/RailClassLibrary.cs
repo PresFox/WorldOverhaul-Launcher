@@ -40,10 +40,11 @@ internal sealed class RailClassLibrary(string runtimeRoot)
     private static readonly UTF8Encoding StrictUtf8=new(false,true);
     private static ReadOnlySpan<byte> Utf8Bom => [0xef,0xbb,0xbf];
     private static readonly string[] BasicNumericSettings=
-        ["MAX_TRACK_SPEED","MIN_BRIDGE_HEIGHT","CATANARY_DISTANCE","CATENARY_OFFSET","SIGNAL_POST_LATERAL","SLEEPER_DISTANCE"];
+        ["MAX_TRACK_SPEED","MIN_BRIDGE_HEIGHT","CATANARY_DISTANCE","CATENARY_OFFSET","SIGNAL_POST_LATERAL","SLEEPER_DISTANCE",
+            "INITIAL_CURVE_RADIUS","MAXIMUM_SELECTABLE_RADIUS"];
     private static readonly string[] BasicBooleanSettings=["BRIDGE_CAN_CROSS_BUILDINGS"];
     private static readonly string[] BasicReferenceSettings=
-        ["SLEEPER_MODEL","RAIL_MATERIAL","BALLAST_MATERIAL","RAIL_TEXTURE","SLEEPER_MATERIAL","CATANARY_SET","SIGNAL_MODEL"];
+        ["SLEEPER_MODEL","RAIL_MATERIAL","BALLAST_MATERIAL","RAIL_TEXTURE","SLEEPER_MATERIAL","CATANARY_SET","SIGNAL_MODEL","WIRE_MATERIAL"];
     private static readonly Regex CatalogueReference=new(@"\A[A-Za-z0-9_-]+\z");
     private static readonly Regex ProfileTextureReference=new(@"\A[A-Za-z0-9_-][A-Za-z0-9_.-]*\.dds\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     internal static readonly string[] NumericSettings=["SLEEPER_DISTANCE","BALLAST_HEIGHT","BALLAST_EDGE_HEIGHT","SLEEPER_HEIGHT","RAIL_BASE_HEIGHT","RAIL_PROFILE_HEIGHT","RAIL_PROFILE_HALF_WIDTH","MIN_BRIDGE_HEIGHT","BRIDGE_BUILDING_SIDE_CLEARANCE","CATANARY_DISTANCE","CATENARY_OFFSET","SAMPLE_DISTANCE","MAX_SAMPLE_TURN_ANGLE","INITIAL_CURVE_RADIUS","MAXIMUM_SELECTABLE_RADIUS","METRO_STRIP_INNER_OFFSET","METRO_STRIP_LOWER_HEIGHT","METRO_STRIP_OUTER_OFFSET","METRO_STRIP_UPPER_HEIGHT","METRO_WALL_HEIGHT","METRO_WALL_OFFSET","METRO_WALL_VERTICAL_OFFSET"];
@@ -194,7 +195,8 @@ internal sealed class RailClassLibrary(string runtimeRoot)
                 if(!double.TryParse(after,NumberStyles.Float,CultureInfo.InvariantCulture,out double value)||
                     !double.IsFinite(value)||Math.Abs(value)>float.MaxValue)
                     throw new InvalidDataException("Enter a finite number for "+key+".");
-                if((key is "MAX_TRACK_SPEED" or "CATANARY_DISTANCE" or "SLEEPER_DISTANCE") && (float)value<=0)
+                if((key is "MAX_TRACK_SPEED" or "CATANARY_DISTANCE" or "SLEEPER_DISTANCE" or
+                    "INITIAL_CURVE_RADIUS" or "MAXIMUM_SELECTABLE_RADIUS") && (float)value<=0)
                     throw new InvalidDataException(key+" must be greater than zero.");
                 if((key is "MIN_BRIDGE_HEIGHT" or "SIGNAL_POST_LATERAL") && value<0)
                     throw new InvalidDataException(key+" must be zero or greater.");
@@ -205,6 +207,12 @@ internal sealed class RailClassLibrary(string runtimeRoot)
             candidate.Settings[key]=after;
         }
         Validate(candidate);
+        // The native reader uses these defaults only when the directive is absent.
+        // It permits an initial radius below the minimum for a particular form.
+        float initial = float.Parse(candidate.Settings.GetValueOrDefault("INITIAL_CURVE_RADIUS", "50"), CultureInfo.InvariantCulture);
+        float maximum = float.Parse(candidate.Settings.GetValueOrDefault("MAXIMUM_SELECTABLE_RADIUS", "2500"), CultureInfo.InvariantCulture);
+        if (initial > maximum || (float)candidate.MinimumRadius > maximum)
+            throw new InvalidDataException("The maximum selectable radius must be at least the minimum and initial curve radii.");
 
         Number("MINIMUM_RADIUS",original.MinimumRadius,candidate.MinimumRadius);
         Number("MAXIMUM_GRADE",original.MaximumGrade,candidate.MaximumGrade);

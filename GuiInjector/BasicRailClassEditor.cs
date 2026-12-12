@@ -87,6 +87,8 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
             FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
         Setting(track, "MAX_TRACK_SPEED", "MaxTrackSpeed", "Maximum speed (km/h)", 5, optional: true);
         Number(track, "MinimumRadius", "Min. curve radius (m)", draft.MinimumRadius, 1, value => draft.MinimumRadius = value);
+        Setting(track, "INITIAL_CURVE_RADIUS", "InitialCurveRadius", "Initial curve radius (m)", 1, optional: true);
+        Setting(track, "MAXIMUM_SELECTABLE_RADIUS", "MaximumSelectableRadius", "Max. selectable radius (m)", 10, optional: true);
         Number(track, "MaximumGrade", "Max. grade (%)", draft.MaximumGrade, .5m, value => draft.MaximumGrade = value);
 
         var equipment = Section(fields, 1, "Equipment");
@@ -113,6 +115,7 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
         var mast = Setting(null, "CATENARY_OFFSET", "CatenaryOffset", "Mast offset (m)", .1m);
         var signal = Setting(null, "SIGNAL_POST_LATERAL", "SignalPostLateral", "Signal offset (m)", .1m, optional: true)!;
         var assets = new RailClassPreviewTables(runtimeRoot, library, draft, mast, signal, Changed);
+        equipment.Children.Add(assets.WireMaterial);
         preview.AssetsLoaded += assets.ShowAssets;
         SetRow(assets, 3);
         Children.Add(assets);

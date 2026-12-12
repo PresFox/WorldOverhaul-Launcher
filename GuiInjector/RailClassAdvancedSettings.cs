@@ -27,12 +27,9 @@ internal static class RailClassAdvancedSettings
             ("BALLAST_HEIGHT", "Ballast height (m)"), ("BALLAST_EDGE_HEIGHT", "Ballast edge height (m)"),
             ("SLEEPER_HEIGHT", "Sleeper height (m)"), ("RAIL_BASE_HEIGHT", "Rail base height (m)"),
             ("RAIL_PROFILE_HEIGHT", "Rail height (m)"), ("RAIL_PROFILE_HALF_WIDTH", "Rail half-width (m)"));
-        Group(1, 1, "Network and construction",
-            ("FORM_SUPPORT", "Supported forms"), ("PLACEMENT_MODE", "Placement mode"),
+        Group(1, 1, "Network",
             ("VEHICLE_GROUP", "Vehicle group"), ("SERVICE_GROUP", "Service group"),
-            ("COMPATIBLE_CONNECTION", "Connections"), ("UPGRADE_CATEGORY", "Upgrade category"),
-            ("CONSTRUCTION_WITHOUT_TRACK_BUILDER", "Build without track builder"),
-            ("REQUIRED_PHASE", "Required phases"));
+            ("COMPATIBLE_CONNECTION", "Connections"), ("UPGRADE_CATEGORY", "Upgrade category"));
         Group(2, 1, "Train dynamics",
             ("ADHESION", "Adhesion"), ("ROLLING_RESISTANCE", "Rolling resistance (A, B)"),
             ("AIR_DRAG", "Air drag"), ("CURVE_TOLERANCE", "Curve tolerance"),
@@ -40,13 +37,12 @@ internal static class RailClassAdvancedSettings
             ("STATION_SPEED", "Station speed (km/h)"), ("STOP_RELEASE_SPEED", "Stop release speed (km/h)"),
             ("GRADE_FORCE", "Grade force factor"));
         Group(0, 2, "Curves and bridges",
-            ("INITIAL_CURVE_RADIUS", "Initial curve radius (m)"),
-            ("MAXIMUM_SELECTABLE_RADIUS", "Maximum selectable radius (m)"),
             ("SAMPLE_DISTANCE", "Sample spacing (m)"),
             ("MAX_SAMPLE_TURN_ANGLE", "Maximum sample turn (rad)"),
             ("BRIDGE_BUILDING_SIDE_CLEARANCE", "Building side clearance (m)"));
-        Group(1, 2, "Assets and tutorial",
-            ("WIRE_MATERIAL", "Wire material"), ("BADGE", "Class badge"), ("TUTORIAL_NAME", "Tutorial"));
+        Group(1, 2, "Construction",
+            ("FORM_SUPPORT", "Supported forms"), ("PLACEMENT_MODE", "Placement mode"),
+            ("REQUIRED_PHASE", "Required phases"));
         Group(2, 2, "Metro geometry",
             ("METRO_WALL_OFFSET", "Wall offset (m)"), ("METRO_WALL_HEIGHT", "Wall height (m)"),
             ("METRO_WALL_VERTICAL_OFFSET", "Wall vertical offset (m)"),
