@@ -327,7 +327,7 @@ bool ValidateRootPaths(const Options& options, std::string& error) {
     return true;
 }
 
-bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& logger) {
+bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& logger, bool launcher_closed) {
     plan = Plan();
     plan.install_root = GetFullPath(options.install_root);
     plan.package_root = GetFullPath(options.package);
@@ -391,6 +391,7 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
     const auto ready = NormalizeForComparison(options.ready_file);
     const auto log_path = NormalizeForComparison(logger.path());
     std::uint64_t total_bytes = 0;
+    std::vector<std::wstring> cleared_trees;
     std::vector<std::wstring> probe_directories;
     const auto add_probe = [&probe_directories](const std::wstring& directory) {
         const std::wstring key = NormalizeForComparison(directory);
@@ -453,19 +454,50 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
 
         logger.Trace("validate destination: " + operation.destination);
         std::string reason;
-        const bool directory = operation.kind == OperationKind::CreateDir;
-        if (!RevalidateLinkFreeRelativePath(plan.install_root, operation.destination, directory, reason)) {
-            error = "destination '" + operation.destination + "' is unsafe: " + reason;
-            return false;
-        }
         const auto target = NormalizeForComparison(entry.destination);
-        if (target == self || target == ready || target == log_path) {
+        if (target == self || target == ready || target == log_path || target == NormalizeForComparison(logger.path())) {
             error = "operation targets a file used by the running updater ('" + operation.destination + "')";
             return false;
         }
 
-        // An existing directory is already complete and needs no write to its parent.
-        if (!directory || !DirectoryExists(entry.destination)) {
+        // Later operations see a clean tree. Its old contents may even have a
+        // different file/directory layout. Apply rechecks each actual path.
+        bool cleared = false;
+        for (const auto& tree : cleared_trees) {
+            if (target == tree || target.starts_with(tree + L"\\")) {
+                cleared = true;
+                break;
+            }
+        }
+        const bool removing = operation.kind == OperationKind::RemoveDir;
+        if (removing && !cleared) {
+            if (IsPathWithin(self, target) || target == NormalizeForComparison(plan.package_root) ||
+                IsPathWithin(plan.package_root, target) || IsPathWithin(target, plan.package_root)) {
+                error = "remove-dir overlaps the running updater or Workshop package: " + operation.destination;
+                return false;
+            }
+            // The ready file is consumed before apply. A live log, however, must
+            // remain writable even when the update explicitly resets logs/.
+            if (IsPathWithin(logger.path(), target)) {
+                logger.OpenFallback(L"worldoverhaul-updater-" + std::to_wstring(GetCurrentProcessId()) + L".log");
+                if (!logger.opened() || IsPathWithin(logger.path(), target)) {
+                    error = "cannot move the active updater log outside " + operation.destination;
+                    return false;
+                }
+                logger.Info("using a temporary log during removal of " + operation.destination);
+            }
+            const auto check = launcher_closed ? DirectoryRemoval::CheckAccess : DirectoryRemoval::Inspect;
+            if (!ProcessDirectoryRemoval(plan.install_root, operation.destination, check, error)) return false;
+            cleared_trees.push_back(target);
+        } else if (!cleared && !RevalidateLinkFreeRelativePath(plan.install_root, operation.destination,
+                                                               IsDirectoryOperation(operation.kind), reason)) {
+            error = "destination '" + operation.destination + "' is unsafe: " + reason;
+            return false;
+        }
+        // Probe the surviving parent for a deletion, never a directory it removes.
+        const bool no_change = IsDirectoryOperation(operation.kind) &&
+                               (removing ? !DirectoryExists(entry.destination) : DirectoryExists(entry.destination));
+        if (!cleared && !no_change) {
             const std::wstring parent = NearestExistingDirectory(GetDirectoryName(entry.destination));
             if (parent.empty()) {
                 error = "destination '" + operation.destination + "' has no writable parent directory";
@@ -580,7 +612,9 @@ std::wstring SupervisorArguments(const Options& options) {
     append(L"--version", ToWide(options.version));
     append(L"--parent-pid", std::to_wstring(options.parent_pid));
     append(L"--parent-start-ticks", std::to_wstring(options.parent_start_ticks));
+#ifdef INJECTOR_UPDATER_TEST_HOOKS
     append(L"--timeout-seconds", std::to_wstring(options.timeout_seconds));
+#endif
     arguments += L" --elevated";
     return arguments;
 }
@@ -658,7 +692,7 @@ int RunWorker(const Options& options, Logger& logger) {
 
     // Old transaction journals and backups are deliberately left untouched.
     Plan plan;
-    if (!BuildPlan(options, plan, error, logger)) {
+    if (!BuildPlan(options, plan, error, logger, false)) {
         logger.Error("preflight failed: " + error);
         return kExitPreflight;
     }
@@ -682,7 +716,7 @@ int RunWorker(const Options& options, Logger& logger) {
     logger.Info("launcher exited; verifying and applying directly from Workshop");
     // A marker created or removed while waiting must not switch the accepted instructions.
     const auto accepted_migration = plan.migration_sha256;
-    bool verified = BuildPlan(options, plan, error, logger);
+    bool verified = BuildPlan(options, plan, error, logger, true);
     if (verified && plan.migration_sha256 != accepted_migration) {
         error = "migration selection changed while waiting for the launcher to close; retry the update";
         verified = false;
@@ -900,6 +934,8 @@ int Run(const Options& options) {
         if (!options.elevated) {
             logger.Warn("the install root is not writable from this process (" + probe_error +
                         "); requesting elevation");
+            // Release the install log while the elevated worker owns the tree.
+            logger.OpenFallback(L"worldoverhaul-updater-supervisor-" + std::to_wstring(GetCurrentProcessId()) + L".log");
             const int code = RunElevatedSupervisor(options, logger);
             logger.Info("finished with " + ExitSummary(code));
             return code;

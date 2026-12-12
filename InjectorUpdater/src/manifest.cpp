@@ -26,6 +26,7 @@ const std::map<std::string, std::set<std::string>>& KnownOperationMembers() {
         {"copy", {"operation", "source", "destination", "sha256"}},
         {"remove", {"operation", "destination"}},
         {"create-dir", {"operation", "destination"}},
+        {"remove-dir", {"operation", "destination"}},
         {"appendSetting", {"operation", "path", "section", "key", "value"}},
     };
     return members;
@@ -68,6 +69,7 @@ const char* OperationKindName(OperationKind kind) {
         case OperationKind::Copy: return "copy";
         case OperationKind::Remove: return "remove";
         case OperationKind::CreateDir: return "create-dir";
+        case OperationKind::RemoveDir: return "remove-dir";
         case OperationKind::AppendSetting: return "appendSetting";
         case OperationKind::MigrationMarker: return "migration marker";
         case OperationKind::Receipt: return "receipt";
@@ -287,8 +289,10 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
                 return false;
             }
             operation.sha256 = ToLowerAscii(operation.sha256);
-        } else if (*kind_name == "remove" || *kind_name == "create-dir") {
-            operation.kind = *kind_name == "remove" ? OperationKind::Remove : OperationKind::CreateDir;
+        } else if (*kind_name == "remove" || *kind_name == "create-dir" || *kind_name == "remove-dir") {
+            if (*kind_name == "remove-dir") operation.kind = OperationKind::RemoveDir;
+            else if (*kind_name == "create-dir") operation.kind = OperationKind::CreateDir;
+            else operation.kind = OperationKind::Remove;
             if (!entry.has("destination")) {
                 error = prefix + " is missing 'destination'";
                 return false;
@@ -344,17 +348,18 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
             }
         }
 
-        const bool directory_target = operation.kind == OperationKind::CreateDir;
+        const bool directory_target = IsDirectoryOperation(operation.kind);
         if (!ValidateManifestDestination(operation.destination, error, directory_target)) {
             error = prefix + " destination is invalid: " + error;
             return false;
         }
-        // A declared directory can also be the parent of another operation, in either order.
-        // A file cannot occupy a required directory or share it with create-dir.
+        // A directory can be removed and recreated in order. Never let a file
+        // take the place of a directory required by another command.
         const auto key = DestinationKey(operation.destination);
         const auto [existing, inserted] = destinations.emplace(key, operation.kind);
-        const bool repeatable = directory_target || operation.kind == OperationKind::AppendSetting;
-        if (!inserted && (!repeatable || existing->second != operation.kind)) {
+        const bool repeated_directory = directory_target && IsDirectoryOperation(existing->second);
+        const bool repeated_setting = operation.kind == OperationKind::AppendSetting && existing->second == operation.kind;
+        if (!inserted && !repeated_directory && !repeated_setting) {
             error = prefix + " repeats destination '" + operation.destination + "'";
             return false;
         }
@@ -365,7 +370,7 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
         for (auto slash = key.find(L'/'); slash != std::wstring::npos; slash = key.find(L'/', slash + 1)) {
             const auto directory = key.substr(0, slash);
             const auto parent = destinations.find(directory);
-            if (parent != destinations.end() && parent->second != OperationKind::CreateDir) {
+            if (parent != destinations.end() && !IsDirectoryOperation(parent->second)) {
                 error = prefix + " needs a directory targeted as a file by another operation";
                 return false;
             }
@@ -457,7 +462,7 @@ bool LoadPackageManifest(const Options& options, Manifest& manifest, std::string
     for (const auto& operation : migration.operations) {
         const auto key = DestinationKey(operation.destination);
         if (key == record || key.starts_with(record + L"/") ||
-            (operation.kind != OperationKind::CreateDir && record.starts_with(key + L"/"))) {
+            (!IsDirectoryOperation(operation.kind) && record.starts_with(key + L"/"))) {
             error = "migrate.json cannot target its own installation record or a required directory";
             return false;
         }

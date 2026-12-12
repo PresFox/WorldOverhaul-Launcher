@@ -77,6 +77,23 @@ void TestDirectoryHelpers() {
     Check(!RevalidateLinkFreeRelativePath(temp.path(), "reports/empty/keep.txt", true, error) &&
           !CreateRelativeDirectories(temp.path(), "reports/empty/keep.txt", error),
           "create-dir: existing file is rejected before and during apply");
+    Check(!ProcessDirectoryRemoval(temp.path(), "reports/empty/keep.txt", DirectoryRemoval::Inspect, error),
+          "remove-dir: reject regular file target");
+    Check(ProcessDirectoryRemoval(temp.path(), "reports/empty", DirectoryRemoval::Inspect, error) &&
+          ReadFileBytes(CombinePath(empty, L"keep.txt")) == "keep", "remove-dir: preflight is read-only");
+    {
+        UniqueHandle locked(CreateFileW(CombinePath(empty, L"keep.txt").c_str(), GENERIC_READ, FILE_SHARE_READ,
+                                        nullptr, OPEN_EXISTING, 0, nullptr));
+        Check(locked && !ProcessDirectoryRemoval(temp.path(), "reports/empty", DirectoryRemoval::CheckAccess, error),
+              "remove-dir: detect a locked child before mutation");
+    }
+    Check(ProcessDirectoryRemoval(temp.path(), "reports/empty", DirectoryRemoval::CheckAccess, error),
+          "remove-dir: delete access check succeeds after lock release");
+    Check(ProcessDirectoryRemoval(temp.path(), "reports/empty", DirectoryRemoval::Apply, error) &&
+          !DirectoryExists(empty) && DirectoryExists(CombinePath(temp.path(), L"reports")),
+          "remove-dir: preserve parent directory");
+    Check(ProcessDirectoryRemoval(temp.path(), "reports/empty", DirectoryRemoval::Apply, error),
+          "remove-dir: missing directory is a successful retry");
 
     const std::wstring tree = CombinePath(temp.path(), L"tree");
     const std::wstring sub = CombinePath(tree, L"sub");
@@ -299,6 +316,16 @@ void TestManifest() {
           !parse_ops(R"({"operation":"create-dir","destination":".migrated"})") &&
           !parse_ops(R"({"operation":"create-dir","destination":"x","source":"y"})"),
           "create-dir: rejects unsafe paths, reserved records and unexpected fields");
+    const std::string reset = R"({"operation":"remove-dir","destination":"vfx/launcher"})";
+    Check(parse_ops(reset + "," + mkdir + "," + child) &&
+          parse_ops(R"({"operation":"remove-dir","destination":"include"})"),
+          "remove-dir: root-level and nested directory resets accepted");
+    Check(!parse_ops(R"({"operation":"remove-dir","destination":"."})") &&
+          !parse_ops(R"({"operation":"remove-dir","destination":"../outside"})") &&
+          !parse_ops(R"({"operation":"remove-dir","destination":"C:/outside"})") &&
+          !parse_ops(R"({"operation":"remove-dir","destination":"vfx/*"})") &&
+          !parse_ops(R"({"operation":"remove-dir","destination":".migrated"})"),
+          "remove-dir: root, traversal, absolute paths, wildcards and marker rejected");
     Check(parse_ops(R"({"operation":"appendSetting","path":"cfg.ini","section":"","key":"a","value":"1"},)"
                     R"({"operation":"appendSetting","path":"cfg.ini","section":"","key":"b","value":"0"})"),
           "manifest: distinct settings in one file accepted");

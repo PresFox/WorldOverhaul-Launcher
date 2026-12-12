@@ -151,6 +151,10 @@ bool MoveFileIfAbsent(const std::wstring& source, const std::wstring& destinatio
 bool CopyFileReplace(const std::wstring& source, const std::wstring& destination);
 bool CreateDirectories(const std::wstring& directory);
 bool DeleteFileIfExists(const std::wstring& path);
+// Check delete access only after the launcher releases its own DLLs.
+enum class DirectoryRemoval { Inspect, CheckAccess, Apply };
+bool ProcessDirectoryRemoval(const std::wstring& root, const std::string& relative, DirectoryRemoval mode,
+                             std::string& error);
 bool DeleteDirectoryRecursively(const std::wstring& directory);
 
 // Creates and removes a probe file inside an existing directory.

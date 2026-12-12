@@ -1,3 +1,44 @@
+## Recursive removal and replacement (12 December 2026)
+
+The standalone updater processes these commands in order. With the current
+launcher, put the directory commands in the authenticated `migrate.json`.
+The managed launcher still checks the narrower `manifest.json` format.
+Replace the example digest with the SHA-256 of the named source file.
+
+```json
+[
+  { "operation": "remove-dir", "destination": "vfx/launcher/obsolete" },
+  { "operation": "create-dir", "destination": "vfx/launcher/empty" },
+  {
+    "operation": "copy",
+    "source": "payload/vfx/launcher/startprices.json",
+    "destination": "vfx/launcher/startprices.json",
+    "sha256": "<64 hexadecimal characters>"
+  }
+]
+```
+
+`remove-dir` deletes a named directory and all its contents at any level
+below WorldOverhaul. A missing directory succeeds. The destination must be
+a relative directory path. The installation root, absolute paths, traversal,
+wildcards, files and linked entries are rejected. The running updater and
+the Workshop source must stay outside the removal tree. The ready handshake
+has finished by apply time. A reset covering the active updater log sends
+logging to a temporary file. The updater writes its receipt after the commands.
+
+To replace a tree, remove it first, then create the same directory or copy
+files into it. The updater checks the tree before handoff and checks delete
+access after the launcher closes. `copy` already replaces existing files and
+checks the resulting bytes. Recursive removal has no rollback. Do not clear
+a tree containing player settings or content that should survive. A failed
+apply can leave partial changes, so migration commands must tolerate retries.
+
+The standalone Windows x64 Release build used local version 0.3.11 in
+`_WODEV/build/launcher/standalone-updater-migration/Release`. The build
+also keeps the test-only timeout argument out of production elevation requests.
+Added cases for nested and top-level resets, overwrite, locked files, junctions
+and retry. No tests were run. No installation or publication.
+
 ## Creating directories (12 December 2026)
 
 The standalone updater accepts this operation in the selected instruction list.

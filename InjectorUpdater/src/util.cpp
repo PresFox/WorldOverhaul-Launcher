@@ -503,6 +503,10 @@ static bool WalkRelativePath(const std::wstring& root, const std::string& relati
             separator = relative.size();
         }
         const std::wstring segment = ToWide(std::string_view(relative).substr(position, separator - position));
+        if (segment.empty() || segment == L"." || segment == L"..") {
+            error = "invalid relative path segment";
+            return false;
+        }
         current = CombinePath(current, segment);
         auto info = QueryFileInfo(current);
         if (!info.exists) {
@@ -737,50 +741,107 @@ bool DeleteFileIfExists(const std::wstring& path) {
     return false;
 }
 
-bool DeleteDirectoryRecursively(const std::wstring& directory) {
-    const std::wstring full = GetFullPath(directory);
-    const FileInfo root_info = QueryFileInfo(full);
-    if (!root_info.exists) {
-        return true;
+bool ProcessDirectoryRemoval(const std::wstring& root, const std::string& relative, DirectoryRemoval mode,
+                             std::string& error) {
+    if (!RevalidateLinkFreeRelativePath(root, relative, true, error)) return false;
+    const auto base = GetFullPath(root);
+    auto target = CombinePath(base, ToWide(relative));
+    for (auto& ch : target) if (ch == L'/') ch = L'\\';
+    const auto fail = [&](const std::wstring& path, DWORD code) {
+        error = "remove-dir '" + ToUtf8(path) + "': " + FormatWindowsError(code);
+        return false;
+    };
+    const auto info = QueryFileInfo(target);
+    if (!info.exists) {
+        if (info.query_error == ERROR_FILE_NOT_FOUND || info.query_error == ERROR_PATH_NOT_FOUND) return true;
+        return fail(target, info.query_error);
     }
-    if (root_info.is_reparse_point) {
-        // Unlink the reparse point itself. Enumerating through a junction root
-        // would delete the contents of whatever directory it points at.
-        if (root_info.is_directory) {
-            return RemoveDirectoryW(WithLongPathPrefix(full).c_str()) != FALSE || !DirectoryExists(full);
+
+    // Pin each directory without delete sharing, including the path from the
+    // installation root to the selected subtree. Never follow a replacement link.
+    const auto pin = [&](const std::wstring& path, UniqueHandle& guard, bool directory, bool check_access) {
+        const auto extended = WithLongPathPrefix(path);
+        const DWORD access = FILE_READ_ATTRIBUTES | (check_access ? DELETE : 0);
+        guard.reset(CreateFileW(extended.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!guard) return fail(path, GetLastError());
+        BY_HANDLE_FILE_INFORMATION attributes{};
+        if (!GetFileInformationByHandle(guard.get(), &attributes)) return fail(path, GetLastError());
+        const bool actual_directory = (attributes.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (actual_directory != directory || (attributes.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            error = "remove-dir refuses a linked entry or changed type at '" + ToUtf8(path) + "'";
+            return false;
         }
-        return DeleteFileIfExists(full);
-    }
-    if (!root_info.is_directory) {
         return true;
+    };
+    std::vector<UniqueHandle> ancestors;
+    for (auto slash = base.size(); slash != std::wstring::npos; slash = target.find(L'\\', slash + 1)) {
+        if (!pin(target.substr(0, slash), ancestors.emplace_back(), true, false)) return false;
     }
-    WIN32_FIND_DATAW data{};
-    // Find handles must be released with FindClose, not CloseHandle: the file
-    // system rejects the latter with STATUS_INVALID_HANDLE even though the
-    // handle came from FindFirstFileW.
-    FindHandle find(FindFirstFileW(WithLongPathPrefix(CombinePath(full, L"*")).c_str(), &data));
-    if (find) {
-        do {
-            const std::wstring name = data.cFileName;
-            if (name == L"." || name == L"..") {
-                continue;
+
+    // Use an explicit stack even for deeply nested content.
+    struct Directory {
+        std::wstring path;
+        UniqueHandle guard;
+    };
+    std::vector<Directory> pending;
+    pending.push_back({target, {}});
+    while (!pending.empty()) {
+        const auto path = pending.back().path;
+        const auto extended = WithLongPathPrefix(path);
+        if (pending.back().guard) {
+            pending.pop_back();
+            if (mode == DirectoryRemoval::Apply && !RemoveDirectoryW(extended.c_str())) {
+                return fail(path, GetLastError());
             }
-            const std::wstring child = CombinePath(full, name);
-            if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
-                (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
-                if (!DeleteDirectoryRecursively(child)) {
+            continue;
+        }
+        if (mode == DirectoryRemoval::CheckAccess) {
+            // Release DELETE access before opening the enumeration handle. Its
+            // share mode can otherwise conflict with our own access check.
+            UniqueHandle probe;
+            if (!pin(path, probe, true, true)) return false;
+        }
+        if (!pin(path, pending.back().guard, true, false)) return false;
+        WIN32_FIND_DATAW data{};
+        const auto pattern = CombinePath(extended, L"*");
+        FindHandle find(FindFirstFileW(pattern.c_str(), &data));
+        if (!find) {
+            const auto code = GetLastError();
+            if (code == ERROR_FILE_NOT_FOUND) continue;
+            return fail(path, code);
+        }
+        for (;;) {
+            const std::wstring name = data.cFileName;
+            if (name != L"." && name != L"..") {
+                const auto child = CombinePath(path, name);
+                if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+                    error = "remove-dir refuses a linked entry at '" + ToUtf8(child) + "'";
                     return false;
                 }
-            } else if ((data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-                // A directory reparse point is unlinked as a directory entry so
-                // the delete never traverses into the link target.
-                RemoveDirectoryW(WithLongPathPrefix(child).c_str());
-            } else {
-                DeleteFileIfExists(child);
+                if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                    pending.push_back({child, {}});
+                } else if (mode == DirectoryRemoval::CheckAccess) {
+                    UniqueHandle file;
+                    if (!pin(child, file, false, true)) return false;
+                } else if (mode == DirectoryRemoval::Apply && !DeleteFileIfExists(child)) {
+                    return fail(child, GetLastError());
+                }
             }
-        } while (FindNextFileW(find.get(), &data));
+            if (!FindNextFileW(find.get(), &data)) {
+                const auto code = GetLastError();
+                if (code != ERROR_NO_MORE_FILES) return fail(path, code);
+                break;
+            }
+        }
     }
-    return RemoveDirectoryW(WithLongPathPrefix(full).c_str()) != FALSE || !DirectoryExists(full);
+    return true;
+}
+
+bool DeleteDirectoryRecursively(const std::wstring& directory) {
+    const auto full = GetFullPath(directory);
+    std::string error;
+    return ProcessDirectoryRemoval(GetDirectoryName(full), ToUtf8(GetFileName(full)), DirectoryRemoval::Apply, error);
 }
 
 bool ProbeDirectoryWritable(const std::wstring& directory, std::string& error) {

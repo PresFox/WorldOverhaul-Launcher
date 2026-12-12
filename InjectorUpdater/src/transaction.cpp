@@ -33,7 +33,7 @@ bool ApplyDirect(const Plan& plan, Logger& logger, std::string& error) {
     for (const auto& entry : plan.entries) {
         logger.Trace("apply begin: " + entry.relative_destination);
         std::string reason;
-        if (entry.kind != OperationKind::CreateDir &&
+        if (!IsDirectoryOperation(entry.kind) &&
             !RevalidateLinkFreeRelativePath(plan.install_root, entry.relative_destination, false, reason)) {
             error = "cannot update '" + entry.relative_destination + "': " + reason;
             return false;
@@ -67,6 +67,12 @@ bool ApplyDirect(const Plan& plan, Logger& logger, std::string& error) {
             case OperationKind::CreateDir:
                 if (!CreateRelativeDirectories(plan.install_root, entry.relative_destination, reason)) {
                     error = "cannot create directory '" + entry.relative_destination + "': " + reason;
+                    return false;
+                }
+                break;
+            case OperationKind::RemoveDir:
+                // This executes only after the parent launcher has exited.
+                if (!ProcessDirectoryRemoval(plan.install_root, entry.relative_destination, DirectoryRemoval::Apply, error)) {
                     return false;
                 }
                 break;

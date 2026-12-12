@@ -223,10 +223,21 @@ function Invoke-OneTimeMigration {
     $marker = Join-Path $f.Install '.migrated'
     $asset = Join-Path $f.Install 'vfx\launcher\item.json'
     $normal = Join-Path $f.Install 'include\normal.txt'
+    $old = Join-Path $f.Install 'vfx\launcher\item.json\old'
+    New-Item -ItemType Directory -Path $old -Force | Out-Null
+    Write-Text (Join-Path $old 'retired.txt') 'OLD'
+    Write-Text (Join-Path $f.Install 'vfx\launcher-extra.txt') 'KEEP'
+    Write-Text (Join-Path $f.Install 'include\obsolete.dll') 'OLD'
+    Write-Text (Join-Path $f.Install 'navigation.ini') 'OLD'
     $sha = Add-Payload $f 'item.json' 'MIGRATION'
+    $nav = Add-Payload $f 'navigation.ini' 'UPDATED'
     $migration = Write-Manifest $f @(
+        '{"operation":"remove-dir","destination":"vfx/launcher"}',
+        '{"operation":"create-dir","destination":"vfx/launcher"}',
         (Copy-Op 'payload/item.json' 'vfx/launcher/item.json' $sha),
+        '{"operation":"remove-dir","destination":"include"}',
         '{"operation":"create-dir","destination":"include"}',
+        (Copy-Op 'payload/navigation.ini' 'navigation.ini' $nav),
         '{"operation":"create-dir","destination":"reports/empty"}'
     ) -name 'migrate.json'
     $regular = Add-Payload $f 'normal.txt' 'REGULAR'
@@ -240,7 +251,9 @@ function Invoke-OneTimeMigration {
         $updater = Start-TestUpdater -Fixture $f -ParentPid $identity.Pid -ParentTicks $identity.Ticks -Extra $extra
         $code = Wait-Updater $updater
         if ($attempt -eq 'interrupt') {
-            Assert-Equal 70 $code 'interrupted before migration marker'
+            Assert-Equal 70 $code 'interrupted after recursive removal, before migration marker'
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $f.Install 'vfx\launcher'))) 'old subtree removed'
+            Assert-FileEqual (Join-Path $f.Install 'vfx\launcher-extra.txt') 'KEEP' 'sibling preserved'
             Assert-True (-not (Test-Path -LiteralPath $marker)) 'interrupted migration stays retryable'
             Assert-True (-not (Test-Path -LiteralPath $f.Receipt)) 'interruption has no receipt'
             continue
@@ -251,6 +264,8 @@ function Invoke-OneTimeMigration {
         Assert-Equal $outer (Read-Text $f.Receipt | ConvertFrom-Json).manifestSha256 'receipt uses published digest'
         if ($attempt -eq 'retry') {
             Assert-FileEqual $asset 'MIGRATION' 'migration payload installed'
+            Assert-FileEqual (Join-Path $f.Install 'navigation.ini') 'UPDATED' 'copy overwrites existing file'
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $f.Install 'include\obsolete.dll'))) 'top-level tree reset'
             Assert-True (Test-Path -LiteralPath (Join-Path $f.Install 'reports\empty') -PathType Container) 'empty directory created'
             Assert-True (-not (Test-Path -LiteralPath $normal)) 'regular commands were skipped'
             Assert-Equal $migration (File-Hash (Join-Path $f.Install 'include\migrate.json')) 'installed migration record'
@@ -562,6 +577,22 @@ function Invoke-ReparsePointRefusal {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $outside 'a.dll'))) 'nothing was written through the junction'
     Assert-True (-not (Test-Path -LiteralPath $f.Journal)) 'no transaction was started'
     Stop-Parent $parent
+
+    $tree = New-Fixture 'reparse-remove-dir'
+    $keep = Join-Path $tree.Install 'include\keep.txt'
+    $sentinel = Join-Path $outside 'untouched.txt'
+    Write-Text $keep 'KEEP'
+    Write-Text $sentinel 'OUTSIDE'
+    New-Item -ItemType Junction -Path (Join-Path $tree.Install 'include\link') -Target $outside | Out-Null
+    $null = Write-Manifest $tree @('{"operation":"remove-dir","destination":"include"}')
+    $parent = Start-TestParent $tree '--hold-ms 6000'
+    try {
+        $identity = Get-ParentIdentity $tree
+        $updater = Start-TestUpdater -Fixture $tree -ParentPid $identity.Pid -ParentTicks $identity.Ticks
+        Assert-Equal 5 (Wait-Updater $updater) 'remove-dir refuses a tree containing a junction before handoff'
+        Assert-FileEqual $keep 'KEEP' 'preflight left ordinary siblings intact'
+        Assert-FileEqual $sentinel 'OUTSIDE' 'junction target untouched'
+    } finally { Stop-Parent $parent }
 
     # The same guard stops a junction above the handshake folder itself: without
     # it the ready document could be created outside the install root.

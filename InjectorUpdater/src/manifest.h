@@ -21,11 +21,16 @@ enum class OperationKind {
     Copy,
     Remove,
     CreateDir,
+    RemoveDir,
     AppendSetting,
     // Updater-internal only. Neither can be requested by either JSON document.
     MigrationMarker,
     Receipt,
 };
+
+constexpr bool IsDirectoryOperation(OperationKind kind) {
+    return kind == OperationKind::CreateDir || kind == OperationKind::RemoveDir;
+}
 
 struct Operation {
     OperationKind kind = OperationKind::Copy;
