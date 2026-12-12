@@ -104,12 +104,30 @@ internal static class RailClassLibraryTests
                 var untouched=Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories)
                     .Where(other=>other!=file).ToDictionary(other=>other,File.ReadAllBytes);
                 basic.Name="Edited basic profile";
+                string originalDds=basic.Settings["RAIL_TEXTURE"];
+                string nextDds=library.Choices("RAIL_TEXTURE").First(texture=>texture!=originalDds);
+                string basicSignal=library.Choices("SIGNAL_MODEL").First(reference=>reference!=basic.Settings.GetValueOrDefault("SIGNAL_MODEL"));
+                basic.Settings["SIGNAL_MODEL"]=basicSignal;
+                basic.Settings["RAIL_TEXTURE"]="missing_basic_editor_test.dds";
+                byte[] originalBytes=File.ReadAllBytes(file);
+                Reject(()=>library.SaveBasicAsync(basic).GetAwaiter().GetResult(),"missing profile DDS");
+                basic.Settings["RAIL_TEXTURE"]=nextDds;
+                basic.Settings["BALLAST_MATERIAL"]="missing_basic_editor_test";
+                Reject(()=>library.SaveBasicAsync(basic).GetAwaiter().GetResult(),"missing catalogue reference");
+                Check(File.ReadAllBytes(file).SequenceEqual(originalBytes),"rejected reference changed the profile catalogue");
+                basic.Settings["BALLAST_MATERIAL"]=profiles[0].Settings["BALLAST_MATERIAL"];
                 double oldSpeed=double.Parse(basic.Settings.GetValueOrDefault("MAX_TRACK_SPEED","100"),System.Globalization.CultureInfo.InvariantCulture);
                 basic.Settings["MAX_TRACK_SPEED"]=(oldSpeed+1).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 string expected=profiles[0].Snapshot.Replace(profiles[0].Block,RailClassLibrary.BasicProfileText(basic));
                 library.SaveBasicAsync(basic).GetAwaiter().GetResult();
+                var reopened=library.Load()[0];
                 Check(File.ReadAllBytes(file).SequenceEqual(new UTF8Encoding(true).GetPreamble().Concat(Encoding.UTF8.GetBytes(expected))) &&
-                    library.Load()[0].Name==basic.Name,"basic profile save and byte preservation");
+                    reopened.Name==profiles[0].Name && reopened.Settings["RAIL_TEXTURE"]==nextDds && reopened.Settings["SIGNAL_MODEL"]==basicSignal,
+                    "basic profile save and byte preservation");
+                using var inherited=library.EditBasic(reopened);
+                inherited.Settings.Remove("SIGNAL_MODEL");
+                library.SaveBasicAsync(inherited).GetAwaiter().GetResult();
+                Check(!library.Load()[0].Settings.ContainsKey("SIGNAL_MODEL"),"inherited signal override remained after save");
                 var extra=Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories).Except(untouched.Keys.Append(file)).ToArray();
                 var changed=untouched.Where(pair=>!File.Exists(pair.Key) || !File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)).Select(pair=>pair.Key).ToArray();
                 Check(extra.Length==0 && changed.Length==0,
@@ -169,7 +187,7 @@ internal static class RailClassLibraryTests
         string selected=text.Replace("$GAUGE 1.435\r\n","\t$GAUGE\t1.435  ; keep gauge\n")
             .Replace("$MIN_BRIDGE_HEIGHT 3\r\n","$MIN_BRIDGE_HEIGHT 3.000\t// keep clearance\r\n")
             .Replace("# retained note\r\n","# retained note\r\n$NAME \"Rail #1\" # name note\n")
-            .Replace("$FUTURE_SETTING keep_me\r\n","$MAX_TRACK_SPEED 120\n$FUTURE_SETTING keep_me\r\n");
+            .Replace("$FUTURE_SETTING keep_me\r\n","$MAX_TRACK_SPEED 120\n$CONSTRUCTION_WITHOUT_TRACK_BUILDER 0\r\n\t$SIGNAL_MODEL native_2  # signal note\n$FUTURE_SETTING keep_me\r\n");
         string combined=selected+text.Replace("$RAIL_CLASS_PROFILE TEST","$RAIL_CLASS_PROFILE SECOND").TrimEnd('\r','\n');
         File.WriteAllText(file,combined,new UTF8Encoding(true));
         using var draft=library.EditBasic(library.Load()[0]);
@@ -183,16 +201,29 @@ internal static class RailClassLibraryTests
         draft.Id="SECOND";
         draft.Name="Rail #2; // local";
         draft.Gauge=.760;
+        draft.TrackWidth=5;
+        draft.MinimumRadius=45;
         draft.VehicleGroup="ALTERED";
         draft.RequiredPhases.Clear();
-        draft.Settings["BALLAST_MATERIAL"]="edited_asset";
+        draft.Settings["CONSTRUCTION_WITHOUT_TRACK_BUILDER"]="1";
+        draft.Settings["WIRE_MATERIAL"]="disallowed_edit";
+        draft.Settings["BALLAST_MATERIAL"]="existing_ballast-2";
+        draft.Settings["SLEEPER_MATERIAL"]="existing_sleeper";
+        draft.Settings.Remove("SIGNAL_MODEL");
         draft.Settings["MIN_BRIDGE_HEIGHT"]="3";
         draft.Settings["SIGNAL_POST_LATERAL"]="2.25";
-        string expected=draft.Block.Replace("Rail #1","Rail #2; // local")
-            .Replace("1.435  ; keep gauge","0.76  ; keep gauge")
-            .Replace("$RAIL_CLASS_PROFILE_ADD","$SIGNAL_POST_LATERAL 2.25\r\n$RAIL_CLASS_PROFILE_ADD");
+        string expected=draft.Block.Replace("$MINIMUM_RADIUS 40","$MINIMUM_RADIUS 45")
+            .Replace("$BALLAST_MATERIAL ballast_1","$BALLAST_MATERIAL existing_ballast-2")
+            .Replace("\t$SIGNAL_MODEL native_2  # signal note","\t  # signal note")
+            .Replace("$RAIL_CLASS_PROFILE_ADD","$SIGNAL_POST_LATERAL 2.25\r\n$SLEEPER_MATERIAL existing_sleeper\r\n$RAIL_CLASS_PROFILE_ADD");
         Check(RailClassLibrary.BasicProfileText(draft)==expected && source.SequenceEqual(File.ReadAllBytes(file)),
             "basic draft changed formatting, altered unsupported fields or wrote its preview");
+        draft.Settings["RAIL_TEXTURE"]="../rail.dds";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"profile DDS path traversal");
+        draft.Settings["RAIL_TEXTURE"]="rail.dds";
+        draft.Settings["CATANARY_SET"]="native_2 # comment injection";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"catalogue reference containing a comment");
+        draft.Settings.Remove("CATANARY_SET");
         draft.Settings["SIGNAL_POST_LATERAL"]="-1";
         Reject(()=>RailClassLibrary.BasicProfileText(draft),"negative signal post offset");
         draft.Settings["SIGNAL_POST_LATERAL"]="";

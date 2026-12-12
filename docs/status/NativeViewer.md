@@ -3,18 +3,19 @@
 ## Basic rail class editor (12 December 2026)
 
 Infrastructure and Create content open the same editor for existing rail classes.
-It edits the display name, operating limits, track dimensions, equipment spacing,
-construction options and bridge limits. Save validates the candidate and patches
-only the selected profile in `config/infrastructure/rails/profiles/rail_classes.ini`.
-Class IDs, catalogue references, models, materials and textures stay in place.
+It edits operating limits, equipment spacing, appearance references and bridge
+limits. The name is read-only. The wood and concrete profiles show their
+individual class names since both use the builder label Standard. Gauge, track
+width and construction without a track builder stay as authored. Save validates
+and patches only the selected profile in `config/infrastructure/rails/profiles/rail_classes.ini`.
 The direct route is `worldOverhaul.exe --edit-asset rail_classes CONVENTIONAL_CONCRETE`.
 
-The settings stay visible above two read-only tabs. Appearance lists the models,
-generated surfaces, materials and instance counts. Catenary & signals lists
-the equipment, pack names and catalogue IDs. Both use the native scene's
-resolved files for the selected era. The tables and the bottom viewer split
-the remaining height equally. The concrete and monorail previews were checked
-with both tabs, Mid and Old eras, camera reset and an unsaved draft.
+The two panels sit side by side above the viewer. Edit on each surface row
+chooses an installed sleeper model, rail material, ballast, rail texture or
+sleeper material. Catenary and signal sets sit beside the corresponding lateral
+offsets. Choosing Default for signals restores inheritance from Infrastructure.
+Guideway models come from the bridge definition and remain read-only. No model,
+material, texture or catalogue JSON is written.
 
 The bottom viewer shows a static scissors crossover with one approaching train
 on each track and regular and chain signals. Both approaches fit in Reset view.
@@ -23,10 +24,12 @@ its contact rails. Monorail and maglev use their guideway sections for the X
 when the class permits splitting and merging. The crossover is a viewer example
 with a compact curve radius range, independent of in-game switch operation.
 
-An isolated native run rendered all seven installed classes. On a copied
-concrete profile, changing speed and gauge, saving and reopening changed only
-those two values. The launcher UI, editor-token and advanced settings tests
-also passed with fresh fixtures.
+An isolated native run rendered all seven installed classes. The revised
+controls were checked on concrete and monorail. On a copied concrete profile,
+choosing wooden sleepers changed the rendered model and increasing the signal
+offset by 0.2 m moved all four signals. Save and reopen preserved just those
+edits, a speed change and the explicit signal pack. The launcher rail class
+UI and editor-token tests also passed.
 
 ## Railway crossing catalogue editor (12 December 2026)
 

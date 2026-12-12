@@ -46,7 +46,9 @@ public sealed partial class MainWindow
             save.Name = "SaveRailClass";
             var cancelButton = EditorActionButton("Cancel", cancel);
             cancelButton.Name = "CancelRailClass";
-            return new BasicRailClassEditor(draft, preview, save, cancelButton, RuntimeRoot);
+            // Both conventional profiles use "Standard" in the game's grouped builder menu.
+            string className = draft.Id is "CONVENTIONAL_CONCRETE" or "CONVENTIONAL_WOOD" ? CoreFriendly(draft.Id) : draft.Name;
+            return new BasicRailClassEditor(draft, preview, save, cancelButton, RuntimeRoot, library, className);
         }
     }
 }
@@ -60,7 +62,8 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
     readonly List<NumericUpDown> required = [];
     internal bool Dirty { get; private set; }
 
-    internal BasicRailClassEditor(RailClassDraft draft, RailClassAssetPreview preview, Button save, Button cancel, string runtimeRoot)
+    internal BasicRailClassEditor(RailClassDraft draft, RailClassAssetPreview preview, Button save, Button cancel,
+        string runtimeRoot, RailClassLibrary library, string className)
     {
         this.draft = draft;
         this.preview = preview;
@@ -79,28 +82,17 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
 
         var fields = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 10 };
         var track = Section(fields, 0, "Track");
-        var name = new TextBox { Name = "RailClassName", Text = draft.Name, MinHeight = 32, MaxLength = 120 };
-        name.TextChanged += (_, _) =>
-        {
-            if (draft.Name == name.Text) return;
-            draft.Name = name.Text ?? "";
-            Changed();
-        };
-        AddRow(track, "Name", name);
+        AddRow(track, "Name", new TextBox { Name = "RailClassName", Text = className, IsReadOnly = true, MinHeight = 32 });
         Setting(track, "MAX_TRACK_SPEED", "MaxTrackSpeed", "Maximum speed (km/h)", 5, optional: true);
-        Number(track, "Gauge", "Gauge (m)", draft.Gauge, .005m, value => draft.Gauge = value);
-        Number(track, "TrackWidth", "Track width (m)", draft.TrackWidth, .1m, value => draft.TrackWidth = value);
         Number(track, "MinimumRadius", "Min. curve radius (m)", draft.MinimumRadius, 1, value => draft.MinimumRadius = value);
         Number(track, "MaximumGrade", "Max. grade (%)", draft.MaximumGrade, .5m, value => draft.MaximumGrade = value);
 
-        var equipment = Section(fields, 1, "Equipment and construction");
+        var equipment = Section(fields, 1, "Equipment");
         bool guideway = draft.Settings.GetValueOrDefault("FORM_SUPPORT") == "BRIDGE";
         if (!guideway) Setting(equipment, "SLEEPER_DISTANCE", "SleeperDistance", "Sleeper spacing (m)", .01m);
         Setting(equipment, "CATANARY_DISTANCE", "CatenaryDistance", "Mast spacing (m)", 1);
-        Setting(equipment, "CATENARY_OFFSET", "CatenaryOffset", "Mast offset (m)", .1m);
-        Setting(equipment, "SIGNAL_POST_LATERAL", "SignalPostLateral", "Signal offset (m)", .1m, optional: true);
-        Flag(equipment, "ALLOW_SPLIT_AND_MERGE", "Allow splitting and merging");
-        Flag(equipment, "CONSTRUCTION_WITHOUT_TRACK_BUILDER", "Build without a track builder");
+        if (equipment.Children.Count == 0)
+            equipment.Children.Add(new TextBlock { Text = "Integrated power", VerticalAlignment = VerticalAlignment.Center });
 
         var bridge = Section(fields, 2, "Bridges");
         Number(bridge, "BridgeMinimumRadius", "Min. curve radius (m)", draft.BridgeMinimumRadius, 1,
@@ -112,13 +104,16 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
         var clearance = Setting(bridge, "BRIDGE_BUILDING_SIDE_CLEARANCE", "BuildingClearance", "Side clearance (m)", .1m, optional: true)!;
         clearance.IsEnabled = overBuildings.IsChecked == true;
         overBuildings.IsCheckedChanged += (_, _) => clearance.IsEnabled = overBuildings.IsChecked == true;
+        Flag(bridge, "ALLOW_SPLIT_AND_MERGE", "Allow splitting and merging");
 
         var scroll = new ScrollViewer { Name = "RailClassSettings", Content = fields,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         SetRow(scroll, 2);
         Children.Add(scroll);
         SizeChanged += (_, _) => scroll.MaxHeight = Math.Max(160, Bounds.Height * .39);
-        var assets = new RailClassPreviewTables(runtimeRoot);
+        var mast = Setting(null, "CATENARY_OFFSET", "CatenaryOffset", "Mast offset (m)", .1m);
+        var signal = Setting(null, "SIGNAL_POST_LATERAL", "SignalPostLateral", "Signal offset (m)", .1m, optional: true)!;
+        var assets = new RailClassPreviewTables(runtimeRoot, library, draft, mast, signal, Changed);
         preview.AssetsLoaded += assets.ShowAssets;
         SetRow(assets, 3);
         Children.Add(assets);
@@ -152,7 +147,7 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
         section.Children.Add(row);
     }
 
-    NumericUpDown Number(StackPanel section, string id, string label, double? value, decimal step,
+    NumericUpDown Number(StackPanel? section, string id, string label, double? value, decimal step,
         Action<double> write, Action? clear = null)
     {
         var field = new NumericUpDown { Name = "RailClass_" + id, FormatString = "0.####", Increment = step,
@@ -164,11 +159,12 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
             else clear?.Invoke();
             Changed();
         };
-        AddRow(section, label, field);
+        if (section != null) AddRow(section, label, field);
+        else AutomationProperties.SetName(field, label);
         return field;
     }
 
-    NumericUpDown? Setting(StackPanel section, string token, string id, string label, decimal step, bool optional = false)
+    NumericUpDown? Setting(StackPanel? section, string token, string id, string label, decimal step, bool optional = false)
     {
         bool present = draft.Settings.TryGetValue(token, out var raw);
         if (!present && !optional) return null;

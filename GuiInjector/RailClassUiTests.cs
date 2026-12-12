@@ -43,6 +43,8 @@ internal static class RailClassUiTests
             }
             var library=new RailClassLibrary(root);var entries=library.Load();Check(entries.Count>0,"No fixture rail classes.");
             string path=Path.Combine(root,"config/infrastructure/rails/profiles/rail_classes.ini"),original=File.ReadAllText(path);
+            foreach(var texture in Directory.EnumerateFiles(Path.Combine(runtime,"config/infrastructure/rails/profiles"),"*.dds"))
+                File.Copy(texture,Path.Combine(Path.GetDirectoryName(path)!,Path.GetFileName(texture)));
             SelfTests.SuppressRemoteFeeds=true;SelfTests.SuppressSteamRefresh=true;
             InjectorConfiguration.LoadOrCreate(root).SaveUiMode(LauncherMode.ContentCreator);
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
@@ -61,29 +63,31 @@ internal static class RailClassUiTests
                 Controls<RailClassAssetPreview>().Single().IsEffectivelyVisible, "A settings-only class must show the live preview.");
             var speed = Controls<NumericUpDown>().Single(input => input.Name == "RailClass_MaxTrackSpeed");
             var save = Controls<Button>().Single(button => button.Name == "SaveRailClass");
+            Check(Controls<TextBox>().Single(input => input.Name == "RailClassName").IsReadOnly &&
+                !Controls<Control>().Any(c => c.Name is "RailClass_Gauge" or "RailClass_TrackWidth" or
+                    "RailClassTabs" or "RailClass_CONSTRUCTION_WITHOUT_TRACK_BUILDER"), "Protected fields must stay out of basic editing.");
             var tables = Controls<RailClassPreviewTables>().Single();
-            var assetTabs = Controls<TabControl>().Single(c => c.Name == "RailClassTabs");
-            var sample = System.Text.Json.JsonSerializer.SerializeToElement(new { railAssets = new[]
+            Check(Controls<ScrollViewer>().Count(s => s.IsEffectivelyVisible &&
+                s.Name is "RailClassAppearanceTable" or "RailClassPacksTable") == 2, "Both asset panels must be visible.");
+            Check(tables.GetVisualDescendants().OfType<Button>().Count(b => b.Name?.StartsWith("RailClassEdit_")==true &&
+                b.IsEnabled) == 5, "Each appearance row needs a working Edit button.");
+            Check(Controls<NumericUpDown>().Count(n => n.Name is "RailClass_CatenaryOffset" or "RailClass_SignalPostLateral" &&
+                n.GetVisualAncestors().Contains(tables)) == 2, "Both lateral offsets belong with the pack selectors.");
+            ComboBox Select(string key) => Controls<ComboBox>().Single(c => c.Name == "RailClass_" + key);
+            foreach (string key in new[] {"CATANARY_SET", "SIGNAL_MODEL", "SLEEPER_MODEL", "RAIL_MATERIAL",
+                "BALLAST_MATERIAL", "RAIL_TEXTURE", "SLEEPER_MATERIAL"})
             {
-                new { role = "sleeper", model = "meshes/tie.nmf", material = "finishes/wood.mtl", count = 84 },
-                new { role = "mast", model = "old/mast.nmf", material = "old/pole.mtl", count = 6 },
-                new { role = "regular", model = "old/light.nmf", material = "old/lens.mtl", count = 2 }
-            } });
-            tables.ShowAssets(sample, "old");
-            bool Shows(string value) => tables.GetVisualDescendants().OfType<TextBlock>()
-                .Any(t => t.IsEffectivelyVisible && t.Text == value);
-            PumpUntil(() => Shows("tie.nmf") && Shows("84"));
-            Check(!Shows("mast.nmf") && Shows("Old era") && !save.IsEnabled, "Appearance must reflect the scene without changing the draft.");
-            assetTabs.SelectedIndex = 1;
-            PumpUntil(() => Shows("mast.nmf") && Shows("light.nmf"));
-            Check(!Shows("tie.nmf") && speed.IsEffectivelyVisible && !save.IsEnabled &&
-                !tables.GetVisualDescendants().Any(c => c is TextBox or NumericUpDown or ComboBox or CheckBox),
-                "Pack details must remain read-only alongside class settings.");
+                var picker = Select(key);
+                int start = picker.SelectedIndex;
+                Check(start >= 0 && picker.ItemCount > 1, "Missing " + key + " catalogue options.");
+                picker.SelectedIndex = (start + 1) % picker.ItemCount;
+                Check(save.IsEnabled && File.ReadAllText(path)==original, key + " did not stage a reference change.");
+                picker.SelectedIndex = start;
+                Check(!save.IsEnabled, key + " did not restore the original selection.");
+            }
             speed.Value = 0;
             Check(!save.IsEnabled, "Zero speed was accepted.");
             speed.Value = 87;
-            assetTabs.SelectedIndex = 0;
-            PumpUntil(() => Shows("tie.nmf") && speed.Value == 87);
             Check(save.IsEnabled && File.ReadAllText(path) == original, "Editing a valid limit must be draft-only.");
             Capture("rail-class-basic.png");
             Controls<Button>().Single(b=>b.Name=="CancelRailClass").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

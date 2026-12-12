@@ -1,157 +1,186 @@
 using System.Text.Json;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace WorldOverhaul.Injector;
 
-// Keep the tables tied to the last accepted scene. The native viewer resolves
-// model variants, disabled entries and signal fallbacks before reporting them.
 internal sealed class RailClassPreviewTables : Grid
 {
-    readonly Dictionary<string, RailClassAssetOption> catalogue = new(StringComparer.OrdinalIgnoreCase);
-    readonly TextBlock era = new() { Name = "RailClassAssetEra", FontWeight = FontWeight.SemiBold,
-        Foreground = Brush.Parse("#555D50"), HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 10, 0) };
+    readonly TextBlock era = Label("Mid era");
     readonly ScrollViewer appearance = Table("RailClassAppearanceTable");
-    readonly ScrollViewer packs = Table("RailClassPacksTable");
+    readonly bool guideway;
 
-    internal RailClassPreviewTables(string runtime)
+    internal RailClassPreviewTables(string runtime, RailClassLibrary library, RailClassDraft draft,
+        NumericUpDown? mastOffset, NumericUpDown signalOffset, Action changed)
     {
-        RowDefinitions = new("Auto,*");
-        RowSpacing = 4;
-        var tabs = DefinitionEditorHeader.TabStrip("RailClassTabs",
-            DefinitionEditorHeader.Tab("Appearance", "RailClassTabAppearance"),
-            DefinitionEditorHeader.Tab("Catenary & signals", "RailClassTabPacks"));
-        tabs.HorizontalAlignment = HorizontalAlignment.Left;
-        Children.Add(tabs);
-        Children.Add(era);
-        SetRow(appearance, 1);
-        SetRow(packs, 1);
+        guideway = draft.Settings.GetValueOrDefault("FORM_SUPPORT") == "BRIDGE";
+        ColumnDefinitions = new("2*,3*");
+        ColumnSpacing = 10;
         Children.Add(appearance);
+        var packs = Table("RailClassPacksTable");
+        SetColumn(packs, 1);
         Children.Add(packs);
-        packs.IsVisible = false;
-        tabs.SelectionChanged += (_, _) =>
+        // Only read existing catalogue choices. The draft keeps references and
+        // never opens a model or material for editing.
+        using var catalogue = new RailClassAssets(runtime, draft);
+        if (!guideway)
         {
-            appearance.IsVisible = tabs.SelectedIndex == 0;
-            packs.IsVisible = tabs.SelectedIndex == 1;
-        };
+            var rows = Appearance();
+            foreach (var (key, label) in new[] {
+                ("SLEEPER_MODEL", "Sleepers"), ("RAIL_MATERIAL", "Rails"), ("BALLAST_MATERIAL", "Ballast"),
+                ("RAIL_TEXTURE", "Rail surface"), ("SLEEPER_MATERIAL", "Sleeper surface") })
+            {
+                var picker = Choices(key, label);
+                var source = Label(picker.SelectedItem?.ToString() ?? "Unavailable");
+                ToolTip.SetTip(source, source.Text);
+                picker.IsVisible = false;
+                var edit = CatalogueAppearanceTable.ActionButton("RailClassEdit_" + key, "Edit");
+                edit.MinHeight = 28;
+                edit.MinWidth = 66;
+                edit.Padding = new(8, 2);
+                edit.VerticalAlignment = VerticalAlignment.Center;
+                edit.HorizontalAlignment = HorizontalAlignment.Stretch;
+                edit.IsEnabled = picker.IsEnabled;
+                AutomationProperties.SetName(edit, "Edit " + label);
+                edit.Click += (_, _) =>
+                {
+                    source.IsVisible = false;
+                    picker.IsVisible = true;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!picker.IsEffectivelyVisible) return;
+                        picker.Focus();
+                        picker.IsDropDownOpen = true;
+                    }, DispatcherPriority.Loaded);
+                };
+                picker.SelectionChanged += (_, _) =>
+                {
+                    source.Text = picker.SelectedItem?.ToString();
+                    ToolTip.SetTip(source, source.Text);
+                };
+                picker.DropDownClosed += (_, _) =>
+                {
+                    picker.IsVisible = false;
+                    source.IsVisible = true;
+                };
+                Row(rows, Label(label), new Grid { Children = { source, picker } }, edit);
+            }
+            appearance.Content = rows;
+        }
 
-        // Index only the display names. An unavailable catalogue must never
-        // prevent the editor opening or the resolved filenames being shown.
-        foreach (var family in new[] { "sleeper_models", "sleeper_materials", "rail_materials",
-            "ballast", "rail_wires", "rail_catenary", "rail_signals" })
+        var equipment = new Grid { ColumnDefinitions = new("*,172"), Background = Edge,
+            RowSpacing = 1, ColumnSpacing = 1 };
+        era.HorizontalAlignment = HorizontalAlignment.Right;
+        Row(equipment, Label("Catenary & signals"), era);
+        Control catenary = guideway ? Label("Integrated power") : Choices("CATANARY_SET", "Catenary set");
+        Row(equipment, Field("Catenary set", catenary),
+            Field("Mast offset (m)", mastOffset is null ? Label("Not applicable") : mastOffset));
+        Row(equipment, Field("Signal set", Choices("SIGNAL_MODEL", "Signal set")), Field("Signal offset (m)", signalOffset));
+        packs.Content = equipment;
+
+        ComboBox Choices(string key, string label)
         {
+            var options = new List<RailClassAssetOption>();
+            string current = draft.Settings.GetValueOrDefault(key, "");
+            string? error = null;
             try
             {
-                foreach (var file in CatalogueFiles.Read(runtime, family))
-                foreach (var entry in file.Entries.EnumerateArray())
+                if (key == "RAIL_TEXTURE")
+                    options.AddRange(library.Choices(key).Select(file => new RailClassAssetOption(file, file)));
+                else options.AddRange(catalogue.Options(key));
+                if (key == "SIGNAL_MODEL")
                 {
-                    string id = CatalogueIdentity.Reference(entry);
-                    string folder = entry.TryGetProperty("asset_directory", out var dir) ? dir.GetString() ?? id : id;
-                    string name = entry.TryGetProperty("name", out var label) ? label.GetString() ?? id : id;
-                    catalogue[Configuration.Within(file.Folder, folder)] = new(id, name);
+                    var inherited = catalogue.DefaultReference(key);
+                    var name = options.FirstOrDefault(o => o.Reference == inherited)?.Name;
+                    options.Insert(0, new("", name == null ? "Default" : "Default · " + name));
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or
-                InvalidDataException or ArgumentException or InvalidOperationException) { }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or
+                InvalidDataException or ArgumentException or InvalidOperationException) { error = ex.Message; }
+            bool available = options.Count > 0;
+            var active = options.FirstOrDefault(o => o.Reference.Equals(current, StringComparison.OrdinalIgnoreCase));
+            if (active == null && current.Length > 0)
+            {
+                active = new(current, current);
+                options.Add(active);
+            }
+            var picker = new ComboBox { Name = "RailClass_" + key, ItemsSource = options, SelectedItem = active,
+                IsEnabled = available, HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Center, MinHeight = 32, FontSize = 14 };
+            AutomationProperties.SetName(picker, label);
+            ToolTip.SetTip(picker, error ?? active?.Name);
+            picker.SelectionChanged += (_, _) =>
+            {
+                if (picker.SelectedItem is not RailClassAssetOption selection) return;
+                ToolTip.SetTip(picker, selection.Name);
+                if (selection.Reference.Length == 0) draft.Settings.Remove(key);
+                else draft.Settings[key] = selection.Reference;
+                changed();
+            };
+            return picker;
         }
-    }
-
-    RailClassAssetOption? Find(string file)
-    {
-        // A pack may have a further subdirectory for each era.
-        for (string? dir = Path.GetDirectoryName(file); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
-            if (catalogue.TryGetValue(dir, out var item)) return item;
-        return null;
     }
 
     internal void ShowAssets(JsonElement reply, string selectedEra)
     {
         era.Text = char.ToUpperInvariant(selectedEra[0]) + selectedEra[1..] + " era";
-        if (!reply.TryGetProperty("railAssets", out var assets))
+        if (!guideway || !reply.TryGetProperty("railAssets", out var assets)) return;
+        // Deck and tower models belong to the guideway definition, outside
+        // the five surface selectors of a ground class.
+        var rows = Appearance();
+        foreach (var item in assets.EnumerateArray())
         {
-            appearance.Content = new TextBlock { Text = "This viewer does not report rail models." };
-            packs.Content = new TextBlock { Text = "This viewer does not report rail packs." };
-            return;
+            string? role = item.GetProperty("role").GetString();
+            if (role is not ("guideway" or "tower")) continue;
+            string file = Path.GetFileName(item.GetProperty("model").GetString()!);
+            Row(rows, Label(role == "tower" ? "End tower" : "Guideway"), Label(file), Label(""));
         }
-        List<string[]> parts = [], equipment = [];
-        bool hasCatenary = false;
-        // Keep related surfaces together and both signal types next to one another.
-        string[] order = ["sleeper", "guideway", "tower", "rail", "ballast", "flatRail", "flatSleeper",
-            "contact", "wall", "train", "mast", "holder", "wire", "regular", "chain"];
-        foreach (var item in assets.EnumerateArray().OrderBy(a => Array.IndexOf(order, a.GetProperty("role").GetString())))
-        {
-            string role = item.GetProperty("role").GetString()!;
-            string model = item.GetProperty("model").GetString()!;
-            string material = item.GetProperty("material").GetString()!;
-            int count = item.GetProperty("count").GetInt32();
-            string quantity = count == 0 ? "—" : count.ToString();
-            string mesh = model.Length == 0 ? "Generated" : Path.GetFileName(model);
-            string mtl = Path.GetFileName(material);
-            var source = Find(model) ?? Find(material);
-            string label = role switch
-            {
-                "ballast" => "Ballast", "rail" => "Rails", "sleeper" => "Sleepers",
-                "flatSleeper" => "Sleeper surface", "flatRail" => "Rail surface",
-                "train" => "Preview train", "guideway" => "Guideway", "tower" => "End tower",
-                "wall" => "Metro wall", "contact" => "Contact rail",
-                "mast" => "Catenary mast", "holder" => "Third-rail holder", "wire" => "Overhead wire",
-                "regular" => "Regular signal", "chain" => "Chain signal", _ => "Model"
-            };
-            string origin = source?.Name ?? Path.GetFileName(Path.GetDirectoryName(model.Length > 0 ? model : material)) ?? "—";
-            if (role is "mast" or "holder" or "wire" or "regular" or "chain")
-            {
-                hasCatenary |= role is "mast" or "holder" or "wire";
-                equipment.Add([label, origin, source?.Reference ?? "—", mesh, mtl, quantity]);
-            }
-            else
-            {
-                if (role == "flatRail" && source == null) origin = "Rail class texture";
-                if (role == "sleeper" && Find(material) is { } finish) mtl = finish.Name + " · " + mtl;
-                parts.Add([label, origin, mesh, mtl, quantity]);
-            }
-        }
-        if (!hasCatenary)
-            equipment.Insert(0, ["Catenary", "No overhead equipment", "—", "—", "—", "—"]);
-        appearance.Content = Rows("1.2*,2*,2*,2*,80",
-            ["Component", "Source", "Model", "Material", "In view"], parts);
-        packs.Content = Rows("1.2*,2*,2*,1.6*,1.6*,80",
-            ["Component", "Pack", "Catalogue ID", "Model", "Material", "In view"], equipment);
+        appearance.Content = rows;
     }
+
+    static readonly IBrush Edge = Brush.Parse("#C9C0AB"), Header = Brush.Parse("#E5DDC8"),
+        Paper = Brush.Parse("#FCF9F0"), Alternate = Brush.Parse("#F5F0E3");
 
     static ScrollViewer Table(string name) => new()
     {
         Name = name, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new TextBlock { Text = "Loading rail assets…" }
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = Label("Loading rail assets…")
     };
 
-    static Grid Rows(string columns, string[] headings, List<string[]> entries)
+    static TextBlock Label(string text) => new() { Text = text, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis,
+        VerticalAlignment = VerticalAlignment.Center };
+
+    static Grid Appearance()
     {
-        var grid = new Grid { ColumnDefinitions = new(columns), Background = Brush.Parse("#C9C0AB"),
-            ColumnSpacing = 1, RowSpacing = 1, Margin = new(1) };
-        var header = Brush.Parse("#E5DDC8");
-        var light = Brush.Parse("#FCF9F0");
-        var alternate = Brush.Parse("#F5F0E3");
-        for (int r = 0; r <= entries.Count; r++)
+        var rows = new Grid { ColumnDefinitions = new("1.1*,2*,90"), Background = Edge, RowSpacing = 1, ColumnSpacing = 1 };
+        Row(rows, Label("Component"), Label("Source"), Label(""));
+        return rows;
+    }
+
+    static Control Field(string title, Control value)
+    {
+        value.HorizontalAlignment = HorizontalAlignment.Stretch;
+        return new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 5, Margin = new(4),
+            Children = { Label(title), value } };
+    }
+
+    static void Row(Grid grid, params Control[] cells)
+    {
+        int r = grid.RowDefinitions.Count;
+        grid.RowDefinitions.Add(new RowDefinition { Height = r == 0 ? GridLength.Auto : GridLength.Star, MinHeight = 32 });
+        for (int c = 0; c < cells.Length; c++)
         {
-            string[] row = r == 0 ? headings : entries[r - 1];
-            grid.RowDefinitions.Add(new RowDefinition { Height = r == 0 ? GridLength.Auto : GridLength.Star, MinHeight = 26 });
-            for (int c = 0; c < row.Length; c++)
-            {
-                var text = new TextBlock { Text = row[c], FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis,
-                    FontWeight = r == 0 || c == 0 ? FontWeight.SemiBold : FontWeight.Normal,
-                    VerticalAlignment = VerticalAlignment.Center, TextAlignment = c == row.Length - 1 ? TextAlignment.Center : TextAlignment.Left };
-                ToolTip.SetTip(text, row[c]);
-                var cell = new Border { Background = r == 0 ? header : r % 2 == 1 ? light : alternate,
-                    Padding = new(9, 3), Child = text };
-                SetRow(cell, r);
-                SetColumn(cell, c);
-                grid.Children.Add(cell);
-            }
+            if (r == 0 && cells[c] is TextBlock heading) heading.FontWeight = FontWeight.SemiBold;
+            var cell = new Border { Background = r == 0 ? Header : r % 2 == 1 ? Paper : Alternate,
+                Padding = new(8, 3), Child = cells[c] };
+            SetRow(cell, r);
+            SetColumn(cell, c);
+            grid.Children.Add(cell);
         }
-        return grid;
     }
 }

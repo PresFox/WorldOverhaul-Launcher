@@ -41,6 +41,11 @@ internal sealed class RailClassLibrary(string runtimeRoot)
     private static ReadOnlySpan<byte> Utf8Bom => [0xef,0xbb,0xbf];
     private static readonly string[] BasicNumericSettings=
         ["MAX_TRACK_SPEED","MIN_BRIDGE_HEIGHT","CATANARY_DISTANCE","CATENARY_OFFSET","SIGNAL_POST_LATERAL","SLEEPER_DISTANCE","BRIDGE_BUILDING_SIDE_CLEARANCE"];
+    private static readonly string[] BasicBooleanSettings=["ALLOW_SPLIT_AND_MERGE","BRIDGE_CAN_CROSS_BUILDINGS"];
+    private static readonly string[] BasicReferenceSettings=
+        ["SLEEPER_MODEL","RAIL_MATERIAL","BALLAST_MATERIAL","RAIL_TEXTURE","SLEEPER_MATERIAL","CATANARY_SET","SIGNAL_MODEL"];
+    private static readonly Regex CatalogueReference=new(@"\A[A-Za-z0-9_-]+\z");
+    private static readonly Regex ProfileTextureReference=new(@"\A[A-Za-z0-9_-][A-Za-z0-9_.-]*\.dds\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     internal static readonly string[] NumericSettings=["SLEEPER_DISTANCE","BALLAST_HEIGHT","BALLAST_EDGE_HEIGHT","SLEEPER_HEIGHT","RAIL_BASE_HEIGHT","RAIL_PROFILE_HEIGHT","RAIL_PROFILE_HALF_WIDTH","MIN_BRIDGE_HEIGHT","BRIDGE_BUILDING_SIDE_CLEARANCE","CATANARY_DISTANCE","CATENARY_OFFSET","SAMPLE_DISTANCE","MAX_SAMPLE_TURN_ANGLE","INITIAL_CURVE_RADIUS","MAXIMUM_SELECTABLE_RADIUS","METRO_STRIP_INNER_OFFSET","METRO_STRIP_LOWER_HEIGHT","METRO_STRIP_OUTER_OFFSET","METRO_STRIP_UPPER_HEIGHT","METRO_WALL_HEIGHT","METRO_WALL_OFFSET","METRO_WALL_VERTICAL_OFFSET"];
     internal static readonly string[] BooleanSettings=["ALLOW_SPLIT_AND_MERGE","CONSTRUCTION_WITHOUT_TRACK_BUILDER","BRIDGE_CAN_CROSS_BUILDINGS"];
     internal static readonly string[] AssetSettings=["RAIL_TEXTURE","BALLAST_MATERIAL","RAIL_MATERIAL","SLEEPER_MODEL","SLEEPER_MATERIAL","CATANARY_SET","WIRE_MATERIAL","SIGNAL_MODEL","BADGE","UPGRADE_CATEGORY","FORM_SUPPORT","COMPATIBLE_CONNECTION"];
@@ -170,14 +175,11 @@ internal sealed class RailClassLibrary(string runtimeRoot)
             if(!newValue.Equals(oldValue))Set(key,newValue.ToString("R",CultureInfo.InvariantCulture));
         }
 
-        candidate.Name=draft.Name.Trim();
-        candidate.Gauge=draft.Gauge;
-        candidate.TrackWidth=draft.TrackWidth;
         candidate.MinimumRadius=draft.MinimumRadius;
         candidate.MaximumGrade=draft.MaximumGrade;
         candidate.BridgeMinimumRadius=draft.BridgeMinimumRadius;
         candidate.BridgeMaximumGrade=draft.BridgeMaximumGrade;
-        foreach(string key in BasicNumericSettings.Concat(BooleanSettings))
+        foreach(string key in BasicNumericSettings.Concat(BasicBooleanSettings))
         {
             string? before=candidate.Settings.GetValueOrDefault(key);
             string? after=draft.Settings.GetValueOrDefault(key)?.Trim();
@@ -204,17 +206,55 @@ internal sealed class RailClassLibrary(string runtimeRoot)
         }
         Validate(candidate);
 
-        if(candidate.Name!=original.Name)Set("NAME","\""+candidate.Name+"\"");
-        Number("GAUGE",original.Gauge,candidate.Gauge);
-        Number("TRACK_WIDTH",original.TrackWidth,candidate.TrackWidth);
         Number("MINIMUM_RADIUS",original.MinimumRadius,candidate.MinimumRadius);
         Number("MAXIMUM_GRADE",original.MaximumGrade,candidate.MaximumGrade);
         Number("BRIDGE_MINIMUM_RADIUS",original.BridgeMinimumRadius,candidate.BridgeMinimumRadius);
         Number("BRIDGE_MAXIMUM_GRADE",original.BridgeMaximumGrade,candidate.BridgeMaximumGrade);
-        foreach(string key in BasicNumericSettings.Concat(BooleanSettings))
+        foreach(string key in BasicNumericSettings.Concat(BasicBooleanSettings))
             if(candidate.Settings.TryGetValue(key,out var value) && SettingsTokens.Read(original.Block,key)!=value)
                 Set(key,value);
+        foreach(string key in BasicReferenceSettings)
+        {
+            string? before=SettingsTokens.Read(original.Block,key);
+            if(!draft.Settings.TryGetValue(key,out string? after))
+            {
+                if(key=="SIGNAL_MODEL" && before!=null)block=InheritSignalModel(block);
+                continue;
+            }
+            if(after==before)continue;
+            var safeReference=key=="RAIL_TEXTURE"?ProfileTextureReference:CatalogueReference;
+            if(!safeReference.IsMatch(after))throw new InvalidDataException("Choose a valid reference for "+key+".");
+            Set(key,after);
+        }
         return block;
+    }
+
+    private static string InheritSignalModel(string block)
+    {
+        var token=SettingsTokens.Entries(block,"SIGNAL_MODEL")[0];
+        string tail=token.Groups["tail"].Value;
+        if(!string.IsNullOrWhiteSpace(tail))
+        {
+            int indentation=token.Value.IndexOf('$');
+            return block.Remove(token.Index,token.Length).Insert(token.Index,token.Value[..indentation]+tail);
+        }
+        int end=token.Index+token.Length;
+        if(end<block.Length && block[end]=='\r')end++;
+        if(end<block.Length && block[end]=='\n')end++;
+        return block.Remove(token.Index,end-token.Index);
+    }
+
+    private void ValidateBasicReferences(string previous,string candidate)
+    {
+        foreach(string key in BasicReferenceSettings)
+        {
+            string? reference=SettingsTokens.Read(candidate,key);
+            if(reference==null || reference==SettingsTokens.Read(previous,key))continue;
+            bool exists=key=="RAIL_TEXTURE"
+                ?File.Exists(Configuration.Within(Path.GetDirectoryName(path)!,reference))
+                :Choices(key).Contains(reference,StringComparer.OrdinalIgnoreCase);
+            if(!exists)throw new InvalidDataException("Reference for "+key+" is unavailable: "+reference);
+        }
     }
 
     internal Task SaveBasicAsync(RailClassDraft draft) => Task.Run(() =>
@@ -231,6 +271,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
 
         string candidate=text.Remove(match.Index,match.Length).Insert(match.Index,block);
         var dependencies=DependencySnapshot();
+        ValidateBasicReferences(match.Value,block);
         ValidatePhases(candidate);
         string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try
@@ -239,6 +280,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
             RequireDependencies(dependencies);
             ValidateNative(temp,id,[],[]);
             RequireDependencies(dependencies);
+            ValidateBasicReferences(match.Value,block);
             Configuration.Within(runtimeRoot,ProfilePath);
             if(!ReadBytes().Bytes.AsSpan().SequenceEqual(original))
                 throw new IOException("Rail classes changed while saving. Reopen and try again.");
