@@ -185,6 +185,7 @@ internal static class RailClassLibraryTests
     private static void CheckBasicDraft(RailClassLibrary library,string file,string text)
     {
         string selected=text.Replace("$GAUGE 1.435\r\n","\t$GAUGE\t1.435  ; keep gauge\n")
+            .Replace("$ALLOW_SPLIT_AND_MERGE 1", "$ALLOW_SPLIT_AND_MERGE 1\r\n$BRIDGE_BUILDING_SIDE_CLEARANCE 1.50 # keep\r\n$BRIDGE_CAN_CROSS_BUILDINGS 0")
             .Replace("$MIN_BRIDGE_HEIGHT 3\r\n","$MIN_BRIDGE_HEIGHT 3.000\t// keep clearance\r\n")
             .Replace("# retained note\r\n","# retained note\r\n$NAME \"Rail #1\" # name note\n")
             .Replace("$FUTURE_SETTING keep_me\r\n","$MAX_TRACK_SPEED 120\n$CONSTRUCTION_WITHOUT_TRACK_BUILDER 0\r\n\t$SIGNAL_MODEL native_2  # signal note\n$FUTURE_SETTING keep_me\r\n");
@@ -206,6 +207,9 @@ internal static class RailClassLibraryTests
         draft.VehicleGroup="ALTERED";
         draft.RequiredPhases.Clear();
         draft.Settings["CONSTRUCTION_WITHOUT_TRACK_BUILDER"]="1";
+        draft.Settings["ALLOW_SPLIT_AND_MERGE"]="0";
+        draft.Settings["BRIDGE_BUILDING_SIDE_CLEARANCE"]="3";
+        draft.Settings["BRIDGE_CAN_CROSS_BUILDINGS"]="1";
         draft.Settings["WIRE_MATERIAL"]="disallowed_edit";
         draft.Settings["BALLAST_MATERIAL"]="existing_ballast-2";
         draft.Settings["SLEEPER_MATERIAL"]="existing_sleeper";
@@ -213,6 +217,7 @@ internal static class RailClassLibraryTests
         draft.Settings["MIN_BRIDGE_HEIGHT"]="3";
         draft.Settings["SIGNAL_POST_LATERAL"]="2.25";
         string expected=draft.Block.Replace("$MINIMUM_RADIUS 40","$MINIMUM_RADIUS 45")
+            .Replace("$BRIDGE_CAN_CROSS_BUILDINGS 0","$BRIDGE_CAN_CROSS_BUILDINGS 1")
             .Replace("$BALLAST_MATERIAL ballast_1","$BALLAST_MATERIAL existing_ballast-2")
             .Replace("\t$SIGNAL_MODEL native_2  # signal note","\t  # signal note")
             .Replace("$RAIL_CLASS_PROFILE_ADD","$SIGNAL_POST_LATERAL 2.25\r\n$SLEEPER_MATERIAL existing_sleeper\r\n$RAIL_CLASS_PROFILE_ADD");

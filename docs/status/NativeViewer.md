@@ -15,8 +15,9 @@ chooses an installed sleeper model, rail material, ballast, rail texture or
 sleeper material. Catenary and signal sets each have an Edit button beside
 their lateral offset. Select applies the highlighted set to the draft. Cancel
 leaves it alone. Default for signals restores inheritance from Infrastructure.
-Infrastructure takes permission to split and merge on bridges from the class.
-An individual bridge can override the class default for building side clearance.
+The Bridges panel lets users allow crossing over buildings. It shows the class
+permission to split and merge as a disabled checkbox and omits side clearance.
+Saving preserves both protected values as authored.
 Guideway models come from the bridge definition and remain read-only. No model,
 material, texture or catalogue JSON is written.
 

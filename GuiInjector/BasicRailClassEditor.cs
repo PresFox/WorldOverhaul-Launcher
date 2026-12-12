@@ -101,11 +101,8 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
         Number(bridge, "BridgeMaximumGrade", "Max. grade (%)", draft.BridgeMaximumGrade, .5m,
             value => draft.BridgeMaximumGrade = value);
         Setting(bridge, "MIN_BRIDGE_HEIGHT", "MinBridgeHeight", "Minimum height (m)", .5m, optional: true);
-        var overBuildings = Flag(bridge, "BRIDGE_CAN_CROSS_BUILDINGS", "Allow crossing over buildings");
-        var clearance = Setting(bridge, "BRIDGE_BUILDING_SIDE_CLEARANCE", "BuildingClearance", "Side clearance (m)", .1m, optional: true)!;
-        clearance.IsEnabled = overBuildings.IsChecked == true;
-        overBuildings.IsCheckedChanged += (_, _) => clearance.IsEnabled = overBuildings.IsChecked == true;
-        Flag(bridge, "ALLOW_SPLIT_AND_MERGE", "Allow splitting and merging");
+        Flag(bridge, "BRIDGE_CAN_CROSS_BUILDINGS", "Allow crossing over buildings", editable: true);
+        Flag(bridge, "ALLOW_SPLIT_AND_MERGE", "Allow splitting and merging", editable: false);
 
         var scroll = new ScrollViewer { Name = "RailClassSettings", Content = fields,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -175,17 +172,17 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
             present ? null : () => draft.Settings.Remove(token));
     }
 
-    CheckBox Flag(StackPanel section, string token, string label)
+    void Flag(StackPanel section, string token, string label, bool editable)
     {
         var input = new CheckBox { Name = "RailClass_" + token, Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap },
-            IsChecked = draft.Settings.GetValueOrDefault(token) == "1", MinHeight = 32 };
+            IsChecked = draft.Settings.GetValueOrDefault(token) == "1", IsEnabled = editable, MinHeight = 32 };
+        section.Children.Add(input);
+        if (!editable) return;
         input.IsCheckedChanged += (_, _) =>
         {
             draft.Settings[token] = input.IsChecked == true ? "1" : "0";
             Changed();
         };
-        section.Children.Add(input);
-        return input;
     }
 
     void Changed()

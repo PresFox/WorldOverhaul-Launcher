@@ -40,8 +40,8 @@ internal sealed class RailClassLibrary(string runtimeRoot)
     private static readonly UTF8Encoding StrictUtf8=new(false,true);
     private static ReadOnlySpan<byte> Utf8Bom => [0xef,0xbb,0xbf];
     private static readonly string[] BasicNumericSettings=
-        ["MAX_TRACK_SPEED","MIN_BRIDGE_HEIGHT","CATANARY_DISTANCE","CATENARY_OFFSET","SIGNAL_POST_LATERAL","SLEEPER_DISTANCE","BRIDGE_BUILDING_SIDE_CLEARANCE"];
-    private static readonly string[] BasicBooleanSettings=["ALLOW_SPLIT_AND_MERGE","BRIDGE_CAN_CROSS_BUILDINGS"];
+        ["MAX_TRACK_SPEED","MIN_BRIDGE_HEIGHT","CATANARY_DISTANCE","CATENARY_OFFSET","SIGNAL_POST_LATERAL","SLEEPER_DISTANCE"];
+    private static readonly string[] BasicBooleanSettings=["BRIDGE_CAN_CROSS_BUILDINGS"];
     private static readonly string[] BasicReferenceSettings=
         ["SLEEPER_MODEL","RAIL_MATERIAL","BALLAST_MATERIAL","RAIL_TEXTURE","SLEEPER_MATERIAL","CATANARY_SET","SIGNAL_MODEL"];
     private static readonly Regex CatalogueReference=new(@"\A[A-Za-z0-9_-]+\z");
@@ -196,7 +196,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
                     throw new InvalidDataException("Enter a finite number for "+key+".");
                 if((key is "MAX_TRACK_SPEED" or "CATANARY_DISTANCE" or "SLEEPER_DISTANCE") && (float)value<=0)
                     throw new InvalidDataException(key+" must be greater than zero.");
-                if((key is "MIN_BRIDGE_HEIGHT" or "SIGNAL_POST_LATERAL" or "BRIDGE_BUILDING_SIDE_CLEARANCE") && value<0)
+                if((key is "MIN_BRIDGE_HEIGHT" or "SIGNAL_POST_LATERAL") && value<0)
                     throw new InvalidDataException(key+" must be zero or greater.");
                 if(double.TryParse(before,NumberStyles.Float,CultureInfo.InvariantCulture,out double previous) && previous==value)
                     continue;

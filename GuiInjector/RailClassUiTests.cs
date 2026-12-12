@@ -66,7 +66,19 @@ internal static class RailClassUiTests
             Check(!string.IsNullOrWhiteSpace(Controls<TextBlock>().Single(input => input.Name == "RailClassName").Text) &&
                 !Controls<TextBox>().Any(input => input.Name == "RailClassName") &&
                 !Controls<Control>().Any(c => c.Name is "RailClass_Gauge" or "RailClass_TrackWidth" or
-                    "RailClassTabs" or "RailClass_CONSTRUCTION_WITHOUT_TRACK_BUILDER"), "Protected fields must stay out of basic editing.");
+                    "RailClassTabs" or "RailClass_BuildingClearance" or "RailClass_CONSTRUCTION_WITHOUT_TRACK_BUILDER"),
+                "Protected fields must stay out of basic editing.");
+            var split = Controls<CheckBox>().Single(c => c.Name == "RailClass_ALLOW_SPLIT_AND_MERGE");
+            Check(split.IsEffectivelyVisible && !split.IsEnabled &&
+                split.IsChecked == (entries[0].Settings.GetValueOrDefault("ALLOW_SPLIT_AND_MERGE") == "1"),
+                "Split and merge must show the class value without allowing edits.");
+            var crossing = Controls<CheckBox>().Single(c => c.Name == "RailClass_BRIDGE_CAN_CROSS_BUILDINGS");
+            Check(crossing.IsEffectivelyEnabled && crossing.IsEffectivelyVisible, "Building crossings must stay editable.");
+            bool? initialCrossing = crossing.IsChecked;
+            crossing.IsChecked = !initialCrossing;
+            Check(save.IsEnabled && File.ReadAllText(path) == original, "Building crossing changes must stay in the draft.");
+            crossing.IsChecked = initialCrossing;
+            Check(!save.IsEnabled, "Restoring the original crossing setting must leave the profile unchanged.");
             var tables = Controls<RailClassPreviewTables>().Single();
             Check(Controls<ScrollViewer>().Count(s => s.IsEffectivelyVisible &&
                 s.Name is "RailClassAppearanceTable" or "RailClassPacksTable") == 2, "Both asset panels must be visible.");
