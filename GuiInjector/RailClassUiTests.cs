@@ -51,8 +51,28 @@ internal static class RailClassUiTests
             IEnumerable<T> Controls<T>() where T:Control=>window.GetVisualDescendants().OfType<T>();
             window.Navigate("create_content");Dispatcher.UIThread.RunJobs();
             var railTile=Controls<Button>().Single(b=>b.Name=="OpenAssetEditor_infra_asset_rail_classes");
-            Check(!railTile.IsEnabled&&railTile.GetVisualDescendants().OfType<TextBlock>().Any(label=>label.Text=="Coming soon"),
-                "Create content must show the unavailable Rail class tile.");
+            Check(railTile.IsEnabled, "Create content must open the rail class catalogue.");
+            railTile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            var edit = Controls<Button>().Single(b => b.Name == "EditRailClass_" + entries[0].Id);
+            edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => Controls<BasicRailClassEditor>().Any());
+            Check(!Controls<ComboBox>().Any(c => c.Name == "RailClassSection") &&
+                Controls<RailClassAssetPreview>().Single().IsEffectivelyVisible, "A settings-only class must show the live preview.");
+            var speed = Controls<NumericUpDown>().Single(input => input.Name == "RailClass_MaxTrackSpeed");
+            var save = Controls<Button>().Single(button => button.Name == "SaveRailClass");
+            speed.Value = 0;
+            Check(!save.IsEnabled, "Zero speed was accepted.");
+            speed.Value = 87;
+            Check(save.IsEnabled && File.ReadAllText(path) == original, "Editing a valid limit must be draft-only.");
+            Capture("rail-class-basic.png");
+            Controls<Button>().Single(b=>b.Name=="CancelRailClass").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            var discard = window.OwnedWindows.Single(w=>w.Title=="Unsaved changes");
+            discard.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="Discard changes").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => !Controls<BasicRailClassEditor>().Any());
+            Check(File.ReadAllText(path)==original, "Cancelling changed the selected profile.");
+
             var editDraft = library.Edit(entries[0]);
             var editorTask = window.OpenRailClassEditor(library, editDraft, headless: true);
             PumpUntil(() => Controls<RailClassEditorLayout>().Any() || editorTask.IsCompleted);
@@ -126,23 +146,11 @@ internal static class RailClassUiTests
             confirm.GetVisualDescendants().OfType<Button>().Single(b=>b.Content as string=="Discard changes").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
             PumpUntil(() => editorTask.IsCompleted);
             editorTask.GetAwaiter().GetResult();
-            Check(File.ReadAllText(path)==original&&Controls<Button>().Any(b=>b.Name=="AddRailClass"),"Cancel did not preserve the catalogue and return to overview.");
+            Check(File.ReadAllText(path)==original&&Controls<Button>().Any(b=>b.Name?.StartsWith("EditRailClass_")==true),"Cancel did not preserve the catalogue and return to overview.");
             Check(Controls<Button>().Count(b=>b.Name?.StartsWith("EditRailClass_")==true)==entries.Count,"The standalone rail class overview must show the catalogue.");
             foreach(var entry in entries)Check(Controls<Control>().Any(c=>Equals(ToolTip.GetTip(c),entry.Id)),"Shared labels must retain visible profile identity: "+entry.Id);
             Capture("rail-classes.png");
-            Controls<Button>().Single(b=>b.Name=="AddRailClass").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
-            var newDialog=window.OwnedWindows.Single(w=>w.Name=="NewContentDialog");
-            var choices = newDialog.GetVisualDescendants().OfType<Button>().ToArray();
-            var blank = choices.Single(b => b.Name=="NewContentBlank");
-            var copy = choices.Single(b => b.Name=="NewContentContinue");
-            var cards = choices.Where(b => b.Name?.StartsWith("NewContentTemplate_")==true).ToArray();
-            Check(blank.IsEnabled && !copy.IsEnabled,"The chooser must allow a blank class before selecting a template.");
-            Check(cards.Select(card => card.Tag as string).ToHashSet().SetEquals(entries.Select(e => e.Id)),
-                "The copy cards must offer each rail class in the catalogue.");
-            cards.Single(card => Equals(card.Tag,entries[0].Id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(copy.IsEnabled,"Selecting a rail class must enable Copy definition.");
-            newDialog.Close();Dispatcher.UIThread.RunJobs();
-            window.Close();Console.WriteLine("PASS: rail-class navigation, catalogue cards, combined section changes, persistent assembled preview, class Details, draft-only edits, cancel/discard preservation, blank/copy choice and overview/editor renders. No live files or Steam/game calls.");return 0;
+            window.Close();Console.WriteLine("PASS: rail-class navigation, catalogue cards, combined section changes, persistent assembled preview, class Details, draft-only edits, cancel/discard preservation, basic operating limits and overview/editor renders. No live files or Steam/game calls.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
     }
 }

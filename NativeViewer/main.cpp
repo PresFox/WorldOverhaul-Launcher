@@ -688,6 +688,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::vector<native_viewer::BillboardState> asset_light_states;float asset_light_factor=-1;
         std::uint64_t road_scene_revision{};
         std::optional<std::uint64_t> rail_class_preview_revision;
+        bool basic_class_view=false;
         std::map<std::string,native_viewer::ModelBounds> rail_class_focus;
         std::optional<std::uint64_t> surface_preview_revision,asset_preview_revision;
         std::optional<native_viewer::ModelBounds> bridge_asset_bounds;
@@ -904,7 +905,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         };
         const auto load_road=[&](const std::filesystem::path& file,const std::wstring& era,float length,bool preserve_view=false,const std::filesystem::path& source_file=std::filesystem::path{},bool junction_scene=false,bool is_rail=false,std::string_view form="auto",bool is_bridge=false,float requested_bridge_height=6.f,const std::filesystem::path& staged_junction_catalogue=std::filesystem::path{},
             const std::optional<native_viewer::JunctionSignalSelection>& initial_signal={},
-            native_viewer::RoadPreviewData* class_preview=nullptr){
+            native_viewer::RoadPreviewData* class_preview=nullptr,bool basic_class=false){
             const auto runtime=content_root.empty()?root/"WorldOverhaul":content_root;
             const bool catalogue_junction=!staged_junction_catalogue.empty();
             const bool preserve_current_view=(preserve_view||editor_mode)&&
@@ -1091,6 +1092,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 fitted.set_junction_asset_view(*junction_bounds,float(width)/height);
             }
+            else if(basic_class)fitted.set_rail_class_view(camera_bounds,float(width)/height);
             else if(rail_geometry&&!class_preview) {
                 if(data.bridge_scene)fitted.set_bridge_asset_view(camera_bounds,float(width)/height,false,guideway_zoom);
                 else if(data.rail_tunnel_scene)fitted.set_rail_tunnel_view(camera_bounds,float(width)/height);
@@ -1098,13 +1100,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             }
             else if(bridge_crossing)fitted.set_bridge_view(float(width)/height);
             else fitted.set_model_bounds(low,high,float(width)/height,!initial_top,true,controller.mode()==native_viewer::CameraMode::CenterOrbit);
-            if(initial_top&&!bridge_crossing&&!catalogue_junction&&(!rail_geometry||class_preview)){
+            if(initial_top&&!bridge_crossing&&!catalogue_junction&&!basic_class&&(!rail_geometry||class_preview)){
                 const float surface_low[]{main_surface_bounds.minimum.x,main_surface_bounds.minimum.y,main_surface_bounds.minimum.z};
                 const float surface_high[]{main_surface_bounds.maximum.x,main_surface_bounds.maximum.y,main_surface_bounds.maximum.z};
                 fitted.set_top_road_view(surface_low,surface_high);
             }
             reset_camera=fitted.camera();
-            if(junction_bounds||(rail_geometry&&!class_preview)){
+            if(junction_bounds||basic_class||(rail_geometry&&!class_preview)){
                 if(!preserve_current_view)controller=fitted;
                 else if(guideway_zoom)controller.set_bridge_asset_view(camera_bounds,float(width)/height,true,guideway_zoom);
             }
@@ -1133,6 +1135,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             ++road_scene_revision;
             if(class_preview) {
                 rail_class_preview_revision=road_scene_revision;
+                basic_class_view=basic_class;
                 rail_class_focus=std::move(class_focus);
             }
             if(junction_bounds){
@@ -1726,6 +1729,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 else if(command=="setRailClassPreview"){
                     const auto runtime=content_root.empty()?root/"WorldOverhaul":content_root;
                     native_viewer::RailClassPreviewRequest preview;
+                    preview.basic=request.find("basic")&&request.at("basic").as_bool();
                     preview.profile_file=std::filesystem::u8path(request.string_at("profileFile"));
                     if(!preview.profile_file.is_absolute())throw std::invalid_argument("Rail class preview draft must use an absolute path.");
                     preview.class_id=std::filesystem::u8path(request.string_at("classId")).wstring();
@@ -1746,7 +1750,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     auto data=native_viewer::prepare_rail_class_preview(runtime/"config/infrastructure",
                         runtime/"vfx/infrastructure",root/"media_soviet",preview);
                     const bool empty=data.layers.empty()&&data.accessories.empty();
-                    load_road(preview.profile_file,preview.era,data.length,preserve,{},false,true,"auto",false,6.f,{}, {},&data);
+                    load_road(preview.profile_file,preview.era,data.length,preserve,{},false,true,"auto",false,6.f,{}, {},&data,preview.basic);
                     if(!preserve)focus_rail_class(request.find("section")?request.string_at("section"):"overview");
                     response.set("sceneRevision",Json::Integer(road_scene_revision));
                     response.set("empty",Json::Bool(empty));
@@ -2148,7 +2152,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         try{initialize_renderer(w,h);}
                         catch(...){running=false;throw;}
                         width=w;height=h;controller.set_aspect_ratio(float(width)/height);
-                        if(rail_loaded&&rail_class_preview_revision!=road_scene_revision&&road_surface_bounds){
+                        if(basic_class_view&&rail_class_preview_revision==road_scene_revision&&road_surface_bounds){
+                            auto fitted=controller;
+                            fitted.set_rail_class_view(*road_surface_bounds,float(width)/height);
+                            reset_camera=fitted.camera();
+                            if(at_reset)controller=fitted;
+                        }else if(rail_loaded&&rail_class_preview_revision!=road_scene_revision&&road_surface_bounds){
                             auto fitted=controller;
                             if(ground_mode||editor_mode)fitted.set_mode("center-orbit");
                             if(bridge_loaded)fitted.set_bridge_asset_view(*road_surface_bounds,float(width)/height,false,guideway_zoom);

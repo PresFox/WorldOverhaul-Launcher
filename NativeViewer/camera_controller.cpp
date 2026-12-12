@@ -541,6 +541,19 @@ void CameraController::set_rail_definition_view(const ModelBounds& bounds,float 
     const float distance=std::max(2.f,-native_viewer::bounds_fit_inset(subject,origin,aspect,icon?.9f:.98f,1.f));
     apply_orbit(azimuth,elevation,distance,false);
 }
+void CameraController::set_rail_class_view(const ModelBounds& bounds,float aspect) {
+    const float low[]{bounds.minimum.x,bounds.minimum.y,bounds.minimum.z};
+    const float high[]{bounds.maximum.x,bounds.maximum.y,bounds.maximum.z};
+    set_model_bounds(low,high,aspect,false,true);
+    for(int axis=0;axis<3;++axis)pivot_[axis]=(low[axis]+high[axis])*.5f;
+    // Fit the approaches as well as the switch. Their lengths include the
+    // two locomotives and a small margin beyond the back of each one.
+    const float azimuth=-84.f*pi/180,elevation=48.f*pi/180;
+    const auto centre=orbit_pivot();
+    const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
+    const float distance=-native_viewer::bounds_fit_inset(bounds,origin,aspect,1.f,1.f);
+    apply_orbit(azimuth,elevation,std::max(2.f,distance),false);
+}
 void CameraController::set_rail_tunnel_view(const ModelBounds& bounds,float aspect) {
     const float low[]{bounds.minimum.x,bounds.minimum.y,bounds.minimum.z};
     const float high[]{bounds.maximum.x,bounds.maximum.y,bounds.maximum.z};

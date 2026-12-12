@@ -23,7 +23,7 @@ public sealed partial class MainWindow
         var frame = AddCatalogueFrame(out var body);
         string parent = currentPage == "create_content" ? "create_content" : "infrastructure";
         body.Children.Add(CatalogueHeading("Rail classes", () => Navigate(parent)));
-        body.Children.Add(CatalogueText("Track dimensions, operating limits and vehicle compatibility apply to every railway using the class on the next game launch.", 14, "#546050"));
+        body.Children.Add(CatalogueText("Changes apply to every track and bridge using the class on the next game launch.", 14, "#546050"));
 
         var library = new RailClassLibrary(RuntimeRoot);
         IReadOnlyList<RailClassEntry> entries;
@@ -77,29 +77,10 @@ public sealed partial class MainWindow
         async Task Edit(RailClassEntry entry)
         {
             if (!Ready()) return;
-            try { await OpenRailClassEditor(library, library.Edit(entry)); }
+            try { await OpenBasicRailClassEditor(library, entry); }
             catch (Exception ex) { Report(ex.Message); }
         }
-        async Task Create()
-        {
-            if (UiAudience.CurrentMode != LauncherMode.ContentCreator || !Ready()) return;
-            try
-            {
-                var templates = entries.Select(entry => new ContentTemplate(entry.Id, entry.Name,
-                    RailClassBadgePath(entry) ?? "")).ToArray();
-                var choice = await new NewContentDialog("rail class", templates, loadIllustration: LoadRailClassIllustration)
-                    { Icon = Icon }.ShowDialog<NewContentChoice?>(this);
-                if (choice == null || UiAudience.CurrentMode != LauncherMode.ContentCreator || !Ready()) return;
-                var draft = choice.TemplateId == null ? library.NewDraft() : library.CopyDraft(entries.Single(e => e.Id == choice.TemplateId));
-                await OpenRailClassEditor(library, draft);
-            }
-            catch (Exception ex) { Report(ex.Message); }
-        }
-
-        var create = CatalogueCreateCard(() => _ = Create());
-        create.Name = "AddRailClass";
-        AutomationProperties.SetName(create, "Create new rail class");
-        var list = new CatalogueCardList<RailClassEntry>(cards, create);
+        var list = new CatalogueCardList<RailClassEntry>(cards, null);
         releaseCatalogueCards = list.Release;
 
         void RenderCards()
@@ -195,11 +176,9 @@ public sealed partial class MainWindow
         Grid.SetRow(art, 1);
         body.Children.Add(art);
         var facts = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
-        if (edit == null) {
-            facts.Children.Add(CatalogueFacts([("ID", entry.Id)], false));
-            if (RailClassMaximumTrackSpeed(entry) is {} speed)
-                facts.Children.Add(CatalogueFacts([("Max. track speed", $"{speed:0.###} km/h")], false));
-        }
+        if (edit == null) facts.Children.Add(CatalogueFacts([("ID", entry.Id)], false));
+        if (RailClassMaximumTrackSpeed(entry) is {} speed)
+            facts.Children.Add(CatalogueFacts([("Max. track speed", $"{speed:0.###} km/h")], false));
         facts.Children.Add(CatalogueFacts([("Gauge", $"{entry.Gauge:0.###} m"), ("Track width", $"{entry.TrackWidth:0.###} m")], false));
         facts.Children.Add(CatalogueFacts([("Min. radius", $"{entry.MinimumRadius:0.###} m"), ("Max. slope", $"{entry.MaximumGrade:0.###}%")], false));
         facts.Children.Add(CatalogueFacts([("Vehicle group", string.Join(" · ", groups))], false));

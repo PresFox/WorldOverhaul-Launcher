@@ -29,7 +29,7 @@ public sealed partial class MainWindow
         "infra_asset_plumbing_plumbing" => "Water and sewage pipes",
         "infra_asset_electricity_electricity" => "Pylons, cables and wire attachments",
         "infra_asset_rail_bridges_bridges" => "Railway bridge decks and piers",
-        "infra_asset_rail_classes" => "Track dimensions and compatibility",
+        "infra_asset_rail_classes" => "Track dimensions and operating limits",
         "infra_asset_rail_crossings_rail_crossings" => "Crossing signals and moving barriers",
         "infra_asset_road_bridges_bridges" => "Road bridge decks and piers",
         "infra_asset_surfaces_surfaces" => "Road, footpath and divider surfaces",

@@ -16,6 +16,7 @@ struct RailClassPreviewRequest {
     std::wstring class_id;
     std::wstring era{L"default"};
     std::wstring tram_pole_id;
+    bool basic{};
     wo_infrastructure::registry::CataloguePreviewFiles catalogue_drafts;
 };
 RoadPreviewData prepare_rail_class_preview(const std::filesystem::path& config_root,

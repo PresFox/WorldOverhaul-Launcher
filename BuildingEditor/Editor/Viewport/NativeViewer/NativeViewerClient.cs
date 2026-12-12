@@ -539,11 +539,11 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<JsonElement> ClearRailAsync(CancellationToken token = default) => SendAsync("clearRail", cancellationToken: token);
     public Task<JsonElement> SetRailClassPreviewAsync(string profileFile, string classId, string era,
         IReadOnlyList<NativeViewerRailCatalogueDraft> catalogueDrafts, string section, bool preserveView, string? tramPoleId,
-        CancellationToken token = default) =>
+        CancellationToken token = default, bool basic = false) =>
         SendAsync("setRailClassPreview", new {
             profileFile = Path.GetFullPath(profileFile), classId, era = RailEraToken(era),
             catalogueDrafts = catalogueDrafts.Select(file => new { source = Path.GetFullPath(file.Source), draft = Path.GetFullPath(file.Draft) }).ToArray(),
-            section, preserveView, tramPoleId = tramPoleId ?? ""
+            section, preserveView, basic, tramPoleId = tramPoleId ?? ""
         }, token);
     public Task<JsonElement> FocusRailClassSectionAsync(string section, long sceneRevision, CancellationToken token = default) =>
         SendAsync("focusRailClassSection", new { section, sceneRevision }, token);

@@ -40,6 +40,7 @@ public:
     void set_bridge_asset_view(const ModelBounds& bounds,float aspect,bool preserve_camera=false,
                                std::optional<GuidewayVisibilityLimit> guideway_limit=std::nullopt);
     void set_rail_definition_view(const ModelBounds& bounds,float aspect,bool icon=false);
+    void set_rail_class_view(const ModelBounds& bounds,float aspect);
     void set_rail_tunnel_view(const ModelBounds& bounds,float aspect);
     void set_electricity_line_view(const ModelBounds& bounds,float aspect,bool preserve_camera=false);
     void clear_model() noexcept { has_model_=false;has_point_orbit_pivot_=false;clear_scene_zoom_limits(); }

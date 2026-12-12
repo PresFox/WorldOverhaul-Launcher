@@ -22,6 +22,7 @@ internal class RailClassEntry
     internal List<string> RequiredPhases {get;set;}=[];
     internal Dictionary<string,string> Settings {get;set;}=new(StringComparer.OrdinalIgnoreCase);
     internal string Block="",Snapshot="";
+    internal bool? SnapshotHasBom;
 }
 internal sealed class RailClassDraft:RailClassEntry, IDisposable
 {
@@ -31,9 +32,15 @@ internal sealed class RailClassDraft:RailClassEntry, IDisposable
 }
 internal sealed class RailClassLibrary(string runtimeRoot)
 {
-    private readonly string path=Configuration.Within(runtimeRoot,"config/infrastructure/rails/profiles/rail_classes.ini");
+    private const string ProfilePath="config/infrastructure/rails/profiles/rail_classes.ini";
+    private readonly string path=Configuration.Within(runtimeRoot,ProfilePath);
     private static readonly Regex Blocks=new(@"(?ms)^[\t ]*\$RAIL_CLASS_PROFILE[\t ]+([^\r\n]+)\r?\n.*?^[\t ]*\$RAIL_CLASS_PROFILE_ADD[\t ]*(?:\r?\n|$)");
     private static readonly Regex Token=new(@"^[A-Za-z0-9_]+$");
+    private static readonly Regex ProfileEnd=new(@"(?m)^[\t ]*\$RAIL_CLASS_PROFILE_ADD[\t ]*(?<ending>\r?\n|$)");
+    private static readonly UTF8Encoding StrictUtf8=new(false,true);
+    private static ReadOnlySpan<byte> Utf8Bom => [0xef,0xbb,0xbf];
+    private static readonly string[] BasicNumericSettings=
+        ["MAX_TRACK_SPEED","MIN_BRIDGE_HEIGHT","CATANARY_DISTANCE","CATENARY_OFFSET","SIGNAL_POST_LATERAL","SLEEPER_DISTANCE","BRIDGE_BUILDING_SIDE_CLEARANCE"];
     internal static readonly string[] NumericSettings=["SLEEPER_DISTANCE","BALLAST_HEIGHT","BALLAST_EDGE_HEIGHT","SLEEPER_HEIGHT","RAIL_BASE_HEIGHT","RAIL_PROFILE_HEIGHT","RAIL_PROFILE_HALF_WIDTH","MIN_BRIDGE_HEIGHT","BRIDGE_BUILDING_SIDE_CLEARANCE","CATANARY_DISTANCE","CATENARY_OFFSET","SAMPLE_DISTANCE","MAX_SAMPLE_TURN_ANGLE","INITIAL_CURVE_RADIUS","MAXIMUM_SELECTABLE_RADIUS","METRO_STRIP_INNER_OFFSET","METRO_STRIP_LOWER_HEIGHT","METRO_STRIP_OUTER_OFFSET","METRO_STRIP_UPPER_HEIGHT","METRO_WALL_HEIGHT","METRO_WALL_OFFSET","METRO_WALL_VERTICAL_OFFSET"];
     internal static readonly string[] BooleanSettings=["ALLOW_SPLIT_AND_MERGE","CONSTRUCTION_WITHOUT_TRACK_BUILDER","BRIDGE_CAN_CROSS_BUILDINGS"];
     internal static readonly string[] AssetSettings=["RAIL_TEXTURE","BALLAST_MATERIAL","RAIL_MATERIAL","SLEEPER_MODEL","SLEEPER_MATERIAL","CATANARY_SET","WIRE_MATERIAL","SIGNAL_MODEL","BADGE","UPGRADE_CATEGORY","FORM_SUPPORT","COMPATIBLE_CONNECTION"];
@@ -49,8 +56,19 @@ internal sealed class RailClassLibrary(string runtimeRoot)
     }
     internal IReadOnlyList<RailClassEntry> Load(bool forListing = false)
     {
-        var text=Read();
-        return forListing && DefinitionListing.IsExcluded(text) ? [] : Parse(text);
+        var (bytes,text,hasBom)=ReadBytes();
+        if(forListing && DefinitionListing.IsExcluded(text))return [];
+        var entries=Parse(text);
+        foreach(var entry in entries)entry.SnapshotHasBom=hasBom;
+        return entries;
+    }
+    private (byte[] Bytes,string Text,bool HasBom) ReadBytes()
+    {
+        if(new FileInfo(path).Length>1024*1024)throw new IOException("Rail class catalogue exceeds 1 MiB.");
+        byte[] bytes=File.ReadAllBytes(path);
+        if(bytes.Length>1024*1024)throw new IOException("Rail class catalogue exceeds 1 MiB.");
+        bool hasBom=bytes.AsSpan().StartsWith(Utf8Bom);
+        return (bytes,StrictUtf8.GetString(bytes.AsSpan(hasBom?Utf8Bom.Length:0)),hasBom);
     }
     private string Read()
     {
@@ -89,6 +107,15 @@ internal sealed class RailClassLibrary(string runtimeRoot)
         return WithAssets(new RailClassDraft {Snapshot=Read(),IsCustom=true});
     }
     internal RailClassDraft Edit(RailClassEntry e)=>WithAssets(Clone(e,true));
+    internal RailClassDraft EditBasic(RailClassEntry entry) => BasicDraft(entry);
+
+    private static RailClassDraft BasicDraft(RailClassEntry entry)
+    {
+        var draft=Clone(entry,true);
+        foreach(string key in BasicNumericSettings)
+            if(SettingsTokens.Read(entry.Block,key) is { } value)draft.Settings[key]=value;
+        return draft;
+    }
     internal RailClassDraft CopyDraft(RailClassEntry e) {var d=Clone(e,false);d.Id="";d.Name=e.Name+" - Copy";d.IsCustom=true;return WithAssets(d);}
     private RailClassDraft WithAssets(RailClassDraft draft)
     {
@@ -118,6 +145,120 @@ internal sealed class RailClassLibrary(string runtimeRoot)
         var names=value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
         if(names.Length==0||names.Any(n=>!Token.IsMatch(n))||names.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=names.Length)
             throw new InvalidDataException(label+" must contain distinct names separated by spaces (letters, numbers and underscores only).");
+    }
+
+    internal static string BasicProfileText(RailClassDraft draft)
+    {
+        var original=Parse(draft.Snapshot).SingleOrDefault(entry=>entry.Id==draft.Existing?.Id)
+            ??throw new InvalidDataException("Choose an existing rail class.");
+        using var candidate=BasicDraft(original);
+        string block=original.Block;
+        void Set(string key,string value)
+        {
+            if(SettingsTokens.Read(block,key)!=null)
+            {
+                block=SettingsTokens.Set(block,key,value);
+                return;
+            }
+            var end=ProfileEnd.Match(block);
+            string newline=end.Groups["ending"].Value;
+            if(newline.Length==0)newline=block[..end.Index].EndsWith("\r\n")?"\r\n":"\n";
+            block=block.Insert(end.Index,"$"+key+" "+value+newline);
+        }
+        void Number(string key,double oldValue,double newValue)
+        {
+            if(!newValue.Equals(oldValue))Set(key,newValue.ToString("R",CultureInfo.InvariantCulture));
+        }
+
+        candidate.Name=draft.Name.Trim();
+        candidate.Gauge=draft.Gauge;
+        candidate.TrackWidth=draft.TrackWidth;
+        candidate.MinimumRadius=draft.MinimumRadius;
+        candidate.MaximumGrade=draft.MaximumGrade;
+        candidate.BridgeMinimumRadius=draft.BridgeMinimumRadius;
+        candidate.BridgeMaximumGrade=draft.BridgeMaximumGrade;
+        foreach(string key in BasicNumericSettings.Concat(BooleanSettings))
+        {
+            string? before=candidate.Settings.GetValueOrDefault(key);
+            string? after=draft.Settings.GetValueOrDefault(key)?.Trim();
+            if(string.IsNullOrEmpty(after))
+            {
+                if(before!=null)throw new InvalidDataException("Enter a value for "+key+".");
+                continue;
+            }
+            if(after==before)continue;
+            if(BasicNumericSettings.Contains(key))
+            {
+                if(!double.TryParse(after,NumberStyles.Float,CultureInfo.InvariantCulture,out double value)||
+                    !double.IsFinite(value)||Math.Abs(value)>float.MaxValue)
+                    throw new InvalidDataException("Enter a finite number for "+key+".");
+                if((key is "MAX_TRACK_SPEED" or "CATANARY_DISTANCE" or "SLEEPER_DISTANCE") && (float)value<=0)
+                    throw new InvalidDataException(key+" must be greater than zero.");
+                if((key is "MIN_BRIDGE_HEIGHT" or "SIGNAL_POST_LATERAL" or "BRIDGE_BUILDING_SIDE_CLEARANCE") && value<0)
+                    throw new InvalidDataException(key+" must be zero or greater.");
+                if(double.TryParse(before,NumberStyles.Float,CultureInfo.InvariantCulture,out double previous) && previous==value)
+                    continue;
+                after=value.ToString("R",CultureInfo.InvariantCulture);
+            }
+            candidate.Settings[key]=after;
+        }
+        Validate(candidate);
+
+        if(candidate.Name!=original.Name)Set("NAME","\""+candidate.Name+"\"");
+        Number("GAUGE",original.Gauge,candidate.Gauge);
+        Number("TRACK_WIDTH",original.TrackWidth,candidate.TrackWidth);
+        Number("MINIMUM_RADIUS",original.MinimumRadius,candidate.MinimumRadius);
+        Number("MAXIMUM_GRADE",original.MaximumGrade,candidate.MaximumGrade);
+        Number("BRIDGE_MINIMUM_RADIUS",original.BridgeMinimumRadius,candidate.BridgeMinimumRadius);
+        Number("BRIDGE_MAXIMUM_GRADE",original.BridgeMaximumGrade,candidate.BridgeMaximumGrade);
+        foreach(string key in BasicNumericSettings.Concat(BooleanSettings))
+            if(candidate.Settings.TryGetValue(key,out var value) && SettingsTokens.Read(original.Block,key)!=value)
+                Set(key,value);
+        return block;
+    }
+
+    internal Task SaveBasicAsync(RailClassDraft draft) => Task.Run(() =>
+    {
+        using var lease=RequiredPreparation.Acquire(runtimeRoot);
+        Configuration.Within(runtimeRoot,ProfilePath);
+        var (original,text,hasBom)=ReadBytes();
+        if(text!=draft.Snapshot || (draft.Existing?.SnapshotHasBom is { } expectedBom && expectedBom!=hasBom))
+            throw new IOException("Rail classes changed outside this editor. Reopen and try again.");
+        string block=BasicProfileText(draft);
+        string id=draft.Existing!.Id;
+        var match=Blocks.Matches(text).Cast<Match>().Single(item=>item.Groups[1].Value.Trim()==id);
+        if(block==match.Value)return;
+
+        string candidate=text.Remove(match.Index,match.Length).Insert(match.Index,block);
+        var dependencies=DependencySnapshot();
+        ValidatePhases(candidate);
+        string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try
+        {
+            File.WriteAllText(temp,candidate,new UTF8Encoding(hasBom,true));
+            RequireDependencies(dependencies);
+            ValidateNative(temp,id,[],[]);
+            RequireDependencies(dependencies);
+            Configuration.Within(runtimeRoot,ProfilePath);
+            if(!ReadBytes().Bytes.AsSpan().SequenceEqual(original))
+                throw new IOException("Rail classes changed while saving. Reopen and try again.");
+            File.Replace(temp,path,null);
+        }
+        finally
+        {
+            if(File.Exists(temp))File.Delete(temp);
+        }
+    });
+
+    private void ValidatePhases(string candidate)
+    {
+        string config=Path.Combine(runtimeRoot,"config");
+        var phases=CoreCatalogueValidation.Parse(CoreCatalogueValidation.Read(config,"core/vehicle_skills.ini"),
+            CoreCatalogueValidation.Read(config,"core/construction_phases.ini"),config);
+        foreach(var entry in Parse(candidate))
+            foreach(string phase in entry.RequiredPhases)
+                if(!phases.Any(item=>item.Kind=="PHASE"&&item.Token.TrimStart('$').Equals(phase,StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Unknown construction phase: "+phase);
     }
     internal static string ExportPreview(RailClassDraft draft,string id) =>
         Export(draft,id,preview:true);
@@ -150,7 +291,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
     private void Save(RailClassDraft d)
     {
         using var lease=RequiredPreparation.Acquire(runtimeRoot);
-        if(Configuration.Within(runtimeRoot,"config/infrastructure/rails/profiles/rail_classes.ini")!=path)throw new IOException("The rail class path changed.");
+        if(Configuration.Within(runtimeRoot,ProfilePath)!=path)throw new IOException("The rail class path changed.");
         Validate(d);if(Read()!=d.Snapshot)throw new IOException("Rail classes changed outside this editor. Reopen and try again.");
         var ids=Parse(d.Snapshot).Select(e=>e.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);string id=d.Existing?.Id??"";
         if(d.Existing==null) {
@@ -160,8 +301,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
         }
         string candidateText=Export(d,id);
         var dependencies=DependencySnapshot();
-        var phases=CoreCatalogueValidation.Parse(CoreCatalogueValidation.Read(Path.Combine(runtimeRoot,"config"),"core/vehicle_skills.ini"),CoreCatalogueValidation.Read(Path.Combine(runtimeRoot,"config"),"core/construction_phases.ini"),Path.Combine(runtimeRoot,"config"));
-        foreach(var e in Parse(candidateText))foreach(var p in e.RequiredPhases)if(!phases.Any(x=>x.Kind=="PHASE"&&x.Token.TrimStart('$').Equals(p,StringComparison.OrdinalIgnoreCase)))throw new InvalidDataException("Unknown construction phase: "+p);
+        ValidatePhases(candidateText);
         string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         byte[] original=File.ReadAllBytes(path);
         bool bom=original.AsSpan().StartsWith(new byte[]{239,187,191});
@@ -190,7 +330,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
                 RequireDependencies(dependencies,stagedCatalogues);
                 if(!File.ReadAllBytes(path).AsSpan().SequenceEqual(original)||Read()!=d.Snapshot)
                     throw new IOException("Rail classes changed while saving. Reopen and try again.");
-                Configuration.Within(runtimeRoot,"config/infrastructure/rails/profiles/rail_classes.ini");
+                Configuration.Within(runtimeRoot,ProfilePath);
                 File.Replace(temp,path,null);
                 profileWritten=true;
             }

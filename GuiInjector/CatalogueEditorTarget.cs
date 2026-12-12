@@ -33,7 +33,7 @@ internal static class CatalogueEditorTarget
         {
             var library = new RailClassLibrary(runtimeRoot);
             var entry = Find(library.Load(), family, asset, e => e.Id, e => e.Name);
-            await owner.OpenRailClassEditor(library, library.Edit(entry));
+            await owner.OpenBasicRailClassEditor(library, entry);
         }
         else if (family == "trees")
         {

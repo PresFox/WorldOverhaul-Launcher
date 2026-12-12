@@ -89,7 +89,7 @@ public sealed partial class MainWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         { log.Write("Tree catalogue discovery unavailable: " + ex.Message); }
         if (File.Exists(Configuration.Within(RuntimeRoot, "config/infrastructure/rails/profiles/rail_classes.ini")))
-            infrastructureAssetEditors.Add(new("infra_asset_rail_classes", "Rail classes", RailClassMenuAvailable ? RailClassOverview : null, "infrastructure"));
+            infrastructureAssetEditors.Add(new("infra_asset_rail_classes", "Rail classes", RailClassOverview, "infrastructure"));
         void AddGroup(string route, string label)
         {
             var members = infrastructureAssetEditors.Where(editor => editor.Parent == route)

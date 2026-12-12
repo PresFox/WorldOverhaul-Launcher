@@ -1,0 +1,216 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+
+namespace WorldOverhaul.Injector;
+
+public sealed partial class MainWindow
+{
+    internal async Task OpenBasicRailClassEditor(RailClassLibrary library, RailClassEntry entry, bool headless = false)
+    {
+        using var draft = library.EditBasic(entry);
+        await ShowCatalogueWorkspace(Create, editor => editor.Dirty, _ => savingDefinition, RailClassOverview);
+
+        BasicRailClassEditor Create(Action saved, Action cancel)
+        {
+            var preview = new RailClassAssetPreview(draft, gameRoot, headless, message => log.Write(message), basic: true);
+            var save = EditorAsyncButton("Save", async () =>
+            {
+                if (savingDefinition || busy || Content is not BasicRailClassEditor editor || !editor.CheckValues()) return;
+                if (!await ConfirmCoreAction(this, "Save rail class",
+                    "Every track and bridge using this class will use the new settings on the next game launch. Save changes?",
+                    "Save", "saveAction")) return;
+                savingDefinition = true;
+                editor.IsEnabled = false;
+                try
+                {
+                    await library.SaveBasicAsync(draft);
+                    saved();
+                    SetStatus("Rail class saved. Changes apply on the next game launch.");
+                }
+                catch (Exception error)
+                {
+                    editor.Report(error.Message);
+                    log.WriteException("Rail class save failed", error);
+                }
+                finally
+                {
+                    savingDefinition = false;
+                    editor.IsEnabled = true;
+                }
+            });
+            save.Name = "SaveRailClass";
+            var cancelButton = EditorActionButton("Cancel", cancel);
+            cancelButton.Name = "CancelRailClass";
+            return new BasicRailClassEditor(draft, preview, save, cancelButton);
+        }
+    }
+}
+
+internal sealed class BasicRailClassEditor : Grid, IDisposable
+{
+    readonly RailClassDraft draft;
+    readonly RailClassAssetPreview preview;
+    readonly Button save;
+    readonly CatalogueNotificationArea messages = new() { Name = "RailClassEditorError" };
+    readonly List<NumericUpDown> required = [];
+    internal bool Dirty { get; private set; }
+
+    internal BasicRailClassEditor(RailClassDraft draft, RailClassAssetPreview preview, Button save, Button cancel)
+    {
+        this.draft = draft;
+        this.preview = preview;
+        this.save = save;
+        Name = "RailClassEditor";
+        Margin = new(DefinitionEditorHeader.PageInset);
+        RowDefinitions = new("Auto,Auto,Auto,*");
+        RowSpacing = DefinitionEditorHeader.ContentSpacing;
+        SetIsSharedSizeScope(this, true);
+        var heading = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        heading.Children.Add(new TextBlock { Text = "Rail class", FontSize = 21, FontWeight = FontWeight.SemiBold });
+        heading.Children.Add(new TextBlock { Text = draft.Id, FontSize = 13, Foreground = Brush.Parse("#555D50") });
+        Children.Add(new DefinitionEditorHeader.Bar(heading, null, DefinitionEditorHeader.Actions(cancel, save, alignWithTabs: true)));
+        SetRow(messages, 1);
+        Children.Add(messages);
+
+        var fields = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 10 };
+        var track = Section(fields, 0, "Track");
+        var name = new TextBox { Name = "RailClassName", Text = draft.Name, MinHeight = 32, MaxLength = 120 };
+        name.TextChanged += (_, _) =>
+        {
+            if (draft.Name == name.Text) return;
+            draft.Name = name.Text ?? "";
+            Changed();
+        };
+        AddRow(track, "Name", name);
+        Setting(track, "MAX_TRACK_SPEED", "MaxTrackSpeed", "Maximum speed (km/h)", 5, optional: true);
+        Number(track, "Gauge", "Gauge (m)", draft.Gauge, .005m, value => draft.Gauge = value);
+        Number(track, "TrackWidth", "Track width (m)", draft.TrackWidth, .1m, value => draft.TrackWidth = value);
+        Number(track, "MinimumRadius", "Min. curve radius (m)", draft.MinimumRadius, 1, value => draft.MinimumRadius = value);
+        Number(track, "MaximumGrade", "Max. grade (%)", draft.MaximumGrade, .5m, value => draft.MaximumGrade = value);
+
+        var equipment = Section(fields, 1, "Equipment and construction");
+        bool guideway = draft.Settings.GetValueOrDefault("FORM_SUPPORT") == "BRIDGE";
+        if (!guideway) Setting(equipment, "SLEEPER_DISTANCE", "SleeperDistance", "Sleeper spacing (m)", .01m);
+        Setting(equipment, "CATANARY_DISTANCE", "CatenaryDistance", "Mast spacing (m)", 1);
+        Setting(equipment, "CATENARY_OFFSET", "CatenaryOffset", "Mast offset (m)", .1m);
+        Setting(equipment, "SIGNAL_POST_LATERAL", "SignalPostLateral", "Signal offset (m)", .1m, optional: true);
+        Flag(equipment, "ALLOW_SPLIT_AND_MERGE", "Allow splitting and merging");
+        Flag(equipment, "CONSTRUCTION_WITHOUT_TRACK_BUILDER", "Build without a track builder");
+
+        var bridge = Section(fields, 2, "Bridges");
+        Number(bridge, "BridgeMinimumRadius", "Min. curve radius (m)", draft.BridgeMinimumRadius, 1,
+            value => draft.BridgeMinimumRadius = value);
+        Number(bridge, "BridgeMaximumGrade", "Max. grade (%)", draft.BridgeMaximumGrade, .5m,
+            value => draft.BridgeMaximumGrade = value);
+        Setting(bridge, "MIN_BRIDGE_HEIGHT", "MinBridgeHeight", "Minimum height (m)", .5m, optional: true);
+        var overBuildings = Flag(bridge, "BRIDGE_CAN_CROSS_BUILDINGS", "Allow crossing over buildings");
+        var clearance = Setting(bridge, "BRIDGE_BUILDING_SIDE_CLEARANCE", "BuildingClearance", "Side clearance (m)", .1m, optional: true)!;
+        clearance.IsEnabled = overBuildings.IsChecked == true;
+        overBuildings.IsCheckedChanged += (_, _) => clearance.IsEnabled = overBuildings.IsChecked == true;
+
+        var scroll = new ScrollViewer { Name = "RailClassSettings", Content = fields,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        SetRow(scroll, 2);
+        Children.Add(scroll);
+        SizeChanged += (_, _) => scroll.MaxHeight = Math.Max(170, Bounds.Height * .49);
+        SetRow(preview, 3);
+        Children.Add(preview);
+        save.IsEnabled = false;
+    }
+
+    static StackPanel Section(Grid fields, int column, string title)
+    {
+        var items = new StackPanel { Spacing = 5, Margin = new(10, 7, 10, 9) };
+        var header = new Border { Background = Brush.Parse("#E5DDC8"), Padding = new(10, 6),
+            Child = new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap } };
+        var section = new Border { Background = Brush.Parse("#FCF9F0"), BorderBrush = Brush.Parse("#BBB29C"),
+            BorderThickness = new(1), CornerRadius = new(4), ClipToBounds = true,
+            Child = new StackPanel { Children = { header, items } } };
+        SetColumn(section, column);
+        fields.Children.Add(section);
+        return items;
+    }
+
+    static void AddRow(StackPanel section, string label, Control field)
+    {
+        var row = new Grid { ColumnDefinitions = new(field is TextBox ? "Auto,*" : "*,132"), ColumnSpacing = 8 };
+        row.Children.Add(new TextBlock { Text = label, FontSize = 14, TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center });
+        AutomationProperties.SetName(field, label);
+        SetColumn(field, 1);
+        field.HorizontalAlignment = HorizontalAlignment.Stretch;
+        row.Children.Add(field);
+        section.Children.Add(row);
+    }
+
+    NumericUpDown Number(StackPanel section, string id, string label, double? value, decimal step,
+        Action<double> write, Action? clear = null)
+    {
+        var field = new NumericUpDown { Name = "RailClass_" + id, FormatString = "0.####", Increment = step,
+            Value = value.HasValue ? (decimal)value.Value : null, MinHeight = 32 };
+        if (clear == null) required.Add(field);
+        field.ValueChanged += (_, _) =>
+        {
+            if (field.Value is {} number) write((double)number);
+            else clear?.Invoke();
+            Changed();
+        };
+        AddRow(section, label, field);
+        return field;
+    }
+
+    NumericUpDown? Setting(StackPanel section, string token, string id, string label, decimal step, bool optional = false)
+    {
+        bool present = draft.Settings.TryGetValue(token, out var raw);
+        if (!present && !optional) return null;
+        double? value = present ? double.Parse(raw!, CultureInfo.InvariantCulture) : null;
+        return Number(section, id, label, value, step,
+            number => draft.Settings[token] = number.ToString("R", CultureInfo.InvariantCulture),
+            present ? null : () => draft.Settings.Remove(token));
+    }
+
+    CheckBox Flag(StackPanel section, string token, string label)
+    {
+        var input = new CheckBox { Name = "RailClass_" + token, Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap },
+            IsChecked = draft.Settings.GetValueOrDefault(token) == "1", MinHeight = 32 };
+        input.IsCheckedChanged += (_, _) =>
+        {
+            draft.Settings[token] = input.IsChecked == true ? "1" : "0";
+            Changed();
+        };
+        section.Children.Add(input);
+        return input;
+    }
+
+    void Changed()
+    {
+        Dirty = true;
+        if (CheckValues()) preview.Refresh();
+    }
+
+    internal bool CheckValues()
+    {
+        try
+        {
+            if (required.Any(input => input.Value == null)) throw new InvalidDataException("Fill in the missing track or bridge value.");
+            Dirty = RailClassLibrary.BasicProfileText(draft) != draft.Block;
+            messages.Clear();
+            save.IsEnabled = Dirty;
+            return true;
+        }
+        catch (Exception error) when (error is InvalidDataException or IOException or FormatException or ArgumentException)
+        {
+            save.IsEnabled = false;
+            messages.SetValidationWarning(error.Message);
+            return false;
+        }
+    }
+
+    internal void Report(string message) => messages.Error(message);
+    public void Dispose() => preview.Dispose();
+}

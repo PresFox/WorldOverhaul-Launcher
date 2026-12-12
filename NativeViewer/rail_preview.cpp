@@ -69,13 +69,19 @@ std::wstring preview_train_family(const reg::RailClassDefinition& profile) {
     return {};
 }
 
-void append_preview_train(RoadPreviewData& result, const std::filesystem::path& train_root,
-    const std::filesystem::path& media_root, const reg::RailClassDefinition& profile, rules::PowerMode power,
-    const RailPreviewCourse& course, float track_height, std::optional<float> beam_top, bool full_monorail) {
+std::wstring preview_train_variant(const reg::RailClassDefinition& profile, rules::PowerMode power) {
     auto family = preview_train_family(profile);
-    if (family.empty()) return;
     if (power != rules::PowerMode::None && (family == L"CONVENTIONAL" || family == L"NARROW_GAUGE"))
         family += L"_E";
+    return family;
+}
+
+void append_preview_train(RoadPreviewData& result, const std::filesystem::path& train_root,
+    const std::filesystem::path& media_root, const reg::RailClassDefinition& profile, rules::PowerMode power,
+    const RailPreviewCourse& course, float track_height, std::optional<float> beam_top, bool full_monorail,
+    std::optional<float> approach_station, float track_offset, bool reverse_direction = false) {
+    const auto family = preview_train_variant(profile, power);
+    if (family.empty()) return;
     const auto directory = train_root / family;
     VehiclePreviewPart head;
     head.mesh_path = directory / "main.nmf";
@@ -89,7 +95,7 @@ void append_preview_train(RoadPreviewData& result, const std::filesystem::path& 
         if (auto consist = load_eps_p30_preview(directory, media_root)) parts = std::move(consist->parts);
     }
     // The tunnel camera faces the negative-Z portal. Keep the nose near that entrance.
-    const float station = result.rail_tunnel_scene ? std::min(0.f, 2.f - result.length * .5f) : 0.f;
+    const float station = approach_station.value_or(result.rail_tunnel_scene ? std::min(0.f, 2.f - result.length * .5f) : 0.f);
     std::map<std::filesystem::path, float> tire_bottoms;
     std::vector<RoadPreviewAccessory> cars;
     for (const auto& part : parts) {
@@ -108,16 +114,18 @@ void append_preview_train(RoadPreviewData& result, const std::filesystem::path& 
             }
             origin_y = *beam_top - bottom->second;
         }
-        const auto frame = course.at(station + part.z);
+        const auto frame = course.at(station + (reverse_direction ? -part.z : part.z));
         RoadPreviewAccessory car;
         car.id = family == L"MONORAIL" ? "monorail_eps_p30_" + std::to_string(cars.size()) : "rail_preview_train";
+        if (reverse_direction) car.id += "_opposite";
         car.mesh_path = part.mesh_path;
         car.material_path = part.material_path;
         car.mirror_x = part.mirror_x;
-        car.x = frame.x;
+        car.x = frame.x + track_offset;
         car.y = origin_y;
         car.z = frame.z;
-        car.yaw_degrees = frame.yaw * 180.f / pi + part.yaw_degrees + (result.rail_tunnel_scene ? 180.f : 0.f);
+        car.yaw_degrees = frame.yaw * 180.f / pi + part.yaw_degrees +
+            (result.rail_tunnel_scene || reverse_direction ? 180.f : 0.f);
         car.shader_profile = ModelShaderProfile::Vehicle;
         cars.push_back(std::move(car));
     }
@@ -156,6 +164,266 @@ geo::V3 normalize(geo::V3 value) {
     const auto length = std::sqrt(value.x*value.x + value.y*value.y + value.z*value.z);
     return length > 0 ? geo::V3{value.x/length,value.y/length,value.z/length} : geo::V3{0,1,0};
 }
+
+struct BasicRailSpecimen {
+    float track_offset{}, crossover_end{}, signal_station{}, train_station{}, length{};
+};
+
+BasicRailSpecimen basic_rail_specimen(const reg::RailClassDefinition& profile, rules::PowerMode power,
+    const std::filesystem::path& train_root, const reg::RailBridgeDefinitionData* guideway,
+    const RailPreviewAssetLookup& assets) {
+    const auto train = RailDescriptors::read_native_mesh_bounds(train_root / preview_train_variant(profile, power) / "main.nmf");
+    const float train_width = train ? train->maximum.x - train->minimum.x : 0.f;
+    float separation = std::max({profile.trackWidthMeters * 1.65f + .2f, profile.gaugeMeters + 1.5f, train_width + .8f});
+    if (profile.placementMode == reg::RailPlacementMode::Metro)
+        separation = std::max(separation, profile.metroGeometry.wallOffsetMeters * 2.f + .7f);
+    if (guideway) {
+        separation = std::max(separation, profile.trackWidthMeters + 2.5f);
+        if (guideway->primary) {
+            // Leave room for daylight between the two solid diagonals and
+            // the main beams. At ordinary rail spacing they merge into a slab.
+            if (const auto& bounds = assets.asset(guideway->primary).meshLocalBounds)
+                separation = std::max(separation, (bounds->maximum.x - bounds->minimum.x) * 4.25f);
+        }
+    }
+
+    BasicRailSpecimen result;
+    result.track_offset = separation * .5f;
+    if (!guideway || guideway->allowSplitAndMerge) {
+        // A cubic with zero slope at each turnout has endpoint curvature
+        // 1.5 * separation / half-length squared. Keep the fixture compact
+        // when a draft specifies a very large minimum radius.
+        const float radius = guideway ? profile.bridgeMinimumCurveRadiusMeters.value_or(profile.minimumCurveRadiusMeters)
+            : profile.minimumCurveRadiusMeters;
+        result.crossover_end = std::clamp(std::sqrt(1.5f * separation * std::max(0.f, radius)), 14.f, 36.f);
+    }
+    result.signal_station = result.crossover_end > 0.f ? result.crossover_end + 4.f : 9.f;
+    const float approach_clearance = result.signal_station + 3.f;
+    result.train_station = -approach_clearance - (train ? train->maximum.z : 10.f);
+    const float train_length = train ? train->maximum.z - train->minimum.z : 20.f;
+    result.length = std::max(guideway ? 80.f : 72.f, 2.f * (approach_clearance + train_length + 2.f));
+    return result;
+}
+
+void append_basic_rail_signals(RoadPreviewData& result, const RailDescriptors& assets,
+    const reg::RailClassDefinition& profile, const reg::CatalogueAssetRegistry& catalogue,
+    const BasicRailSpecimen& specimen, float track_height) {
+    const auto* signals = catalogue.RailSignals();
+    if (!signals) return;
+    const float lateral = specimen.track_offset + profile.signalPostLateralMeters.value_or(2.f);
+    if (signals->chainSignal && signals->chainSignal->model) {
+        append_preview_rail_signal(result, assets, *signals->chainSignal, "rail_signal_chain_left",
+            L"blue", -lateral, track_height, specimen.signal_station, 0.f);
+        append_preview_rail_signal(result, assets, *signals->chainSignal, "rail_signal_chain_right",
+            L"blue", lateral, track_height, -specimen.signal_station, 180.f);
+    }
+    if (signals->railSignal) {
+        const bool has_chain = signals->chainSignal && signals->chainSignal->model;
+        // The beam-mounted brackets point inward at these two approach yaws.
+        const float station = has_chain ? -specimen.signal_station : specimen.signal_station;
+        append_preview_rail_signal(result, assets, *signals->railSignal, "rail_signal_regular_left",
+            L"green", -lateral, track_height, station, 0.f);
+        append_preview_rail_signal(result, assets, *signals->railSignal, "rail_signal_regular_right",
+            L"green", lateral, track_height, -station, 180.f);
+    }
+}
+
+struct CrossoverFrame {
+    float center{}, slope{};
+    float lateral_scale() const { return std::hypot(1.f, slope); }
+};
+
+CrossoverFrame crossover_frame(const BasicRailSpecimen& specimen, float direction, float station) {
+    const float t = std::clamp((station + specimen.crossover_end) / (2.f * specimen.crossover_end), 0.f, 1.f);
+    return {direction * std::lerp(-specimen.track_offset, specimen.track_offset, t * t * (3.f - 2.f * t)),
+        direction * specimen.track_offset * 6.f * t * (1.f - t) / specimen.crossover_end};
+}
+
+void append_guideway_crossover(RoadPreviewData& result, const RailPreviewAssetLookup& assets,
+    const reg::RailBridgeDefinitionData& bridge, const BasicRailSpecimen& specimen, float course_height) {
+    const auto model = bridge.secondary ? bridge.secondary : bridge.primary;
+    if (!model) return;
+    const auto& bounds = assets.asset(model).meshLocalBounds;
+    if (!bounds || bounds->maximum.z <= bounds->minimum.z)
+        throw std::runtime_error("Guideway crossover beam has no readable length.");
+    const float beam_length = bounds->maximum.z - bounds->minimum.z;
+    const float beam_half_width = std::max(std::abs(bounds->minimum.x), std::abs(bounds->maximum.x));
+    const float local_midpoint = (bounds->minimum.z + bounds->maximum.z) * .5f;
+    const auto intervals = static_cast<unsigned>(std::ceil(2.f * specimen.crossover_end / 3.f));
+    for (const float direction : {1.f, -1.f}) {
+        for (unsigned i = 0; i < intervals; ++i) {
+            const float z0 = std::lerp(-specimen.crossover_end, specimen.crossover_end, static_cast<float>(i) / intervals);
+            const float z1 = std::lerp(-specimen.crossover_end, specimen.crossover_end, static_cast<float>(i + 1) / intervals);
+            const auto start = crossover_frame(specimen, direction, z0);
+            const auto end = crossover_frame(specimen, direction, z1);
+            const float dx = end.center - start.center;
+            const float dz = z1 - z0;
+            const float yaw = std::atan2(dx, dz);
+            // Overlap just enough to close the outside corner between chords.
+            const float overlap = beam_half_width * std::tan(.5f * std::abs(std::atan(end.slope) - std::atan(start.slope)));
+            const float scale = (std::hypot(dx, dz) + overlap * 2.f) / beam_length;
+            // Keep overlapping faces at the joints and diamond off the same
+            // depth plane while retaining the authored beam cross-section.
+            const float lift = (direction > 0.f ? -.014f : -.035f) - (i % 2) * .006f;
+            auto span = assets.model(model,
+                std::string("rail_structure_crossover_") + (direction > 0.f ? "a_" : "b_") + std::to_string(i),
+                (start.center + end.center) * .5f - std::sin(yaw) * local_midpoint * scale,
+                course_height + lift, (z0 + z1) * .5f - std::cos(yaw) * local_midpoint * scale, yaw * 180.f / pi);
+            span.axis_scale[2] = scale;
+            result.accessories.push_back(std::move(span));
+        }
+    }
+}
+
+void append_crossover_rails(RoadPreviewData& result, const RailPreviewAssetLookup& assets,
+    const reg::RailClassDefinition& profile, const geo::Tuning& tuning, const BasicRailSpecimen& specimen,
+    float track_height, float texture_scale) {
+    const auto section = geo::RailProfile(profile.railProfileHalfWidthMeters, profile.railProfileHeightMeters, tuning.profileU);
+    const auto centres = geo::RailCentres(profile.gaugeMeters);
+    const float clearance = profile.railProfileHalfWidthMeters * 2.f + .035f;
+    const auto intervals = static_cast<unsigned>(std::ceil(2.f * specimen.crossover_end / .15f));
+    for (const float direction : {1.f, -1.f}) {
+        for (std::size_t rail = 0; rail < centres.size(); ++rail) {
+            for (unsigned face = 0; face < 3; ++face) {
+                auto output = layer(assets, profile.railProfileMaterial,
+                    std::string("rail_profile_crossover_") + (direction > 0.f ? "a_" : "b_") +
+                        std::to_string(rail) + "_" + std::to_string(face), SurfaceShaderProfile::RailTrack);
+                for (unsigned i = 0; i < intervals; ++i) {
+                    const float z0 = std::lerp(-specimen.crossover_end, specimen.crossover_end, static_cast<float>(i) / intervals);
+                    const float z1 = std::lerp(-specimen.crossover_end, specimen.crossover_end, static_cast<float>(i + 1) / intervals);
+                    const float middle = (z0 + z1) * .5f;
+                    const auto frame = crossover_frame(specimen, direction, middle);
+                    const float x = frame.center + centres[rail] * frame.lateral_scale();
+                    // The running lines stay continuous. Leave flangeways in
+                    // the diagonal rails at the turnouts and central diamond.
+                    bool flangeway = false;
+                    for (const float other : centres) {
+                        flangeway |= std::abs(x - (specimen.track_offset + other)) < clearance ||
+                            std::abs(x - (-specimen.track_offset + other)) < clearance;
+                        if (direction < 0.f) {
+                            const auto crossing = crossover_frame(specimen, 1.f, middle);
+                            flangeway |= std::abs(x - (crossing.center + other * crossing.lateral_scale())) < clearance;
+                        }
+                    }
+                    if (flangeway) continue;
+                    for (const float z : {z0, z1}) {
+                        const auto end = crossover_frame(specimen, direction, z);
+                        const float lateral = end.lateral_scale();
+                        for (unsigned edge = 0; edge < 2; ++edge) {
+                            const auto& p = section[face * 2 + edge];
+                            output.vertices.push_back(vertex(end.center + (centres[rail] + p.x) * lateral,
+                                track_height - profile.railProfileHeightMeters + p.y, z, p.u,
+                                (z + result.length * .5f) * texture_scale, {0, 1, 0},
+                                p.sideFace ? geo::V3{0, -1, 0} : geo::V3{1.f / lateral, 0, -end.slope / lateral}));
+                        }
+                    }
+                    join_strip(output, face != 2);
+                }
+                if (!output.indices.empty()) result.layers.push_back(std::move(output));
+            }
+        }
+    }
+}
+
+void append_crossover_ballast(RoadPreviewData& result, const RailPreviewAssetLookup& assets, void* material,
+    const reg::RailClassDefinition& profile, const BasicRailSpecimen& specimen, float texture_scale) {
+    auto output = layer(assets, material, "rail_ballast_crossover", SurfaceShaderProfile::RailBallast);
+    const float half_width = specimen.track_offset - profile.trackWidthMeters * .5f;
+    for (const float z : {-specimen.crossover_end, -specimen.crossover_end + 1.f,
+                          specimen.crossover_end - 1.f, specimen.crossover_end}) {
+        const float blend = std::clamp(specimen.crossover_end - std::abs(z), 0.f, 1.f);
+        const float y = std::lerp(profile.ballastEdgeHeightMeters + .003f, profile.ballastHeightMeters, blend);
+        output.vertices.push_back(vertex(half_width, y, z, 1.f, (z + result.length * .5f) * texture_scale));
+        output.vertices.push_back(vertex(-half_width, y, z, 0.f, (z + result.length * .5f) * texture_scale));
+        join_strip(output);
+    }
+    result.layers.push_back(std::move(output));
+}
+
+void append_crossover_wires(RoadPreviewData& result, const RoadPreviewLayer& main_wire, const BasicRailSpecimen& specimen) {
+    // Sample the lower/upper line from an outside mast and turn both run-outs
+    // in the same orientation as the two cloned main track spans.
+    if (main_wire.vertices.size() < 4) return;
+    auto wire = main_wire;
+    wire.id = "rail_catenary_wire_crossover";
+    wire.vertices.clear();
+    wire.indices.clear();
+    const auto intervals = static_cast<unsigned>(std::ceil(2.f * specimen.crossover_end));
+    for (const float direction : {1.f, -1.f}) {
+        const auto first = wire.vertices.size();
+        for (unsigned i = 0; i <= intervals; ++i) {
+            const float t = static_cast<float>(i) / intervals;
+            const float z = std::lerp(-specimen.crossover_end, specimen.crossover_end, t);
+            const auto frame = crossover_frame(specimen, direction, z);
+            const float blend = (1.f - frame.center / specimen.track_offset) * .5f;
+            for (unsigned edge = 0; edge < 2; ++edge) {
+                const auto& start = main_wire.vertices[edge];
+                const auto& end = main_wire.vertices[main_wire.vertices.size() - 2 + edge];
+                const float offset = std::lerp(-(end.x + specimen.track_offset), start.x + specimen.track_offset, blend);
+                auto point = start;
+                point.x = frame.center + offset;
+                point.z = z;
+                point.v = t * 2.f;
+                // A small vertical separation prevents coincident faces at the diamond.
+                if (direction < 0.f) point.y += .035f * 4.f * t * (1.f - t);
+                wire.vertices.push_back(point);
+            }
+            if (wire.vertices.size() > first + 2) join_strip(wire);
+        }
+    }
+    result.layers.push_back(std::move(wire));
+}
+
+void duplicate_basic_rail_track(RoadPreviewData& result, const RailPreviewAssetLookup& assets,
+    const reg::RailClassDefinition& profile, const reg::RailSurfaceAssets& surfaces, const BasicRailSpecimen& specimen) {
+    const auto layer_count = result.layers.size();
+    for (std::size_t i = 0; i < layer_count; ++i) {
+        auto& left = result.layers[i];
+        auto right = left;
+        right.id += "_right";
+        for (auto& v : left.vertices) v.x -= specimen.track_offset;
+        for (auto& v : right.vertices) {
+            v.x = specimen.track_offset - v.x;
+            v.z = -v.z;
+            v.normal_x = -v.normal_x;
+            v.normal_z = -v.normal_z;
+            v.tangent_x = -v.tangent_x;
+            v.tangent_z = -v.tangent_z;
+        }
+        result.layers.push_back(std::move(right));
+    }
+    const auto model_count = result.accessories.size();
+    for (std::size_t i = 0; i < model_count; ++i) {
+        auto& left = result.accessories[i];
+        if (specimen.crossover_end > 0.f && left.id.starts_with("rail_sleeper_") &&
+            std::abs(left.z) <= specimen.crossover_end - 1.f) {
+            // A scissors crossing uses long switch timbers, so neither the
+            // running line sleepers nor angled crossover sleepers intersect.
+            const auto match = std::find_if(surfaces.sleeperMeshes.begin(), surfaces.sleeperMeshes.end(), [&](void* model) {
+                return assets.asset(model).absolutePath == left.mesh_path;
+            });
+            const float width = specimen.track_offset * 2.f;
+            if (match != surfaces.sleeperMeshes.end()) {
+                if (const auto& bounds = assets.asset(*match).meshLocalBounds; bounds && bounds->maximum.x > bounds->minimum.x) {
+                    left.axis_scale[0] = 1.f + width / (bounds->maximum.x - bounds->minimum.x);
+                    left.x = -(bounds->maximum.x + bounds->minimum.x) * left.axis_scale[0] * .5f;
+                    continue;
+                }
+            }
+            left.axis_scale[0] = 1.f + width / profile.trackWidthMeters;
+            continue;
+        }
+        auto right = left;
+        right.id += "_right";
+        left.x -= specimen.track_offset;
+        right.x = specimen.track_offset - right.x;
+        right.z = -right.z;
+        right.yaw_degrees += 180.f;
+        result.accessories.push_back(std::move(right));
+    }
+    result.width += specimen.track_offset * 2.f;
+}
+
 void append_tube(RoadPreviewData& result, const RailPreviewAssetLookup& assets,
     const reg::RailDefinitionData& rail, float course_height, const std::vector<float>& stations,
     float sample_distance) {
@@ -178,7 +446,8 @@ void append_tube(RoadPreviewData& result, const RailPreviewAssetLookup& assets,
 }
 void append_metro(RoadPreviewData& result, const RailPreviewAssetLookup& assets,
     const reg::RailClassDefinition& profile,
-    geo::Form form, float course_height, const std::vector<float>& stations, const std::filesystem::path& media_root) {
+    geo::Form form, float course_height, const std::vector<float>& stations, const std::filesystem::path& media_root,
+    bool exterior_only) {
     const auto& shape=profile.metroGeometry;
     const auto dimensions=metro::ShapeOf(shape.wallOffsetMeters,shape.wallHeightMeters,shape.wallVerticalOffsetMeters,
         shape.stripLowerHeightMeters,shape.stripUpperHeightMeters,shape.stripInnerOffsetMeters,shape.stripOuterOffsetMeters,"viewer.rail.metro");
@@ -189,16 +458,18 @@ void append_metro(RoadPreviewData& result, const RailPreviewAssetLookup& assets,
     RoadPreviewLayer deck;deck.id="rail_metro_walls";deck.material_path=media_root/"fences/meshfence.mtl";
     deck.native_uv=true;deck.road_user_surface=false;deck.shader_profile=SurfaceShaderProfile::Fence;
     auto strip=layer(assets,profile.railProfileMaterial,"rail_metro_strip",SurfaceShaderProfile::RailTrack,false);
-    RoadPreviewLayer* target=&deck;
+    struct Emission { RoadPreviewLayer* target; bool exterior_only; } emission{&deck, exterior_only};
     std::vector<core::NativeSample> samples;
     for (std::size_t i=1;i+1<stations.size();++i) samples.push_back({0,course_height,stations[i],1,0,stations[i]-stations.front()});
     metro::Env env;
     env.samples=samples.data(); env.count=static_cast<std::int32_t>(samples.size());
     env.start={0,course_height,stations.front()}; env.end={0,course_height,stations.back()};
-    env.shape=*dimensions; env.searchPartners=false; env.context=&target;
+    env.shape=*dimensions; env.searchPartners=false; env.context=&emission;
     env.normalize=[](void*,const core::Vec3& p){const auto v=normalize({p.x,p.y,p.z});return core::Vec3{v.x,v.y,v.z};};
     env.emit=[](void* context,metro::Stream,const metro::Vertex& v){
-        auto& out=**static_cast<RoadPreviewLayer**>(context);
+        const auto& output = *static_cast<Emission*>(context);
+        if (output.exterior_only && v.position.x > 0.f) return;
+        auto& out = *output.target;
         out.indices.push_back(static_cast<std::uint32_t>(out.vertices.size()));
         out.vertices.push_back(vertex(v.position.x,v.position.y,v.position.z,v.u,v.v,
             {v.normal.x,v.normal.y,v.normal.z},{v.tangent.x,v.tangent.y,v.tangent.z}));
@@ -208,7 +479,7 @@ void append_metro(RoadPreviewData& result, const RailPreviewAssetLookup& assets,
     if (gates.block1&&!metro::RunWall(env,counts)) throw std::runtime_error("Metro wall generation failed.");
     // The tunnel uses Stream::Deck for strips, but still the native rail
     // material/pass. Stream storage is not a material identity.
-    target=&strip;
+    emission.target=&strip;
     if (gates.block2&&!metro::RunStrip(env,gates.block2Stream,counts)) throw std::runtime_error("Metro strip generation failed.");
     if (!deck.vertices.empty()) result.layers.push_back(std::move(deck));
     if (!strip.vertices.empty()) result.layers.push_back(std::move(strip));
@@ -233,7 +504,8 @@ RoadPreviewAccessory RailPreviewAssetLookup::model(void* handle,std::string id,f
 static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition& definition,
     const std::filesystem::path& config_root, const reg::CatalogueAssetRegistry& catalogue,
     const RailDescriptors& descriptors, const std::filesystem::path& media_root, const std::filesystem::path& train_root, float length,
-    std::string_view requested_form, float requested_bridge_height, bool class_preview = false, TerrainPreset terrain = TerrainPreset::Flat) {
+    std::string_view requested_form, float requested_bridge_height, bool class_preview = false,
+    TerrainPreset terrain = TerrainPreset::Flat, const BasicRailSpecimen* basic = nullptr) {
     const auto* rail=std::get_if<reg::RailDefinitionData>(&definition.domainData);
     const auto* bridge=std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
     const auto& profile=*(rail?rail->railClass:bridge->railClass);
@@ -264,7 +536,7 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const bool elevated_guideway = bridge && !class_preview && terrain == TerrainPreset::ElectricityLine &&
         (class_id == L"monorail" || class_id == L"maglev");
     const bool monorail_specimen = elevated_guideway && class_id == L"monorail" && std::abs(length - 200.f) < .001f;
-    const bool fits_towers = monorail_specimen &&
+    const bool fits_towers = (monorail_specimen || (basic && bridge && class_id == L"monorail")) &&
         definition.structure.minHeight <= monorail_tower_guideway_height &&
         definition.structure.maximumEndHeightMeters >= monorail_tower_guideway_height;
     const auto tower = fits_towers ? monorail_endpoint_tower(media_root) : std::nullopt;
@@ -304,9 +576,10 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
         if(std::isfinite(landing)&&landing>0.f)
             result.rail_bridge_terrain=RailBridgeTerrain{half_length,landing};
     }
-    const bool rails_on=profile.railProfileMaterial&&!disabled(catalogue,profile,L"RAIL_MATERIAL",L"rail_materials");
-    const bool sleepers_on=!surfaces.sleeperMeshes.empty()&&!disabled(catalogue,profile,L"SLEEPER_MODEL",L"sleeper_models");
-    const bool ballast_on=surfaces.ballast.normal&&!disabled(catalogue,profile,L"BALLAST_MATERIAL",L"ballast");
+    const bool basic_guideway = basic && bridge;
+    const bool rails_on=!basic_guideway&&profile.railProfileMaterial&&!disabled(catalogue,profile,L"RAIL_MATERIAL",L"rail_materials");
+    const bool sleepers_on=!basic_guideway&&!surfaces.sleeperMeshes.empty()&&!disabled(catalogue,profile,L"SLEEPER_MODEL",L"sleeper_models");
+    const bool ballast_on=!basic_guideway&&surfaces.ballast.normal&&!disabled(catalogue,profile,L"BALLAST_MATERIAL",L"ballast");
     if (rails_on) {
         const auto section=geo::RailProfile(profile.railProfileHalfWidthMeters,profile.railProfileHeightMeters,tuning->profileU);
         for (std::size_t side=0;side<2;++side) for (unsigned face=0;face<3;++face) {
@@ -370,11 +643,15 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const auto power=static_cast<rules::PowerMode>(rail?rail->powerMode:bridge->powerMode);
     const auto mast_tuning=geo::LoadMastTuning("viewer.rail.catenary");
     const auto cadence=mast_tuning?geo::CadenceOf(profile.catenaryDistanceMeters,profile.sampleDistanceMeters,mast_tuning->firstFraction):std::nullopt;
-    if (cadence&&profile.catenaryOffsetMeters&&*profile.catenaryOffsetMeters>0&&
+    if (!basic_guideway&&cadence&&profile.catenaryOffsetMeters&&*profile.catenaryOffsetMeters>0&&
         (structures::WantsMasts(power,form)||structures::WantsWire(power,form))) {
         std::vector<core::Vec3> samples;
         for (const float z:stations) samples.push_back({0,course_height,z});
-        const auto masts=structures::PlanMasts({samples,cadence->everySamples,cadence->firstSample,*profile.catenaryOffsetMeters},{});
+        // Keep the class's spacing, with the diamond midway between masts
+        // so neither the centre of the X nor its approach signals are hidden.
+        const auto first = basic ? ((interval_count + cadence->everySamples) / 2) % cadence->everySamples
+                                 : cadence->firstSample;
+        const auto masts=structures::PlanMasts({samples,cadence->everySamples,first,*profile.catenaryOffsetMeters},{});
         const auto selector=profile.assetSelectors.find(L"CATANARY_SET");
         const auto* record=selector==profile.assetSelectors.end()?nullptr:catalogue.Find(L"rail_catenary",selector->second);
         const auto* appearance=record?record->ResolveAppearance():nullptr;
@@ -399,7 +676,7 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
         if (!wire.indices.empty()) result.layers.push_back(std::move(wire));
     }
     if (profile.placementMode==reg::RailPlacementMode::Metro && profile.railProfileMaterial) {
-        append_metro(result,descriptors,profile,form,course_height,stations,media_root);
+        append_metro(result,descriptors,profile,form,course_height,stations,media_root,basic != nullptr);
         if (!structures::WantsMasts(power,form)&&!structures::WantsWire(power,form))
             for (const auto index:geo::HolderSamples(static_cast<std::int32_t>(stations.size()-2),tuning->holderFirstSample,tuning->holderStep))
                 if (surfaces.pole) result.accessories.push_back(descriptors.model(surfaces.pole,"rail_holder_"+std::to_string(index),0,course_height,stations[static_cast<std::size_t>(index)+1]));
@@ -446,7 +723,24 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
                 beam_top = course_height + bounds->maximum.y;
         }
     }
-    append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, monorail_specimen);
+    if (basic) {
+        duplicate_basic_rail_track(result, descriptors, profile, surfaces, *basic);
+        if (basic->crossover_end > 0.f) {
+            if (bridge) append_guideway_crossover(result, descriptors, *bridge, *basic, course_height);
+            else {
+                if (rails_on) append_crossover_rails(result, descriptors, profile, *tuning, *basic, track_height, rail->textureVScale);
+                if (ballast_on) append_crossover_ballast(result, descriptors, surfaces.ballast.normal, profile, *basic, rail->textureVScale);
+                const auto wire = std::find_if(result.layers.begin(), result.layers.end(), [](const auto& output) {
+                    return output.id == "rail_catenary_wire";
+                });
+                if (wire != result.layers.end()) append_crossover_wires(result, *wire, *basic);
+            }
+        }
+    }
+    append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, monorail_specimen,
+        basic ? std::optional{basic->train_station} : std::nullopt, basic ? basic->track_offset : 0.f);
+    if (basic) append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, false,
+        -basic->train_station, -basic->track_offset, true);
     if (result.accessories.size()>4096) throw std::runtime_error("Rail model count exceeds the viewer limit.");
     return result;
 }
@@ -580,11 +874,23 @@ RoadPreviewData prepare_rail_class_preview(const std::filesystem::path& config_r
         definition.internalName = profile.internalName;
         definition.domainData = std::move(rail);
     }
+    const auto train_root = vfx_root.parent_path() / "launcher/trainmodels";
+    if (request.basic) {
+        const auto* bridge = std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
+        const auto power = static_cast<rules::PowerMode>(bridge ? bridge->powerMode :
+            std::get<reg::RailDefinitionData>(definition.domainData).powerMode);
+        const auto specimen = basic_rail_specimen(profile, power, train_root, bridge, descriptors);
+        auto data = assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
+            media_root, train_root, specimen.length, "auto", bridge_height, true, TerrainPreset::Flat, &specimen);
+        append_basic_rail_signals(data, descriptors, profile, *catalogue.registry, specimen,
+            data.bridge_height + profile.railBaseHeightMeters + profile.railProfileHeightMeters);
+        return data;
+    }
     // Keep three ordinary mast stations readable in the compact editor.
     // Guideways need a longer fixture to show adjacent full spans and supports.
     const float length = bridge_height > 0.f ? 80.f : 48.f;
     auto data = assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
-        media_root, vfx_root.parent_path() / "launcher/trainmodels", length, "auto", bridge_height, true);
+        media_root, train_root, length, "auto", bridge_height, true);
     append_rail_class_equipment(data,descriptors,profile,*catalogue.registry,request.tram_pole_id,height,
         !data.layers.empty() || !data.accessories.empty());
     return data;

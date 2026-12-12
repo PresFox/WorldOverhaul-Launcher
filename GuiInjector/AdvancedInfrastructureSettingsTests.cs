@@ -426,8 +426,8 @@ internal static class AdvancedInfrastructureSettingsTests
                 "the merged cards must identify the definition types they open");
             var trafficButton=Find<Button>("OpenInfrastructureTraffic");
             Check(AutomationProperties.GetName(trafficButton)=="Configure basic traffic behavior"&&
-                AutomationProperties.GetName(railClassButton)=="Rail classes, coming soon"&&!railClassButton.IsEnabled,
-                "Traffic must identify its settings and Rail classes must be marked as coming soon");
+                AutomationProperties.GetName(railClassButton)=="Rail classes"&&railClassButton.IsEnabled,
+                "Traffic and Rail classes must open their respective settings");
             CheckSection(editorBody,"InfrastructureConfiguration",trafficButton);
             var configurationGrid=Find<Grid>("InfrastructureConfigurationGrid");
             Check(configurationGrid.Children.OfType<Button>().SequenceEqual(new[]{trafficButton})&&
@@ -566,9 +566,9 @@ internal static class AdvancedInfrastructureSettingsTests
             Check(trafficColour.B>trafficColour.R&&trafficColour.B>=trafficColour.G,
                 "basic Traffic configuration must use a blue badge");
             var creatorRailClasses=Find<Button>(assetButtonPrefix+"rail_classes");
-            Check(!creatorRailClasses.IsEnabled&&AutomationProperties.GetName(creatorRailClasses)=="Rail classes, coming soon"&&
+            Check(creatorRailClasses.IsEnabled&&AutomationProperties.GetName(creatorRailClasses)=="Rail classes"&&
                 tileColours[railClassButton].Single()==tileColours[creatorRailClasses].Single(),
-                "both unavailable Rail classes shortcuts must use the same muted badge");
+                "both Rail classes shortcuts must use the same badge");
             void CheckDisclosure(string name,bool expanded)
             {
                 Check(Find<StackPanel>(name+"Body").IsEffectivelyVisible==expanded&&Find<Button>("Toggle"+name).IsEffectivelyVisible&&

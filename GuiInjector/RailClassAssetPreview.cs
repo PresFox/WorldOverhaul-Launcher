@@ -12,6 +12,7 @@ namespace WorldOverhaul.Injector;
 internal sealed class RailClassAssetPreview : Grid, IDisposable
 {
     readonly RailClassDraft draft;
+    readonly bool basic;
     readonly Action<string>? log;
     readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(200) };
     readonly ComboBox era = new() {
@@ -32,9 +33,10 @@ internal sealed class RailClassAssetPreview : Grid, IDisposable
     long sceneRevision;
     bool busy, disposed, needsFrame = true, restoringEra;
 
-    internal RailClassAssetPreview(RailClassDraft draft, string gameRoot, bool headless = false, Action<string>? log = null)
+    internal RailClassAssetPreview(RailClassDraft draft, string gameRoot, bool headless = false, Action<string>? log = null, bool basic = false)
     {
         this.draft = draft;
+        this.basic = basic;
         this.log = log;
         classId = draft.Existing?.Id ?? ("LAUNCHER_PREVIEW_" + Guid.NewGuid().ToString("N").ToUpperInvariant());
         // The helper resolves catalogue assets relative to media_soviet. A short
@@ -51,7 +53,8 @@ internal sealed class RailClassAssetPreview : Grid, IDisposable
         heading.Children.Add(overview);
         Grid.SetColumn(era, 2);
         heading.Children.Add(era);
-        Children.Add(heading);
+        if (!basic) Children.Add(heading);
+        else era.SelectedIndex = acceptedEra = 2;
         Avalonia.Automation.AutomationProperties.SetName(era, "Rail class viewing era");
         Grid.SetRow(status, 1);
         Children.Add(status);
@@ -71,7 +74,12 @@ internal sealed class RailClassAssetPreview : Grid, IDisposable
             GameRoot = gameRoot, ContentRoot = Path.Combine(gameRoot, "WorldOverhaul"),
             CameraMode = NativeViewerCameraMode.CenterOrbit, Interactive = true,
             Lighting = NativeViewerLighting.Day, LightControl = true, ResetViewControl = true,
-            Season = NativeViewerSeason.Spring
+            EraControl = basic, RoadEra = ViewingEra, Season = NativeViewerSeason.Spring,
+            Terrain = basic ? NativeViewerTerrainPreset.ElectricityLine : NativeViewerTerrainPreset.Flat
+        };
+        if (basic) viewport.EraChanged += value => era.SelectedIndex = value switch
+        {
+            NativeViewerEra.Old => 1, NativeViewerEra.Mid => 2, NativeViewerEra.Late => 3, _ => 0
         };
         viewport.Ready += ready => {
             client = ready;
@@ -151,12 +159,12 @@ internal sealed class RailClassAssetPreview : Grid, IDisposable
                     {
                         directory = Directory.CreateDirectory(Path.Combine(scratchDirectory, (++stagedRevision).ToString(CultureInfo.InvariantCulture))).FullName;
                         string profile = Path.Combine(directory, "rail_classes.ini");
-                        File.WriteAllText(profile, RailClassLibrary.ExportPreview(draft, classId));
-                        var aliases = draft.Assets.PreviewFiles(directory)
+                        File.WriteAllText(profile, basic ? RailClassLibrary.BasicProfileText(draft) : RailClassLibrary.ExportPreview(draft, classId));
+                        NativeViewerRailCatalogueDraft[] aliases = basic ? [] : draft.Assets.PreviewFiles(directory)
                             .Select(file => new NativeViewerRailCatalogueDraft(file.Source, file.Draft)).ToArray();
                         bool preserveView = sceneRevision > 0 && !needsFrame && focused == selection;
                         var reply = await connection.SetRailClassPreviewAsync(
-                            profile, classId, ViewingEra, aliases, selectedSection, preserveView, tramPoleId);
+                            profile, classId, ViewingEra, aliases, selectedSection, preserveView, tramPoleId, basic: basic);
                         if (disposed || client != connection || viewport?.Client != connection) return;
 
                         sceneRevision = reply.GetProperty("sceneRevision").GetInt64();
@@ -169,7 +177,7 @@ internal sealed class RailClassAssetPreview : Grid, IDisposable
                         directory = null;
                         if (current == revision)
                         {
-                            status.Text = empty ? "Choose rail assets to assemble the preview." : "";
+                            status.Text = empty ? (basic ? "This class has no track geometry." : "Choose rail assets to assemble the preview.") : "";
                             status.IsVisible = empty;
                         }
                     }

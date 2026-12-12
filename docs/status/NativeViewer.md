@@ -1,5 +1,26 @@
 # NativeViewer status
 
+## Basic rail class editor (12 December 2026)
+
+Infrastructure and Create content open the same editor for existing rail classes.
+It edits the display name, operating limits, track dimensions, equipment spacing,
+construction options and bridge limits. Save validates the candidate and patches
+only the selected profile in `config/infrastructure/rails/profiles/rail_classes.ini`.
+Class IDs, catalogue references, models, materials and textures stay in place.
+The direct route is `worldOverhaul.exe --edit-asset rail_classes CONVENTIONAL_CONCRETE`.
+
+The bottom viewer shows a static scissors crossover with one approaching train
+on each track and regular and chain signals. Both approaches fit in Reset view.
+Conventional, narrow-gauge and high-speed track use overhead wires. Metro uses
+its contact rails. Monorail and maglev use their guideway sections for the X
+when the class permits splitting and merging. The crossover is a viewer example
+with a compact curve radius range, independent of in-game switch operation.
+
+An isolated native run rendered all seven installed classes. On a copied
+concrete profile, changing speed and gauge, saving and reopening changed only
+those two values. The launcher UI, editor-token and advanced settings tests
+also passed with fresh fixtures.
+
 ## Railway crossing catalogue editor (12 December 2026)
 
 Infrastructure's Railway crossings page opens the shared assembly editor for the

@@ -28,7 +28,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private sealed class CatalogueCardList<T>(Panel grid, Control create)
+    private sealed class CatalogueCardList<T>(Panel grid, Control? create)
         where T : notnull
     {
         private readonly Dictionary<T, (Control Card, List<Bitmap> Images)> cache = new();
@@ -41,7 +41,7 @@ public sealed partial class MainWindow
             foreach (var old in cache.Keys.Where(entry => !visible.Contains(entry)).ToArray())
                 Release(old);
 
-            grid.Children.Add(create);
+            if (create != null) grid.Children.Add(create);
 
             foreach (var entry in entries)
             {

@@ -14,9 +14,10 @@ internal static class RailClassLibraryTests
         text=text.Replace("$RAIL_CLASS_PROFILE_ADD", "$BALLAST_MATERIAL ballast_1\r\n$RAIL_TEXTURE rail.dds\r\n$MIN_BRIDGE_HEIGHT 3\r\n$ALLOW_SPLIT_AND_MERGE 1\r\n$FUTURE_SETTING keep_me\r\n$RAIL_CLASS_PROFILE_ADD");
         var entry=RailClassLibrary.Parse(text).Single();Check(entry.BridgeMinimumRadius==40&&entry.BridgeMaximumGrade==8,"bridge defaults");
         string root=Path.Combine(Path.GetTempPath(),"WorldOverhaul-RailClassTests-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(Path.Combine(root,"config/infrastructure/rails/profiles"));
-        string file=Path.Combine(root,"config/infrastructure/rails/profiles/rail_classes.ini");File.WriteAllText(file,text,new UTF8Encoding(true));
+        string file=Path.GetFullPath(Path.Combine(root,"config/infrastructure/rails/profiles/rail_classes.ini"));File.WriteAllText(file,text,new UTF8Encoding(true));
         try {
             var library=new RailClassLibrary(root);var draft=library.Edit(entry);draft.Name="Custom display name";draft.Gauge=.76;
+            CheckBasicDraft(library,file,text);
             string named=text.Replace("# retained note\r\n","# retained note\r\n# LAUNCHER_NAME: stale label\r\n$NAME \"Shared network\" # authored name note\r\n");
             var namedEntry=RailClassLibrary.Parse(named).Single();Check(namedEntry.Name=="Shared network","NAME must take precedence over legacy launcher metadata");
             var namedDraft=library.Edit(namedEntry);namedDraft.Gauge=.9;
@@ -92,6 +93,29 @@ internal static class RailClassLibraryTests
                 }
             File.WriteAllText(file,File.ReadAllText(file),new UTF8Encoding(true));
             var profiles=library.Load();
+            foreach(var profile in profiles)
+            {
+                using var unchanged=library.EditBasic(profile);
+                Check(RailClassLibrary.BasicProfileText(unchanged)==profile.Block,
+                    "unchanged basic preview changed "+profile.Id);
+            }
+            using(var basic=library.EditBasic(profiles[0]))
+            {
+                var untouched=Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories)
+                    .Where(other=>other!=file).ToDictionary(other=>other,File.ReadAllBytes);
+                basic.Name="Edited basic profile";
+                double oldSpeed=double.Parse(basic.Settings.GetValueOrDefault("MAX_TRACK_SPEED","100"),System.Globalization.CultureInfo.InvariantCulture);
+                basic.Settings["MAX_TRACK_SPEED"]=(oldSpeed+1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                string expected=profiles[0].Snapshot.Replace(profiles[0].Block,RailClassLibrary.BasicProfileText(basic));
+                library.SaveBasicAsync(basic).GetAwaiter().GetResult();
+                Check(File.ReadAllBytes(file).SequenceEqual(new UTF8Encoding(true).GetPreamble().Concat(Encoding.UTF8.GetBytes(expected))) &&
+                    library.Load()[0].Name==basic.Name,"basic profile save and byte preservation");
+                var extra=Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories).Except(untouched.Keys.Append(file)).ToArray();
+                var changed=untouched.Where(pair=>!File.Exists(pair.Key) || !File.ReadAllBytes(pair.Key).SequenceEqual(pair.Value)).Select(pair=>pair.Key).ToArray();
+                Check(extra.Length==0 && changed.Length==0,
+                    "basic Save created or changed files outside the selected profile catalogue: "+string.Join(", ",extra.Concat(changed)));
+                File.WriteAllText(file,profiles[0].Snapshot,new UTF8Encoding(true));
+            }
             int originalCount=profiles.Count;
             var fresh=library.NewDraft();
             fresh.Name="Extra rail";
@@ -138,6 +162,57 @@ internal static class RailClassLibraryTests
             }
             var invalid=library.Edit(library.Load().First());invalid.RequiredPhases=["MISSING_PHASE"];Reject(()=>library.SaveAsync(invalid).GetAwaiter().GetResult(),"missing Core phase");
         }finally {Directory.Delete(root,true);}
+    }
+
+    private static void CheckBasicDraft(RailClassLibrary library,string file,string text)
+    {
+        string selected=text.Replace("$GAUGE 1.435\r\n","\t$GAUGE\t1.435  ; keep gauge\n")
+            .Replace("$MIN_BRIDGE_HEIGHT 3\r\n","$MIN_BRIDGE_HEIGHT 3.000\t// keep clearance\r\n")
+            .Replace("# retained note\r\n","# retained note\r\n$NAME \"Rail #1\" # name note\n")
+            .Replace("$FUTURE_SETTING keep_me\r\n","$MAX_TRACK_SPEED 120\n$FUTURE_SETTING keep_me\r\n");
+        string combined=selected+text.Replace("$RAIL_CLASS_PROFILE TEST","$RAIL_CLASS_PROFILE SECOND").TrimEnd('\r','\n');
+        File.WriteAllText(file,combined,new UTF8Encoding(true));
+        using var draft=library.EditBasic(library.Load()[0]);
+        byte[] source=File.ReadAllBytes(file);
+        Check(draft.Assets==null && draft.Settings["MAX_TRACK_SPEED"]=="120",
+            "basic draft created asset editing state or omitted an authored speed");
+        Check(RailClassLibrary.BasicProfileText(draft)==draft.Block,"basic unchanged draft rewrote the profile");
+        library.SaveBasicAsync(draft).GetAwaiter().GetResult();
+        Check(source.SequenceEqual(File.ReadAllBytes(file)),"basic unchanged save rewrote the catalogue");
+
+        draft.Id="SECOND";
+        draft.Name="Rail #2; // local";
+        draft.Gauge=.760;
+        draft.VehicleGroup="ALTERED";
+        draft.RequiredPhases.Clear();
+        draft.Settings["BALLAST_MATERIAL"]="edited_asset";
+        draft.Settings["MIN_BRIDGE_HEIGHT"]="3";
+        draft.Settings["SIGNAL_POST_LATERAL"]="2.25";
+        string expected=draft.Block.Replace("Rail #1","Rail #2; // local")
+            .Replace("1.435  ; keep gauge","0.76  ; keep gauge")
+            .Replace("$RAIL_CLASS_PROFILE_ADD","$SIGNAL_POST_LATERAL 2.25\r\n$RAIL_CLASS_PROFILE_ADD");
+        Check(RailClassLibrary.BasicProfileText(draft)==expected && source.SequenceEqual(File.ReadAllBytes(file)),
+            "basic draft changed formatting, altered unsupported fields or wrote its preview");
+        draft.Settings["SIGNAL_POST_LATERAL"]="-1";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"negative signal post offset");
+        draft.Settings["SIGNAL_POST_LATERAL"]="";
+        draft.Settings["CATENARY_OFFSET"]="-1.5";
+        Check(RailClassLibrary.BasicProfileText(draft).Contains("$CATENARY_OFFSET -1.5\r\n") &&
+            !RailClassLibrary.BasicProfileText(draft).Contains("$SIGNAL_POST_LATERAL"),
+            "signed catenary offset or missing optional value");
+        draft.Settings["MAX_TRACK_SPEED"]="";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"empty authored track speed");
+        draft.Settings["MAX_TRACK_SPEED"]="120";
+        File.WriteAllText(file,combined,new UTF8Encoding(false));
+        try
+        {
+            library.SaveBasicAsync(draft).GetAwaiter().GetResult();
+            throw new Exception("Basic Save did not reject the changed catalogue encoding.");
+        }
+        catch(IOException){}
+        Check(File.ReadAllBytes(file).SequenceEqual(Encoding.UTF8.GetBytes(combined)),
+            "basic Save replaced a concurrently changed catalogue");
+        File.WriteAllText(file,text,new UTF8Encoding(true));
     }
 
     private static void CheckAssetDraft(RailClassEntry entry, string root)

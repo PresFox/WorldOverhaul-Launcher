@@ -9,8 +9,6 @@ namespace WorldOverhaul.Injector;
 
 public sealed partial class MainWindow
 {
-    private static bool RailClassMenuAvailable => false;
-
     private void AddInfrastructureHeader()
     {
         var toggle=new ToggleSwitch {Name="InfrastructureEnabled",IsChecked=true,IsEnabled=false,OnContent="Enabled",OffContent="Disabled",
@@ -39,7 +37,7 @@ public sealed partial class MainWindow
             InfrastructureOverviewAction("OpenContentEditors_"+group.Id,group.Label,"infra_edit_"+group.Id,
                 string.Join(", ", group.Families.Select(id=>InfrastructureDefinitions.Families.First(family=>family.Id==id).Label)),
                 tiles:group.TileNames.Select(ContentEditorTile),visibleDescription:group.Description));
-        var railClasses=InfrastructureOverviewAction("OpenInfrastructureRailClasses","Rail classes","infra_rail_classes","Rail class profiles",available:RailClassMenuAvailable,
+        var railClasses=InfrastructureOverviewAction("OpenInfrastructureRailClasses","Rail classes","infra_rail_classes","Rail class profiles",
             visibleDescription:"Define the tracks a narrow-gauge freight train or a high-speed passenger train can use. Set the gauge, minimum curve radius and steepest grade for every railway that shares the class.");
         var editorGrid=ComponentActionGrid(definitionCards.Append(railClasses),columns:3);
         editorGrid.Name="InfrastructureContentEditorsGrid";
