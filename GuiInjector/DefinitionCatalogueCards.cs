@@ -182,9 +182,9 @@ public sealed partial class MainWindow
         return new StackPanel { Spacing = 2, Children = { frame, text } };
     }
 
-    internal static Bitmap CatalogueReadThumbnail(string path)
+    internal static Bitmap CatalogueReadThumbnail(string path, int thumbSide = 160)
     {
-        const int maxSide = 4096, thumbSide = 160;
+        const int maxSide = 4096;
         using var file = File.OpenRead(path);
         if (file.Length is <= 0 or > DefinitionIcon.MaxBytes) throw new IOException("Preview is empty or exceeds 8 MiB.");
         var bytes = new byte[(int)file.Length];

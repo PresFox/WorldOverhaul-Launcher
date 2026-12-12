@@ -34,6 +34,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
 {
     private const string ProfilePath="config/infrastructure/rails/profiles/rail_classes.ini";
     private readonly string path=Configuration.Within(runtimeRoot,ProfilePath);
+    internal string ProfileTexturePath(string file) => Configuration.Within(Path.GetDirectoryName(path)!, file);
     private static readonly Regex Blocks=new(@"(?ms)^[\t ]*\$RAIL_CLASS_PROFILE[\t ]+([^\r\n]+)\r?\n.*?^[\t ]*\$RAIL_CLASS_PROFILE_ADD[\t ]*(?:\r?\n|$)");
     private static readonly Regex Token=new(@"^[A-Za-z0-9_]+$");
     private static readonly Regex ProfileEnd=new(@"(?m)^[\t ]*\$RAIL_CLASS_PROFILE_ADD[\t ]*(?<ending>\r?\n|$)");
@@ -259,7 +260,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
             string? reference=SettingsTokens.Read(candidate,key);
             if(reference==null || reference==SettingsTokens.Read(previous,key))continue;
             bool exists=key=="RAIL_TEXTURE"
-                ?File.Exists(Configuration.Within(Path.GetDirectoryName(path)!,reference))
+                ?File.Exists(ProfileTexturePath(reference))
                 :Choices(key).Contains(reference,StringComparer.OrdinalIgnoreCase);
             if(!exists)throw new InvalidDataException("Reference for "+key+" is unavailable: "+reference);
         }

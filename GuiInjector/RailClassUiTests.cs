@@ -49,7 +49,15 @@ internal static class RailClassUiTests
             InjectorConfiguration.LoadOrCreate(root).SaveUiMode(LauncherMode.ContentCreator);
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
             var window=new MainWindow(game);window.Show();Dispatcher.UIThread.RunJobs();
-            void Capture(string name){Dispatcher.UIThread.RunJobs();using var image=new RenderTargetBitmap(new PixelSize(1200,900),new Vector(96,96));image.Render(window);image.Save(Path.Combine(output,name));}
+            void Capture(string name, Window? dialog = null)
+            {
+                Dispatcher.UIThread.RunJobs();
+                var size = dialog == null ? new PixelSize(1200, 900) :
+                    new PixelSize((int)Math.Ceiling(dialog.Bounds.Width), (int)Math.Ceiling(dialog.Bounds.Height));
+                using var image = new RenderTargetBitmap(size, new Vector(96, 96));
+                image.Render(dialog ?? window);
+                image.Save(Path.Combine(output, name));
+            }
             IEnumerable<T> Controls<T>() where T:Control=>window.GetVisualDescendants().OfType<T>();
             window.Navigate("create_content");Dispatcher.UIThread.RunJobs();
             var railTile=Controls<Button>().Single(b=>b.Name=="OpenAssetEditor_infra_asset_rail_classes");
@@ -121,46 +129,81 @@ internal static class RailClassUiTests
                 b.IsEnabled) == 8, "Each appearance and equipment row needs a working Edit button.");
             Check(Controls<NumericUpDown>().Count(n => n.Name is "RailClass_CatenaryOffset" or "RailClass_SignalPostLateral" &&
                 n.GetVisualAncestors().Contains(tables)) == 2, "Both lateral offsets belong with the pack selectors.");
-            foreach (string key in new[] { "CATANARY_SET", "SIGNAL_MODEL" })
+            byte[] profileBytes = File.ReadAllBytes(path);
+            DateTime profileWriteTime = File.GetLastWriteTimeUtc(path);
+            foreach (string key in new[] { "SLEEPER_MODEL", "RAIL_MATERIAL", "BALLAST_MATERIAL", "RAIL_TEXTURE",
+                "SLEEPER_MATERIAL", "WIRE_MATERIAL", "CATANARY_SET", "SIGNAL_MODEL" })
             {
                 Check(!Controls<ComboBox>().Any(c => c.Name == "RailClass_" + key), key + " must not use a dropdown.");
-                var name = Controls<TextBlock>().Single(c => c.Name == "RailClass_" + key);
+                var source = Controls<TextBlock>().Single(c => c.Name == "RailClass_" + key);
                 var button = Controls<Button>().Single(b => b.Name == "RailClassEdit_" + key);
-                string? originalName = name.Text;
-                void Choose(bool confirm)
+                string originalReference = entries[0].Settings.GetValueOrDefault(key, "");
+                string? originalName = source.Text;
+                RailClassAssetOption Choose(string currentReference, string? nextReference, bool confirm)
                 {
                     button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    PumpUntil(() => window.OwnedWindows.Any(w => w.Name == "RailClassPackPicker"));
-                    var picker = window.OwnedWindows.Single(w => w.Name == "RailClassPackPicker");
-                    var list = picker.GetVisualDescendants().OfType<ListBox>().Single();
-                    Check(list.SelectedIndex >= 0 && list.ItemCount > 1 && list.SelectedItem?.ToString() == name.Text,
-                        key + " did not highlight the current set.");
-                    if (name.Text == originalName) list.SelectedIndex = (list.SelectedIndex + 1) % list.ItemCount;
-                    else list.SelectedItem = list.Items.Single(item => item?.ToString() == originalName);
-                    string? expected = confirm ? list.SelectedItem?.ToString() : name.Text;
-                    picker.GetVisualDescendants().OfType<Button>().Single(b => confirm ? b.IsDefault : b.IsCancel)
-                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    PumpUntil(() => !window.OwnedWindows.Contains(picker) && name.Text == expected);
-                    Check(File.ReadAllText(path) == original, key + " wrote to disk before Save.");
+                    PumpUntil(() => window.OwnedWindows.Any(w => w.Name == "RailClassComponentPicker"));
+                    var picker = window.OwnedWindows.Single(w => w.Name == "RailClassComponentPicker");
+                    var choices = picker.GetVisualDescendants().OfType<WrapPanel>()
+                        .Single(panel => panel.Name == "RailClassComponentChoices");
+                    var tiles = choices.GetVisualDescendants().OfType<Button>().ToArray();
+                    Check(tiles.Length >= 2 && tiles[0] is { Name: "RailClassCreateNew", IsEnabled: false },
+                        key + " must list a disabled Create new tile before its existing choices.");
+                    TextBlock? Label(Button control, string text) => control.GetVisualDescendants().OfType<TextBlock>()
+                        .FirstOrDefault(label => label.IsEffectivelyVisible &&
+                            string.Equals(label.Text, text, StringComparison.OrdinalIgnoreCase));
+                    Check(Label(tiles[0], "Create new") != null && Label(tiles[0], "(coming soon)") != null,
+                        key + " must show Create new as coming soon.");
+                    var editModel = picker.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "RailClassEditModel");
+                    var select = picker.GetVisualDescendants().OfType<Button>().Single(b => b.IsDefault);
+                    var cancel = picker.GetVisualDescendants().OfType<Button>().Single(b => b.IsCancel);
+                    Check(!editModel.IsEnabled && editModel.TranslatePoint(default, picker) is { } editPosition &&
+                        select.TranslatePoint(default, picker) is { } selectPosition &&
+                        choices.TranslatePoint(default, picker) is { } choicesPosition &&
+                        editPosition.X < selectPosition.X && editPosition.Y > choicesPosition.Y &&
+                        Label(editModel, "Edit model")?.TranslatePoint(default, editModel) is { } titlePosition &&
+                        Label(editModel, "(coming soon)")?.TranslatePoint(default, editModel) is { } subtitlePosition &&
+                        subtitlePosition.Y > titlePosition.Y, key + " must show the disabled Edit model action in the lower left.");
+                    var options = tiles.Skip(1).ToArray();
+                    Check(options.Select((tile, index) => tile.Name == "RailClassOption_" + index &&
+                            tile.Tag is RailClassAssetOption && tile.IsEnabled).All(matches => matches),
+                        key + " must show enabled, indexed catalogue tiles.");
+                    RailClassAssetOption Option(Button tile) => (RailClassAssetOption)tile.Tag!;
+                    var current = options.Single(tile => StringComparer.OrdinalIgnoreCase.Equals(Option(tile).Reference, currentReference));
+                    Check(tiles.Where(tile => tile.Classes.Contains("selected")).SequenceEqual(new[] { current }) &&
+                        Option(current).Name == source.Text, key + " did not highlight the current reference.");
+                    if (!confirm) Capture("rail-class-picker-" + key.ToLowerInvariant().Replace('_', '-') + ".png", picker);
+                    var next = nextReference == null
+                        ? options.FirstOrDefault(tile => tile != current) ?? current
+                        : options.Single(tile => StringComparer.OrdinalIgnoreCase.Equals(Option(tile).Reference, nextReference));
+                    bool wasSaveEnabled = save.IsEnabled;
+                    string? previousName = source.Text;
+                    next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Dispatcher.UIThread.RunJobs();
+                    Check(window.OwnedWindows.Contains(picker) &&
+                        tiles.Where(tile => tile.Classes.Contains("selected")).SequenceEqual(new[] { next }) &&
+                        source.Text == previousName && save.IsEnabled == wasSaveEnabled,
+                        key + " must only highlight the tile before confirmation.");
+                    Check(select.IsEnabled && cancel.IsEnabled, key + " must offer Select and Cancel.");
+                    var selected = Option(next);
+                    string? expected = confirm ? selected.Name : previousName;
+                    (confirm ? select : cancel).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    PumpUntil(() => !window.OwnedWindows.Contains(picker) && source.Text == expected);
+                    Check(File.ReadAllBytes(path).SequenceEqual(profileBytes) && File.GetLastWriteTimeUtc(path) == profileWriteTime,
+                        key + " wrote the profile before Save.");
+                    return selected;
                 }
-                Choose(false);
-                Check(!save.IsEnabled && name.Text == originalName, key + " changed on Cancel.");
-                Choose(true);
-                Check(save.IsEnabled && name.Text != originalName, key + " did not stage a reference change.");
-                Choose(true);
-                Check(!save.IsEnabled && name.Text == originalName, key + " did not restore the original selection.");
-            }
-            ComboBox Select(string key) => Controls<ComboBox>().Single(c => c.Name == "RailClass_" + key);
-            foreach (string key in new[] {"SLEEPER_MODEL", "RAIL_MATERIAL",
-                "BALLAST_MATERIAL", "RAIL_TEXTURE", "SLEEPER_MATERIAL"})
-            {
-                var picker = Select(key);
-                int start = picker.SelectedIndex;
-                Check(start >= 0 && picker.ItemCount > 1, "Missing " + key + " catalogue options.");
-                picker.SelectedIndex = (start + 1) % picker.ItemCount;
-                Check(save.IsEnabled && File.ReadAllText(path)==original, key + " did not stage a reference change.");
-                picker.SelectedIndex = start;
-                Check(!save.IsEnabled, key + " did not restore the original selection.");
+                var alternate = Choose(originalReference, nextReference: null, confirm: false);
+                Check(!save.IsEnabled && source.Text == originalName, key + " changed on Cancel.");
+                Choose(originalReference, alternate.Reference, confirm: true);
+                if (alternate.Reference == originalReference)
+                {
+                    Check(!save.IsEnabled && source.Text == originalName, key + " dirtied an unchanged selection.");
+                    continue;
+                }
+                Check(save.IsEnabled && source.Text == alternate.Name, key + " did not stage a reference change.");
+                Choose(alternate.Reference, originalReference, confirm: true);
+                Check(!save.IsEnabled && source.Text == originalName, key + " did not restore the original selection.");
             }
             speed.Value = 0;
             Check(!save.IsEnabled, "Zero speed was accepted.");
@@ -251,7 +294,7 @@ internal static class RailClassUiTests
             Check(Controls<Button>().Count(b=>b.Name?.StartsWith("EditRailClass_")==true)==entries.Count,"The standalone rail class overview must show the catalogue.");
             foreach(var entry in entries)Check(Controls<Control>().Any(c=>Equals(ToolTip.GetTip(c),entry.Id)),"Shared labels must retain visible profile identity: "+entry.Id);
             Capture("rail-classes.png");
-            window.Close();Console.WriteLine("PASS: rail-class navigation, catalogue cards, combined section changes, persistent assembled preview, class Details, draft-only edits, cancel/discard preservation, basic operating limits and overview/editor renders. No live files or Steam/game calls.");return 0;
+            window.Close();Console.WriteLine("PASS: rail-class navigation, catalogue cards, combined section changes, persistent assembled preview, class Details, draft-only edits, cancel/discard preservation, basic operating limits, eight component pickers and editor renders. No live files or Steam/game calls.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
     }
 }

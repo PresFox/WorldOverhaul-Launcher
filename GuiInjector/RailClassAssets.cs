@@ -8,7 +8,7 @@ using WorldOverhaul.BuildingEditor.Formats.Convert;
 
 namespace WorldOverhaul.Injector;
 
-internal sealed record RailClassAssetOption(string Reference, string Name)
+internal sealed record RailClassAssetOption(string Reference, string Name, bool DisablesComponent = false)
 {
     public override string ToString() => Name;
 }
@@ -69,7 +69,8 @@ internal sealed class RailClassAssets(string runtime, RailClassDraft profile) : 
         Load(key).Entries.OfType<JsonObject>().Select(e =>
         {
             string id = CatalogueIdentity.Reference(e);
-            return new RailClassAssetOption(id, e["name"]?.GetValue<string>() ?? id);
+            return new RailClassAssetOption(id, e["name"]?.GetValue<string>() ?? id,
+                string.Equals(e["internal_name"]?.GetValue<string>(), "disabled", StringComparison.OrdinalIgnoreCase));
         }).ToArray();
 
     internal string? DefaultReference(string key)
@@ -130,6 +131,26 @@ internal sealed class RailClassAssets(string runtime, RailClassDraft profile) : 
     static string? AssetPath(JsonObject owner, string key, string folder) =>
         owner[key] is JsonValue value && value.TryGetValue<string>(out string? path) && !string.IsNullOrWhiteSpace(path)
             ? Configuration.Within(folder, path) : null;
+
+    internal IEnumerable<string> ComponentPreviews(string key, string reference, string era)
+    {
+        if (reference.Length == 0) reference = DefaultReference(key) ?? "";
+        var family = Load(key);
+        var entry = Entry(family, reference);
+        string folder = Configuration.Within(family.Root, DirectoryName(entry));
+        var appearance = Appearance(entry, era, false);
+        // A signal pack can have individual regular and chain previews or
+        // a single shared illustration of the complete assembly.
+        var images = Parts(key, appearance).Select(p => AssetPath(p.Owner, "preview", folder))
+            .OfType<string>().Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (images.Length > 0) return images;
+        if (AssetPath(appearance, "preview", folder) is string image && File.Exists(image)) return [image];
+        if (AssetPath(appearance, "model", folder) is string model && File.Exists(model)) return [model];
+        if (appearance["textures"] is JsonArray { Count: > 0 } textures &&
+            textures[0] is JsonValue first && first.TryGetValue<string>(out var diffuse))
+            return [Configuration.Within(folder, diffuse)];
+        return [];
+    }
 
     internal IReadOnlyList<RailClassAssetTarget> Targets(string key, string reference, string era)
     {

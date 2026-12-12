@@ -22,12 +22,14 @@ The viewer and definition validator check the same ranges and argument counts
 as Infrastructure. A single service brake rate applies to passenger and freight
 trains. Advanced shows the authored values even with rail dynamics disabled.
 
-On Basic, two panels sit side by side above the viewer. Edit on each surface row
-chooses an installed sleeper model, rail material, ballast, rail texture or
-sleeper material. The Railway wires row in the same Component table opens the
-wire material selector. Catenary and signal sets each have an Edit button beside
-their lateral offset. Select applies the highlighted set to the draft. Cancel
-leaves it alone. Default for signals restores inheritance from Infrastructure.
+On Basic, two panels sit side by side above the viewer. The six component rows
+and the catenary and signal sets share one modal tile picker. The first tile,
+Create new, and the lower-left Edit model action are disabled placeholders.
+The current choice opens highlighted. Select updates the draft and preview.
+Cancel leaves both alone. Default for signals restores inheritance from
+Infrastructure. The picker reads catalogue artwork for the viewing era, shows
+the rails from local DDS files and draws a shaded view of small models such as
+the metro third-rail holder when no catalogue preview is available.
 The Bridges panel lets users allow crossing over buildings. It shows the class
 permission to split and merge as a disabled checkbox and omits side clearance.
 Saving preserves both protected values as authored.

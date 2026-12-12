@@ -5,13 +5,13 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Threading;
 
 namespace WorldOverhaul.Injector;
 
 internal sealed class RailClassPreviewTables : Grid
 {
     readonly TextBlock era = Label("Mid era");
+    string viewingEra = "mid";
     readonly Grid components = Appearance();
     readonly int fixedRows;
     readonly bool guideway;
@@ -37,42 +37,12 @@ internal sealed class RailClassPreviewTables : Grid
                 ("SLEEPER_MODEL", "Sleepers"), ("RAIL_MATERIAL", "Rails"), ("BALLAST_MATERIAL", "Ballast"),
                 ("RAIL_TEXTURE", "Rail surface"), ("SLEEPER_MATERIAL", "Sleeper surface") })
             {
-                var (options, active, available, error) = Choices(key);
-                var picker = new ComboBox { Name = "RailClass_" + key, ItemsSource = options, SelectedItem = active,
-                    IsEnabled = available, IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch,
-                    VerticalAlignment = VerticalAlignment.Center, MinHeight = 32, FontSize = 14 };
-                AutomationProperties.SetName(picker, label);
-                ToolTip.SetTip(picker, error ?? active?.Name);
-                var source = Label(active?.Name ?? "Unavailable");
-                ToolTip.SetTip(source, source.Text);
-                var edit = EditButton(key, label, available);
-                edit.Click += (_, _) =>
-                {
-                    source.IsVisible = false;
-                    picker.IsVisible = true;
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (!picker.IsEffectivelyVisible) return;
-                        picker.Focus();
-                        picker.IsDropDownOpen = true;
-                    }, DispatcherPriority.Loaded);
-                };
-                picker.SelectionChanged += (_, _) =>
-                {
-                    if (picker.SelectedItem is not RailClassAssetOption selection) return;
-                    ToolTip.SetTip(picker, selection.Name);
-                    Apply(key, source, selection);
-                };
-                picker.DropDownClosed += (_, _) =>
-                {
-                    picker.IsVisible = false;
-                    source.IsVisible = true;
-                };
-                Row(components, Label(label), new Grid { Children = { source, picker } }, edit);
+                var (source, edit) = Selector(key, label);
+                Row(components, Label(label), source, edit);
             }
         }
 
-        var wire = Selector("WIRE_MATERIAL", "Wire material");
+        var wire = Selector("WIRE_MATERIAL", "Railway wires");
         Row(components, Label("Railway wires"), wire.Source, wire.Edit);
         fixedRows = components.RowDefinitions.Count;
         var equipment = new Grid { ColumnDefinitions = new("*,172"), Background = Edge,
@@ -102,7 +72,11 @@ internal sealed class RailClassPreviewTables : Grid
             edit.Click += async (_, _) =>
             {
                 if (TopLevel.GetTopLevel(this) is not Window owner) return;
-                var selection = await ChoosePack(owner, label, options, active);
+                using var previews = new RailClassAssets(runtime, draft);
+                var selection = await RailClassComponentPicker.ChooseAsync(owner, key, label, options, active,
+                    viewingEra, option => key == "RAIL_TEXTURE"
+                        ? [library.ProfileTexturePath(option.Reference)]
+                        : previews.ComponentPreviews(key, option.Reference, viewingEra));
                 if (selection == null || selection == active) return;
                 active = selection;
                 Apply(key, source, selection);
@@ -162,31 +136,9 @@ internal sealed class RailClassPreviewTables : Grid
         return edit;
     }
 
-    static Task<RailClassAssetOption?> ChoosePack(Window owner, string label,
-        IReadOnlyList<RailClassAssetOption> options, RailClassAssetOption? active)
-    {
-        var dialog = new Window { Name = "RailClassPackPicker", Title = label, Icon = owner.Icon,
-            Width = 440, MinWidth = 320, Height = Math.Clamp(118 + 40 * options.Count, 220, 460), MinHeight = 200,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Background = Paper };
-        var choices = new ListBox { ItemsSource = options, SelectedItem = active, Background = Paper };
-        AutomationProperties.SetName(choices, label);
-        var cancel = new Button { Content = "Cancel", IsCancel = true, Classes = { "editorAction", "secondaryAction" } };
-        var select = new Button { Content = "Select", IsDefault = true, IsEnabled = active != null,
-            Classes = { "editorAction", "saveAction" } };
-        choices.SelectionChanged += (_, _) => select.IsEnabled = choices.SelectedItem != null;
-        cancel.Click += (_, _) => dialog.Close(null);
-        select.Click += (_, _) => dialog.Close(choices.SelectedItem);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10,
-            HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, select } };
-        SetRow(actions, 1);
-        dialog.Content = new Grid { RowDefinitions = new("*,Auto"), RowSpacing = 12,
-            Margin = new(16), Children = { choices, actions } };
-        dialog.Opened += (_, _) => choices.Focus();
-        return dialog.ShowDialog<RailClassAssetOption?>(owner);
-    }
-
     internal void ShowAssets(JsonElement reply, string selectedEra)
     {
+        viewingEra = selectedEra;
         era.Text = char.ToUpperInvariant(selectedEra[0]) + selectedEra[1..] + " era";
         if (!guideway || !reply.TryGetProperty("railAssets", out var assets)) return;
         // Refresh only the preview's deck and tower rows. The authored wire
