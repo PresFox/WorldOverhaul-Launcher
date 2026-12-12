@@ -1,9 +1,46 @@
 # Launcher build and packaging entry points
 
 The source checkout is sufficient for compilation. No game installation or
-sibling mod checkout is inferred or compiled. Install .NET 8 SDK, CMake 3.25+,
+sibling mod checkout is needed to compile. Install .NET 8 SDK, CMake 3.25+,
 Visual Studio 2022 C++/Windows SDK and Python 3 for the offline tests. NuGet
 packages are restored using the projects' lock files.
+
+## Launcher release preset
+
+Run this in `_WODEV/sourceCode/launcher` on Windows with Visual Studio 2022 x64.
+
+```powershell
+cmake --workflow --preset release
+```
+
+The equivalent separate commands are `cmake --preset release` and
+`cmake --build --preset release`. The latter runs the `wo_release` target.
+One CMake project builds the updater, both validators and the native viewer.
+The .NET publisher uses those binaries and builds the launcher and hosted editor.
+The updater and launcher take their version from
+`GuiInjector/distribution/launcher-baseline.json`.
+
+| Location relative to `_WODEV` | Purpose |
+| --- | --- |
+| `build/release/launcher/` | CMake and .NET intermediates, staging and previous publications |
+| `gameDev/WorldOverhaul/` | Read-only asset source (`WORLD_OVERHAUL_RELEASE_ASSET_ROOT`) |
+| `Release/launcher/` | Shared launcher output under `WORLD_OVERHAUL_RELEASE_ROOT` for both channels |
+
+Each build stages a fresh directory with `worldOverhaul.exe`,
+`worldoverhaul_updater.exe`, the complete self-contained `include/` tree,
+`navigation.ini`, `README.txt` and `launcher-baseline.json`. It copies
+`vfx/launcher/`, `config/launcher/` and, when present, `tutorials/launcher/`
+recursively. Runtime `*.state` files, debug symbols and the developer's
+`config/launcher/settings.ini` are excluded. The last config file comes from
+`GuiInjector/distribution/config/launcher/settings.ini`. A successful build
+replaces the previous output so removed assets disappear.
+
+This is a local staging step. It runs no self-tests and performs no deployment,
+signing or upload. The Loader belongs to Core and components build separately.
+MSI assembly has its own [payload contract](../GuiInjector/installer/README.md#launcher-payload)
+with an explicit Loader and a narrower asset list.
+
+## Standalone builds
 
 From the checkout root, build the launcher and its local native helpers with:
 

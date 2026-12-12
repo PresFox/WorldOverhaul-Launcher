@@ -25,6 +25,27 @@ function Resolve-LauncherOutputPath {
     return $resolved
 }
 
+# The updater must stay a single self-contained executable: a shared runtime
+# (vcruntime/msvcp/UCRT) or a managed host import would break the download-and-run
+# handshake before the launcher closes.
+function Test-UpdaterDependencies([string]$exe) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { Write-Warning 'vswhere.exe is missing; skipping the dependency check.'; return }
+    $installation = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+    if (-not $installation) { Write-Warning 'No Visual Studio C++ toolset found; skipping the dependency check.'; return }
+    $dumpbin = Get-ChildItem -LiteralPath (Join-Path $installation 'VC\Tools\MSVC') -Directory |
+        Sort-Object Name -Descending |
+        ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' } |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
+    if (-not $dumpbin) { Write-Warning 'dumpbin.exe is missing; skipping the dependency check.'; return }
+    $dependents = & $dumpbin /nologo /dependents $exe | Select-String -Pattern '^\s+[A-Za-z0-9_.\-]+\.dll$' | ForEach-Object { $_.Line.Trim() }
+    if (-not $dependents) { throw "dumpbin reported no dependencies for $exe" }
+    $forbidden = @($dependents | Where-Object { $_ -match '(?i)(vcruntime|msvcp|concrt|ucrtbase|api-ms-win-crt|hostfxr|coreclr)' })
+    if ($forbidden) { throw ('The updater must not depend on a shared or managed runtime; found: ' + ($forbidden -join ', ')) }
+    Write-Host ('Dependencies verified (static CRT, Win32 only): ' + ($dependents -join ', '))
+}
+
 function Resolve-LauncherGameRoot {
     param([string]$GameRoot)
     if (!$GameRoot) { throw 'An explicit -GameRoot is required for deployment or integration. Building does not need a game installation.' }

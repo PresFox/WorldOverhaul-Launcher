@@ -1,0 +1,39 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "Release launcher (Windows x64)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/../../build/release/launcher",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Release",
+        "BUILD_TESTING": "OFF",
+        "INJECTOR_UPDATER_TEST_HOOKS": "OFF",
+        "INJECTOR_UPDATER_DIAGNOSTICS": "OFF",
+        "WORLD_OVERHAUL_RELEASE_ROOT": { "type": "PATH", "value": "${sourceDir}/../../Release" },
+        "WORLD_OVERHAUL_RELEASE_ASSET_ROOT": { "type": "PATH", "value": "${sourceDir}/../../gameDev/WorldOverhaul" }
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "configuration": "Release",
+      "targets": [ "wo_release" ],
+      "jobs": 4,
+      "nativeToolOptions": [ "/nodeReuse:false" ]
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "release",
+      "steps": [
+        { "type": "configure", "name": "release" },
+        { "type": "build", "name": "release" }
+      ]
+    }
+  ]
+}

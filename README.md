@@ -33,6 +33,14 @@ physical drive for the build and game directories. `-Configuration` selects
 preserves game settings, component packages and Leon's installed BuildingEditor,
 buildingGraph and NativeViewer binaries.
 
+## Launcher release in _WODEV
+
+From `sourceCode/launcher`, run `cmake --workflow --preset release` to build
+the Windows x64 launcher and stage it in `_WODEV/Release/launcher`. This includes
+the updater, complete self-contained `include/` tree, launcher assets and
+repository settings. The preset leaves the game installation untouched.
+See [release inputs and layout](tools/BUILD_SCRIPTS.md#launcher-release-preset).
+
 ## Standalone build
 
 Use Windows x64, Visual Studio C++ tools, CMake 3.25+, .NET 8 and Python 3 for

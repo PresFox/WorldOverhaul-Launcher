@@ -1,3 +1,17 @@
+## Launcher release preset (12 December 2026)
+
+From `sourceCode/launcher`, `cmake --workflow --preset release` builds the
+Windows x64 launcher and its native helpers in one project. The shared output
+is `Release/launcher`. [Build and package layout](../../tools/BUILD_SCRIPTS.md#launcher-release-preset)
+
+The local workspace build produced version 0.3.7 with 334 files. The 221
+`include/` files covered the installed runtime. The remaining files in the
+development include directory were symbols and viewer logs or reports. All
+107 VFX files matched the development assets. The release settings matched
+the repository and the development settings stayed unchanged. There was no
+`tutorials/launcher` folder to copy. Native compilation emitted viewer
+warnings. No self-tests, installation, game launch or publication ran.
+
 ## Create content categories (12 December 2026)
 
 Create content uses the installed Asset editors categories, groups, icons and

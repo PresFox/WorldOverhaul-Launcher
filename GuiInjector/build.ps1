@@ -7,11 +7,28 @@ param(
     [string]$GameRoot = '',
     [string]$Version = '',
     [ValidateNotNullOrEmpty()][string]$LoaderPath,
-    [switch]$LauncherRuntimeOnly
+    [switch]$LauncherRuntimeOnly,
+    [ValidateNotNullOrEmpty()][string]$CMakeReleaseAssets
 )
 $ErrorActionPreference = 'Stop'
 $sourceRoot = $PSScriptRoot
 $launcherRoot = Split-Path $sourceRoot -Parent
+if ($CMakeReleaseAssets) {
+    if ($Configuration -ne 'Release' -or !$BuildRoot -or !$OutputRoot -or $Deploy -or $LoaderPath -or $Version) {
+        throw 'Use the CMake release preset to package launcher assets and prebuilt helpers.'
+    }
+    . (Join-Path $launcherRoot 'cmake/release.ps1')
+    $launcherRoot = Resolve-LauncherReleasePath $launcherRoot
+    $sourceRoot = Join-Path $launcherRoot 'GuiInjector'
+    $BuildRoot = Resolve-LauncherReleasePath $BuildRoot
+    $OutputRoot = Resolve-LauncherReleasePath $OutputRoot
+    $CMakeReleaseAssets = Resolve-LauncherReleasePath $CMakeReleaseAssets
+    foreach ($path in $BuildRoot, $OutputRoot) {
+        if (($path + '\').StartsWith($CMakeReleaseAssets.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Release output cannot be inside the runtime: $path"
+        }
+    }
+}
 . (Join-Path $launcherRoot 'tools/build-paths.ps1')
 if (!$BuildRoot) { $BuildRoot = Join-Path $launcherRoot 'artifacts/GuiInjector' }
 if (!$OutputRoot) { $OutputRoot = Join-Path $BuildRoot "publish/$Configuration" }
@@ -23,7 +40,7 @@ if ($BuildRoot -eq $OutputRoot -or $BuildRoot.StartsWith($OutputRoot + '\', [Str
 if ($LauncherRuntimeOnly -and !$Deploy) { throw '-LauncherRuntimeOnly requires -Deploy.' }
 if ($Deploy) { $GameRoot = Resolve-LauncherGameRoot $GameRoot }
 $defaults = Join-Path $sourceRoot 'distribution'
-$authoredFiles = @('config/launcher/settings.ini','navigation.ini','README.txt')
+$authoredFiles = @('navigation.ini','README.txt','config/launcher/settings.ini')
 foreach ($name in $authoredFiles + 'launcher-baseline.json') {
     if (!(Test-Path -LiteralPath (Join-Path $defaults $name) -PathType Leaf)) { throw "Missing launcher-owned distribution default: $name" }
 }
@@ -45,21 +62,38 @@ if (Test-Path -LiteralPath $OutputRoot) {
 }
 New-Item -ItemType Directory -Path $BuildRoot -Force | Out-Null
 $publishRoot = Join-Path $BuildRoot ('publish-pending-' + [guid]::NewGuid().ToString('N'))
-$buildArguments = @("-p:Version=$Version", "-p:DefinitionValidatorBuildDir=$(Join-Path $BuildRoot 'native-validator')",
-    "-p:NativeViewerBuildDir=$(Join-Path $BuildRoot 'native-viewer')")
+$buildArguments = @("-p:Version=$Version")
+if ($CMakeReleaseAssets) {
+    $native = Join-Path $BuildRoot 'native'
+    $updater = Join-Path $native 'Release/worldoverhaul_updater.exe'
+    if ((Get-Item -LiteralPath $updater).VersionInfo.FileVersion -ne "$Version.0") {
+        throw 'The CMake updater version does not match the launcher baseline.'
+    }
+    Test-UpdaterDependencies $updater
+    $buildArguments += @('-p:LauncherNativePrebuilt=true', '-p:RestoreLockedMode=true',
+        "-p:DefinitionValidatorBuildDir=$native", "-p:NativeViewerBuildDir=$native")
+} else {
+    $buildArguments += @("-p:DefinitionValidatorBuildDir=$(Join-Path $BuildRoot 'native-validator')",
+        "-p:NativeViewerBuildDir=$(Join-Path $BuildRoot 'native-viewer')")
+}
 if ($Configuration -ne 'Debug') { $buildArguments += '-p:Optimize=true' }
 dotnet publish (Join-Path $sourceRoot 'WorldOverhaul.Injector.csproj') -c $Configuration -r win-x64 --self-contained true --artifacts-path (Join-Path $BuildRoot 'dotnet') -o $publishRoot @buildArguments
 if ($LASTEXITCODE -ne 0) { throw 'Injector build failed.' }
-# Exercise the published apphost and its bundled runtime without a global dotnet host.
-$testOutput = Join-Path $BuildRoot "self-test.$Configuration.stdout.log"
-$testErrors = Join-Path $BuildRoot "self-test.$Configuration.stderr.log"
-$validation = Start-Process -FilePath (Join-Path $publishRoot 'worldOverhaul.exe') -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $testOutput -RedirectStandardError $testErrors
-Get-Content -LiteralPath $testOutput
-Get-Content -LiteralPath $testErrors
-if ($validation.ExitCode -ne 0) { throw 'Injector validation failed.' }
-$updaterOutput = Join-Path $BuildRoot 'updater'
-& (Join-Path $launcherRoot 'InjectorUpdater/build-updater.ps1') -Configuration $Configuration -Version $Version -OutputRoot $updaterOutput -BuildRoot (Join-Path $BuildRoot 'updater-build')
-Copy-Item -LiteralPath (Join-Path $BuildRoot "updater-build/$Configuration/worldoverhaul_updater.exe") -Destination $publishRoot
+if ($CMakeReleaseAssets) {
+    Copy-LauncherReleaseAssets $CMakeReleaseAssets $publishRoot
+} else {
+    # Standalone builds exercise the apphost and build and test their own updater.
+    $testOutput = Join-Path $BuildRoot "self-test.$Configuration.stdout.log"
+    $testErrors = Join-Path $BuildRoot "self-test.$Configuration.stderr.log"
+    $validation = Start-Process -FilePath (Join-Path $publishRoot 'worldOverhaul.exe') -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $testOutput -RedirectStandardError $testErrors
+    Get-Content -LiteralPath $testOutput
+    Get-Content -LiteralPath $testErrors
+    if ($validation.ExitCode -ne 0) { throw 'Injector validation failed.' }
+    $updaterOutput = Join-Path $BuildRoot 'updater'
+    & (Join-Path $launcherRoot 'InjectorUpdater/build-updater.ps1') -Configuration $Configuration -Version $Version -OutputRoot $updaterOutput -BuildRoot (Join-Path $BuildRoot 'updater-build')
+    $updater = Join-Path $BuildRoot "updater-build/$Configuration/worldoverhaul_updater.exe"
+}
+Copy-Item -LiteralPath $updater -Destination $publishRoot
 if ($LoaderPath) { [IO.File]::WriteAllBytes((Join-Path $publishRoot 'WorldOverhaulLoader.dll'), $loaderBytes) }
 New-Item -ItemType Directory -Path (Join-Path $publishRoot 'config/launcher') -Force | Out-Null
 foreach ($name in $authoredFiles) {
@@ -73,11 +107,12 @@ $testWork = [IO.Path]::GetFullPath((Join-Path $publishRoot 'include/test-work'))
 if (!$testWork.StartsWith($publishRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe test cleanup path.' }
 if (Test-Path -LiteralPath $testWork) { Remove-Item -LiteralPath $testWork -Recurse -Force }
 if ($Configuration -eq 'Release') { Get-ChildItem -LiteralPath $publishRoot -Filter '*.pdb' -File -Recurse | Remove-Item -Force }
-# Promote only a validated package, with a rollback copy of the preceding publication.
+# Keep rollback folders outside the shared release tree.
 $backup = $null
 New-Item -ItemType Directory -Path (Split-Path $OutputRoot -Parent) -Force | Out-Null
 if (Test-Path -LiteralPath $OutputRoot) {
-    $backup = Resolve-LauncherOutputPath ($OutputRoot + '.previous-' + [guid]::NewGuid().ToString('N'))
+    $prefix = if ($CMakeReleaseAssets) { Join-Path $BuildRoot 'publish' } else { $OutputRoot }
+    $backup = Resolve-LauncherOutputPath ($prefix + '.previous-' + [guid]::NewGuid().ToString('N'))
     Move-Item -LiteralPath $OutputRoot -Destination $backup
 }
 try { Move-Item -LiteralPath $publishRoot -Destination $OutputRoot } catch {

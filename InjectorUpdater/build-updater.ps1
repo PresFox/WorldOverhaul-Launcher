@@ -1,6 +1,6 @@
 # Builds the standalone WorldOverhaul injector updater (worldoverhaul_updater.exe).
 #
-# This is the only supported way to produce the shipped updater: it is a small
+# The standalone build and launcher CMake release preset share this small
 # static-CRT Win32 executable that has no dependency on the shipped include/
 # runtime, so the launcher can download and run it before the launcher closes.
 # The script builds and self-tests; it never deploys, copies into the game or
@@ -77,26 +77,6 @@ if ($TestHooks) {
     $builtParent = $testParent
 }
 
-# The updater must stay a single self-contained executable: a shared runtime
-# (vcruntime/msvcp/UCRT) or a managed host import would break the download-and-run
-# handshake before the launcher closes.
-function Test-UpdaterDependencies([string]$exe) {
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-    if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) { Write-Warning 'vswhere.exe is missing; skipping the dependency check.'; return }
-    $installation = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
-    if (-not $installation) { Write-Warning 'No Visual Studio C++ toolset found; skipping the dependency check.'; return }
-    $dumpbin = Get-ChildItem -LiteralPath (Join-Path $installation 'VC\Tools\MSVC') -Directory |
-        Sort-Object Name -Descending |
-        ForEach-Object { Join-Path $_.FullName 'bin\Hostx64\x64\dumpbin.exe' } |
-        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
-        Select-Object -First 1
-    if (-not $dumpbin) { Write-Warning 'dumpbin.exe is missing; skipping the dependency check.'; return }
-    $dependents = & $dumpbin /nologo /dependents $exe | Select-String -Pattern '^\s+[A-Za-z0-9_.\-]+\.dll$' | ForEach-Object { $_.Line.Trim() }
-    if (-not $dependents) { throw "dumpbin reported no dependencies for $exe" }
-    $forbidden = @($dependents | Where-Object { $_ -match '(?i)(vcruntime|msvcp|concrt|ucrtbase|api-ms-win-crt|hostfxr|coreclr)' })
-    if ($forbidden) { throw ('The updater must not depend on a shared or managed runtime; found: ' + ($forbidden -join ', ')) }
-    Write-Host ('Dependencies verified (static CRT, Win32 only): ' + ($dependents -join ', '))
-}
 Test-UpdaterDependencies $builtExe
 
 $selfTestOutput = Join-Path $OutputRoot ('self-test.' + $Configuration + '.stdout.log')
