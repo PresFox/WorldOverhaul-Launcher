@@ -98,7 +98,7 @@ internal sealed class NativeAssetPreviewFiles : IDisposable
         }
         var models = scene.Models.Select(model => new NativeViewerModelInstance(model.Id, Copy(model.Model),
             Material(model.Material, model.MaterialText, model.NormalMaps), model.Position, model.Rotation,
-            ShaderProfile: model.Shader, Scale: model.Scale, MeshPart: model.MeshPart, AxisScale: model.AxisScale)).ToArray();
+            MirrorX: model.MirrorX, ShaderProfile: model.Shader, Scale: model.Scale, MeshPart: model.MeshPart, AxisScale: model.AxisScale)).ToArray();
         var surfaces = (scene.Surfaces ?? []).Select(surface => surface.Layer with {
             Material = surface.Layer.MaterialIsTexture ? Copy(surface.Layer.Material) : Material(surface.Layer.Material, surface.MaterialText)
         }).ToArray();

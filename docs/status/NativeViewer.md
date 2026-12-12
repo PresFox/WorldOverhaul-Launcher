@@ -1,5 +1,21 @@
 # NativeViewer status
 
+## Railway crossing catalogue editor (12 December 2026)
+
+Infrastructure's Railway crossings page opens the shared assembly editor for the
+signal pole and moving barrier arm. The era selector loads each part's model,
+material, hinge settings and warning lamps. The preview places a pair of units
+on either side of a fixed two-lane road and single-track crossing. Select a
+part to focus it, or use Reset view to return to both units. Open and Closed
+change the preview pose. Closed shows alternating warning lamps using their
+authored flash groups and glow. Saving captures a complete crossing thumbnail.
+
+An isolated native editor run checked both sections, opposite units, open
+and closed poses, alternating mid-era lamps and the Old appearance. The
+catalogue suite exercised model replacement, blank creation, save and reopen,
+and native validation in all four era slots. The editor opens directly with
+`worldOverhaul.exe --edit-asset rail_crossings native_1`.
+
 ## Rail preview trains (11 December 2026)
 
 Track, tunnel, railway bridge, guideway and rail class previews load their example

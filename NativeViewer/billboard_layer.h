@@ -23,6 +23,7 @@ struct BillboardState {
     // Set by the road catalogue adapter. IPC sprites retain their explicit
     // dimensions, colours and caller-controlled fades.
     bool managed_road_lamp{};
+    int flash_phase{-1};
 };
 struct BillboardHit {
     std::string id;

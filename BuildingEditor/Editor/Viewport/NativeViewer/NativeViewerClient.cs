@@ -25,7 +25,7 @@ public enum NativeViewerCameraStart { Top }
 public enum NativeViewerLighting { Day, Night }
 public enum NativeViewerDayPhase { Dawn, Day, Dusk, Night }
 public enum NativeViewerPrimitiveType { Sphere, Box }
-public enum NativeViewerBillboardStyle { Sprite, LampGlow, GroundLight }
+public enum NativeViewerBillboardStyle { Sprite, LampGlow, GroundLight, SignalGlow }
 public enum NativeViewerSeason { Spring, SummerFall, Winter }
 public enum NativeViewerEra { Old, Mid, Late }
 public enum NativeViewerModelShaderProfile { Generic, Infrastructure, Sleeper, Vehicle }
@@ -41,7 +41,8 @@ public sealed record NativeViewerPrimitive(string Id, NativeViewerPrimitiveType 
 /// <summary>Camera-facing textured quad. Width and height are scene units; alpha is supported.</summary>
 public sealed record NativeViewerBillboard(string Id, string Texture, NativeViewerVector Position,
     float Width, float Height, NativeViewerColor Color, bool Visible = true, bool Pickable = true, bool DepthTest = true,
-    NativeViewerBillboardStyle Style = NativeViewerBillboardStyle.Sprite, float Strength = 1);
+    NativeViewerBillboardStyle Style = NativeViewerBillboardStyle.Sprite, float Strength = 1, NativeViewerVector? Facing = null,
+    int? FlashPhase = null);
 public sealed record NativeViewerRoadEditTarget(int LaneIndex, string Kind);
 public sealed record NativeViewerJunctionSignal(string Element, string Family, string Phase);
 public sealed record NativeViewerRailCatalogueDraft(string Source, string Draft);
@@ -301,6 +302,9 @@ public sealed class NativeViewerClient : IAsyncDisposable
         SendAsync("setEditorCamera", new { x = camera.X, y = camera.Y, z = camera.Z, yaw = camera.Yaw, pitch = camera.Pitch }, token);
     public Task<JsonElement> SetCameraAsync(NativeViewerCamera camera, CancellationToken token = default) =>
         SendAsync("setCamera", new { x = camera.X, y = camera.Y, z = camera.Z, yaw = camera.Yaw, pitch = camera.Pitch }, token);
+
+    public Task<JsonElement> FocusAssetModelAsync(string model, long sceneRevision, bool reverseFace, CancellationToken token = default) =>
+        SendAsync("focusAssetModel", new { model, sceneRevision, reverseFace }, token);
     public Task<JsonElement> MoveCameraAsync(float forward, float right, float up, float yaw, float pitch, CancellationToken token = default) =>
         SendAsync("moveCamera", new { forward, right, up, yaw, pitch }, token);
     public Task<JsonElement> SetEnvironmentAsync(bool terrain, bool sky, string weather = "day", CancellationToken token = default) =>
@@ -445,9 +449,15 @@ public sealed class NativeViewerClient : IAsyncDisposable
     public Task<JsonElement> ReplaceAssetSceneAsync(IEnumerable<NativeViewerModelInstance> instances,
         IEnumerable<NativeViewerSurfaceLayer> layers, IEnumerable<NativeViewerPrimitive> primitives,
         IEnumerable<NativeViewerBillboard> billboards, bool preserveView, bool electricityLine, bool undergroundElectricityLine, CancellationToken token) =>
+        ReplaceAssetSceneAsync(instances, layers, primitives, billboards, preserveView, electricityLine, undergroundElectricityLine, token, null);
+
+    public Task<JsonElement> ReplaceAssetSceneAsync(IEnumerable<NativeViewerModelInstance> instances,
+        IEnumerable<NativeViewerSurfaceLayer> layers, IEnumerable<NativeViewerPrimitive> primitives,
+        IEnumerable<NativeViewerBillboard> billboards, bool preserveView, bool electricityLine,
+        bool undergroundElectricityLine, CancellationToken token, IReadOnlyList<string>? framingModels) =>
         SendAsync("replaceAssetScene", new { instances = instances.Select(ModelInstance).ToArray(),
             layers = layers.Select(SurfaceLayer).ToArray(), primitives = primitives.Select(Primitive).ToArray(),
-            billboards = billboards.Select(Billboard).ToArray(), preserveView, electricityLine, undergroundElectricityLine }, token);
+            billboards = billboards.Select(Billboard).ToArray(), preserveView, electricityLine, undergroundElectricityLine, framingModels }, token);
     /// <summary>Reloads a private draft species catalogue through native Forestry, retaining season.</summary>
     public Task<JsonElement> RefreshTreesAsync(string catalogue, IEnumerable<NativeViewerTree> trees, CancellationToken token = default, bool preserveView = true) =>
         SendAsync("refreshTrees", new { catalogue = Path.GetFullPath(catalogue), trees = trees.Select(Tree).ToArray(), preserveView }, token);
@@ -594,7 +604,10 @@ public sealed class NativeViewerClient : IAsyncDisposable
         position = Vector(b.Position), width = b.Width, height = b.Height,
         color = new { r = b.Color.R, g = b.Color.G, b = b.Color.B, a = b.Color.A },
         visible = b.Visible, pickable = b.Pickable, depthTest = b.DepthTest,
-        style = b.Style switch { NativeViewerBillboardStyle.Sprite => "sprite", NativeViewerBillboardStyle.LampGlow => "lampGlow", NativeViewerBillboardStyle.GroundLight => "groundLight", _ => throw new ArgumentOutOfRangeException(nameof(b), "Unknown billboard style.") }, strength = b.Strength };
+        style = b.Style switch { NativeViewerBillboardStyle.Sprite => "sprite", NativeViewerBillboardStyle.LampGlow => "lampGlow",
+            NativeViewerBillboardStyle.GroundLight => "groundLight", NativeViewerBillboardStyle.SignalGlow => "signalGlow",
+            _ => throw new ArgumentOutOfRangeException(nameof(b), "Unknown billboard style.") }, strength = b.Strength,
+        forward = b.Facing is {} direction ? Vector(direction) : null, flashPhase = b.FlashPhase };
     public Task<JsonElement> AddBillboardAsync(NativeViewerBillboard billboard, CancellationToken token = default) => SendAsync("addBillboard", new { billboard = Billboard(billboard) }, token);
     public Task<JsonElement> UpdateBillboardAsync(NativeViewerBillboard billboard, CancellationToken token = default) => SendAsync("updateBillboard", new { billboard = Billboard(billboard) }, token);
     public Task<JsonElement> RemoveBillboardAsync(string objectId, CancellationToken token = default) => SendAsync("removeBillboard", new { objectId }, token);

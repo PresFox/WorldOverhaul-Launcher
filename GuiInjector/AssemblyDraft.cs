@@ -110,8 +110,12 @@ internal sealed partial class AssemblyDraft : IDisposable
         bool material = !Exists(part.Material);
         if (model || material) return model && material ? "Choose a model and material."
             : model ? "Choose the model." : "Choose the material.";
-        return Catalogue.Family == "junctions"
-            ? JunctionSignalsEditor.PartIssue(Appearance(EffectiveEra(era)), part, Exists) : null;
+        return Catalogue.Family switch
+        {
+            "junctions" => JunctionSignalsEditor.PartIssue(Appearance(EffectiveEra(era)), part, Exists),
+            "rail_crossings" => RailCrossingControls.PartIssue(Appearance(EffectiveEra(era)), part, Exists),
+            _ => null
+        };
     }
 
     internal string? RecipeIssue(string era)
@@ -320,7 +324,9 @@ internal sealed partial class AssemblyDraft : IDisposable
         byte[] bytes=ReadAsset(path,".dds");
         ElectricityContentLibrary.ValidateTexture(bytes,path);
         string name=AssetName(bytes,".dds");
-        Stage(name,bytes); return name;
+        Stage(name,bytes);
+        if (Catalogue.Family == "rail_crossings") replacements.Track([name]);
+        return name;
     }
 
     // Keep imported/tuned files local and give each distinct material its own path.
@@ -383,6 +389,8 @@ internal sealed partial class AssemblyDraft : IDisposable
             var parts=Catalogue.Parts(view);
             if(Catalogue.Family=="junctions")
                 JunctionSignalsEditor.Validate(view,relative=>File.Exists(Resolve(relative)));
+            if (Catalogue.Family == "rail_crossings")
+                RailCrossingControls.Validate(view, relative => File.Exists(Resolve(relative)));
             if(IsNew || !JsonNode.DeepEquals(before["construction_phases"],view["construction_phases"])) CatalogueRecipeEditor.Validate(view);
             var seen=new HashSet<string>(StringComparer.Ordinal);
             foreach(var part in parts)
@@ -407,7 +415,13 @@ internal sealed partial class AssemblyDraft : IDisposable
         if(data["era"] is JsonObject eras)
         {
             foreach(string era in useMid) eras[era]=eras["mid"]!.DeepClone();
-            eras["default"]=eras["mid"]!.DeepClone();
+            // An installed crossing may have its own Default models, lights and
+            // hinge calibration for games with eras disabled.
+            bool authoredCrossingDefault = Catalogue.Family == "rail_crossings"
+                && original["era"] is JsonObject source
+                && source["default"] is JsonObject && source["mid"] is JsonObject
+                && !JsonNode.DeepEquals(source["default"], source["mid"]);
+            if (!authoredCrossingDefault) eras["default"]=eras["mid"]!.DeepClone();
         }
         replacements.RemoveUnused(data,assets,OriginalFiles.Keys);
         if(Catalogue.IsBridgeType) AssemblySpecialParts.ValidateBridge(data,Folder,assets,railBridge:Catalogue.Family=="rail_bridges");

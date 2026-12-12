@@ -52,6 +52,23 @@ internal sealed partial class AssemblyCatalogue
                     "edge_blueprint","surface_blueprint","arrows_blueprint");break;
             case "junctions":
                 view=JunctionSignalsEditor.Blank();break;
+            case "rail_crossings":
+                view["pole_model"] = "";
+                view["pole_material"] = "";
+                view["barrier_model"] = "";
+                view["barrier_material"] = "";
+                view["mirror_x"] = false;
+                view["glow"] = 0;
+                view["barrier"] = new JsonObject
+                {
+                    ["pivot"] = new JsonArray(0, 0, 0),
+                    ["axis"] = new JsonArray(0, 0, 1),
+                    ["open_angle"] = 0,
+                    ["closed_angle"] = Math.PI / 2
+                };
+                view["lights"] = new JsonArray();
+                view["textures"] = new JsonArray();
+                break;
             default:
                 throw new IOException("Bridge type creation requires a definition template.");
         }

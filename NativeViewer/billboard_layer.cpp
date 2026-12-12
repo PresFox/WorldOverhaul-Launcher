@@ -3,9 +3,12 @@
 #include "builder/core/builder_constants.h"
 #include "registry/infrastructure_registry.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <map>
+#include <ratio>
 #include <set>
 #include <stdexcept>
 
@@ -24,6 +27,8 @@ void validate(const BillboardState& b){
  if((b.style==BillboardStyle::SignalGlow||b.style==BillboardStyle::VehicleGroundLight)&&(b.texture.empty()||!valid(b.forward)||b.forward.x*b.forward.x+b.forward.z*b.forward.z<1e-8f))throw std::invalid_argument("Oriented light requires a texture and horizontal direction");
  if(!std::isfinite(b.strength)||b.strength<0||b.strength>100000)throw std::invalid_argument("Invalid billboard strength");
  if(b.style!=BillboardStyle::Sprite&&!b.depth_test)throw std::invalid_argument("Light effects require native depth testing");
+ if(b.flash_phase< -1||b.flash_phase>1||(b.flash_phase>=0&&b.style!=BillboardStyle::SignalGlow))
+  throw std::invalid_argument("Flashing signal lights require phase 0 or 1");
  for(float c:b.color)if(!std::isfinite(c)||c<0||c>1)throw std::invalid_argument("Billboard color must be within 0..1");
 }
 template<class F>F slot(void* p,std::size_t bytes){return reinterpret_cast<F>((*static_cast<void***>(p))[bytes/sizeof(void*)]);}
@@ -163,7 +168,13 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
   s.fn<void*(*)(void*,void*,const char*)>("?CustomVectorGet@C3D_LIGHTING@@QEAA?AVC3DVECTOR4@@PEBD@Z")(lighting,emissive.data(),"EMISSIVE_Lights");
  }
  const float emissive_level = std::max({emissive[0],emissive[1],emissive[2]});
+ // The crossing update advances one full cycle at 0.0016 phase per native
+ // timer unit. The viewer uses elapsed milliseconds and a half-cycle boundary.
+ using CrossingHalfCycle = std::chrono::duration<std::int64_t, std::ratio<5, 16>>;
+ const auto flash_phase = std::chrono::duration_cast<CrossingHalfCycle>(
+     std::chrono::steady_clock::now().time_since_epoch()).count() & 1;
  for(const auto* b:ordered){
+  if(b->flash_phase>=0&&b->flash_phase!=flash_phase)continue;
   if(b->style==BillboardStyle::SignalGlow){
    // Native 140405510 enqueues a position/yaw/scale node and identity local
    // matrix. 1404046C0 draws that queue with NormalNoMaterialAdd; flags=1

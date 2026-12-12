@@ -13,7 +13,7 @@ internal static class AssemblyCatalogueTests
 {
     private static readonly string[] Families = [
         "conveyors", "factory_connections", "fences", "foot_bridges", "heating", "industrial_pipes",
-        "junctions", "plumbing", "road_bridges"
+        "junctions", "plumbing", "rail_crossings", "road_bridges"
     ];
 
     internal static void Run(string runtimeRoot, string output, string? validator)
@@ -78,10 +78,12 @@ internal static class AssemblyCatalogueTests
         AssemblyFootbridgePreviewTests.Run(runtimeRoot);
         CheckEmptyCatalogues(runtimeRoot, fixture);
         CheckRoundTrip(runtimeRoot, fixture);
+        CheckRailCrossingRoundTrip(runtimeRoot, fixture);
         CheckBridgeAlignment(runtimeRoot, fixture);
         CheckBridgeOffsets(fixture);
         CheckLegacyEraDrafts(runtimeRoot, fixture);
         Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+        RailCrossingControlsTests.Run();
         CatalogueEditorWindowTests.Run();
         CatalogueNotificationTests.Run();
         AssemblyRequiredFieldsTests.CheckBridgeThumbnail(fixture);
@@ -363,7 +365,7 @@ internal static class AssemblyCatalogueTests
             using var draft = catalogue.Blank(catalogue.EmptyTemplate());
             int expected = family switch {
                 "fences" => 2, "heating" or "industrial_pipes" or "conveyors" => 3,
-                "factory_connections" => 10, "junctions" => 6, _ => 1
+                "factory_connections" => 10, "junctions" => 6, "rail_crossings" => 2, _ => 1
             };
             foreach (string era in new[] { "old", "mid", "late" })
             {
@@ -374,6 +376,65 @@ internal static class AssemblyCatalogueTests
             Check(draft.IsNew && draft.IsBlank && !catalogue.Entries.Any() && JsonNode.DeepEquals(Read(file), schema),
                 family + " published the new item before Save");
         }
+    }
+
+    private static void CheckRailCrossingRoundTrip(string runtimeRoot, string fixture)
+    {
+        const string family = "rail_crossings";
+        var source = new AssemblyCatalogue(runtimeRoot, family);
+        var sourceRow = source.Entries.First();
+        string root = Path.Combine(fixture, "vfx", "infrastructure", "content", family);
+        string originalFolder = Path.Combine(root, Path.GetFileName(source.Folder(sourceRow)));
+        CopyAssets(source.Folder(sourceRow), originalFolder);
+        var row = sourceRow.DeepClone().AsObject();
+        row["era"]!["default"]!["author_notes"] = "Default uses an independent setup.";
+        row["era"]!["mid"]!["barrier"]!["author_notes"] = "Retain the arm calibration.";
+        row["era"]!["mid"]!["lights"]![0]!["world_offset_m"] = new JsonArray(1, 2, 3);
+        string file = Path.Combine(root, family + ".json");
+        var document = new JsonObject { ["eraSupported"] = 1, [family] = new JsonArray(row) };
+        File.WriteAllText(file, document.ToJsonString());
+
+        var catalogue = new AssemblyCatalogue(fixture, family);
+        using var edit = catalogue.Edit(catalogue.Entries.Single());
+        var pole = edit.Parts("mid").Single(part => part.Label == "Signal pole");
+        var arm = edit.Parts("mid").Single(part => part.Label == "Barrier arm");
+        string model = edit.Resolve(arm.Model!);
+        string material = edit.Resolve(arm.Material);
+        edit.ImportReplacement("mid", arm, model, material);
+        edit.ImportMaterial("mid", arm, material, preserveTuning: true);
+        Check(JsonNode.DeepEquals(Read(file), document) && !File.Exists(Path.Combine(originalFolder, arm.Model!)),
+            "The railway crossing model or material was written before Save.");
+        Check(edit.Selection("mid", arm)?.Path == edit.Resolve(arm.Material) &&
+            arm.Material == Path.ChangeExtension(arm.Model, ".mtl") && pole.Material != arm.Material,
+            "Editing the railway crossing arm material broke its staged pair or changed the pole material.");
+
+        var expected = edit.Data.DeepClone();
+        edit.Save();
+        var reopened = new AssemblyCatalogue(fixture, family);
+        Check(JsonNode.DeepEquals(reopened.Entries.Single(), expected),
+            "Railway crossing Save changed an untouched era, motion, lights or unknown fields.");
+        using (var read = reopened.Edit(reopened.Entries.Single()))
+        {
+            var savedArm = read.Parts("mid").Single(part => part.ModelKey == "barrier_model");
+            Check(savedArm.Model == arm.Model && savedArm.Material == arm.Material &&
+                File.Exists(read.Resolve(savedArm.Model!)) && File.Exists(read.Resolve(savedArm.Material)),
+                "The railway crossing arm assets could not be reopened.");
+        }
+
+        using var blank = reopened.Blank(reopened.EmptyTemplate());
+        blank.Data["name"] = "New crossing";
+        blank.SetUseMid("old", true);
+        blank.SetUseMid("late", true);
+        Reject(blank.Save, "A new crossing was published without its models and materials.");
+        foreach (var part in blank.Parts("mid"))
+            blank.ImportReplacement("mid", part, part.ModelKey == "pole_model" ? edit.Resolve(pole.Model!) : model, material);
+        blank.Save();
+        var complete = new AssemblyCatalogue(fixture, family);
+        var created = complete.Entries.Single(entry => complete.Id(entry) == blank.SavedId);
+        using var createdDraft = complete.Edit(created);
+        Check(createdDraft.EraIssue("mid") == null &&
+            new[] { "old", "late", "default" }.All(era => JsonNode.DeepEquals(created["era"]![era], created["era"]!["mid"])),
+            "The new railway crossing did not publish complete mirrored era appearances.");
     }
 
     private static void CheckRoundTrip(string runtimeRoot, string fixture)
@@ -746,9 +807,9 @@ internal static class AssemblyCatalogueTests
     {
         var staging = Path.Combine(fixture, "vfx", "infrastructure", "content");
         var installed = Path.Combine(runtime, "vfx", "infrastructure", "content");
-        // Strict inventory validation also needs the three signal sets, plus any
+        // Strict inventory validation also needs the other signal sets, plus any
         // original conveyor siblings which the isolated editing checks never open.
-        foreach (var family in new[] { "junctions", "rail_signals", "rail_crossings" })
+        foreach (var family in new[] { "junctions", "rail_signals" })
             CopyAssets(Path.Combine(installed, family), Path.Combine(staging, family));
         var source = new AssemblyCatalogue(runtime, "conveyors");
         foreach (var row in source.Entries)
@@ -772,8 +833,9 @@ internal static class AssemblyCatalogueTests
             if (!process.WaitForExit(60000)) { process.Kill(); throw new TimeoutException("Catalogue validation timed out for " + era); }
             Check(process.ExitCode == 0, "Native catalogue validation failed for " + era);
             var records = File.ReadAllLines(report);
-            Check(records.Contains("record=conveyors/" + copyId) && records.Contains("record=heating/" + heatingId),
-                "The native " + era + " registry omitted the new conveyor or edited heating asset");
+            Check(records.Contains("record=conveyors/" + copyId) && records.Contains("record=heating/" + heatingId) &&
+                records.Contains("record=rail_crossings/native_1"),
+                "The native " + era + " registry omitted an edited or created assembly.");
         }
     }
 

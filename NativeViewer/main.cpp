@@ -342,8 +342,21 @@ native_viewer::PrimitiveState primitive_value(const Json& j){
 }
 native_viewer::BillboardState billboard_value(const Json& j){
     native_viewer::BillboardState b;b.id=j.string_at("id");if(auto v=j.find("texture"))b.texture=v->as_string();
-    if(auto v=j.find("style")){const auto& style=v->as_string();if(style=="lampGlow")b.style=native_viewer::BillboardStyle::LampGlow;else if(style=="groundLight")b.style=native_viewer::BillboardStyle::GroundLight;else if(style!="sprite")throw std::runtime_error("Billboard style must be sprite, lampGlow or groundLight");}
+    if(auto v=j.find("style")){
+        const auto& style=v->as_string();
+        if(style=="lampGlow")b.style=native_viewer::BillboardStyle::LampGlow;
+        else if(style=="groundLight")b.style=native_viewer::BillboardStyle::GroundLight;
+        else if(style=="signalGlow"){
+            b.style=native_viewer::BillboardStyle::SignalGlow;
+            b.forward=vector_value(j.at("forward"));
+        }else if(style!="sprite")throw std::runtime_error("Unknown billboard style");
+    }
     if(j.find("strength"))b.strength=number(j,"strength");
+    if(auto v=j.find("flashPhase");v&&!v->is_null()){
+        const auto phase=v->as_int64();
+        if(phase!=0&&phase!=1)throw std::invalid_argument("Flashing signal lights require phase 0 or 1");
+        b.flash_phase=static_cast<int>(phase);
+    }
     b.position=vector_value(j.at("position"));b.width=number(j,"width");b.height=number(j,"height");
     if(auto v=j.find("color"))b.color={number(*v,"r"),number(*v,"g"),number(*v,"b"),number(*v,"a")};
     if(auto v=j.find("visible"))b.visible=v->as_bool();
@@ -1568,7 +1581,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     lighting.set("darkness",Json::Number(light.darkness));
                     response.set("lighting",std::move(lighting));
                     response.set("underground",Json::Bool(scene.underground()));response.set("model",Json::String(scene.model_path()));response.set("primitiveCount",Json::Integer(scene.primitives().size()));response.set("billboardCount",Json::Integer(billboards.entries().size()));
-                    auto billboard_states=Json::Array();for(const auto& b:billboards.entries()){auto value=Json::Object();value.set("id",Json::String(b.id));value.set("strength",Json::Number(b.strength));billboard_states.push(std::move(value));}response.set("billboards",std::move(billboard_states));
+                    auto billboard_states=Json::Array();for(const auto& b:billboards.entries()){auto value=Json::Object();value.set("id",Json::String(b.id));value.set("strength",Json::Number(b.strength));if(b.flash_phase>=0)value.set("flashPhase",Json::Integer(b.flash_phase));billboard_states.push(std::move(value));}response.set("billboards",std::move(billboard_states));
                     response.set("modelShaderProfile",Json::String(std::string(native_viewer::shader_profile_name(scene.model_shader_profile()))));
                     auto surface_states=Json::Array();for(const auto& layer:roads->layers()){auto value=Json::Object();value.set("id",Json::String(layer.id));value.set("shaderProfile",Json::String(std::string(native_viewer::shader_profile_name(layer.shader_profile))));surface_states.push(std::move(value));}response.set("surfaceLayers",std::move(surface_states));
                     auto instance_states=Json::Array();for(const auto& model_instance:scene.model_instances()){
@@ -1667,6 +1680,33 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         if(!focused)set_junction_overview();
                         scene.set_camera(controller.camera());
                         explicit_camera=false;reset_input();
+                    }
+                    response.set("focused",Json::Bool(focused));
+                    response.set("roadSceneRevision",Json::Integer(road_scene_revision));
+                }
+                else if(command=="focusAssetModel"){
+                    const auto id=request.string_at("model");
+                    const auto revision=request.at("sceneRevision").as_int64();
+                    bool focused=false;
+                    if(asset_preview_revision==road_scene_revision&&revision==static_cast<std::int64_t>(road_scene_revision)) {
+                        const std::vector<std::string> ids{id};
+                        const auto bounds=scene.model_instances_bounds(ids);
+                        auto forward=scene.model_instance_forward(id);
+                        if(bounds&&forward) {
+                            if(request.find("reverseFace")&&request.at("reverseFace").as_bool()) {
+                                forward->x=-forward->x;
+                                forward->z=-forward->z;
+                            }
+                            auto fitted=controller;
+                            if(ground_mode||editor_mode)fitted.set_mode("center-orbit");
+                            if(fitted.set_junction_element_view(*bounds,*forward,float(width)/height)){
+                                if(ground_mode||editor_mode)change_camera_mode("center-orbit");
+                                controller=std::move(fitted);
+                                scene.set_camera(controller.camera());
+                                explicit_camera=false;reset_input();
+                                focused=true;
+                            }
+                        }
                     }
                     response.set("focused",Json::Bool(focused));
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
@@ -1811,6 +1851,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     if(!request.find("preserveView")||!request.at("preserveView").as_bool())frame_model();
                 }
                 else if(command=="replaceAssetScene"||command=="setFactoryConnectionPreview"||command=="setBridgeAssetPreview"){
+                    std::vector<std::string> framing_models;
+                    if(const auto* values=request.find("framingModels");values&&!values->is_null()){
+                        if(!values->is_array()||values->items().size()>4096)throw std::invalid_argument("Invalid asset framing model list");
+                        for(const auto& value:values->items())framing_models.push_back(value.as_string());
+                    }
                     const bool factory=command=="setFactoryConnectionPreview";
                     const bool electricity_line=command=="replaceAssetScene"&&request.find("electricityLine")&&request.at("electricityLine").as_bool();
                     const bool underground_line=electricity_line&&request.find("undergroundElectricityLine")&&request.at("undergroundElectricityLine").as_bool();
@@ -1905,6 +1950,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         else{auto& b=*bounds;b.minimum={std::min(b.minimum.x,point.x),std::min(b.minimum.y,point.y),std::min(b.minimum.z,point.z)};b.maximum={std::max(b.maximum.x,point.x),std::max(b.maximum.y,point.y),std::max(b.maximum.z,point.z)};}
                     };
                     for(const auto& layer:layers)for(const auto& v:layer.vertices)include({v.x,v.y,v.z});
+                    if(!framing_models.empty()){
+                        if(const auto subject=scene.model_instances_bounds(framing_models))bounds=subject;
+                    }
                     if(bounds)asset_preview_revision=road_scene_revision;
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                     // Markers must not enlarge otherwise well-defined asset framing.
@@ -2160,7 +2208,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(commands && running){
             auto ready=Json::Object();ready.set("event",Json::String("ready"));ready.set("protocol",Json::Integer(1));
             ready.set("hwnd",Json::String(std::to_string(reinterpret_cast<std::uintptr_t>(window.value))));
-            auto capabilities=Json::Array();for(auto name:{"ping","getState","setCamera","moveCamera","resetView","setEnvironment","resize","setInput","shutdown","setCameraMode","loadModel","clearModel","replaceModelInstances","clearModelInstances","replaceSurfaceLayers","clearSurfaceLayers","setTerrainPreset","setWater","setUnderground","setDaylight","setTime","setSeason","setPreviewFog","setInteractive","setVisible","renderFrame","addPrimitive","updatePrimitive","removePrimitive","addBillboard","updateBillboard","removeBillboard","loadRoad","setRoadEra","clearRoad","loadRail","setRailClassPreview","focusRailClassSection","setRailEra","clearRail","loadBridge","setBridgeEra","clearBridge","replaceAssetScene","setFactoryConnectionPreview","refreshTrees","listTreeTypes","replaceTrees","clearTrees"})capabilities.push(Json::String(name));
+            auto capabilities=Json::Array();for(auto name:{"ping","getState","setCamera","moveCamera","resetView","setEnvironment","resize","setInput","shutdown","setCameraMode","loadModel","clearModel","replaceModelInstances","clearModelInstances","replaceSurfaceLayers","clearSurfaceLayers","setTerrainPreset","setWater","setUnderground","setDaylight","setTime","setSeason","setPreviewFog","setInteractive","setVisible","renderFrame","addPrimitive","updatePrimitive","removePrimitive","addBillboard","updateBillboard","removeBillboard","loadRoad","setRoadEra","clearRoad","loadRail","setRailClassPreview","focusRailClassSection","setRailEra","clearRail","loadBridge","setBridgeEra","clearBridge","replaceAssetScene","focusAssetModel","setFactoryConnectionPreview","refreshTrees","listTreeTypes","replaceTrees","clearTrees"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setPhase"));
             capabilities.push(Json::String("setEditorCamera"));
             capabilities.push(Json::String("setFrameStream"));

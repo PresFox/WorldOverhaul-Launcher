@@ -20,12 +20,13 @@ internal sealed partial class AssemblyCatalogue
     {
         ["fences"]="Fences", ["road_bridges"]="Road bridge types", ["rail_bridges"]="Rail bridge types", ["foot_bridges"]="Footbridge parts",
         ["heating"]="Heating", ["industrial_pipes"]="Industrial pipes", ["plumbing"]="Plumbing",
-        ["conveyors"]="Conveyors", ["factory_connections"]="Factory connections", ["junctions"]="Junctions & traffic lights"
+        ["conveyors"]="Conveyors", ["factory_connections"]="Factory connections", ["junctions"]="Junctions & traffic lights",
+        ["rail_crossings"]="Railway crossings"
     };
     internal readonly string Family, Root, GameRoot, RuntimeRoot;
     internal bool IsBridgeType => Family is "road_bridges" or "rail_bridges";
     internal bool UsesModelEditor => Family is "road_bridges" or "rail_bridges" or "foot_bridges" or "fences" or "heating"
-        or "industrial_pipes" or "plumbing" or "conveyors" or "junctions";
+        or "industrial_pipes" or "plumbing" or "conveyors" or "junctions" or "rail_crossings";
     readonly string file, key, original;
     readonly JsonObject document;
     internal IEnumerable<JsonObject> Entries => document[key]!.AsArray().Select(node => node!.AsObject());
@@ -58,7 +59,7 @@ internal sealed partial class AssemblyCatalogue
 
     internal IReadOnlyList<AssemblyPart> Parts(JsonObject appearance)
     {
-        if (IsBridgeType || Family == "junctions") return AssemblySpecialParts.Read(Family,appearance).ToArray();
+        if (IsBridgeType || Family is "junctions" or "rail_crossings") return AssemblySpecialParts.Read(Family,appearance).ToArray();
         if (appearance["models"] is JsonObject models && models.Count>0)
         {
             return models.Select(pair => {

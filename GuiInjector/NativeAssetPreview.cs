@@ -12,7 +12,7 @@ internal sealed record NativeAssetModel(string Id, string Model, string Material
     NativeViewerVector Position = default, NativeViewerVector Rotation = default,
     NativeViewerModelShaderProfile Shader = NativeViewerModelShaderProfile.Infrastructure,
     float Scale = 1, int MeshPart = -1, NativeViewerVector? AxisScale = null,
-    IReadOnlyDictionary<string, CatalogueNormalAdjustment>? NormalMaps = null);
+    IReadOnlyDictionary<string, CatalogueNormalAdjustment>? NormalMaps = null, bool MirrorX = false);
 internal sealed record NativeAssetSurface(NativeViewerSurfaceLayer Layer, string? MaterialText = null);
 internal sealed record NativeRoadSurfaceMaterial(string Path, string MaterialText, CatalogueNormalAdjustment? Normal = null);
 internal sealed record NativeJunctionPreview(string Era, JsonObject Appearance, IReadOnlyDictionary<string,string> Emissives,
@@ -23,7 +23,7 @@ internal sealed record NativeAssetScene(IReadOnlyList<NativeAssetModel> Models,
     IReadOnlyList<NativeAssetSurface>? Surfaces = null, IReadOnlyList<NativeViewerPrimitive>? Markers = null,
     IReadOnlyList<NativeViewerBillboard>? Lights = null, NativeRoadSurfaceMaterial? RoadSurface = null, NativeViewerBridgeSpecimen? Bridge = null,
     NativeJunctionPreview? Junction = null, NativeFactoryConnectionPreview? FactoryConnection = null, bool ElectricityLine = false,
-    bool UndergroundElectricityLine = false, NativeRailBridgePreview? RailBridge = null);
+    bool UndergroundElectricityLine = false, NativeRailBridgePreview? RailBridge = null, IReadOnlyList<string>? FramingModels = null);
 
 /// <summary>One private native process per editor. Draft files never replace catalogue assets.</summary>
 internal sealed class NativeAssetPreview : Border, IDisposable
@@ -84,7 +84,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         // Snapshot collections so callers may continue editing their draft.
-        requested = scene with { Models = scene.Models.ToArray(), Surfaces = scene.Surfaces?.Select(surface => surface with {
+        requested = scene with { Models = scene.Models.ToArray(), FramingModels = scene.FramingModels?.ToArray(), Surfaces = scene.Surfaces?.Select(surface => surface with {
             Layer = surface.Layer with { Vertices = surface.Layer.Vertices.ToArray(), Indices = surface.Layer.Indices.ToArray() }
         }).ToArray(),
             Markers = scene.Markers?.ToArray(), Lights = scene.Lights?.ToArray(),
@@ -144,6 +144,25 @@ internal sealed class NativeAssetPreview : Border, IDisposable
             if (disposed || selection != focusRequest || requested?.Junction == null || rendered != revision ||
                 renderedSceneRevision <= 0 || !IsVisible || Viewport.Client is not {} client) return;
             await client.FocusJunctionElementAsync(element, renderedSceneRevision);
+        }
+        catch (Exception error) { if (!disposed && selection == focusRequest) Fail(error); }
+    }
+
+    internal async Task FocusRailCrossingSectionAsync(string section)
+    {
+        string id = section switch {
+            "pole" or "lights" => "crossing_pole_near",
+            "barrier" => "crossing_barrier_near",
+            _ => throw new ArgumentOutOfRangeException(nameof(section))
+        };
+        long selection = ++focusRequest;
+        if (disposed || Viewport == null) return;
+        try {
+            if (await Viewport.Initialization != null || disposed || selection != focusRequest) return;
+            await FlushPendingAsync();
+            if (disposed || selection != focusRequest || requested?.Models.Any(model => model.Id == id) != true ||
+                rendered != revision || renderedSceneRevision <= 0 || !IsVisible || Viewport.Client is not {} client) return;
+            await client.FocusAssetModelAsync(id, renderedSceneRevision, reverseFace: true);
         }
         catch (Exception error) { if (!disposed && selection == focusRequest) Fail(error); }
     }
@@ -278,7 +297,7 @@ internal sealed class NativeAssetPreview : Border, IDisposable
                             renderedSceneRevision = reply.GetProperty("roadSceneRevision").GetInt64();
                         } else {
                             var reply = await client!.ReplaceAssetSceneAsync(staged.Models, staged.Surfaces, next!.Markers ?? [], staged.Lights, preserve,
-                                next.ElectricityLine, next.UndergroundElectricityLine, default);
+                                next.ElectricityLine, next.UndergroundElectricityLine, default, next.FramingModels);
                             if (client == owned) underground = next.ElectricityLine && next.UndergroundElectricityLine;
                             // Older helpers can display a model, but cannot take a revision-checked catalogue image.
                             renderedSceneRevision = reply.TryGetProperty("roadSceneRevision",out var value) ? value.GetInt64() : 0;

@@ -31,6 +31,13 @@ internal static class AssemblySpecialParts
             yield break;
         }
 
+        if (family == "rail_crossings")
+        {
+            yield return new("Signal pole", appearance, "pole_model", appearance, "pole_material");
+            yield return new("Barrier arm", appearance, "barrier_model", appearance, "barrier_material");
+            yield break;
+        }
+
         if (family != "junctions") throw new ArgumentOutOfRangeException(nameof(family));
         yield return new("Traffic light pole", appearance, "pole_model", appearance, "pole_material");
         yield return new("Traffic light head", appearance, "light_model", appearance, "light_material");
