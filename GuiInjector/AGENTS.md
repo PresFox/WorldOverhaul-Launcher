@@ -306,8 +306,9 @@ workarounds to make injection succeed.
   18 MW. Preserve an existing value until changed. The four performance-log switches
   live in the Logging subsection.
   The Content editors grid in Infrastructure Editor configuration lists the seven
-  definition groups followed by Rail classes. Its violet track-gauge card
-  opens the profile catalogue through infra_rail_classes. Road bridges share a catalogue
+  definition groups followed by Rail classes. Show the Rail classes shortcuts in
+  Content editors, Asset editors and Create content as disabled with a Coming soon
+  caption. Rail definitions can still select an existing class. Road bridges share a catalogue
   with roads and footpaths. Railway bridges share a catalogue with railways.
   Both catalogues have a separate type filter for each icon. The Content editors cards omit the
   Foot bridges shortcut. Cancellable counts follow the group route.

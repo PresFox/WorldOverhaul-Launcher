@@ -426,8 +426,8 @@ internal static class AdvancedInfrastructureSettingsTests
                 "the merged cards must identify the definition types they open");
             var trafficButton=Find<Button>("OpenInfrastructureTraffic");
             Check(AutomationProperties.GetName(trafficButton)=="Configure basic traffic behavior"&&
-                AutomationProperties.GetName(railClassButton)=="Rail classes",
-                "Traffic and Rail classes must identify the settings or content they open");
+                AutomationProperties.GetName(railClassButton)=="Rail classes, coming soon"&&!railClassButton.IsEnabled,
+                "Traffic must identify its settings and Rail classes must be marked as coming soon");
             CheckSection(editorBody,"InfrastructureConfiguration",trafficButton);
             var configurationGrid=Find<Grid>("InfrastructureConfigurationGrid");
             Check(configurationGrid.Children.OfType<Button>().SequenceEqual(new[]{trafficButton})&&
@@ -563,12 +563,12 @@ internal static class AdvancedInfrastructureSettingsTests
                 face.Color.R>=220&&face.Color.G>=210&&face.Color.B>=195&&face.Color.R>=face.Color.G&&face.Color.G>=face.Color.B),
                 "available Infrastructure actions must use light, warm card faces");
             var trafficColour=tileColours[trafficButton].Single();
-            var railClassColour=tileColours[railClassButton].Single();
             Check(trafficColour.B>trafficColour.R&&trafficColour.B>=trafficColour.G,
                 "basic Traffic configuration must use a blue badge");
-            Check(InfrastructureOverviewIcons.TileBrush("rails") is ISolidColorBrush railBrush&&
-                railClassColour==railBrush.Color&&railClassColour!=trafficColour,
-                "the Rail classes editor must use a distinct violet badge");
+            var creatorRailClasses=Find<Button>(assetButtonPrefix+"rail_classes");
+            Check(!creatorRailClasses.IsEnabled&&AutomationProperties.GetName(creatorRailClasses)=="Rail classes, coming soon"&&
+                tileColours[railClassButton].Single()==tileColours[creatorRailClasses].Single(),
+                "both unavailable Rail classes shortcuts must use the same muted badge");
             void CheckDisclosure(string name,bool expanded)
             {
                 Check(Find<StackPanel>(name+"Body").IsEffectivelyVisible==expanded&&Find<Button>("Toggle"+name).IsEffectivelyVisible&&

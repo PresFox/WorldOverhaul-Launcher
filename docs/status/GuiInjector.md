@@ -1,3 +1,14 @@
+## Rail class editor availability (12 December 2026)
+
+The Rail classes cards in Infrastructure's Content editors and Asset editors,
+and the Rail class tile in Create content, are disabled and show Coming soon.
+Railway definitions can still select an existing class. The standalone
+developer editor is available through its direct command.
+
+Debug builds for launcher main and the installed gameDev baseline both compiled
+with zero warnings and errors. The matching installed-baseline DLL and symbols
+were deployed to gameDev and the launcher-only window opened. No tests ran.
+
 ## Definition listing exclusions (11 December 2026)
 
 Infrastructure catalogues, Rail classes and the Core skill and phase lists honour

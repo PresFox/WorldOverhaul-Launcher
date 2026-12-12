@@ -422,7 +422,13 @@ public sealed partial class MainWindow : Window
                     InfrastructureCataloguePage(id,entry.Label,InfrastructureDefinitions.Families.Select(family=>family.Id).ToArray(),()=>Navigate("infrastructure"));
                     break;
                 case "infra_traffic": TrafficSettings(); break;
-                case "infra_rail_classes": RailClassOverview(); break;
+                case "infra_rail_classes":
+                    if (RailClassMenuAvailable) RailClassOverview();
+                    else {
+                        page.Children.Add(SettingsBackButton("infrastructure"));
+                        page.Children.Add(Text("Coming soon"));
+                    }
+                    break;
                 case "infra_tools": ToolSettings(); break;
                 case DronecamMenuRoute: ComponentConfigPage("dronecam", descriptorOnly: true); break;
                 case "settings": Settings(); break;

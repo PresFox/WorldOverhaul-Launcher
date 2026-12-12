@@ -50,10 +50,9 @@ internal static class RailClassUiTests
             void Capture(string name){Dispatcher.UIThread.RunJobs();using var image=new RenderTargetBitmap(new PixelSize(1200,900),new Vector(96,96));image.Render(window);image.Save(Path.Combine(output,name));}
             IEnumerable<T> Controls<T>() where T:Control=>window.GetVisualDescendants().OfType<T>();
             window.Navigate("create_content");Dispatcher.UIThread.RunJobs();
-            Controls<Button>().Single(b=>b.Name=="CreateContent_Railclass").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
-            Check(Controls<Button>().Count(b=>b.Name?.StartsWith("EditRailClass_")==true)==entries.Count,"Rail class tile did not show the catalogue.");
-            foreach(var entry in entries)Check(Controls<Control>().Any(c=>Equals(ToolTip.GetTip(c),entry.Id)),"Shared labels must retain visible profile identity: "+entry.Id);
-            Capture("rail-classes.png");
+            var railTile=Controls<Button>().Single(b=>b.Name=="CreateContent_Railclass");
+            Check(!railTile.IsEnabled&&railTile.GetVisualDescendants().OfType<TextBlock>().Any(label=>label.Text=="Coming soon"),
+                "Create content must show the unavailable Rail class tile.");
             var editDraft = library.Edit(entries[0]);
             var editorTask = window.OpenRailClassEditor(library, editDraft, headless: true);
             PumpUntil(() => Controls<RailClassEditorLayout>().Any() || editorTask.IsCompleted);
@@ -128,6 +127,9 @@ internal static class RailClassUiTests
             PumpUntil(() => editorTask.IsCompleted);
             editorTask.GetAwaiter().GetResult();
             Check(File.ReadAllText(path)==original&&Controls<Button>().Any(b=>b.Name=="AddRailClass"),"Cancel did not preserve the catalogue and return to overview.");
+            Check(Controls<Button>().Count(b=>b.Name?.StartsWith("EditRailClass_")==true)==entries.Count,"The standalone rail class overview must show the catalogue.");
+            foreach(var entry in entries)Check(Controls<Control>().Any(c=>Equals(ToolTip.GetTip(c),entry.Id)),"Shared labels must retain visible profile identity: "+entry.Id);
+            Capture("rail-classes.png");
             Controls<Button>().Single(b=>b.Name=="AddRailClass").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
             var newDialog=window.OwnedWindows.Single(w=>w.Name=="NewContentDialog");
             var choices = newDialog.GetVisualDescendants().OfType<Button>().ToArray();
