@@ -173,13 +173,22 @@ class ReleasePackaging(unittest.TestCase):
 
     def test_invalid_config_and_overlap(self):
         original = self.ini.read_text()
-        for suffix in ['$VERSION 2\n', '$UNKNOWN 1\n', '$UPDATE release component\n', '$COPY_ONLY defs configuration.ini\n']:
+        for suffix in ['$VERSION 2\n', '$UNKNOWN 1\n', '$UPDATE release component\n', '$REMOVE_DIR cache extra\n']:
             self.ini.write_text(original + suffix)
             with self.assertRaises(ValueError):
                 read_settings(self.ini)
         self.ini.write_text(original.replace('component/infrastructure', '../escape'))
         with self.assertRaises(ValueError):
             read_settings(self.ini)
+
+    def test_directory_reset_and_copy_tokens(self):
+        self.ini.write_text(self.ini.read_text() + '$REMOVE_DIR cache/data\n$CREATE_DIR cache/data\n'
+                            '$COPY defs/a.ini cache/data/default.ini\n$COPY defs/a.ini configuration.ini\n')
+        output = run(self.ini, prebuilt=True)
+        ops = json.loads((output / 'manifest.json').read_text())['operations']
+        self.assertEqual([op['operation'] for op in ops[-4:]], ['remove-dir', 'create-dir', 'copy', 'copy'])
+        self.assertEqual(ops[-2]['sha256'], digest(output / 'cache/data/default.ini'))
+        self.assertEqual(ops[-1]['sha256'], digest(output / 'configuration.ini'))
 
     def test_invalid_metadata_rejected_before_packaging(self):
         original = self.ini.read_text()
@@ -193,7 +202,7 @@ class ReleasePackaging(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     run(self.ini, prebuilt=True)
                 build.assert_not_called()
-        for reserved in ('workshopconfig.ini', 'previewimage.png'):
+        for reserved in ('manifest.json', 'workshopconfig.ini', 'previewimage.png'):
             self.ini.write_text(original + f'$UPDATE defs {reserved}\n')
             with self.assertRaises(ValueError):
                 read_settings(self.ini)

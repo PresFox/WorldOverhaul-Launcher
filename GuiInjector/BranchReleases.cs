@@ -125,7 +125,7 @@ internal static class BranchReleases
     }
     internal static IEnumerable<(string Source,string Destination,string Hash)> Files(ComponentPackage package)
     {
-        foreach(var op in package.Manifest.Operations.Where(o=>o.Operation!="remove")) {
+        foreach(var op in package.Manifest.Operations.Where(o=>o.Operation is "copy-only" or "update" or "copy")) {
             if(op.Files is {} files)foreach(var f in files)yield return (PackagePaths.Resolve(package.Folder,op.Source+"/"+f.Path),op.Destination+"/"+f.Path,f.Sha256);
             else yield return (PackagePaths.Resolve(package.Folder,op.Source!),op.Destination,op.Sha256!);
         }

@@ -13,9 +13,10 @@ again without the override. The authored baseline stayed at 0.3.7.
 
 ## Recursive removal and replacement (12 December 2026)
 
-The standalone updater processes these commands in order. With the current
-launcher, put the directory commands in the authenticated `migrate.json`.
-The managed launcher still checks the narrower `manifest.json` format.
+The standalone updater processes these commands in order. The current managed
+reader accepts them in an ordinary launcher `manifest.json`. To upgrade older
+launchers, put the directory commands and new asset paths in the authenticated
+`migrate.json` and keep the outer manifest compatible with the installed reader.
 Replace the example digest with the SHA-256 of the named source file.
 
 ```json
@@ -66,8 +67,8 @@ Preflight checks the path without creating it. A file in the way, a link,
 an unsafe path or a conflict with a file operation stops the update.
 The directory may be listed before or after operations on files inside it.
 
-Use `create-dir` in `migrate.json` for the one-time upgrade. Both the old and
-current managed launcher still reject this operation in `manifest.json`.
+Use `create-dir` in `migrate.json` for a one-time upgrade. Older managed
+launchers reject this operation in `manifest.json`.
 The isolated version 0.3.10 x64 Release updater compiled with zero warnings
 and errors. Directory and migration cases were added but not run. No deployment.
 
@@ -131,8 +132,8 @@ to `config/launcher/settings.ini` imports the old launcher settings first.
 
 The updater reserves its executable name, the installer baseline, its receipt,
 active log and ready file. Relative paths, link checks, hashes and the existing
-handoff remain required. No wildcards or recursive removals are supported.
-The launcher and Release Studio still have their own narrower destination rules.
+handoff remain required. Wildcards are unsupported. Use `remove-dir` for a
+recursive removal and `remove` for a file.
 
 The standalone Windows x64 Release build compiled in
 `_WODEV/build/launcher/standalone-updater/Release` with a local 0.3.9 version

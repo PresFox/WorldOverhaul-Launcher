@@ -87,10 +87,37 @@ internal static class ComponentPreparationTests
         PackagePaths.Destination("configuration.ini");
         Console.WriteLine("PASS: explicit config file/directory updates during normal preparation; copy-only edits/unlisted files retained; root configuration.ini permitted.");
         Reject(() => ComponentInstaller.Inspect(runtime,packages.Concat(packages)));
-        foreach (string destination in new[]{"../escape","C:/escape","config/../escape","bin/CON.dll","bin/x:ads","cache","CACHE/test"})
+        foreach (string destination in new[]{"../escape","C:/escape","config/../escape","bin/CON.dll","bin/x:ads"})
             Reject(() => ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[new("update",destination,"payload/core.dll",Hash("release 2"),null)]))]));
-        foreach(string protectedPath in new[]{"cache","Cache/nested/file","wo_packages.ini","WO_PACKAGES.INI/nested"})
+        foreach(string protectedPath in new[]{".migrated","launcher-baseline.json","worldoverhaul_updater.exe","state/gui_injector/injector-update-receipt.json","wo_packages.ini","WO_PACKAGES.INI/nested"})
             Reject(()=>PackagePaths.Destination(protectedPath));
+        Write(package,"manifest.json",JsonSerializer.Serialize(new { schemaVersion = 1, workshopId = "42", version = "2.0", operations = new object[] {
+            new { operation="remove-dir", destination="cache/old" },
+            new { operation="remove-dir", destination="cache/rebuild" },
+            new { operation="create-dir", destination="cache/rebuild" },
+            new { operation="create-dir", destination="cache/rebuild/empty" },
+            new { operation="copy-only", destination="cache/rebuild/nested/a", source="payload/defs/edited.ini", sha256=Hash("default") },
+            new { operation="remove-dir", destination="cache/implicit" },
+            new { operation="update", destination="cache/implicit/b", source="payload/defs/new.ini", sha256=Hash("new default") },
+            new { operation="copy", destination="cache/existing", source="payload/defs/edited.ini", sha256=Hash("default") }
+        }}));
+        Write(runtime,"cache/old/sub/a","obsolete");
+        Write(runtime,"cache/rebuild/nested/a","stale");
+        Write(runtime,"cache/implicit/obsolete","obsolete");
+        Write(runtime,"cache/existing","stale");
+        var cachePackage = new ComponentPackage(package,ComponentManifest.Read(package,42,"2.0"));
+        Check(BranchReleases.Files(cachePackage).Count()==3,"Directory actions counted as branch payloads.");
+        var cachePlan = ComponentInstaller.Inspect(runtime,[cachePackage]);
+        Reject(()=>ComponentInstaller.Inspect(runtime,[cachePackage,new(package,new(43,"2.0",[new("create-dir","CACHE/rebuild/other",null,null,null)]))]));
+        cachePlan.Apply(_=>{},CancellationToken.None);
+        cachePlan.Apply(_=>{},CancellationToken.None);
+        Check(!Directory.Exists(Path.Combine(runtime,"cache/old")) && Directory.Exists(Path.Combine(runtime,"cache/rebuild/empty")) &&
+            !File.Exists(Path.Combine(runtime,"cache/implicit/obsolete")) && File.ReadAllText(Path.Combine(runtime,"cache/rebuild/nested/a"))=="default" &&
+            File.ReadAllText(Path.Combine(runtime,"cache/existing"))=="default","Component directory operations or copy overwrite failed.");
+        Write(runtime,"cache/old","regular file");
+        Reject(()=>ComponentInstaller.Inspect(runtime,[cachePackage]));
+        Reject(()=>cachePlan.Apply(_=>{},CancellationToken.None));
+        Check(File.ReadAllText(Path.Combine(runtime,"cache/old"))=="regular file","remove-dir deleted a file.");
         Write(package,"payload/empty.ini","# test settings\n");
         foreach(string path in new[]{"config/launcher/settings.ini","navigation.ini","configuration.ini",".metadata","src/test","logs/test","state/x.state","bin/workshopManager.dll"}) {
             var inside=ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[new("update",path,"payload/empty.ini",Hash("# test settings\n"),null)]))]);

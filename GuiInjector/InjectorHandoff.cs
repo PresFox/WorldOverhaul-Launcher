@@ -41,14 +41,15 @@ internal static class InjectorHandoff
     internal static string ReadyFile(string runtimeRoot) =>
         Path.Combine(Configuration.Within(runtimeRoot,"cache/gui_injector"),"launcher-update-" + Guid.NewGuid().ToString("N") + ".ready");
 
-    // Verify the exact Workshop files again after the user accepts the prompt.
-    // Never copy, freeze or clean up Steam-owned package contents.
-    internal static InjectorPayload VerifySource(InjectorPayload payload,CancellationToken token,Action<string>? report = null)
+    // The launcher already verified the copies before prompting. Recheck
+    // the package identity here. Native preflight hashes the selected files
+    // before signalling ready, including a migration's own copy sources.
+    internal static InjectorPayload RecheckManifest(InjectorPayload payload,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var verified = InjectorPackage.Read(payload.Folder,payload.Requirement);
-        InjectorPackage.Verify(verified,message => { token.ThrowIfCancellationRequested(); report?.Invoke(message); });
-        SessionLog.Current?.Write($"Launcher update source verified: {verified.Folder}; manifestSha256={verified.ManifestSha256}");
+        token.ThrowIfCancellationRequested();
+        SessionLog.Current?.Write($"Launcher update manifest verified: {verified.Folder}; manifestSha256={verified.ManifestSha256}");
         return verified;
     }
     // The root Workshop updater is deliberately outside the launcher manifest,

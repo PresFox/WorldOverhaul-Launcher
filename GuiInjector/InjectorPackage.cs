@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -16,31 +15,14 @@ internal sealed record InjectorManifest(string Branch,string Version,string Mini
 {
     internal const string FileName = "manifest.json";
     internal const string UpdaterName = "worldoverhaul_updater.exe";
-    internal const string SettingsFile = InjectorConfiguration.SettingsRelativePath;
+    internal const int MaxBytes = 4 * 1024 * 1024;
 
     private static string Digest(string value) => Regex.IsMatch(value,@"\A[0-9a-fA-F]{64}\z")
         ? value.ToUpperInvariant() : throw new InvalidDataException("Expected SHA-256 hex digest.");
 
-    // The launcher owns worldOverhaul.exe, include/** and navigation.ini.
-    // Everything else in the install root belongs to another owner.
-    private static void Owned(string destination)
-    {
-        PackagePaths.Validate(destination);
-        if(destination.Split('/').Last().Equals(UpdaterName,StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The updater is supplied separately and cannot be managed by the launcher manifest.");
-        string first = destination.Split('/')[0];
-        if(first.Equals(UpdaterName,StringComparison.OrdinalIgnoreCase) || first.Equals("configuration.ini",StringComparison.OrdinalIgnoreCase)
-            || (first is "injector" or "src" or "state" or "cache" or "logs") || first.StartsWith('.'))
-            throw new InvalidDataException("The launcher payload cannot replace " + destination + ".");
-        if(destination.Equals("worldOverhaul.exe",StringComparison.OrdinalIgnoreCase)) return;
-        if(destination.Equals("navigation.ini",StringComparison.OrdinalIgnoreCase)) return;
-        if(destination.StartsWith("include/",StringComparison.OrdinalIgnoreCase) && destination.Length > "include/".Length) return;
-        throw new InvalidDataException("The launcher payload cannot manage " + destination + ".");
-    }
-
     public static InjectorManifest Parse(byte[] json,string expectedBranch)
     {
-        if (json.Length > 4 * 1024 * 1024) throw new InvalidDataException("Launcher manifest exceeds 4 MiB.");
+        if (json.Length > MaxBytes) throw new InvalidDataException("Launcher manifest exceeds 4 MiB.");
         using var doc = JsonDocument.Parse(json,new JsonDocumentOptions { MaxDepth = 12 });
         var root = doc.RootElement;
         ComponentManifest.Fields(root,"schemaVersion","type","branch","version","minimumInstallerVersion","operations");
@@ -56,31 +38,41 @@ internal sealed record InjectorManifest(string Branch,string Version,string Mini
         string minimum = ReleaseVersions.ValidateInjectorVersion(ComponentManifest.Text(root,"minimumInstallerVersion"));
         var operations = root.GetProperty("operations");
         if(operations.ValueKind != JsonValueKind.Array || operations.GetArrayLength() > 10000) throw new InvalidDataException("Invalid launcher manifest operations list.");
-        var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var destinations = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        // A directory may be cleared, recreated and populated. Each file has
+        // one writer, except for individual settings in the same file.
+        void Claim(string path,string kind)
+        {
+            if(destinations.TryAdd(path,kind)) return;
+            if((kind is "directory" or "appendSetting") && destinations[path] == kind) return;
+            throw new InvalidDataException("Conflicting launcher manifest destination: " + path);
+        }
         List<InjectorOperation> result = [];
         foreach(var op in operations.EnumerateArray())
         {
             if(op.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected launcher manifest operation.");
             string action = ComponentManifest.Text(op,"operation");
+            string path = ComponentManifest.Text(op,action == "appendSetting" ? "path" : "destination");
+            bool directory = action is "create-dir" or "remove-dir";
+            PackagePaths.UpdateDestination(path,directory);
+            Claim(path,directory ? "directory" : action);
+            for(int slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/',slash + 1))
+                Claim(path[..slash],"directory");
             switch(action)
             {
                 case "copy":
                     ComponentManifest.Fields(op,"operation","source","destination","sha256");
                     string source = ComponentManifest.Text(op,"source"); PackagePaths.Validate(source);
-                    string copyDestination = ComponentManifest.Text(op,"destination"); Owned(copyDestination);
-                    if(!destinations.Add(copyDestination)) throw new InvalidDataException("Duplicate launcher manifest destination: " + copyDestination);
-                    result.Add(new(action,source,copyDestination,Digest(ComponentManifest.Text(op,"sha256")),null));
+                    result.Add(new(action,source,path,Digest(ComponentManifest.Text(op,"sha256")),null));
                     break;
                 case "remove":
+                case "create-dir":
+                case "remove-dir":
                     ComponentManifest.Fields(op,"operation","destination");
-                    string removal = ComponentManifest.Text(op,"destination"); Owned(removal);
-                    if(!destinations.Add(removal)) throw new InvalidDataException("Duplicate launcher manifest destination: " + removal);
-                    result.Add(new(action,null,removal,null,null));
+                    result.Add(new(action,null,path,null,null));
                     break;
                 case "appendSetting":
                     ComponentManifest.Fields(op,"operation","path","section","key","value");
-                    string path = ComponentManifest.Text(op,"path");
-                    if(path != SettingsFile) throw new InvalidDataException("Launcher settings additions are limited to " + SettingsFile + ".");
                     string section = ComponentManifest.Text(op,"section");
                     if(section.Length > 0) throw new InvalidDataException("Launcher settings use the unnamed section only.");
                     string key = ComponentManifest.Text(op,"key");
@@ -94,7 +86,7 @@ internal sealed record InjectorManifest(string Branch,string Version,string Mini
                     };
                     if(text != null && (text.Length > 1024 || text.Any(c => c is '\r' or '\n' or '\0')))
                         throw new InvalidDataException("Launcher settings values must be a single line of at most 1024 characters.");
-                    result.Add(new(action,null,path,null,new(SettingsFile,section,key,text)));
+                    result.Add(new(action,null,path,null,new(path,section,key,text)));
                     break;
                 default: throw new InvalidDataException("Unknown launcher manifest operation: " + action);
             }
@@ -121,9 +113,13 @@ internal static class InjectorPackage
     {
         string path = PackagePaths.Resolve(folder,InjectorManifest.FileName);
         if(!File.Exists(path)) throw new IOException($"Workshop {requirement.WorkshopId} has no launcher manifest.");
-        string digest = Hash(path);
+        using var stream = File.OpenRead(path);
+        if(stream.Length > InjectorManifest.MaxBytes) throw new InvalidDataException("Launcher manifest exceeds 4 MiB.");
+        byte[] bytes = new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        string digest = Convert.ToHexString(SHA256.HashData(bytes));
         if(digest != requirement.ManifestSha256) throw new InvalidDataException($"Workshop {requirement.WorkshopId}: launcher manifest hash {digest} does not match the published digest.");
-        var manifest = InjectorManifest.Parse(File.ReadAllBytes(path),requirement.Branch);
+        var manifest = InjectorManifest.Parse(bytes,requirement.Branch);
         if(ReleaseVersions.ParseInjector(manifest.Version) != ReleaseVersions.ParseInjector(requirement.Version))
             throw new InvalidDataException($"Workshop {requirement.WorkshopId}: launcher manifest version {manifest.Version} does not match the published version {requirement.Version}.");
         return new(requirement,Path.GetFullPath(folder),manifest,digest);
@@ -136,12 +132,9 @@ internal static class InjectorPackage
         int checkedFiles = 0;
         foreach(var operation in payload.Manifest.Operations)
         {
-            if(operation.Operation == "remove")
-            {
-                PackagePaths.Resolve(payload.Folder,operation.Destination);
-                continue;
-            }
-            if(operation.Operation == "appendSetting") continue;
+            // Only a copy has a Workshop source. All other paths refer to
+            // the installation, whose layout can change during the update.
+            if(operation.Operation != "copy") continue;
             string source = PackagePaths.Resolve(payload.Folder,operation.Source!);
             if(!File.Exists(source)) throw new IOException("Launcher package is missing " + operation.Source + ".");
             if(Hash(source) != operation.Sha256) throw new InvalidDataException("Launcher package hash mismatch: " + operation.Source);

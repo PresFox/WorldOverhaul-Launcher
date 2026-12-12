@@ -36,7 +36,8 @@ internal sealed record ComponentManifest(ulong WorkshopId, string Version, List<
             if (op.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected manifest operation.");
             string action = Text(op,"operation"), destination = Text(op,"destination");
             PackagePaths.Validate(destination);
-            if (action == "remove") { Fields(op,"operation","destination"); result.Add(new(action,destination,null,null,null)); continue; }
+            if (action == "copy") action = "update";
+            if (action is "remove" or "remove-dir" or "create-dir") { Fields(op,"operation","destination"); result.Add(new(action,destination,null,null,null)); continue; }
             if (action is not ("copy-only" or "update")) throw new InvalidDataException("Unknown manifest operation: " + action);
             string source = Text(op,"source"); PackagePaths.Validate(source);
             if (op.TryGetProperty("files",out var files))
@@ -76,12 +77,24 @@ internal static class PackagePaths
         if (Directory.Exists(result) && (File.GetAttributes(result) & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked package directories are not supported.");
         return result;
     }
-    internal static void Destination(string relative)
+    // Both Workshop readers allow any directory below WorldOverhaul. The
+    // native updater owns its executable, markers and final receipt. It can
+    // reset state/ because it commits a fresh receipt after applying the plan.
+    internal static void UpdateDestination(string relative,bool directory)
     {
         Validate(relative);
+        const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
+        const string receipt = InjectorState.ReceiptRelativePath;
+        if (Path.GetFileName(relative).Equals(InjectorManifest.UpdaterName,comparison) ||
+            Overlaps(relative,InjectorState.BaselineFileName) || Overlaps(relative,".migrated") ||
+            (Overlaps(relative,receipt) && !(directory && receipt.StartsWith(relative + "/",comparison))))
+            throw new InvalidDataException("This update path is reserved by the installer or updater: " + relative);
+    }
+    internal static void Destination(string relative,bool directory = false)
+    {
+        UpdateDestination(relative,directory);
         if (Overlaps(relative,ExperimentalPackages.FileName))
             throw new InvalidDataException("The launcher owns the root package registry: " + relative);
-        if(relative.Split('/')[0].Equals("cache",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Manifest cannot manage cache: "+relative);
     }
     internal static bool Overlaps(string a,string b) => a.Equals(b,StringComparison.OrdinalIgnoreCase)
         || a.StartsWith(b + "/",StringComparison.OrdinalIgnoreCase) || b.StartsWith(a + "/",StringComparison.OrdinalIgnoreCase);

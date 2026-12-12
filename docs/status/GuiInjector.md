@@ -1,3 +1,17 @@
+## Workshop manifest destinations (12 December 2026)
+
+The launcher and component readers now accept `create-dir` and recursive
+`remove-dir` in ordinary manifests. A reset can precede nested copies from
+the same package. Launcher repair checks the surviving files and directories.
+It uses the receipt to distinguish an applied reset from an unconfirmed one.
+The launcher checks the manifest again at handoff and leaves the next full
+payload scan to the updater's preflight.
+
+The managed Release build compiled in isolation with zero warnings and errors.
+The Python packaging helpers and regression cases compiled. No tests, installation,
+game launch or release publication ran as part of this source change.
+[Component operations](../../GuiInjector/COMPONENT_PACKAGES.md) · [Launcher migration](InjectorUpdater.md#one-time-workshop-migration-12-december-2026)
+
 ## Launcher release preset (12 December 2026)
 
 From `sourceCode/launcher`, `cmake --workflow --preset release` builds the

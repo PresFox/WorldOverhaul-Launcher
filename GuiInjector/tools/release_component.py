@@ -21,7 +21,8 @@ def read_settings(path):
     path = Path(path).resolve()
     single, operations, excludes = {}, [], []
     arity = {'SOURCE_ROOT': 1, 'BUILD_DIRECTORY': 1, 'OUTPUT': 1, 'VERSION': 1, 'WORKSHOP_ID': 1,
-             'COPY_ONLY': 2, 'UPDATE': 2, 'REMOVE': 1, 'EXCLUDE': 1, 'PREVIEW_IMAGE': 1,
+             'COPY_ONLY': 2, 'UPDATE': 2, 'COPY': 2, 'REMOVE': 1, 'REMOVE_DIR': 1, 'CREATE_DIR': 1,
+             'EXCLUDE': 1, 'PREVIEW_IMAGE': 1,
              'WORKSHOP_OWNER_ID': 1, 'WORKSHOP_NAME': 1, 'WORKSHOP_DESCRIPTION': 1,
              'WORKSHOP_TYPE': 1, 'WORKSHOP_VISIBILITY': 1}
     for number, line in enumerate(path.read_text(encoding='utf-8-sig').splitlines(), 1):
@@ -32,9 +33,9 @@ def read_settings(path):
         key = parts[0].upper().removeprefix('$')
         require(parts[0].startswith('$') and key in arity and len(parts) == arity[key] + 1,
                 f'{path}:{number}: unknown token or wrong argument count')
-        if key in {'COPY_ONLY', 'UPDATE', 'REMOVE'}:
+        if key in {'COPY_ONLY', 'UPDATE', 'COPY', 'REMOVE', 'REMOVE_DIR', 'CREATE_DIR'}:
             op = {'operation': key.lower().replace('_', '-'), 'destination': parts[-1]}
-            if key != 'REMOVE':
+            if arity[key] == 2:
                 op['source'] = parts[1]
             operations.append(op)
         elif key == 'EXCLUDE':
@@ -62,9 +63,8 @@ def read_settings(path):
     output = inside(path.parent, single['OUTPUT']).resolve()
     require(not output.is_relative_to(build) and not build.is_relative_to(output), 'Output overlaps build directory')
     for op in operations:
-        require(op['destination'].split('/')[0].lower() != 'configuration.ini', 'configuration.ini belongs to the injector')
-        require(op['destination'].split('/')[0].lower() not in {'workshopconfig.ini', 'previewimage.png'},
-                'Workshop metadata and preview are not installation operations')
+        require(op['destination'].split('/')[0].lower() not in {'manifest.json', 'workshopconfig.ini', 'previewimage.png'},
+                'The release layout reserves root package metadata and preview files')
         if 'source' in op:
             target = inside(source, op['source']).resolve()
             require(not output.is_relative_to(target) and not target.is_relative_to(output), 'Source overlaps output')

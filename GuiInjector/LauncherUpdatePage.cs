@@ -58,7 +58,7 @@ public sealed partial class MainWindow
         var token = operationCancellation?.Token ?? lifetime.Token;
         SetStatus("Verifying the Workshop launcher update…");
         InjectorPayload verified;
-        try { verified = await Task.Run(() => InjectorHandoff.VerifySource(payload,token,SetStatus),token); }
+        try { verified = await Task.Run(() => InjectorHandoff.RecheckManifest(payload,token),token); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException)
         {
             log.WriteException("ERROR Launcher update could not be verified",ex);

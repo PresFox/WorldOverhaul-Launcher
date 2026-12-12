@@ -45,7 +45,12 @@ internal static class LauncherUpdate
         // and applied digest only while it names that same version.
         var (branch, version, manifestSha256) = InjectorState.Installed(installRoot, InjectorBuild.Display);
         var kind = InjectorUpdate.Decide(branch, version, manifestSha256, payload);
-        bool repair = kind == InjectorUpdateKind.None && !InstalledFilesMatch(payload,installRoot);
+        var resets = payload.Manifest.Operations.Where(op => op.Operation == "remove-dir")
+            .Select(op => op.Destination).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        // Matching files alone cannot prove that a recursive reset finished.
+        // A matching receipt records the reset even if a folder has since returned.
+        bool pendingReset = resets.Length > 0 && manifestSha256 is null;
+        bool repair = kind == InjectorUpdateKind.None && (pendingReset || !InstalledFilesMatch(payload,installRoot));
         if(repair) kind = InjectorUpdateKind.Upgrade;
         string targetVersion = payload.Manifest.Version;
         bool sameVersion = ReleaseVersions.ParseInjector(version) == ReleaseVersions.ParseInjector(targetVersion);
@@ -59,7 +64,15 @@ internal static class LauncherUpdate
             InjectorUpdateKind.Downgrade => $"An older launcher is ready to install.\n\nInstalled version: {version}\nPublished version: {targetVersion}\n\nApplying this change will roll back the launcher to the published version.",
             _ => $"Launcher {version} is current."
         };
-        if(repair) detail = "The launcher update is incomplete or its files differ. Reapply the verified package to finish updating.";
+        if(repair) detail = pendingReset
+            ? "The launcher has no record of completing this folder reset."
+            : "The launcher update is incomplete or its files differ. Reapply the verified package to finish updating.";
+        if(kind != InjectorUpdateKind.None && resets.Length > 0)
+        {
+            string folders = string.Join(", ",resets.Take(4));
+            if(resets.Length > 4) folders += $" and {resets.Length - 4} more";
+            detail += $"\n\nThis update deletes these folders and their contents under WorldOverhaul, including local edits.\n{folders}";
+        }
         return new(kind, kind == InjectorUpdateKind.None ? null : payload, detail);
     }
     // An interrupted direct copy may already have replaced the version-bearing DLL.
@@ -68,18 +81,42 @@ internal static class LauncherUpdate
     {
         try
         {
-            foreach(var op in payload.Manifest.Operations)
+            // Check the final contents, walking backwards past any reset.
+            // A cleared folder can be recreated by later copies or by the
+            // runtime itself (logs, cache, the updater receipt in state).
+            var cleared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach(var op in payload.Manifest.Operations.AsEnumerable().Reverse())
             {
                 if(op.Operation == "appendSetting") continue;
+                if(op.Operation == "remove-dir")
+                {
+                    cleared.Add(op.Destination);
+                    continue;
+                }
+                if(cleared.Count > 0 && ClearedLater(op.Destination)) continue;
                 string path = PackagePaths.Resolve(installRoot,op.Destination);
+                if(op.Operation == "create-dir")
+                {
+                    if(!Directory.Exists(path)) return false;
+                    continue;
+                }
                 if(op.Operation == "remove") { if(File.Exists(path) || Directory.Exists(path)) return false; }
                 else if(!File.Exists(path) || InjectorPackage.Hash(path) != op.Sha256) return false;
             }
             return true;
+
+            bool ClearedLater(string relative)
+            {
+                if(cleared.Contains(relative)) return true;
+                for(int slash = relative.IndexOf('/'); slash >= 0; slash = relative.IndexOf('/',slash + 1))
+                    if(cleared.Contains(relative[..slash])) return true;
+                return false;
+            }
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             SessionLog.Current?.Write("Launcher installed-file check: " + ex.Message);
             return false;
         }
-    }}
+    }
+}

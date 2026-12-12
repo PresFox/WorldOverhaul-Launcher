@@ -14,6 +14,12 @@ import shutil
 import tempfile
 
 
+COPY_OPERATIONS = ('copy-only', 'update', 'copy')
+DIRECTORY_OPERATIONS = ('remove-dir', 'create-dir')
+UPDATER_PATHS = ('.migrated', 'launcher-baseline.json',
+                 'state/gui_injector/injector-update-receipt.json', 'worldoverhaul_updater.exe')
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -36,11 +42,16 @@ def relative(value):
     return value
 
 
-def destination(value, operation):
+def destination(value, operation, *, writes_file=False):
     relative(value)
-    root = value.split('/')[0].lower()
-    require(root != 'cache', 'Manifest cannot manage cache')
-    require(root != 'wo_packages.ini', 'The launcher manages wo_packages.ini locally')
+    target = value.lower()
+    require(not at_or_below(target, 'wo_packages.ini'), 'The launcher manages wo_packages.ini locally')
+    require(target.rsplit('/', 1)[-1] != 'worldoverhaul_updater.exe',
+            f'The updater manages worldoverhaul_updater.exe: {value}')
+    for reserved in UPDATER_PATHS:
+        require(not at_or_below(target, reserved)
+                and (not (writes_file or operation in ('remove', 'remove-dir')) or not at_or_below(reserved, target)),
+                f'The updater manages {reserved}: {value}')
 
 
 def no_links(path):
@@ -60,9 +71,23 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest().upper()
 
 
-def overlap(a, b):
-    a, b = a.lower(), b.lower()
-    return a == b or a.startswith(b + '/') or b.startswith(a + '/')
+def at_or_below(target, parent):
+    return target == parent or target.startswith(parent + '/')
+
+
+def check_destination(target, action, directory, previous):
+    for other, other_action in previous:
+        if not (at_or_below(target, other) or at_or_below(other, target)):
+            continue
+        if other_action == 'remove' and target == other and action in COPY_OPERATIONS:
+            continue  # Legacy remove followed by a single replacement.
+        if action in (*COPY_OPERATIONS, 'create-dir'):
+            child = target.startswith(other + '/')
+            if other_action == 'create-dir' and (child or (target == other and directory and action in COPY_OPERATIONS)):
+                continue
+            if other_action == 'remove-dir' and (child or (target == other and directory)):
+                continue
+        raise ValueError(f'Conflicting destination: {target}')
 
 
 def prepare(recipe_path, input_root, output, *, release_layout=False):
@@ -99,25 +124,25 @@ def prepare(recipe_path, input_root, output, *, release_layout=False):
     for index, instruction in enumerate(recipe['operations']):
         require(type(instruction) is dict, "Operation must be an object")
         action = instruction.get('operation')
-        require(action in ('copy-only', 'update', 'remove'), "Unknown operation")
-        require(set(instruction) == ({'operation', 'destination'} if action == 'remove' else {'operation', 'source', 'destination'}), "Unexpected operation fields")
+        require(action in (*COPY_OPERATIONS, *DIRECTORY_OPERATIONS, 'remove'), "Unknown operation")
+        fields = {'operation', 'destination'}
+        if action in COPY_OPERATIONS:
+            fields.add('source')
+        require(set(instruction) == fields, "Unexpected operation fields")
         target = instruction['destination']
         destination(target, action)
-        matches = [op for op in recipe['operations'] if isinstance(op, dict) and str(op.get('destination', '')).lower() == target.lower()]
-        reset = (action == 'remove' and len(matches) == 2 and matches[0] is instruction
-                 and matches[1].get('operation') in ('copy-only', 'update'))
-        require(not any(overlap(target, other) for other in destinations), f"Conflicting destination: {target}")
-        if not reset:
-            destinations.append(target)
+        source = inside(input_root, instruction['source']) if action in COPY_OPERATIONS else None
+        directory = action == 'create-dir' or (source is not None and source.is_dir())
+        check_destination(target.lower(), action, directory, destinations)
+        destinations.append((target.lower(), action))
         op = {'operation': action, 'destination': target}
-        if action != 'remove':
-            source = inside(input_root, instruction['source'])
+        if source is not None:
             require(source.exists(), f"Missing source: {source}")
             require(not output.is_relative_to(source) and not source.is_relative_to(output), 'Source overlaps output')
-            road_state = action == 'update' and target.lower() == 'state/infrastructure/roads/type_ids.state'
+            road_state = action in ('update', 'copy') and target.lower() == 'state/infrastructure/roads/type_ids.state'
             require(road_state or not excluded(source.name), f'Explicit source is excluded: {source}')
             packaged = target if release_layout else f'payload/{index:04d}'
-            if source.is_dir():
+            if directory:
                 op['source'], op['files'] = packaged, []
                 seen = set()
                 for directory, dirs, files in os.walk(source, followlinks=False):
@@ -128,7 +153,7 @@ def prepare(recipe_path, input_root, output, *, release_layout=False):
                         rel = path.relative_to(source).as_posix()
                         if excluded(rel):
                             continue
-                        destination(target + '/' + rel, action)
+                        destination(target + '/' + rel, action, writes_file=True)
                         require(rel.lower() not in seen, f"Case-colliding file: {rel}")
                         seen.add(rel.lower())
                         sha = digest(path)
@@ -137,6 +162,7 @@ def prepare(recipe_path, input_root, output, *, release_layout=False):
                 op['files'].sort(key=lambda item: item['path'].lower())
             else:
                 require(source.is_file(), f"Unsupported source: {source}")
+                destination(target, action, writes_file=True)
                 require(road_state or not source.name.lower().endswith('.state'), "Generated state files must not be packaged")
                 op['source'], op['sha256'] = packaged, digest(source)
                 copies.append((source, packaged, op['sha256']))
