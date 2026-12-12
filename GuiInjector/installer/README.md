@@ -57,6 +57,13 @@ locked/inaccessible files, and never follows links outside it. Keep the MSI outs
 the target folder. Matching-version payload files are forcibly installed after
 cleaning; subsequent ordinary releases resume preserving user settings.
 
+Older clean installers can report a `directory_iterator` sharing violation on
+Wine even with the launcher closed. Once setup exits, close the game and launcher,
+rename the existing `WorldOverhaul` folder beside `SOVIET64.exe` to an unused
+backup name, then retry. Keep the backup outside the new `WorldOverhaul` folder.
+The corrected action lists each directory through the handle it already holds.
+It still stops before removal if it cannot open an entry for deletion.
+
 The manifest records `cleanRelease`. The generated Linux helper reads this flag
 from the actual MSI database and binds it to that MSI's checksum, including when
 regenerated separately. `--msi` can relocate/rename the matching package but cannot
@@ -280,5 +287,13 @@ The Windows build embeds the exact MSI filename and SHA256 into a self-contained
 `install-linux.sh` in the source folder is a template; distribute the generated release copy. The Python source is `linux_installer.py`. Offline helper checks run with `python test_linux_installer.py --bash <bash-path>`; these use fake Steam/Wine/MSI fixtures and do not install anything.
 
 ## Validation boundary
+
+Build the installer CMake target `CleanReleaseTests` and give its executable an
+existing test-output parent. It creates its own fake game directory. Run the
+default suite on Windows for NTFS junction and read-only coverage. Under Wine,
+run `wine CleanReleaseTests.exe . --portable` from a disposable directory.
+Also check the clean MSI in a private Wine prefix with a Linux directory symlink
+inside the fake runtime pointing to a sibling fixture. Setup must reject the link
+and preserve both trees. Repeat with a writable tree and no links to check removal.
 
 Build/ICE database validation and isolated administrative extraction do not prove live installation, rollback, game initialization, Steam functionality or Wine/Proton compatibility. Acceptance testing must cover fresh install, manual-install adoption, newer-version upgrade with modified INIs/state, obsolete-owned-file removal, downgrade rejection, uninstall, blocked files, spaces/non-ASCII paths, canceled file picker and install rollback. Test on Windows and the chosen Wine/Proton versions. Do not test by installing into the development runtime or clean tester installation without a separately scoped deployment task.

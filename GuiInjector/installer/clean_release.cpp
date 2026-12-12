@@ -1,6 +1,8 @@
 #include "clean_release.hpp"
 #include <windows.h>
 #include <algorithm>
+#include <cstddef>
+#include <deque>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -23,30 +25,71 @@ struct entry {
     BY_HANDLE_FILE_INFORMATION info{};
 };
 
-entry open_entry(const fs::path& path, bool deleting) {
+void reject_link(const fs::path& path, DWORD attributes) {
+    if (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+        throw std::runtime_error("Clean release refuses junctions and symbolic links: " + path.u8string());
+}
+
+entry open_entry(const fs::path& path, DWORD attributes, bool deleting) {
+    // Wine can report a directory symlink by name, but only report its target
+    // on the open handle. Check both views before traversing any directory.
+    if (attributes == INVALID_FILE_ATTRIBUTES) failure(path);
+    reject_link(path, attributes);
     DWORD access = FILE_READ_ATTRIBUTES;
     if (deleting) access |= DELETE | FILE_WRITE_ATTRIBUTES;
+    if (deleting && (attributes & FILE_ATTRIBUTE_DIRECTORY)) access |= FILE_LIST_DIRECTORY;
     HANDLE h = CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (h == INVALID_HANDLE_VALUE) failure(path);
     entry result{path, handle(h)};
     if (!GetFileInformationByHandle(h, &result.info)) failure(path);
-    if (result.info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
-        throw std::runtime_error("Clean release refuses junctions and symbolic links: " + path.u8string());
+    reject_link(path, result.info.dwFileAttributes);
+    if ((attributes ^ result.info.dwFileAttributes) & FILE_ATTRIBUTE_DIRECTORY) failure(path, ERROR_DIRECTORY);
     if (deleting && (result.info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) && result.info.nNumberOfLinks > 1)
         throw std::runtime_error("Clean release cannot change a read-only file shared through hard links: " + path.u8string());
     return result;
 }
 
-void collect(const fs::path& path, std::vector<entry>& entries) {
-    auto current = open_entry(path, true);
-    bool directory = (current.info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    entries.push_back(std::move(current));
-    if (directory) {
-        // The parent handle denies delete-sharing, so this path cannot be replaced
-        // with a link between enumeration and opening its children.
-        for (const auto& child : fs::directory_iterator(path)) collect(child.path(), entries);
+void collect_batch(const fs::path& parent, const BYTE* buffer, size_t remaining, std::deque<entry>& entries) {
+    constexpr auto header = offsetof(FILE_ID_BOTH_DIR_INFO, FileName);
+    for (;;) {
+        if (remaining < sizeof(FILE_ID_BOTH_DIR_INFO)) failure(parent, ERROR_INVALID_DATA);
+        const auto* record = reinterpret_cast<const FILE_ID_BOTH_DIR_INFO*>(buffer);
+        const auto bytes = record->FileNameLength;
+        const auto next = record->NextEntryOffset;
+        if (!bytes || bytes % sizeof(wchar_t) || bytes > remaining - header ||
+            (next && (next % alignof(FILE_ID_BOTH_DIR_INFO) || next < header + bytes || next > remaining)))
+            failure(parent, ERROR_INVALID_DATA);
+        const std::wstring name(record->FileName, bytes / sizeof(wchar_t));
+        if (name != L"." && name != L"..") {
+            // Only append a single literal child name. Win32 trims trailing dots and spaces.
+            if (name.find_first_of(L"\\/:") != std::wstring::npos || name.find(L'\0') != std::wstring::npos ||
+                name.back() == L'.' || name.back() == L' ')
+                failure(parent, ERROR_INVALID_NAME);
+            entries.push_back(open_entry(parent / name, record->FileAttributes, true));
+        }
+        if (!next) return;
+        buffer += next;
+        remaining -= next;
     }
+}
+
+std::deque<entry> collect(const fs::path& target, DWORD attributes) {
+    // Keep every parent pinned until its children are removed. FindFirstFile
+    // reopens the directory without delete sharing on Wine and conflicts with
+    // our own DELETE access, so enumerate through the pinned handle instead.
+    std::deque<entry> entries;
+    entries.push_back(open_entry(target, attributes, true));
+    alignas(FILE_ID_BOTH_DIR_INFO) BYTE buffer[16384];
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const auto& parent = entries[i]; // deque keeps references valid across push_back.
+        if (!(parent.info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        while (GetFileInformationByHandleEx(parent.file.get(), FileIdBothDirectoryInfo, buffer, sizeof(buffer)))
+            collect_batch(parent.path, buffer, sizeof(buffer), entries);
+        const DWORD error = GetLastError();
+        if (error != ERROR_NO_MORE_FILES) failure(parent.path, error);
+    }
+    return entries;
 }
 }
 
@@ -70,10 +113,11 @@ void clean_release::remove_existing(const fs::path& input) {
     std::reverse(parents.begin(), parents.end());
     std::vector<entry> anchors;
     for (const auto& p : parents) {
-        anchors.push_back(open_entry(p, false));
-        if (!(anchors.back().info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) failure(p, ERROR_DIRECTORY);
+        const DWORD attributes = p == p.root_path() ? FILE_ATTRIBUTE_DIRECTORY : GetFileAttributesW(p.c_str());
+        anchors.push_back(open_entry(p, attributes, false));
+        if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) failure(p, ERROR_DIRECTORY);
     }
-    auto game = open_entry(exe, false);
+    auto game = open_entry(exe, GetFileAttributesW(exe.c_str()), false);
     if (game.info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) failure(exe, ERROR_BAD_EXE_FORMAT);
     HANDLE raw = CreateFileW(exe.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (raw == INVALID_HANDLE_VALUE) failure(exe);
@@ -97,8 +141,7 @@ void clean_release::remove_existing(const fs::path& input) {
         failure(target, code);
     }
     if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) failure(target, ERROR_DIRECTORY);
-    std::vector<entry> entries;
-    collect(target, entries); // Complete validation and delete-access checks first.
+    auto entries = collect(target, attributes); // Complete validation and delete-access checks first.
     for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
         if (it->info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) {
             FILE_BASIC_INFO basic{};
