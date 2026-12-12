@@ -77,6 +77,7 @@ internal static partial class DefinitionSaveTests
         TestMatchingBridges(root,runtime,output);
         SelfTests.SuppressSteamRefresh=true;SelfTests.SuppressRemoteFeeds=true;
         Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+        InjectorConfiguration.LoadOrCreate(runtime).SaveUiMode(LauncherMode.ContentCreator);
         var window=new MainWindow(Directory.GetParent(runtime)!.FullName);window.Show();window.Navigate("infra_road_bridges");Dispatcher.UIThread.RunJobs();
         void Click(Control owner,string label){owner.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()==label).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();}
         T Find<T>(Control owner,string name) where T:Control=>owner.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);

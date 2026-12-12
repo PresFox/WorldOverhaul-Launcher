@@ -108,13 +108,11 @@ workarounds to make injection succeed.
   Settings can change it later. First use replaces the main window content with
   LauncherModePage, hiding the sidebar and preparation footer; saving restores
   that same content. Do not open a separate mode-selection window or choose a
-  mode automatically. All tiers stay visible. Outline the outermost control or
-  group with a shared audience level in all modes: green for Player, yellow for
-  ContentEditor, blue for ContentCreator. Mark a child separately when it has
-  a different audience level from its enclosing group. Preserve controls' own visibility and
-  enabled state. Asset-picker Create new and Edit actions are tagged ContentCreator.
-  Do not infer
-  further gates from this initial scope without user direction.
+  mode automatically. Player sees gameplay controls. ContentEditor adds definition
+  editing, and ContentCreator adds asset creation and advanced settings. Apply
+  the minimum level to the outermost shared group. Tag children with a higher
+  minimum separately. Changing mode updates visibility immediately and preserves
+  ordinary styling, independent visibility conditions and disabled states.
 
 - Home news reads news_url using the shared bounded HTTPS/backup feed helper,
   independently of Steam/preparation readiness. Schema 1 items use id, title,
@@ -211,9 +209,9 @@ workarounds to make injection succeed.
   ContentEditor, and ContentCreator. The Core player configuration header
   aligns Back, the prominent title, and a teal right-hand Hide settings /
   Show settings button with a white direction chevron. That button and the
-  Core Editor configuration block both have the ContentEditor outline.
-  The configuration card supplies the level outline for its settings and
-  actions. Inside the card, use the ordinary setting-row and button styling.
+  Core Editor configuration block require ContentEditor mode or higher.
+  Player mode keeps the player settings open while the disclosure is hidden.
+  Returning to a higher tier restores its remembered state.
   All three blocks use the same disclosure control. Their bodies start open
   until the player changes them. Remember each settings block’s last open or
   closed state for that installation across navigation and launcher restarts. Hiding
@@ -292,8 +290,8 @@ workarounds to make injection succeed.
   Diagnostics uses distribution/bin-exp/diagnostics.menu.
   Infrastructure shares Core's full-width component header and three independent
   Player, ContentEditor, and ContentCreator configuration blocks. The Player
-  header includes Back and a ContentEditor Show/Hide button. Keep one outline
-  per block, white settings rows, and matching sand subsection headers.
+  header includes Back and a ContentEditor Show/Hide button. Each block uses
+  its minimum audience level, white settings rows and matching sand subsection headers.
   Infrastructure autosaves through BeginAdvancedSettings, preserving comments,
   unknown keys, BOM, conflict checks and failed drafts. Player configuration
   contains General settings for click-to-build, tutorials and hints, then Road, Rail,

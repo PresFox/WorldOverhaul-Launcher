@@ -21,6 +21,7 @@ internal static class TreeContentEditorTests
         if(runtime!=null)TreeContentLibraryTests.RunCurrent(runtime,Path.Combine(output,"current"));
         Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
         SelfTests.SuppressSteamRefresh=true;SelfTests.SuppressRemoteFeeds=true;
+        InjectorConfiguration.LoadOrCreate(Path.Combine(fixture,"WorldOverhaul")).SaveUiMode(LauncherMode.ContentCreator);
         var launcher=new MainWindow(fixture,launcherOnly:true);
         var library=new TreeContentLibrary(Path.Combine(fixture,"WorldOverhaul"));
         CheckNewTreeCompletion(library);

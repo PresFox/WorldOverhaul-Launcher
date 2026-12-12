@@ -17,7 +17,7 @@ auto_start=0
 dll_allowed=0
 ```
 
-`ui_mode` is absent until the user saves a choice. Its persisted values are `player`, `content_editor`, and `asset_creator` (the Content creator tier). Earlier mode aliases retain their original tier. The selected mode outlines matching controls in green, yellow, or blue. All tiers stay visible. Settings changes update the same entry. Selecting a welcome card alone does not write it.
+`ui_mode` is absent until the user saves a choice. Its persisted values are `player`, `content_editor`, and `asset_creator` (the Content creator tier). Earlier mode aliases retain their original tier. Player shows gameplay controls. Content editor also shows definition editing. Content creator includes both levels and adds asset creation and advanced settings. Changing the mode immediately updates the visible tools. Settings changes update the same entry. Selecting a welcome card alone does not write it.
 
 `language` defaults to `en` and is backfilled if absent. Tags such as `ru`, `sr-Cyrl` and `pt-BR` can be stored. This prepares localization only: the interface still uses English and the setting does not change process culture.
 

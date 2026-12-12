@@ -126,6 +126,7 @@ public sealed partial class MainWindow : Window
         UiAudience.SetMinimumMode(launchBorder, LauncherMode.Player);
         editorContentArea=main;editorPlayFooter=launchBorder;
         Content = shell; BuildNavigation(); Navigate("home"); UpdateSelection(); UpdatePlay();
+        UiAudience.ModeChanged += KeepAccessiblePage;
         Opened += async (_,_) => {
             if(!await LauncherModePage.EnsureSelectionAsync(this,injectorConfig)){Close();return;}
             // Explicit editor/inspection launch: do not rewrite feed metadata,
@@ -153,7 +154,7 @@ public sealed partial class MainWindow : Window
             if(savingDefinition){e.Cancel=true;SetStatus("Wait for the definition save to finish before closing.");return;} if(definitionDirty?.Invoke()==true){e.Cancel=true;_=ConfirmDefinitionLeave(Close);return;} if (busy) { e.Cancel = true; SetStatus("Wait for the current operation to finish before closing."); return; }
             if (launcherUpdateApplied) return; // The updater verified the payload and owns the restart.
         };
-        Closed += (_,_) => { StopInGameReports(); leaveDefinitionEditor?.Invoke(); if (buildingEditor is { IsClosed: false } openEditor) openEditor.Close(); lifetime.Cancel(); DisposeWorkshopPreviews(); DisposeInfrastructureIcons(); sidebarLogo?.Dispose(); log.Dispose(); lifetime.Dispose(); };
+        Closed += (_,_) => { UiAudience.ModeChanged -= KeepAccessiblePage; StopInGameReports(); leaveDefinitionEditor?.Invoke(); if (buildingEditor is { IsClosed: false } openEditor) openEditor.Close(); lifetime.Cancel(); DisposeWorkshopPreviews(); DisposeInfrastructureIcons(); sidebarLogo?.Dispose(); log.Dispose(); lifetime.Dispose(); };
     }
 
     private Task PlayPreparedGame() => RunOperation(() => StartPreparedGame(() => {
@@ -387,9 +388,11 @@ public sealed partial class MainWindow : Window
     internal void Navigate(string id)
     {
         if(id=="core_general")id="core";
+        string destination = AccessibleRoute(id);
+        if (destination != id && destination == currentPage) return;
+        id = destination;
         if(definitionDirty?.Invoke()==true){_=ConfirmDefinitionLeave(()=>Navigate(id));return;}
         log.Write($"Navigation: page={id}; preparationBusy={busy}; installationReady={installationReady}");
-        if (!menu.Any(entry => entry.Id == id)) id = "home";
         var leaveEditor=leaveDefinitionEditor;leaveDefinitionEditor=null;leaveEditor?.Invoke();
         currentPage = id; EditorFooter(false); pageFeedback.IsVisible = false;
         logText = null; MarkSelection(); RefreshInfrastructureCounts(); page.Children.Clear(); DisposeWorkshopPreviews(); DisposeInfrastructureIcons();
@@ -446,8 +449,11 @@ public sealed partial class MainWindow : Window
                     if(assetEditor!=null){if(assetEditor.Open is {} openAsset)openAsset();else page.Children.Add(Text("Coming soon — the asset editor for "+assetEditor.Label+" is not available yet."));break;}
                     if(editorGroup!=null){InfrastructureCataloguePage(id,editorGroup.Label,editorGroup.Families,()=>Navigate("infrastructure"));break;}
                     if(directFamily){InfrastructurePage(id[6..]);break;}
-                    foreach (var child in menu.Where(x => x.Parent == id))
-                        page.Children.Add(Panel(ActionButton(child.Label + "  →", () => Navigate(child.Id))));
+                    foreach (var child in menu.Where(x => x.Parent == id)) {
+                        var link = Panel(ActionButton(child.Label + "  →", () => Navigate(child.Id)));
+                        UiAudience.SetMinimumMode(link, RouteMinimumMode(child));
+                        page.Children.Add(link);
+                    }
                     if (entry.ConfigFolder.Length > 0) ConfigurationFiles(entry.ConfigFolder, entry.Parent == "root" ? "home" : entry.Parent);
 
                     break;

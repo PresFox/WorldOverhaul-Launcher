@@ -35,6 +35,7 @@ internal static class LanePropSelectorTests
         LaneLightCopyTests.Run(Path.Combine(output, "light-copy-regression"), sourceRuntime);
         SelfTests.SuppressRemoteFeeds = SelfTests.SuppressSteamRefresh = true;
         Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+        UiAudience.SetCurrentMode(LauncherMode.ContentCreator);
         Directory.CreateDirectory(Path.Combine(output, "captures"));
         var owner = new Window { Width = 1200, Height = 900 }; owner.Show(); Pump();
         try

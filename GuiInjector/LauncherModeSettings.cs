@@ -14,7 +14,7 @@ public sealed partial class MainWindow
             SelectedIndex = (int)(injectorConfig.Settings.UiMode ?? UiAudience.CurrentMode), MinWidth = 220,
             HorizontalAlignment = HorizontalAlignment.Left };
         body.Children.Add(choice);
-        body.Children.Add(Text(LauncherModePage.AudienceLegend, true));
+        body.Children.Add(Text("Your mode determines which tools and settings the launcher shows.", true));
         bool restoring = false;
         choice.SelectionChanged += (_, _) => {
             if (restoring || choice.SelectedIndex < 0) return;

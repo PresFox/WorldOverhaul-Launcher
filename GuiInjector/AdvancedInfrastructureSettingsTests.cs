@@ -319,11 +319,11 @@ internal static class AdvancedInfrastructureSettingsTests
             window.Navigate("infrastructure");Render("infrastructure");
             void CheckAudienceGroup(Border group,LauncherMode mode,Control? exception=null)
             {
-                Check(group.Classes.Contains("audienceOutline")&&UiAudience.GetMinimumMode(group)==mode,
-                    "missing audience outline around "+group.Name);
+                Check(UiAudience.GetMinimumMode(group)==mode,
+                    "incorrect audience tier for "+group.Name);
                 Check(group.GetVisualDescendants().OfType<Control>()
-                    .Where(control=>control.Classes.Contains("audienceOutline")).All(control=>ReferenceEquals(control,exception)),
-                    "unexpected nested audience outline inside "+group.Name);
+                    .Where(control=>UiAudience.GetMinimumMode(control)!=null).All(control=>ReferenceEquals(control,exception)),
+                    "unexpected nested audience tag inside "+group.Name);
             }
             const string playerName="InfrastructurePlayerConfiguration",editorName="InfrastructureEditorConfiguration",
                 creatorName="InfrastructureCreatorConfiguration";
@@ -340,8 +340,8 @@ internal static class AdvancedInfrastructureSettingsTests
             CheckAudienceGroup(player,LauncherMode.Player,playerToggle);
             CheckAudienceGroup(editor,LauncherMode.ContentEditor);
             CheckAudienceGroup(creator,LauncherMode.ContentCreator);
-            Check(playerToggle.Classes.Contains("audienceOutline")&&UiAudience.GetMinimumMode(playerToggle)==LauncherMode.ContentEditor,
-                "the Player disclosure must retain the separate Content editor outline");
+            Check(UiAudience.GetMinimumMode(playerToggle)==LauncherMode.ContentEditor,
+                "the Player disclosure must require Content Editor mode");
             var overviewBack=Find<Button>("SettingsBack");
             var playerTitle=Find<TextBlock>(playerName+"Title");
             Check(playerTitle.Text=="Infrastructure player configuration"&&playerTitle.GetVisualParent() is Grid header&&

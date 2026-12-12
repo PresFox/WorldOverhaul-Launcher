@@ -51,6 +51,7 @@ internal static class InfrastructureCopyTests
         string game=Path.Combine(output,"copy-fixture-"+Guid.NewGuid().ToString("N")),root=Fixture(game);
         var config=InjectorConfiguration.LoadOrCreate(Path.Combine(game,"WorldOverhaul"));
         File.WriteAllText(config.FilePath,File.ReadAllText(config.FilePath).Replace("$AUTO_REFRESH_WORKSHOP 1","$AUTO_REFRESH_WORKSHOP 0"));
+        InjectorConfiguration.LoadOrCreate(Path.Combine(game,"WorldOverhaul")).SaveUiMode(LauncherMode.ContentCreator);
         var window=new MainWindow(game);window.Show();window.Navigate("infra_electricity");Dispatcher.UIThread.RunJobs();
         void Click(Control owner,string label) => owner.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()==label).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         try {

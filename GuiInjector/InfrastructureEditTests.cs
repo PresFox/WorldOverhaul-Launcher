@@ -97,6 +97,7 @@ internal static class InfrastructureEditTests
         string icon=InfrastructureEdit.Value(File.ReadAllText(review),"ICON")!;
         Check(icon.Contains("_injector_")&&File.ReadAllBytes(Path.Combine(folder,icon)).SequenceEqual(DefinitionIcon.Prepare(png)),"Imported icon missing");
         File.WriteAllText(file,Sample);
+        InjectorConfiguration.LoadOrCreate(runtime).SaveUiMode(LauncherMode.ContentEditor);
         var window=new MainWindow(game){ReviewDefinitionExports=true};window.Show();window.Navigate("infra_edit_electricity");Dispatcher.UIThread.RunJobs();
         void Click(Control owner,string label){
             if(owner is MainWindow main)owner=RoadEditorWindowTests.EditorHost(main);

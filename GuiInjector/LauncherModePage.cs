@@ -20,15 +20,14 @@ internal sealed partial class LauncherModePage : UserControl
         return new Bitmap(stream);
     }
     internal static readonly string[] Labels = ["Player", "Content editor", "Content creator"];
-    internal const string AudienceLegend = "Green marks Player controls, yellow marks Content editor controls, and blue marks Content creator controls. All levels are visible in every mode.";
     private static readonly string[] Descriptions = [
-        "Green borders mark Player settings.",
-        "Yellow borders mark Content editor tools and settings.",
-        "Blue borders mark Content creator tools and settings."
+        "Adjust gameplay settings for your republic.",
+        "Edit existing definitions and configure infrastructure.",
+        "Create and edit assets and access advanced settings."
     ];
     private static readonly string[][] Features = [
         ["Core gameplay settings", "Infrastructure gameplay settings"],
-        ["Infrastructure definition editors", "Traffic and rail class configuration"],
+        ["Infrastructure definition editors", "Traffic configuration"],
         ["Asset editing and creation tools", "Advanced component and infrastructure settings"]
     ];
     internal LauncherModePage(InjectorConfiguration configuration, Action onSaved)
@@ -52,7 +51,7 @@ internal sealed partial class LauncherModePage : UserControl
         var introduction = new StackPanel { Spacing = 8 };
         introduction.Children.Add(new TextBlock { Text = "Choose your launcher mode", FontSize = 25, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap });
         introduction.Children.Add(new TextBlock { FontSize = 15, LineHeight = 23, TextWrapping = TextWrapping.Wrap,
-            Text = "All levels are visible in every mode. The border colour identifies the level each control belongs to." });
+            Text = "Your mode determines which tools and settings the launcher shows." });
         body.Children.Add(introduction);
         LauncherMode? selected = null;
         var error = new TextBlock { Foreground = Brush.Parse("#A52F2F"), TextWrapping = TextWrapping.Wrap, IsVisible = false };

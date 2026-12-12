@@ -40,7 +40,6 @@ internal sealed partial class ElectricityDefinitionModelCard
             string? catalogueError = null;
             var message = Text("", 13);
             var edit = PickerAction("Edit model", "EditElectricityModel");
-            edit.IsVisible = UiAudience.CurrentMode >= LauncherMode.ContentEditor;
             UiAudience.SetMinimumMode(edit, LauncherMode.ContentEditor);
             var cancel = PickerAction("Cancel", "CancelElectricityModel", "secondaryAction");
             cancel.IsCancel = true;
@@ -75,19 +74,16 @@ internal sealed partial class ElectricityDefinitionModelCard
                     AutomationProperties.SetHelpText(tile.Frame.Child!, active ? "Selected model" : "Choose this model");
                 }
                 apply.IsEnabled = !editing && selected != null && tiles.TryGetValue(selected, out var current) && current.Frame.Parent == cards;
-                edit.IsEnabled = edit.IsVisible && apply.IsEnabled;
+                edit.IsEnabled = apply.IsEnabled;
                 cancel.IsEnabled = cards.IsEnabled = !editing;
             }
 
             void RenderCards()
             {
                 cards.Children.Clear();
-                if (UiAudience.CurrentMode == LauncherMode.ContentCreator)
-                {
-                    var create = MainWindow.CatalogueCreateCard(() => _ = OpenEditor(createNew: true));
-                    AutomationProperties.SetName(create, "Create new electricity model");
-                    cards.Children.Add(create);
-                }
+                var create = MainWindow.CatalogueCreateCard(() => _ = OpenEditor(createNew: true));
+                AutomationProperties.SetName(create, "Create new electricity model");
+                cards.Children.Add(create);
                 var matches = modelFilters.Results(state).ToArray();
                 foreach (var model in matches) cards.Children.Add(tiles[model.Id].Frame);
                 scroll.Offset = default;
@@ -149,7 +145,8 @@ internal sealed partial class ElectricityDefinitionModelCard
 
             async Task OpenEditor(bool createNew)
             {
-                if (editing || (createNew ? UiAudience.CurrentMode != LauncherMode.ContentCreator : !edit.IsEnabled)) return;
+                var minimumMode = createNew ? LauncherMode.ContentCreator : LauncherMode.ContentEditor;
+                if (editing || UiAudience.CurrentMode < minimumMode || (!createNew && !edit.IsEnabled)) return;
                 editing = true;
                 UpdateSelection();
                 try

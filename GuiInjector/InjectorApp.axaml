@@ -74,8 +74,7 @@
       <Setter Property="BorderBrush" Value="#D8BB80"/>
       <Setter Property="BorderThickness" Value="3,1,1,1"/>
     </Style>
-    <Style Selector="Button.nav:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace"><Setter Property="BorderBrush" Value="#FFE2A2"/></Style>
-    <Style Selector="Button.nav.audienceOutline:focus-visible /template/ Border#ButtonFace"><Setter Property="BoxShadow" Value="0 0 0 2 #FFE2A2"/></Style>
+    <Style Selector="Button.nav:focus-visible /template/ Border#ButtonFace"><Setter Property="BorderBrush" Value="#FFE2A2"/></Style>
     <Style Selector="Button.nav:pressed /template/ Border#ButtonShell"><Setter Property="Padding" Value="0,3,0,1"/><Setter Property="BoxShadow" Value="0 0 0 0 Transparent"/></Style>
     <Style Selector="Button.nav:pressed /template/ Border#ButtonFace"><Setter Property="Background" Value="#30382B"/></Style>
     <Style Selector="Button.editorAction">
@@ -161,36 +160,26 @@
     <Style Selector="Button.launcherAction.componentDisclosure:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="BorderBrush" Value="#FFE2A2"/>
     </Style>
-    <Style Selector="Button.editorAction:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace">
+    <Style Selector="Button.editorAction:focus-visible /template/ Border#ButtonFace">
       <Setter Property="BorderBrush" Value="#FFE2A2"/><Setter Property="BorderThickness" Value="2"/>
     </Style>
-    <Style Selector="Button.editorAction.secondaryAction:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace, Button.editorAction.roadCancelAction:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace, Button.editorAction.configurationAction:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace, Button.editorAction.dangerAction:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace, Button.editorAction.selected:focus-visible:not(.audienceOutline) /template/ Border#ButtonFace">
+    <Style Selector="Button.editorAction.secondaryAction:focus-visible /template/ Border#ButtonFace, Button.editorAction.roadCancelAction:focus-visible /template/ Border#ButtonFace, Button.editorAction.configurationAction:focus-visible /template/ Border#ButtonFace, Button.editorAction.dangerAction:focus-visible /template/ Border#ButtonFace, Button.editorAction.selected:focus-visible /template/ Border#ButtonFace">
       <Setter Property="BorderBrush" Value="#52432D"/>
     </Style>
-    <Style Selector="Button.editorAction.audienceOutline:focus-visible /template/ Border#ButtonFace">
-      <Setter Property="BoxShadow" Value="0 0 0 2 #302D26"/>
-    </Style>
-    <Style Selector="Button.audienceOutline:not(.editorAction):not(.nav) /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="BorderBrush" Value="{Binding BorderBrush, RelativeSource={RelativeSource TemplatedParent}}"/>
-      <Setter Property="BorderThickness" Value="{Binding BorderThickness, RelativeSource={RelativeSource TemplatedParent}}"/>
-    </Style>
-    <Style Selector="Button.launcherAction.audienceOutline:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="BoxShadow" Value="0 0 0 2 #302D26"/>
-    </Style>
-    <Style Selector="Button.launcherAction.launcherSave:focus-visible:not(.audienceOutline) /template/ ContentPresenter#PART_ContentPresenter, Button.launcherAction.confirmDangerAction:focus-visible:not(.audienceOutline) /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.launcherAction.launcherSave:focus-visible /template/ ContentPresenter#PART_ContentPresenter, Button.launcherAction.confirmDangerAction:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="BorderBrush" Value="#FFE2A2"/>
     </Style>
     <Style Selector="Button.launcherAction:disabled, Button.editorAction:disabled"><Setter Property="Cursor" Value="Arrow"/></Style>
     <Style Selector="Button.launcherAction:disabled /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="#DDD5C6"/>
     </Style>
-    <Style Selector="Button.launcherAction:disabled:not(.audienceOutline) /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.launcherAction:disabled /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="BorderBrush" Value="#AA9B83"/>
     </Style>
     <Style Selector="Button.editorAction:disabled /template/ Border#ButtonFace">
       <Setter Property="Background" Value="#DDD5C6"/>
     </Style>
-    <Style Selector="Button.editorAction:disabled:not(.audienceOutline) /template/ Border#ButtonFace">
+    <Style Selector="Button.editorAction:disabled /template/ Border#ButtonFace">
       <Setter Property="BorderBrush" Value="#AA9B83"/>
     </Style>
     <Style Selector="Button.launcherAction:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.editorAction:disabled /template/ ContentPresenter#PART_ContentPresenter">
@@ -206,7 +195,7 @@
     <Style Selector="Button.editorAction.comingSoon:disabled /template/ Border#ButtonFace">
       <Setter Property="Background" Value="#3E566B"/>
     </Style>
-    <Style Selector="Button.editorAction.comingSoon:disabled:not(.audienceOutline) /template/ Border#ButtonFace">
+    <Style Selector="Button.editorAction.comingSoon:disabled /template/ Border#ButtonFace">
       <Setter Property="BorderBrush" Value="#657B8B"/>
     </Style>
     <Style Selector="Button.editorAction.comingSoon:disabled /template/ ContentPresenter#PART_ContentPresenter">

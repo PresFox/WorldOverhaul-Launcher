@@ -1,24 +1,30 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Data;
-using Avalonia.Media;
 using System.Runtime.CompilerServices;
 
 namespace WorldOverhaul.Injector;
 
 internal enum LauncherMode { Player = 0, ContentEditor = 1, ContentCreator = 2 }
 
-// Audience tags identify the control's assigned tier independently of the selected mode.
 internal sealed class UiAudience : AvaloniaObject
 {
     public static readonly AttachedProperty<LauncherMode?> MinimumModeProperty =
         AvaloniaProperty.RegisterAttached<UiAudience, Control, LauncherMode?>("MinimumMode");
-    private static readonly ConditionalWeakTable<Control, Outline> outlines = new();
-    private static readonly IBrush[] tierBrushes = [Brush.Parse("#397746"), Brush.Parse("#AA7900"), Brush.Parse("#256CAC")];
+    private static readonly ConditionalWeakTable<Control, VisibilityGate> gates = new();
     internal static LauncherMode CurrentMode { get; private set; } = LauncherMode.Player;
+    internal static event Action? ModeChanged;
 
-    static UiAudience() => MinimumModeProperty.Changed.AddClassHandler<Control>((control, _) => ApplyOutline(control));
+    static UiAudience() => MinimumModeProperty.Changed.AddClassHandler<Control>((control, _) =>
+    {
+        if (GetMinimumMode(control) is { } minimum)
+            gates.GetValue(control, static _ => new VisibilityGate()).Apply(control, minimum);
+        else if (gates.TryGetValue(control, out var gate))
+        {
+            gates.Remove(control);
+            gate.Clear();
+        }
+    });
     public static LauncherMode? GetMinimumMode(Control control) => control.GetValue(MinimumModeProperty);
     public static void SetMinimumMode(Control control, LauncherMode mode)
     {
@@ -28,34 +34,30 @@ internal sealed class UiAudience : AvaloniaObject
     internal static void SetCurrentMode(LauncherMode mode)
     {
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (CurrentMode == mode) return;
         CurrentMode = mode;
+        foreach (var (control, gate) in gates)
+            if (GetMinimumMode(control) is { } minimum) gate.Apply(control, minimum);
+        ModeChanged?.Invoke();
     }
 
-    private static void ApplyOutline(Control control)
+    private sealed class VisibilityGate
     {
-        if (outlines.TryGetValue(control, out var existing))
+        private IDisposable? hidden;
+
+        internal void Apply(Control control, LauncherMode minimum)
         {
-            existing.Dispose();
-            outlines.Remove(control);
+            // Overlay the control's own visibility so local values and bindings survive mode changes.
+            if (CurrentMode < minimum)
+                hidden ??= control.SetValue(Visual.IsVisibleProperty, false, BindingPriority.Animation);
+            else
+                Clear();
         }
 
-        if (GetMinimumMode(control) is not { } mode || !Enum.IsDefined(mode) || control is not (Border or TemplatedControl))
+        internal void Clear()
         {
-            control.Classes.Remove("audienceOutline");
-            return;
-        }
-        var brush = control.SetValue(Border.BorderBrushProperty, tierBrushes[(int)mode], BindingPriority.Animation);
-        var thickness = control.SetValue(Border.BorderThicknessProperty, new Thickness(2), BindingPriority.Animation);
-        outlines.Add(control, new Outline(brush, thickness));
-        control.Classes.Add("audienceOutline");
-    }
-
-    private sealed record Outline(IDisposable? Brush, IDisposable? Thickness)
-    {
-        internal void Dispose()
-        {
-            Brush?.Dispose();
-            Thickness?.Dispose();
+            hidden?.Dispose();
+            hidden = null;
         }
     }
 }

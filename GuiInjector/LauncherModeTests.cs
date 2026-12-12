@@ -50,10 +50,10 @@ internal static class LauncherModeTests
             var player = new Button();
             var editor = new Button { BorderBrush = Brushes.Brown, BorderThickness = new Thickness(1) };
             var creator = new Border { BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1) };
-            (LauncherMode Mode, string Colour, Control Control)[] tiers = [
-                (Mode: LauncherMode.Player, Colour: "#397746", Control: player),
-                (Mode: LauncherMode.ContentEditor, Colour: "#AA7900", Control: editor),
-                (Mode: LauncherMode.ContentCreator, Colour: "#256CAC", Control: creator)
+            (LauncherMode Mode, Control Control)[] tiers = [
+                (LauncherMode.Player, player),
+                (LauncherMode.ContentEditor, editor),
+                (LauncherMode.ContentCreator, creator)
             ];
             static (IBrush? Brush, Thickness Thickness) ReadBorder(Control control) => control switch {
                 Button button => (button.BorderBrush, button.BorderThickness),
@@ -63,23 +63,16 @@ internal static class LauncherModeTests
             var originalBorders = tiers.Select(tier => tier.Control).Append(ordinary).ToDictionary(control => control, ReadBorder);
             foreach (var tier in tiers) UiAudience.SetMinimumMode(tier.Control, tier.Mode);
 
-            void CheckOutline(Control control, string? expected, string message)
-            {
-                var outline = ReadBorder(control);
-                Check(expected == null ? outline == originalBorders[control] :
-                    outline.Brush is ISolidColorBrush brush && brush.Color == Color.Parse(expected)
-                        && outline.Thickness == new Thickness(2), message);
-            }
-
             foreach (var selected in tiers) {
                 UiAudience.SetCurrentMode(selected.Mode);
                 Check(UiAudience.CurrentMode == selected.Mode, "The selected mode must still be recorded.");
-                Check(tiers.All(tier => tier.Control.IsVisible && tier.Control.IsEnabled),
-                    $"{selected.Mode} must leave all tiers visible and enabled.");
-                CheckOutline(ordinary, null, "An untagged control should not acquire a Player outline.");
-                foreach (var tier in tiers)
-                    CheckOutline(tier.Control, tier.Colour,
-                        $"{tier.Mode} must show its assigned outline in {selected.Mode}.");
+                Check(ordinary.IsVisible && ordinary.IsEnabled, "An untagged control must stay visible and enabled.");
+                foreach (var tier in tiers) {
+                    Check(tier.Control.IsVisible == (tier.Mode <= selected.Mode) && tier.Control.IsEnabled,
+                        $"{selected.Mode} must show {tier.Mode} only when allowed, without changing its enabled state.");
+                }
+                foreach (var (control, border) in originalBorders)
+                    Check(ReadBorder(control) == border, $"{selected.Mode} must preserve each control's ordinary border.");
             }
 
             creator.IsVisible=false;
@@ -89,10 +82,11 @@ internal static class LauncherModeTests
             Check(!creator.IsVisible && !creator.IsEnabled, "Mode switches must respect independently hidden and disabled controls.");
             creator.IsVisible=true;
             Check(creator.IsVisible && !creator.IsEnabled, "Controls must still respond to local visibility changes.");
+            UiAudience.SetCurrentMode(LauncherMode.Player);
             UiAudience.SetMinimumMode(creator, LauncherMode.Player);
-            CheckOutline(creator, "#397746", "Retagging a control must immediately show the new outline in the current mode.");
-            Check(creator.IsVisible && !creator.IsEnabled, "Changing the tag must preserve local visibility and disabled state.");
-            CheckOutline(editor, "#AA7900", "Retagging one control must preserve other controls' assigned outlines.");
+            Check(creator.IsVisible && !creator.IsEnabled && ReadBorder(creator) == originalBorders[creator],
+                "Retagging must apply the new visibility threshold and preserve local state and borders.");
+            Check(!editor.IsVisible, "Retagging one control must preserve other controls' visibility thresholds.");
 
             // Exercise the first-use page inside an ordinary host, with no
             // launcher preparation, installed files or second modal window.

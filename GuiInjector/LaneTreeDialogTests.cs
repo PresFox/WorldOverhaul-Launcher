@@ -17,6 +17,7 @@ internal static class LaneTreeDialogTests
         Directory.CreateDirectory(output);
         SelfTests.SuppressRemoteFeeds = SelfTests.SuppressSteamRefresh = true;
         Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+        UiAudience.SetCurrentMode(LauncherMode.ContentCreator);
         string settings = Path.Combine(runtime, "config/core/settings.ini");
         byte[]? originalSettings = File.Exists(settings) ? File.ReadAllBytes(settings) : null;
         Directory.CreateDirectory(Path.GetDirectoryName(settings)!);

@@ -179,7 +179,7 @@ internal sealed class UtilityDefinitionModelCard : Border, IDisposable
             var cancel = CatalogueAppearanceTable.ActionButton("CancelUtilityModel", "Cancel", role: "secondaryAction"); cancel.IsCancel = true;
             var apply = CatalogueAppearanceTable.ActionButton("SelectUtilityModel", "Select model", role: "saveAction"); apply.IsDefault = true;
             var edit = CatalogueAppearanceTable.ActionButton("EditUtilityModel", "Edit model");
-            edit.IsVisible = UiAudience.CurrentMode >= LauncherMode.ContentEditor; UiAudience.SetMinimumMode(edit, LauncherMode.ContentEditor);
+            UiAudience.SetMinimumMode(edit, LauncherMode.ContentEditor);
             var footer = new Grid { ColumnDefinitions = new("Auto,*,Auto,Auto"), ColumnSpacing = 8 };
             footer.Children.Add(edit); Grid.SetColumn(cancel, 2); footer.Children.Add(cancel); Grid.SetColumn(apply, 3); footer.Children.Add(apply);
             var body = new Grid { Margin = new(16), RowDefinitions = new("Auto,*,Auto,Auto"), RowSpacing = 8 };
@@ -198,20 +198,16 @@ internal sealed class UtilityDefinitionModelCard : Border, IDisposable
                     tile.Mark.IsVisible = active;
                 }
                 apply.IsEnabled = !editing && tiles.Any(t => t.Info.Id == selected && t.Frame.Parent == cards);
-                edit.IsEnabled = apply.IsEnabled && edit.IsVisible;
+                edit.IsEnabled = apply.IsEnabled;
                 cancel.IsEnabled = search.IsEnabled = cards.IsEnabled = !editing;
             }
             void Filter()
             {
                 cards.Children.Clear(); string query = search.Text?.Trim() ?? "";
-                if (UiAudience.CurrentMode == LauncherMode.ContentCreator)
-                {
-                    var create = MainWindow.CatalogueCreateCard(() => _ = OpenEditor(true));
-                    create.Name = "CreateUtilityModel";
-                    create.IsEnabled = tiles.Count > 0;
-                    UiAudience.SetMinimumMode(create, LauncherMode.ContentCreator);
-                    cards.Children.Add(create);
-                }
+                var create = MainWindow.CatalogueCreateCard(() => _ = OpenEditor(true));
+                create.Name = "CreateUtilityModel";
+                create.IsEnabled = tiles.Count > 0;
+                cards.Children.Add(create);
                 foreach (var tile in tiles)
                     if ((tile.Info.Name + " " + tile.Info.Id + " " + tile.Info.Label).Contains(query, StringComparison.CurrentCultureIgnoreCase) &&
                         (!state.Filters.TryGetValue("Source", out var sources) || sources.Contains(tile.Info.Source))) cards.Children.Add(tile.Frame);
@@ -259,7 +255,8 @@ internal sealed class UtilityDefinitionModelCard : Border, IDisposable
             }
             async Task OpenEditor(bool creating)
             {
-                if (editing || (creating ? tiles.Count == 0 || UiAudience.CurrentMode != LauncherMode.ContentCreator : !edit.IsEnabled)) return;
+                var minimumMode = creating ? LauncherMode.ContentCreator : LauncherMode.ContentEditor;
+                if (editing || UiAudience.CurrentMode < minimumMode || (creating ? tiles.Count == 0 : !edit.IsEnabled)) return;
                 editing = true; UpdateSelection();
                 try
                 {

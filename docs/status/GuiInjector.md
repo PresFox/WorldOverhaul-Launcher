@@ -1,3 +1,15 @@
+## Audience levels (12 December 2026)
+
+Player sees gameplay settings. Content editor also sees definition editors,
+and Content creator adds asset creation and advanced settings. Tagged controls
+use their ordinary styling. A mode change updates the visible navigation,
+configuration sections and picker actions. In Player mode, settings sections
+whose disclosure requires Editor stay open and preserve the saved collapse choice.
+
+Windows Debug compiled on main and on the gameDev launcher baseline, both with
+zero warnings and errors. The installed-baseline DLL and symbols were deployed
+and the gameDev launcher-only window opened. No tests ran.
+
 ## Rail class editor availability (12 December 2026)
 
 The Rail classes cards in Infrastructure's Content editors and Asset editors,

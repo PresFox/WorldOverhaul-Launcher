@@ -41,8 +41,7 @@ public sealed partial class MainWindow
             foreach (var old in cache.Keys.Where(entry => !visible.Contains(entry)).ToArray())
                 Release(old);
 
-            if (UiAudience.CurrentMode == LauncherMode.ContentCreator)
-                grid.Children.Add(create);
+            grid.Children.Add(create);
 
             foreach (var entry in entries)
             {

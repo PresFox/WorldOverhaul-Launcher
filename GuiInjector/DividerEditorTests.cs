@@ -42,6 +42,7 @@ internal static partial class RoadLayoutTests
         layout.Lanes[0].Special=layout.Lanes[1].Special="tram";layout.SetLight("LEFT",true);layout.SetLight("RIGHT",true);
         var steel=layout.Recipe().Where(p=>p.Token=="SOVIET_CONSTRUCTION_STEEL_LAYING").ToArray();
         Check(steel.Length==1&&steel[0].Cost["workers"]==8,"two tram lanes did not consolidate steel or shared footing costs");
+        InjectorConfiguration.LoadOrCreate(runtime).SaveUiMode(LauncherMode.ContentCreator);
         var window=new MainWindow(game){ReviewDefinitionExports=true};window.Show();
         try {
             var uiDraft=new DefinitionDraft(original.Root,"roads",source);

@@ -65,6 +65,7 @@ internal static class CoreSettingsTests
             File.WriteAllText(skillsPath,Skills,new System.Text.UTF8Encoding(true));File.WriteAllText(phasesPath,Phases,new System.Text.UTF8Encoding(true));
             File.WriteAllText(classesPath,"$RAIL_CLASS_PROFILE NARROW_GAUGE\n$REQUIRED_PHASE SOVIET_CONSTRUCTION_NGRAIL_LAYING\n$RAIL_CLASS_PROFILE_ADD\n");
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions {UseHeadlessDrawing=false}).SetupWithoutStarting();
+            InjectorConfiguration.LoadOrCreate(Path.Combine(game,"WorldOverhaul")).SaveUiMode(LauncherMode.ContentCreator);
             var window=new MainWindow(game);window.Show();Dispatcher.UIThread.RunJobs();
             void Render(string name){Dispatcher.UIThread.RunJobs();using var bmp=new RenderTargetBitmap(new PixelSize(1200,900),new Vector(96,96));bmp.Render(window);bmp.Save(Path.Combine(output,name+".png"));}
             void Click(Button button){button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();}
@@ -126,6 +127,7 @@ internal static class CoreSettingsTests
         var window=new MainWindow(game);window.Show();Dispatcher.UIThread.RunJobs();
         void Click(Button button){button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();}
         void Capture(Control control,string name){using var shot=new RenderTargetBitmap(new PixelSize(1200,900),new Vector(96,96));shot.Render(control);shot.Save(Path.Combine(output,name+".png"));}
+        if(UiAudience.CurrentMode<LauncherMode.ContentEditor)UiAudience.SetCurrentMode(LauncherMode.ContentEditor);
         window.Navigate("core_skills");Dispatcher.UIThread.RunJobs();Capture(window,"current-skills");
         Click(window.GetVisualDescendants().OfType<Button>().First(b=>b.Content?.ToString()=="Edit"));
         var modal=window.OwnedWindows.Single();

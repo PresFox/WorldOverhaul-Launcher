@@ -142,7 +142,7 @@ public sealed partial class MainWindow
 
     private Button ComponentDisclosureButton(string name,string title,StackPanel body)
     {
-        body.IsVisible=SettingsSectionOpen(name, true);
+        bool open=SettingsSectionOpen(name, true);
         var label=new TextBlock {Name=name+"ToggleLabel",FontSize=15,VerticalAlignment=VerticalAlignment.Center};
         var chevron=new PathIcon {Width=14,Height=14,Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center};
         var up=Geometry.Parse("M0 6 L7 0 L14 6 L12.5 8 L7 3.2 L1.5 8 Z");
@@ -153,14 +153,19 @@ public sealed partial class MainWindow
         },"componentDisclosure");
         void UpdateToggle()
         {
-            string action=body.IsVisible?"Hide":"Show";
+            // A filtered-out disclosure cannot reopen a collapsed section.
+            body.IsVisible=!toggle.IsVisible||open;
+            string action=open?"Hide":"Show";
             label.Text=action+" settings";
-            chevron.Data=body.IsVisible?up:down;
+            chevron.Data=open?up:down;
             Avalonia.Automation.AutomationProperties.SetName(toggle,action+" "+title);
         }
+        toggle.PropertyChanged+=(_,e)=>{
+            if(e.Property==IsVisibleProperty)UpdateToggle();
+        };
         toggle.Click+=(_,_)=>{
-            body.IsVisible=!body.IsVisible;
-            SaveSettingsSection(name, body.IsVisible);
+            open=!open;
+            SaveSettingsSection(name, open);
             UpdateToggle();
         };
         UpdateToggle();

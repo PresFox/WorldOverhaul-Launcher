@@ -29,7 +29,7 @@ internal static class CoreGeneralSettingsTests
                 string path=Path.Combine(runtime,relative);Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path,text,new UTF8Encoding(bom));return path;
             }
-            Write(InjectorConfiguration.SettingsRelativePath,"language=en\nui_mode=player\nis_dev=1\nrelease_branch=stable\n");
+            Write(InjectorConfiguration.SettingsRelativePath,"language=en\nui_mode=asset_creator\nis_dev=1\nrelease_branch=stable\n");
             ComponentConfigMenuUiTests.SeedCatalogue(runtime);
             Write("bin/wo_core.dll","inert test fixture, never loaded");
             const string corePackage = "[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n";
@@ -216,7 +216,7 @@ internal static class CoreGeneralSettingsTests
                 "The removed creator controls must be absent from the Core page.");
             var activation=Find<Border>("CoreEnabledOutline");
             Check(Find<ToggleSwitch>("CoreEnabled").GetVisualAncestors().Contains(activation),
-                "The Core enable switch must have a Player outline.");
+                "The Core enable switch must sit inside the Player activation group.");
             var editToolLocker=Find<Button>("EditPermanentToolLocker");
             (Control Control,LauncherMode Mode)[] audienceControls=[
                 (player,LauncherMode.Player),(activation,LauncherMode.Player),(editor,LauncherMode.ContentEditor),
@@ -238,26 +238,21 @@ internal static class CoreGeneralSettingsTests
             Check(ReferenceEquals(dlcSelector.GetVisualParent(),dlcNote.GetVisualParent()),
                 "The DLC information note must sit separately below the white selector.");
             Check(new[]{Find<Button>("Navigation_core"),Find<Button>("Navigation_create_content")}
-                .All(button=>UiAudience.GetMinimumMode(button)==null&&!button.Classes.Contains("audienceOutline")),
-                "Grouped launcher navigation buttons must use their group's outline.");
-            var roleColors=new[]{Color.Parse("#397746"),Color.Parse("#AA7900"),Color.Parse("#256CAC")};
+                .All(button=>UiAudience.GetMinimumMode(button)==null),
+                "Grouped launcher navigation buttons must inherit their group's visibility.");
             foreach(var mode in Enum.GetValues<LauncherMode>())
             {
                 UiAudience.SetCurrentMode(mode);
-                Check(cards.All(card=>card.IsEffectivelyVisible)&&collapse.IsEffectivelyVisible&&collapse.IsEffectivelyEnabled,
-                    $"{mode} mode must keep each Core card visible and the player Show/Hide button usable.");
+                window.UpdateLayout();
                 Check(cards.SelectMany(card=>card.GetVisualDescendants()).OfType<Control>()
-                    .Where(control=>UiAudience.GetMinimumMode(control)!=null||control.Classes.Contains("audienceOutline"))
+                    .Where(control=>UiAudience.GetMinimumMode(control)!=null)
                     .SequenceEqual(new[]{collapse}),
-                    $"{mode} mode must outline the Core cards and the differently assigned player Show/Hide button.");
+                    "Only the player Show/Hide button has a different tier from its parent Core card.");
                 foreach(var (control,role) in audienceControls){
-                    Check(UiAudience.GetMinimumMode(control)==role&&control.Classes.Contains("audienceOutline")&&
-                        control.GetValue(Border.BorderBrushProperty) is ISolidColorBrush brush&&brush.Color==roleColors[(int)role]&&
-                        control.GetValue(Border.BorderThicknessProperty)==new Thickness(2),
-                        $"{control.Name ?? control.GetType().Name} must display its {role} outline in {mode} mode.");
+                    Check(UiAudience.GetMinimumMode(control)==role&&control.IsEffectivelyVisible==(mode>=role),
+                        $"{control.Name ?? control.GetType().Name} must follow its {role} visibility threshold in {mode} mode.");
                 }
             }
-            UiAudience.SetCurrentMode(LauncherMode.Player);
             Check(playerBody.IsEffectivelyVisible&&general.IsEffectivelyVisible&&era.IsEffectivelyVisible&&
                 toolLocker.IsEffectivelyVisible&&collapseLabel.Text=="Hide settings"&&editorBody.IsEffectivelyVisible&&
                 editorToggleLabel.Text=="Hide settings"&&editConstruction.IsEffectivelyVisible&&
@@ -272,15 +267,22 @@ internal static class CoreGeneralSettingsTests
                 "Hiding player settings must preserve access to the player header, editor controls, and creator controls.");
             Capture("core-player-collapsed");
             Capture("core-all-audiences");
+            UiAudience.SetCurrentMode(LauncherMode.Player);
+            window.UpdateLayout();
+            Check(playerBody.IsEffectivelyVisible&&!collapse.IsEffectivelyVisible&&
+                !editor.IsEffectivelyVisible&&!creator.IsEffectivelyVisible,
+                "Player mode must show the player settings without the disclosure.");
+            UiAudience.SetCurrentMode(LauncherMode.ContentCreator);
+            window.UpdateLayout();
+            Check(!playerBody.IsEffectivelyVisible&&collapse.IsEffectivelyVisible&&collapseLabel.Text=="Show settings",
+                "Returning to Asset Creator must restore the collapsed state of the player settings.");
             var disclosureFace=collapse.GetVisualDescendants().OfType<ContentPresenter>()
                 .Single(presenter=>presenter.Name=="PART_ContentPresenter");
             Check(collapse.Focus(NavigationMethod.Tab),"The player Show/Hide button must accept keyboard focus.");
             window.UpdateLayout();
-            Check(disclosureFace.BorderBrush is ISolidColorBrush focusedBrush&&focusedBrush.Color==Color.Parse("#AA7900")&&
-                !disclosureFace.BoxShadow.Equals(default(BoxShadows)),
-                "Keyboard focus must remain visible alongside the player Show/Hide button's yellow outline.");
+            Check(!disclosureFace.BoxShadow.Equals(default(BoxShadows)),
+                "Keyboard focus must remain visible on the player Show/Hide button.");
             back.Focus();
-            UiAudience.SetCurrentMode(LauncherMode.Player);
             Click(editorToggle);
             Check(editorTitle.IsEffectivelyVisible&&editorToggle.IsEffectivelyVisible&&editorToggleLabel.Text=="Show settings"&&
                 !editorBody.IsEffectivelyVisible&&!editConstruction.IsEffectivelyVisible&&
