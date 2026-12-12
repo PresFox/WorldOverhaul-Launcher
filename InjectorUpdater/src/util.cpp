@@ -486,8 +486,10 @@ bool HasReparsePointAncestor(const std::wstring& path) {
     return true;  // an unterminated walk is treated as unsafe
 }
 
-bool RevalidateLinkFreeRelativePath(const std::wstring& root, const std::string& relative, bool final_is_directory,
-                                    std::string& error) {
+enum class PathWalk { CheckFile, CheckDirectory, CreateDirectories };
+
+static bool WalkRelativePath(const std::wstring& root, const std::string& relative, PathWalk mode,
+                             std::string& error) {
     std::wstring current = GetFullPath(root);
     if (!IsPathWithin(CombinePath(current, ToWide(relative)), current)) {
         error = "path is outside the selected root";
@@ -502,21 +504,35 @@ bool RevalidateLinkFreeRelativePath(const std::wstring& root, const std::string&
         }
         const std::wstring segment = ToWide(std::string_view(relative).substr(position, separator - position));
         current = CombinePath(current, segment);
-        const FileInfo info = QueryFileInfo(current);
-        if (info.exists && info.is_reparse_point) {
+        auto info = QueryFileInfo(current);
+        if (!info.exists) {
+            if (info.query_error != ERROR_FILE_NOT_FOUND && info.query_error != ERROR_PATH_NOT_FOUND) {
+                error = "cannot inspect '" + ToUtf8(current) + "': " + FormatWindowsError(info.query_error);
+                return false;
+            }
+            if (mode != PathWalk::CreateDirectories) return true;
+            const auto path = WithLongPathPrefix(current);
+            if (!CreateDirectoryW(path.c_str(), nullptr)) {
+                const auto failure = GetLastError();
+                if (failure != ERROR_ALREADY_EXISTS) {
+                    error = "cannot create '" + ToUtf8(current) + "': " + FormatWindowsError(failure);
+                    return false;
+                }
+            }
+            // Also check a directory supplied concurrently before using it as a parent.
+            info = QueryFileInfo(current);
+            if (!info.exists) {
+                error = "cannot verify '" + ToUtf8(current) + "': " + FormatWindowsError(info.query_error);
+                return false;
+            }
+        }
+        if (info.is_reparse_point) {
             error = "'" + ToUtf8(current) + "' is a reparse point; refusing to follow it";
             return false;
         }
-        if (!last) {
-            if (info.exists && !info.is_directory) {
-                error = "'" + ToUtf8(current) + "' is not a directory";
-                return false;
-            }
-            if (!info.exists) {
-                return true;  // nothing below a missing directory can be a link yet
-            }
-        } else if (info.exists && info.is_directory && !final_is_directory) {
-            error = "'" + ToUtf8(current) + "' is a directory, not a file";
+        const bool directory = !last || mode != PathWalk::CheckFile;
+        if (info.is_directory != directory) {
+            error = "'" + ToUtf8(current) + (directory ? "' is not a directory" : "' is a directory, not a file");
             return false;
         }
         if (last) {
@@ -525,6 +541,15 @@ bool RevalidateLinkFreeRelativePath(const std::wstring& root, const std::string&
         position = separator + 1;
     }
     return true;
+}
+
+bool RevalidateLinkFreeRelativePath(const std::wstring& root, const std::string& relative, bool final_is_directory,
+                                    std::string& error) {
+    return WalkRelativePath(root, relative, final_is_directory ? PathWalk::CheckDirectory : PathWalk::CheckFile, error);
+}
+
+bool CreateRelativeDirectories(const std::wstring& root, const std::string& relative, std::string& error) {
+    return WalkRelativePath(root, relative, PathWalk::CreateDirectories, error);
 }
 
 std::string ReadFileBytes(const std::wstring& path) {

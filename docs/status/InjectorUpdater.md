@@ -1,3 +1,22 @@
+## Creating directories (12 December 2026)
+
+The standalone updater accepts this operation in the selected instruction list.
+
+```json
+{"operation":"create-dir","destination":"reports/empty"}
+```
+
+The destination is relative to the WorldOverhaul installation. The updater
+creates missing parents and leaves an existing directory and its contents alone.
+Preflight checks the path without creating it. A file in the way, a link,
+an unsafe path or a conflict with a file operation stops the update.
+The directory may be listed before or after operations on files inside it.
+
+Use `create-dir` in `migrate.json` for the one-time upgrade. Both the old and
+current managed launcher still reject this operation in `manifest.json`.
+The isolated version 0.3.10 x64 Release updater compiled with zero warnings
+and errors. Directory and migration cases were added but not run. No deployment.
+
 ## One-time Workshop migration (12 December 2026)
 
 The standalone updater still accepts the same launcher arguments. The feed,

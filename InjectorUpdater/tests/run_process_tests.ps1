@@ -224,7 +224,11 @@ function Invoke-OneTimeMigration {
     $asset = Join-Path $f.Install 'vfx\launcher\item.json'
     $normal = Join-Path $f.Install 'include\normal.txt'
     $sha = Add-Payload $f 'item.json' 'MIGRATION'
-    $migration = Write-Manifest $f @((Copy-Op 'payload/item.json' 'vfx/launcher/item.json' $sha)) -name 'migrate.json'
+    $migration = Write-Manifest $f @(
+        (Copy-Op 'payload/item.json' 'vfx/launcher/item.json' $sha),
+        '{"operation":"create-dir","destination":"include"}',
+        '{"operation":"create-dir","destination":"reports/empty"}'
+    ) -name 'migrate.json'
     $regular = Add-Payload $f 'normal.txt' 'REGULAR'
     $outer = Write-Manifest $f @((Copy-Op 'migrate.json' 'include/migrate.json' $migration),
                                  (Copy-Op 'payload/normal.txt' 'include/normal.txt' $regular))
@@ -247,6 +251,7 @@ function Invoke-OneTimeMigration {
         Assert-Equal $outer (Read-Text $f.Receipt | ConvertFrom-Json).manifestSha256 'receipt uses published digest'
         if ($attempt -eq 'retry') {
             Assert-FileEqual $asset 'MIGRATION' 'migration payload installed'
+            Assert-True (Test-Path -LiteralPath (Join-Path $f.Install 'reports\empty') -PathType Container) 'empty directory created'
             Assert-True (-not (Test-Path -LiteralPath $normal)) 'regular commands were skipped'
             Assert-Equal $migration (File-Hash (Join-Path $f.Install 'include\migrate.json')) 'installed migration record'
             Write-Text $asset 'PRESERVE'

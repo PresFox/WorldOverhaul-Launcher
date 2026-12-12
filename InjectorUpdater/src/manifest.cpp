@@ -25,6 +25,7 @@ const std::map<std::string, std::set<std::string>>& KnownOperationMembers() {
     static const std::map<std::string, std::set<std::string>> members{
         {"copy", {"operation", "source", "destination", "sha256"}},
         {"remove", {"operation", "destination"}},
+        {"create-dir", {"operation", "destination"}},
         {"appendSetting", {"operation", "path", "section", "key", "value"}},
     };
     return members;
@@ -66,6 +67,7 @@ const char* OperationKindName(OperationKind kind) {
     switch (kind) {
         case OperationKind::Copy: return "copy";
         case OperationKind::Remove: return "remove";
+        case OperationKind::CreateDir: return "create-dir";
         case OperationKind::AppendSetting: return "appendSetting";
         case OperationKind::MigrationMarker: return "migration marker";
         case OperationKind::Receipt: return "receipt";
@@ -138,7 +140,7 @@ bool ValidateRelativePath(std::string_view utf8, std::string& error) {
     return true;
 }
 
-bool ValidateManifestDestination(std::string_view utf8, std::string& error) {
+bool ValidateManifestDestination(std::string_view utf8, std::string& error, bool directory) {
     if (!ValidateRelativePath(utf8, error)) return false;
     const auto key = DestinationKey(utf8);
     if (GetFileName(key) == L"worldoverhaul_updater.exe") {
@@ -150,7 +152,7 @@ bool ValidateManifestDestination(std::string_view utf8, std::string& error) {
     const auto marker = ToWide(kMigrationMarker);
     if (key == marker || key.starts_with(marker + L"/") ||
         key == baseline || key.starts_with(baseline + L"/") ||
-        key == receipt || receipt.starts_with(key + L"/") || key.starts_with(receipt + L"/")) {
+        key == receipt || (!directory && receipt.starts_with(key + L"/")) || key.starts_with(receipt + L"/")) {
         error = "destination conflicts with the migration marker, installer baseline or update receipt";
         return false;
     }
@@ -285,8 +287,8 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
                 return false;
             }
             operation.sha256 = ToLowerAscii(operation.sha256);
-        } else if (*kind_name == "remove") {
-            operation.kind = OperationKind::Remove;
+        } else if (*kind_name == "remove" || *kind_name == "create-dir") {
+            operation.kind = *kind_name == "remove" ? OperationKind::Remove : OperationKind::CreateDir;
             if (!entry.has("destination")) {
                 error = prefix + " is missing 'destination'";
                 return false;
@@ -342,25 +344,28 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
             }
         }
 
-        if (!ValidateManifestDestination(operation.destination, error)) {
+        const bool directory_target = operation.kind == OperationKind::CreateDir;
+        if (!ValidateManifestDestination(operation.destination, error, directory_target)) {
             error = prefix + " destination is invalid: " + error;
             return false;
         }
-        // Multiple additions to a settings file are valid. A copy or removal
-        // cannot share that file, or name a directory another operation needs.
+        // A declared directory can also be the parent of another operation, in either order.
+        // A file cannot occupy a required directory or share it with create-dir.
         const auto key = DestinationKey(operation.destination);
         const auto [existing, inserted] = destinations.emplace(key, operation.kind);
-        if (!inserted && (operation.kind != OperationKind::AppendSetting || existing->second != operation.kind)) {
+        const bool repeatable = directory_target || operation.kind == OperationKind::AppendSetting;
+        if (!inserted && (!repeatable || existing->second != operation.kind)) {
             error = prefix + " repeats destination '" + operation.destination + "'";
             return false;
         }
-        if (directories.contains(key)) {
+        if (!directory_target && directories.contains(key)) {
             error = prefix + " targets a directory required by another operation";
             return false;
         }
         for (auto slash = key.find(L'/'); slash != std::wstring::npos; slash = key.find(L'/', slash + 1)) {
             const auto directory = key.substr(0, slash);
-            if (destinations.contains(directory)) {
+            const auto parent = destinations.find(directory);
+            if (parent != destinations.end() && parent->second != OperationKind::CreateDir) {
                 error = prefix + " needs a directory targeted as a file by another operation";
                 return false;
             }
@@ -451,7 +456,8 @@ bool LoadPackageManifest(const Options& options, Manifest& manifest, std::string
     }
     for (const auto& operation : migration.operations) {
         const auto key = DestinationKey(operation.destination);
-        if (key == record || key.starts_with(record + L"/") || record.starts_with(key + L"/")) {
+        if (key == record || key.starts_with(record + L"/") ||
+            (operation.kind != OperationKind::CreateDir && record.starts_with(key + L"/"))) {
             error = "migrate.json cannot target its own installation record or a required directory";
             return false;
         }

@@ -65,6 +65,18 @@ void TestDirectoryHelpers() {
     TempDirectory temp;
     const std::wstring nested = CombinePath(CombinePath(CombinePath(temp.path(), L"a"), L"b"), L"c");
     Check(CreateDirectories(nested) && DirectoryExists(nested), "dirs: nested parents created");
+    const auto empty = CombinePath(temp.path(), L"reports\\empty");
+    std::string error;
+    Check(RevalidateLinkFreeRelativePath(temp.path(), "reports/empty", true, error) && !DirectoryExists(empty),
+          "create-dir: preflight does not create directories");
+    Check(CreateRelativeDirectories(temp.path(), "reports/empty", error) && DirectoryExists(empty),
+          "create-dir: creates an empty directory and missing parents");
+    WriteFileBytes(CombinePath(empty, L"keep.txt"), "keep");
+    Check(CreateRelativeDirectories(temp.path(), "reports/empty", error) &&
+          ReadFileBytes(CombinePath(empty, L"keep.txt")) == "keep", "create-dir: retry preserves contents");
+    Check(!RevalidateLinkFreeRelativePath(temp.path(), "reports/empty/keep.txt", true, error) &&
+          !CreateRelativeDirectories(temp.path(), "reports/empty/keep.txt", error),
+          "create-dir: existing file is rejected before and during apply");
 
     const std::wstring tree = CombinePath(temp.path(), L"tree");
     const std::wstring sub = CombinePath(tree, L"sub");
@@ -275,6 +287,18 @@ void TestManifest() {
           "manifest: case and separator aliases rejected");
     Check(!parse_ops(R"({"operation":"remove","destination":"x/y"},{"operation":"remove","destination":"x"})"),
           "manifest: file cannot also be a parent directory");
+    const std::string mkdir = R"({"operation":"create-dir","destination":"vfx/launcher"})";
+    const std::string child = R"({"operation":"create-dir","destination":"vfx/launcher/empty"})";
+    const std::string file = R"({"operation":"remove","destination":"vfx/launcher/item"})";
+    Check(parse_ops(mkdir + "," + child + "," + file) && parse_ops(file + "," + child + "," + mkdir),
+          "create-dir: explicit parents work before and after child operations");
+    Check(!parse_ops(mkdir + R"(,{"operation":"remove","destination":"VFX\\Launcher"})") &&
+          !parse_ops(R"({"operation":"remove","destination":"vfx"},)" + mkdir),
+          "create-dir: rejects file and directory conflicts");
+    Check(!parse_ops(R"({"operation":"create-dir","destination":"../escape"})") &&
+          !parse_ops(R"({"operation":"create-dir","destination":".migrated"})") &&
+          !parse_ops(R"({"operation":"create-dir","destination":"x","source":"y"})"),
+          "create-dir: rejects unsafe paths, reserved records and unexpected fields");
     Check(parse_ops(R"({"operation":"appendSetting","path":"cfg.ini","section":"","key":"a","value":"1"},)"
                     R"({"operation":"appendSetting","path":"cfg.ini","section":"","key":"b","value":"0"})"),
           "manifest: distinct settings in one file accepted");

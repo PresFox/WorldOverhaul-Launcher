@@ -2,7 +2,7 @@
 
 // Manifest parsing and validation for the injector package feed.
 //
-// Only the three documented operations exist. Unknown operation kinds, unknown
+// Only the documented operations exist. Unknown operation kinds, unknown
 // members, traversal and ADS syntax are rejected here. Preflight also checks
 // the actual installation paths for links and conflicts before signalling ready.
 
@@ -20,6 +20,7 @@ inline constexpr char kMigrationMarker[] = ".migrated";
 enum class OperationKind {
     Copy,
     Remove,
+    CreateDir,
     AppendSetting,
     // Updater-internal only. Neither can be requested by either JSON document.
     MigrationMarker,
@@ -29,7 +30,7 @@ enum class OperationKind {
 struct Operation {
     OperationKind kind = OperationKind::Copy;
     std::string source;       // copy: package-relative source path
-    std::string destination;  // install-root-relative file for all three operations
+    std::string destination;  // install-root-relative file or directory
     std::string sha256;       // copy: expected lowercase hex digest of the payload
     std::string section;      // appendSetting: must be empty (flat settings)
     std::string key;          // appendSetting: INI key
@@ -59,9 +60,9 @@ bool LoadPackageManifest(const Options& options, Manifest& manifest, std::string
 // stream, no wildcard and no control character.
 bool ValidateRelativePath(std::string_view utf8, std::string& error);
 
-// A manifest may name individual files anywhere under WorldOverhaul, apart
+// A manifest may name files and directories anywhere under WorldOverhaul, apart
 // from the updater, migration marker and the installer's and updater's own version records.
-bool ValidateManifestDestination(std::string_view utf8, std::string& error);
+bool ValidateManifestDestination(std::string_view utf8, std::string& error, bool directory = false);
 
 const char* OperationKindName(OperationKind kind);
 

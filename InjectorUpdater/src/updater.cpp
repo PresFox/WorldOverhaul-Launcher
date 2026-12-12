@@ -453,7 +453,8 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
 
         logger.Trace("validate destination: " + operation.destination);
         std::string reason;
-        if (!RevalidateLinkFreeRelativePath(plan.install_root, operation.destination, false, reason)) {
+        const bool directory = operation.kind == OperationKind::CreateDir;
+        if (!RevalidateLinkFreeRelativePath(plan.install_root, operation.destination, directory, reason)) {
             error = "destination '" + operation.destination + "' is unsafe: " + reason;
             return false;
         }
@@ -463,12 +464,15 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
             return false;
         }
 
-        const std::wstring parent = NearestExistingDirectory(GetDirectoryName(entry.destination));
-        if (parent.empty()) {
-            error = "destination '" + operation.destination + "' has no writable parent directory";
-            return false;
+        // An existing directory is already complete and needs no write to its parent.
+        if (!directory || !DirectoryExists(entry.destination)) {
+            const std::wstring parent = NearestExistingDirectory(GetDirectoryName(entry.destination));
+            if (parent.empty()) {
+                error = "destination '" + operation.destination + "' has no writable parent directory";
+                return false;
+            }
+            add_probe(parent);
         }
-        add_probe(parent);
         plan.entries.push_back(std::move(entry));
         logger.Trace("verify complete: " + operation.destination);
     }

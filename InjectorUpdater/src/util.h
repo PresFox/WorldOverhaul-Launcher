@@ -135,11 +135,12 @@ bool HasReparsePointAncestor(const std::wstring& path);
 
 // Walks an already-validated install-root-relative path and refuses any existing
 // component below `root` that is a reparse point, so a junction planted inside
-// the install root cannot redirect an update elsewhere. When
-// `final_is_directory` is false the last component must not be an existing
-// directory (the destination of a file copy or removal).
+// the install root cannot redirect an update elsewhere. An existing leaf
+// must have the requested type. Preflight never creates a directory.
 bool RevalidateLinkFreeRelativePath(const std::wstring& root, const std::string& relative, bool final_is_directory,
                                     std::string& error);
+// Apply a validated create-dir, checking each new directory before descending.
+bool CreateRelativeDirectories(const std::wstring& root, const std::string& relative, std::string& error);
 
 std::string ReadFileBytes(const std::wstring& path);  // throws std::runtime_error
 void WriteFileBytes(const std::wstring& path, const std::string& bytes);
