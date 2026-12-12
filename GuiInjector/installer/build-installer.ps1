@@ -57,8 +57,11 @@ $required = $launcherFiles + $launcherLibrariesAndTools + @(
 foreach ($name in $required) { if (!(Test-Path -LiteralPath (Join-Path $Payload $name) -PathType Leaf)) { throw "Incomplete payload: $name" } }
 foreach ($file in $files) {
     $relative = $file.FullName.Substring($Payload.Length+1).Replace('\','/')
-    if (($relative -notin $launcherFiles -and !$relative.StartsWith('include/', [StringComparison]::OrdinalIgnoreCase)) -or
-        $relative -match '(?i)(\.pdb$|(^|/)test-work/|.+/(injector|navigation)\.ini$|\.state$)') {
+    # Only the launcher's own asset trees belong in the MSI. Models can contain .bin data.
+    $asset = $relative -match '^(config|vfx|tutorials)/launcher/'
+    if (($relative -notin $launcherFiles -and !$relative.StartsWith('include/', [StringComparison]::OrdinalIgnoreCase) -and !$asset) -or
+        ($asset -and $relative -match '\.(dll|exe|sys|com|msi|ps1|bat|cmd)$') -or
+        $relative -match '(\.pdb$|(^|/)test-work/|.+/(injector|navigation)\.ini$|\.state(/|$))') {
         throw "Unexpected release payload file: $relative"
     }
 }
@@ -90,11 +93,8 @@ foreach ($file in $files) {
     }
 }
 
-# Steam library artwork is installer-owned and staged privately into the MSI. It
-# is deliberately not part of the launcher payload or its launcher-baseline
-# allowlist, so the Releaser keeps owning exactly worldOverhaul.exe, navigation.ini
-# and include/**. The installed copy lands in <InstallFolder>/steam-artwork/ and
-# the Linux helper reads it back after a successful MSI install.
+# Add installer-owned Steam artwork to this private copy only. The Linux helper
+# reads it back from <InstallFolder>/steam-artwork/ after a successful MSI install.
 $artworkSource = Join-Path $PSScriptRoot 'steam-artwork'
 $slots = @{ cover = 'cover.png'; landscape = 'landscape.png'; hero = 'hero.png'; logo = 'logo.png'; icon = 'icon.png' }
 $artworkStage = Join-Path $stage 'steam-artwork'
@@ -149,7 +149,8 @@ foreach ($file in Get-ChildItem -LiteralPath $stage -File -Recurse -Force | Sort
     $parent = $relative -replace '/[^/]+$',''; if ($parent -eq $relative) { $parent='' }
     $id = Identity $relative
     $guid = ([guid]::ParseExact($id,'N')).ToString('B')
-    $keep = if ($relative -eq 'config/launcher/settings.ini') {
+    # Seed launcher defaults once. Only settings.ini participates in legacy migration.
+    $keep = if ($relative.StartsWith('config/launcher/', [StringComparison]::OrdinalIgnoreCase)) {
         if ($CleanRelease) { ' Permanent="yes"' } else { ' Permanent="yes" NeverOverwrite="yes"' }
     } else { '' }
     if ($relative -eq 'config/launcher/settings.ini' -and !$CleanRelease) {

@@ -4,7 +4,9 @@ The Windows installer and Linux helper use the same x64 MSI. Release Studio can 
 
 ## Build
 
-From the launcher checkout on Windows, use the .NET 8 SDK, CMake, Visual Studio 2022 C++ tools and Windows SDK. The first command publishes the self-contained launcher and its updater, then copies the selected prebuilt x64 Loader into the payload. The second packages that directory with WiX 6.0.2 and generates a Linux helper bound to the MSI.
+For a complete release, build the shared launcher package in Release Studio and choose **Build an installer**. Studio copies the verified `Release/launcher/payload` tree into the release job's private `installer/payload` folder, adds the bundled updater and the selected prebuilt x64 Loader, and writes the installer baseline. **Open installer input** in the release review shows the exact input to this script. The MSI builder reads only the supplied payload and its bundled Steam artwork.
+
+For a standalone build on Windows, use the .NET 8 SDK, CMake, Visual Studio 2022 C++ tools and Windows SDK. The first command publishes the launcher, updater and Loader without the CMake preset's asset trees. The second packages the files supplied in that directory with WiX 6.0.2 and generates a Linux helper bound to the MSI.
 
 ```powershell
 ./GuiInjector/build.ps1 -Configuration Release -OutputRoot D:/packages/launcher -LoaderPath D:/packages/core/WorldOverhaulLoader.dll
@@ -23,11 +25,14 @@ The default output is `artifacts/Installer/packages`. `-BuildRoot`, `-ToolsRoot`
 | `WorldOverhaulLoader.dll` | Prebuilt x64 Loader, installed at the root beside the launcher |
 | `launcher-baseline.json` | Installer baseline with schema 1 and the three-part MSI version |
 | `navigation.ini`, `README.txt` | Launcher navigation and player instructions |
-| `config/launcher/settings.ini` | Fresh-install launcher defaults |
+| `config/launcher/` | Required `settings.ini` and any nested launcher defaults in the release |
+| `vfx/launcher/`, `tutorials/launcher/` | All launcher assets and lessons present in the release, retaining their subfolders |
 | `include/` | Complete Release publication for Windows x64, including launcher DLL and its deps/runtimeconfig, hosted building editor, buildingGraph, SharpGLTF, native viewer, both validators, NativeSupport license and bundled .NET/Avalonia dependencies |
 | `steam-artwork/` | Five installer-supplied PNGs for Steam library integration |
 
-The MSI packages the supplied files and adds the artwork. It checks the Loader file identity, version resource, x64 machine type and DLL header before signing or building. Release Studio can stage the Loader directly at the payload root. During preparation, the launcher verifies the selected branch’s Loader against the Core Workshop package. Core, Infrastructure, Diagnostics, Dronecam and component settings are delivered through Workshop. After Workshop preparation the launcher scans `WorldOverhaul/bin` and creates `wo_packages.ini` from the installed components.
+The MSI checks the Loader file identity, version resource, x64 machine type and DLL header before signing or building. During preparation, the launcher verifies the selected branch’s Loader against the Core Workshop package. Core, Infrastructure, Diagnostics, Dronecam and component settings are delivered through Workshop. After Workshop preparation the launcher scans `WorldOverhaul/bin` and creates `wo_packages.ini` from the installed components.
+
+Only the `launcher` subfolder of each asset tree belongs in this payload. The builder rejects component folders, linked paths, debug symbols and generated `.state` files or subtrees. Release Studio compares the paths and SHA-256 hashes of the three launcher trees with the MSI inventory before marking the installer prepared. To check a built MSI offline, run `python test_installer.py --tables-only <msi> <installer-input>` from this directory.
 
 Stable and Beta share one launcher Workshop package. Its manifest records the minimum installer baseline needed for that update. The launcher checks the installed baseline before applying it. Installer publication is independent of the public `version.json` catalogue. [Feed contract](../../website/README.md)
 
@@ -95,7 +100,8 @@ One registered installation per Windows installation/Wine prefix. A newer MSI up
 
 The payload must include authored `config/launcher/settings.ini` and root `navigation.ini` defaults. Both are embedded in the MSI and retain those paths under WorldOverhaul. Release builds take both files from the authored distribution directory.
 
-- `config/launcher/settings.ini`: installed only if absent. Its file-keyed component is permanent and never overwritten, so existing settings survive adoption, upgrades and uninstall/reinstall. Normal installs skip this default if legacy `injector.ini` or `config/gui_injector` preferences exist, leaving first-launch conversion to the launcher. This preserves identity, mode and existing preferences rather than masking them with defaults. Clean releases install fresh defaults.
+- Ordinary installs seed files under `config/launcher/` only where missing. Their file-keyed components are permanent and never overwritten, so existing settings survive adoption, upgrades and uninstall/reinstall. Only `settings.ini` waits for migration when legacy `injector.ini` or `config/gui_injector` preferences exist. Clean releases install fresh defaults.
+- The MSI owns the supplied VFX and tutorial files and removes them on uninstall.
 - `navigation.ini`: replaced during installation/upgrade, including an edited existing copy. It is a companion file of the versioned launcher in the launcher's existing component, so MSI applies launcher versioning instead of preserving it as modified unversioned user data. It is removed with the launcher on uninstall.
 
 Other user settings, caches, reports and state are not payload files and remain unowned. Empty cache/dumps/logs/state folders are created explicitly and removed on uninstall only if empty. Upgrade removes the old MSI within the installation transaction so rollback can restore it. Keep the game and injector closed during installation; locked/inaccessible destinations fail rather than terminating applications. The game, Workshop items and Steam client are not bundled.

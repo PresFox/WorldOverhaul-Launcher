@@ -92,8 +92,12 @@ required_include={'worldoverhaul.injector.dll','worldoverhaul.injector.deps.json
                   'buildinggraph.dll','sharpgltf.core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll',
                   'system.private.corelib.dll','avalonia.dll'}
 staged={p.relative_to(payload).as_posix().casefold() for p in payload.rglob('*') if p.is_file()}
-unexpected={path for path in staged if path not in installer_files and not path.startswith('include/')}
+assets={path for path in staged if path.startswith(('config/launcher/', 'vfx/launcher/', 'tutorials/launcher/'))}
+unexpected={path for path in staged-assets if path not in installer_files and not path.startswith('include/')}
 assert not unexpected, 'Unexpected files in installer payload: '+repr(sorted(unexpected))
+for path in assets:
+    assert not path.endswith(('.dll','.exe','.sys','.com','.msi','.ps1','.bat','.cmd','.pdb')), path
+    assert not any(part.endswith('.state') for part in path.split('/')), path
 required=installer_files | {'include/'+name for name in required_include}
 assert required <= staged, 'Missing installer files: '+repr(sorted(required-staged))
 baseline=json.loads((payload/'launcher-baseline.json').read_text(encoding='utf-8-sig'))
@@ -127,11 +131,17 @@ attrs,key,directory,condition=rows("SELECT `Attributes`, `KeyPath`, `Directory_`
 assert key==loader_id and directory=='INSTALLFOLDER' and not condition, 'The root Loader must be installed as its own file component'
 assert not int(attrs) & (16|128) and re.fullmatch(r'\d+(?:\.\d+){1,3}',loader_version), 'The Loader must be a versioned, replaceable, removable MSI file'
 assert ['Main'] in rows("SELECT `Feature_` FROM `FeatureComponents` WHERE `Component_` = '"+loader_component+"'"), 'The main installation must include the Loader'
-identifier,component,_=files['config/launcher/settings.ini']
-attrs,key,condition=rows("SELECT `Attributes`, `KeyPath`, `Condition` FROM `Component` WHERE `Component` = '"+component+"'")[0]
-assert int(attrs) & 16 and bool(int(attrs) & 128) is not clean_release, 'Launcher settings must be permanent and ordinary upgrades must preserve edits'
-assert key==identifier, 'Launcher settings file must be its component key path'
-assert condition==('' if clean_release else 'NOT LEGACYLAUNCHERSETTINGS'), 'Only an ordinary install defers default seeding to legacy settings migration'
+main_components={component for component,feature in rows('SELECT `Component_`, `Feature_` FROM `FeatureComponents`') if feature=='Main'}
+policies={component:(int(attrs),key,condition) for component,attrs,key,condition in
+          rows('SELECT `Component`, `Attributes`, `KeyPath`, `Condition` FROM `Component`')}
+for path in assets:
+    identifier,component,_=files[path]
+    attrs,key,condition=policies[component]
+    assert component in main_components and key==identifier, 'Asset must install with Main at its own key path: '+path
+    config=path.startswith('config/launcher/')
+    assert bool(attrs & 16)==config and bool(attrs & 128)==(config and not clean_release), 'Incorrect preservation policy: '+path
+    migrate=path=='config/launcher/settings.ini' and not clean_release
+    assert condition==('NOT LEGACYLAUNCHERSETTINGS' if migrate else ''), 'Incorrect migration condition: '+path
 navigation_id,navigation_component,navigation_version=files['navigation.ini']
 apphost_id,apphost_component,apphost_version=files['worldoverhaul.exe']
 assert navigation_component==apphost_component and navigation_version==apphost_id, 'Navigation must follow the versioned launcher, including edited INIs'
