@@ -2,6 +2,12 @@
   "schemaVersion": 1,
   "items": [
     {
+      "id": "release-20261212T194044Z-9d613139",
+      "title": "A new WorldOverhaul release is here!",
+      "publishedAt": "2026-12-12T19:40:44.049450+00:00",
+      "summary": "Welcome back, testers! The WorldOverhaul launcher 0.5.2, Core 0.8.1, Infrastructure 0.8.1 and droneCam 0.5.1 are live on Stable and Beta.\n\nUp for a little challenge? Build a railway bridge, send a train across it and see if you can catch the perfect sunset shot with droneCam!\n\nIf you spot a bug, please use \"Report a bug\" in the launcher. Tell us what you tried, what you expected and what happened instead. A screenshot helps too!\n\nThanks for testing, and have fun building your republic!"
+    },
+    {
       "id": "release-20261010T154827Z-78bf2756",
       "title": "Small road / CO fix",
       "publishedAt": "2026-10-10T15:48:27.001925+00:00",
