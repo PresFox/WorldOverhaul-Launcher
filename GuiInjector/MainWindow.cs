@@ -379,7 +379,15 @@ public sealed partial class MainWindow : Window
         SetNavigationSubtitle(navButtons[ThirdPartyDlls.PageId], ThirdPartyDlls.PageId, ThirdPartyDlls.PageLabel, subtitle, enabled > 0);
     }
 
-    private void MarkSelection() { foreach (var pair in navButtons) { pair.Value.Classes.Set("selected", pair.Key == currentPage || (pair.Key == "infrastructure" && currentPage.StartsWith("infra_")) || (pair.Key == "core" && currentPage.StartsWith("core_")) || (currentPage.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal) && menu.Any(x => x.Id == currentPage && x.Parent == pair.Key))); } }
+    private void MarkSelection()
+    {
+        string selected = assetFromCreateContent ? "create_content" : currentPage;
+        foreach (var pair in navButtons)
+            pair.Value.Classes.Set("selected", pair.Key == selected ||
+                (pair.Key == "infrastructure" && selected.StartsWith("infra_", StringComparison.Ordinal)) ||
+                (pair.Key == "core" && selected.StartsWith("core_", StringComparison.Ordinal)) ||
+                (selected.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal) && menu.Any(x => x.Id == selected && x.Parent == pair.Key)));
+    }
     private void SetPageContentLayout(bool fullWidth)
     {
         page.MaxWidth=fullWidth?double.PositiveInfinity:944;
@@ -394,6 +402,8 @@ public sealed partial class MainWindow : Window
         if(definitionDirty?.Invoke()==true){_=ConfirmDefinitionLeave(()=>Navigate(id));return;}
         log.Write($"Navigation: page={id}; preparationBusy={busy}; installationReady={installationReady}");
         var leaveEditor=leaveDefinitionEditor;leaveDefinitionEditor=null;leaveEditor?.Invoke();
+        assetFromCreateContent = id.StartsWith("infra_asset_", StringComparison.Ordinal) &&
+            (currentPage == "create_content" || assetFromCreateContent);
         currentPage = id; EditorFooter(false); pageFeedback.IsVisible = false;
         logText = null; MarkSelection(); RefreshInfrastructureCounts(); page.Children.Clear(); DisposeWorkshopPreviews(); DisposeInfrastructureIcons();
         var entry = menu.Single(x => x.Id == id);

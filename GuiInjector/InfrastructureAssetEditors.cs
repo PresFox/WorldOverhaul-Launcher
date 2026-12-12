@@ -11,6 +11,7 @@ public sealed partial class MainWindow
     private sealed record InfrastructureAssetEditor(string Route, string Label, Action? Open,
         string Parent, InfrastructureAssetEditor[]? Members = null);
     private readonly List<InfrastructureAssetEditor> infrastructureAssetEditors = [];
+    private bool assetFromCreateContent;
 
     private void RefreshInfrastructureAssetEditors()
     {
@@ -19,12 +20,13 @@ public sealed partial class MainWindow
         void Add(string folder, string stem)
         {
             string key = (folder + "/" + stem).ToLowerInvariant();
-            if (key is "rails/ballast" or "markings/markings" or "overlays/overlays"
+            if (key is "rails/ballast" or "overlays/overlays"
                 or "poles/rail_catenary" or "rails/rail_materials" or "rail_signals/rail_signals"
                 or "rails/rail_wires" or "rails/sleeper_materials" or "rails/sleeper_models") return;
 
             string parent = key switch
             {
+                "markings/markings" => "create_content",
                 "props/props" or "barriers/barriers" or "tree_holes/tree_holes" => StreetFurnitureGroup,
                 "poles/tram_poles" or "poles/trolley_poles" => TransitPolesGroup,
                 _ => "infrastructure"
@@ -41,6 +43,7 @@ public sealed partial class MainWindow
             Action? action = key switch
             {
                 "surfaces/surfaces" => SurfaceLibraryOverview,
+                "markings/markings" => MarkingContentOverview,
                 "lights/lights" => () => RoadContentOverview(RoadContentKind.Lights),
                 "barriers/barriers" => () => RoadContentOverview(RoadContentKind.Barriers),
                 "props/props" => () => RoadContentOverview(RoadContentKind.Props),
@@ -103,24 +106,27 @@ public sealed partial class MainWindow
     private void AddInfrastructureAssetEditors(StackPanel target)
     {
         var body = AddConfigurationSection(target, "InfrastructureAssetEditors", "Asset editors");
-        if (infrastructureAssetEditors.Count == 0)
+        var categories = infrastructureAssetEditors.Where(editor => editor.Parent == "infrastructure").ToArray();
+        if (categories.Length == 0)
         {
             body.Children.Add(Text("No asset catalogues are available in this installation.", true));
             return;
         }
-        var grid = AssetEditorGrid(infrastructureAssetEditors.Where(editor => editor.Parent == "infrastructure"));
+        var grid = AssetEditorGrid(categories);
         grid.Name = "InfrastructureAssetEditorsGrid";
         body.Children.Add(grid);
     }
 
-    private Grid AssetEditorGrid(IEnumerable<InfrastructureAssetEditor> editors, int columns = 3) =>
+    private Grid AssetEditorGrid(IEnumerable<InfrastructureAssetEditor> editors, int columns = 3, bool showDescriptions = false) =>
         ComponentActionGrid(editors.Select(editor =>
         {
-            string description = editor.Members != null ? string.Join(", ", editor.Members.Select(member => member.Label))
-                : editor.Open == null ? "The asset editor for this catalogue is not available yet."
-                : "Browse and edit " + editor.Label.ToLowerInvariant() + ".";
-            return InfrastructureOverviewAction("OpenAssetEditor_" + editor.Route, editor.Label, editor.Route, description,
-                available: editor.Open != null, tiles: editor.Members?.Select(member => InfrastructureVectorTile(member.Route)));
+            string? detail = editor.Members == null ? CreateContentDescription(editor.Route)
+                : string.Join(", ", editor.Members.Select(member => member.Label));
+            string help = editor.Open == null ? "The asset editor for this catalogue is not available yet."
+                : detail ?? "Browse and edit " + editor.Label.ToLowerInvariant() + ".";
+            return InfrastructureOverviewAction("OpenAssetEditor_" + editor.Route, editor.Label, editor.Route, help,
+                available: editor.Open != null, tiles: editor.Members?.Select(member => InfrastructureVectorTile(member.Route)),
+                showCaption: showDescriptions && editor.Open != null && detail != null);
         }), columns);
 
     private void OpenAssetEditorGroup(InfrastructureAssetEditor[] members)
@@ -131,8 +137,15 @@ public sealed partial class MainWindow
         page.Children.Add(panel);
     }
 
+    private void AddAssetLibraryBackButton()
+    {
+        var editor = infrastructureAssetEditors.FirstOrDefault(entry => entry.Route == currentPage);
+        if (editor != null) page.Children.Add(AssetEditorsBackButton(editor.Parent));
+    }
+
     private Button AssetEditorsBackButton(string parent)
     {
+        if (parent == "infrastructure" && assetFromCreateContent) parent = "create_content";
         string opener = "OpenAssetEditor_" + currentPage;
         string label = parent == "infrastructure" ? "Asset editors" : menu.Single(entry => entry.Id == parent).Label;
         var back = EditorActionButton("Back to " + label, () =>

@@ -51,11 +51,11 @@ public sealed partial class MainWindow
     }
 
     private Button InfrastructureOverviewAction(string name,string label,string route,string description,string? role=null,
-        bool available=true,IEnumerable<Border>? tiles=null,string? visibleDescription=null)
+        bool available=true,IEnumerable<Border>? tiles=null,string? visibleDescription=null,bool showCaption=false)
     {
         var button=EditorActionButton(label,()=>Navigate(route),role);
         button.Name=name;
-        StyleInfrastructureOverviewAction(button,label,description,tiles??[InfrastructureVectorTile(route,available)],available,visibleDescription);
+        StyleInfrastructureOverviewAction(button,label,description,tiles??[InfrastructureVectorTile(route,available)],available,visibleDescription,showCaption);
         return button;
     }
 
@@ -86,7 +86,7 @@ public sealed partial class MainWindow
     }
 
     private static void StyleInfrastructureOverviewAction(Button button,string label,string description,IEnumerable<Border> tiles,bool available=true,
-        string? visibleDescription=null)
+        string? visibleDescription=null,bool showCaption=false)
     {
         button.Classes.Add("infrastructureOverviewAction");
         button.MinHeight=80;
@@ -109,10 +109,11 @@ public sealed partial class MainWindow
             caption=unavailable;
         }
         var body=new StackPanel {Spacing=5,Children={icons,caption}};
-        if(visibleDescription!=null){
+        if(visibleDescription!=null || showCaption){
             body.Children.Add(new TextBlock {
-                Name="InfrastructureEditorDescription",Text=visibleDescription,FontSize=14,FontWeight=FontWeight.Normal,
-                LineHeight=19,Foreground=Brush.Parse("#51493D"),TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Left,
+                Name="InfrastructureEditorDescription",Text=visibleDescription ?? description,FontSize=14,FontWeight=FontWeight.Normal,
+                LineHeight=19,Foreground=Brush.Parse("#51493D"),TextWrapping=TextWrapping.Wrap,
+                TextAlignment=showCaption ? TextAlignment.Center : TextAlignment.Left,
                 Margin=new(6,2,6,3)
             });
         }

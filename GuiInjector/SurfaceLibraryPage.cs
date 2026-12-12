@@ -55,6 +55,7 @@ public sealed partial class MainWindow
             DisposeSurfacePreviews();
         };
         page.Children.Clear();
+        AddAssetLibraryBackButton();
 
         var heading = new StackPanel { Spacing = 6 };
         heading.Children.Add(new TextBlock { Text = "Surfaces", Classes = { "heading" }, Margin = new(0) });

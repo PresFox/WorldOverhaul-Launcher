@@ -23,6 +23,10 @@ The new repository starts at `d771d6f` on 4 December 2026. The earlier developme
 - **Catalogue assets.** Start blank and Copy definition open the same editor. Its Appearance and Details tabs show where a draft needs attention. The shared catalogue editors use Next on Appearance and Save on Details. Entries with construction costs show the workdays and materials for each phase on a single row. In a junction set, select an element above Models to edit its pole, head or sign while viewing the full junction. Saving a new road surface creates its asset folder and registers its name, material and native preview in the catalogue. [Creating catalogue assets](../GuiInjector/content-catalogues.md#start-a-new-item)
 - **Reports.** Both entry points produce an LLNN report number, session ID, `report.txt` and a ZIP. With logs enabled, the launcher writes one JSONL for severity 2 and higher and another for the latest 10,000 entries. The in-game pipe names the session captures. The launcher form can collect current Loader logs and recent crash evidence. Discord receives the ZIP and the screenshots. Confirmed delivery clears submitted session artifacts. [Archive contents](../GuiInjector/InGameReportPackage.cs) · [Launcher log selection](../GuiInjector/LauncherReportLogs.cs)
 
+**Create content** shows the installed Infrastructure asset categories plus Markings.
+Street furniture groups barriers, props and tree holes. Tram and trolley poles
+share a category. Back returns to the group or overview that opened the catalogue.
+
 To hide a definition from launcher editing lists, put `##EDIT_EXCLUDE##` alone
 on the first line of its INI. The marker is case-sensitive and applies to all
 entries in that file. They remain available to definitions that reference them.

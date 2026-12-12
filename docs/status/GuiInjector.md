@@ -1,3 +1,14 @@
+## Create content categories (12 December 2026)
+
+Create content uses the installed Asset editors categories, groups, icons and
+availability from Infrastructure, plus Markings. Each active category has a short
+caption. Opening a group or catalogue keeps the originating sidebar item selected.
+Back returns to the group or overview and focuses the card that opened it.
+
+Windows Debug compiled from main at 7cf7331 with this change, with zero warnings
+and errors. The installed gameDev launcher DLL and symbols matched the build.
+The launcher-only window opened. No tests ran.
+
 ## Audience levels (12 December 2026)
 
 Player sees gameplay settings. Content editor also sees definition editors,

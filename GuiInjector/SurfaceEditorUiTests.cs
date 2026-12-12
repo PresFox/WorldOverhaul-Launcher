@@ -135,7 +135,7 @@ internal static partial class SurfaceEditorUiTests
     {
         window.Navigate("create_content");
         Dispatcher.UIThread.RunJobs();
-        Click(Named<Button>(window, "CreateContent_Surfaces"));
+        Click(Named<Button>(window, "OpenAssetEditor_infra_asset_surfaces_surfaces"));
         Check(Error(window).Length == 0, "could not open the surface overview: " + Error(window));
     }
 

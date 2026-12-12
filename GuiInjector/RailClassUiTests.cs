@@ -50,7 +50,7 @@ internal static class RailClassUiTests
             void Capture(string name){Dispatcher.UIThread.RunJobs();using var image=new RenderTargetBitmap(new PixelSize(1200,900),new Vector(96,96));image.Render(window);image.Save(Path.Combine(output,name));}
             IEnumerable<T> Controls<T>() where T:Control=>window.GetVisualDescendants().OfType<T>();
             window.Navigate("create_content");Dispatcher.UIThread.RunJobs();
-            var railTile=Controls<Button>().Single(b=>b.Name=="CreateContent_Railclass");
+            var railTile=Controls<Button>().Single(b=>b.Name=="OpenAssetEditor_infra_asset_rail_classes");
             Check(!railTile.IsEnabled&&railTile.GetVisualDescendants().OfType<TextBlock>().Any(label=>label.Text=="Coming soon"),
                 "Create content must show the unavailable Rail class tile.");
             var editDraft = library.Edit(entries[0]);

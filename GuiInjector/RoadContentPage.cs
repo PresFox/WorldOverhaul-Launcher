@@ -12,6 +12,7 @@ public sealed partial class MainWindow
         DisposeSurfacePreviews();
         leaveDefinitionEditor=()=>{leaveDefinitionEditor=null;DisposeSurfacePreviews();};
         definitionDirty=null;page.Children.Clear();
+        AddAssetLibraryBackButton();
         var heading=new StackPanel{Spacing=6};
         heading.Children.Add(new TextBlock{Text=title,Classes={"heading"},Margin=new(0)});
         heading.Children.Add(Text(description));page.Children.Add(heading);
@@ -50,9 +51,6 @@ public sealed partial class MainWindow
         string noun=kind switch {RoadContentKind.Lights=>"light",RoadContentKind.Props=>"prop",RoadContentKind.TreeHoles=>"tree hole",RoadContentKind.TramPoles=>"tram pole",RoadContentKind.TrolleyPoles=>"trolley pole",_=>"barrier"};
         string heading=kind switch {RoadContentKind.Lights=>"Lights",RoadContentKind.Props=>"Street furniture",RoadContentKind.TreeHoles=>"Tree holes",RoadContentKind.TramPoles=>"Tram poles",RoadContentKind.TrolleyPoles=>"Trolley poles",_=>"Barriers"};
         ContentLibraryHeader(heading,"Browse, add and edit "+heading.ToLowerInvariant()+". Edit a shared design or create an independent copy.");
-        var assetEditor = infrastructureAssetEditors.FirstOrDefault(editor => editor.Route == currentPage);
-        if (assetEditor is { Parent: StreetFurnitureGroup or TransitPolesGroup })
-            page.Children.Insert(0, AssetEditorsBackButton(assetEditor.Parent));
         var error=new TextBlock{IsVisible=false,Foreground=Brush.Parse("#9C352A"),TextWrapping=TextWrapping.Wrap};
         try {
             var library=new RoadContentLibrary(RuntimeRoot);

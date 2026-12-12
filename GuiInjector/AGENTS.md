@@ -315,10 +315,14 @@ workarounds to make injection succeed.
   editor entry points; show unavailable editors as disabled Coming soon buttons.
   Skip linked entries. Group the installed Barriers, Street furniture and Tree
   holes editors under Street furniture, and Tram poles and Trolley poles under
-  Tram & trolley poles. Each still edits its own catalogue. Keep Ballast,
-  Factory connections, Heating, Industrial pipes, Markings, Overlays, Plumbing,
-  Rail catenaries, Rail materials, Rail wires, Sleeper materials and Sleeper
-  models off this grid.
+  Tram & trolley poles. Each still edits its own catalogue.
+  When their catalogues are installed, show separate Factory connections, Heating,
+  Industrial pipes and Plumbing buttons. Each opens its family in the shared
+  catalogue editor. Keep Ballast, Markings, Overlays, Rail catenaries, Rail
+  materials, Rail wires, Sleeper materials and Sleeper models off this grid.
+  Create content uses the same discovered asset groups, icons and availability,
+  with a short caption on each active card. Include installed Markings there.
+  Back returns through any group to the originating overview and focuses the card.
   Configure basic traffic behavior spans the Configuration row below Content
   editors. The Advanced Configuration grid in
   Infrastructure creator configuration contains Rendering, Tool settings

@@ -11,7 +11,6 @@ public sealed partial class MainWindow
     {
         string title=AssemblyCatalogue.Families[family];
         ContentLibraryHeader(title,"Choose a catalogue item to edit its appearance and details.");
-        page.Children.Insert(0,AssetEditorsBackButton("infrastructure"));
         var error=new TextBlock { Foreground=Brush.Parse("#9C352A"),TextWrapping=TextWrapping.Wrap };
         page.Children.Add(error);
         try
