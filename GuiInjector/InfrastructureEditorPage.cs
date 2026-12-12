@@ -811,8 +811,14 @@ public sealed partial class MainWindow
                 };advancedFields.Add(Field(DefinitionDraft.Label(key)+" (RGBA)",colour));
             }
             if(railEditor) {
-                string profilePath=Path.Combine(root,"rails/profiles/rail_classes.ini");
-                var profiles=(File.Exists(profilePath)?RailClassLibrary.Parse(File.ReadAllText(profilePath)):[]).ToDictionary(p=>p.Id,StringComparer.OrdinalIgnoreCase);
+                var classLibrary=new RailClassLibrary(RuntimeRoot);
+                var profiles=new Dictionary<string,RailClassEntry>(StringComparer.OrdinalIgnoreCase);
+                IReadOnlyList<RailClassEntry> LoadClasses() {
+                    var entries=File.Exists(Path.Combine(root,"rails/profiles/rail_classes.ini"))?classLibrary.Load():[];
+                    profiles=entries.ToDictionary(p=>p.Id,StringComparer.OrdinalIgnoreCase);
+                    return entries;
+                }
+                LoadClasses();
                 var power=new ComboBox {Name="Electrification",HorizontalAlignment=HorizontalAlignment.Stretch};
                 void RefreshPowerChoices() {
                     var profile=profiles.GetValueOrDefault(draft.Get("RAIL_CLASS")??"");
@@ -841,11 +847,26 @@ public sealed partial class MainWindow
                 lineFields.Add(Field("Electrification",power));
                 async Task ChangeClass() {
                     try {
-                        if(profiles.Count==0)throw new IOException("No rail classes are installed. Check rails/profiles/rail_classes.ini.");
                         if(elevatedGuideway&&invalid.Count>0)throw new IOException("Correct the highlighted fields before changing rail class.");
                         var bridgeType=CurrentRailBridgeType();
-                        var selected=await ChooseDefinitionRailClassAsync(editorHost,draft,profiles.Values.ToList());
-                        if(editorFinished||selected==null||selected.Id==draft.Get("RAIL_CLASS"))return;
+                        string currentId=draft.Get("RAIL_CLASS")??"";
+                        string? before=profiles.GetValueOrDefault(currentId)?.Block;
+                        var selected=await ChooseDefinitionRailClassAsync(editorHost,draft,LoadClasses);
+                        if(editorFinished)return;
+                        if(selected==null||selected.Id==currentId) {
+                            // Saving the shared class is independent of accepting a new
+                            // selection. Refresh inherited data without replacing the draft.
+                            var current=profiles.GetValueOrDefault(currentId);
+                            if(current?.Block!=before) {
+                                railSummary!.SetClass(current,currentId);
+                                RefreshPowerChoices();
+                                bridgeWidthControl?.Refresh();
+                                Costs();
+                                assetPreview?.Refresh(previewEra,reloadModel:true);
+                                refreshSaveState?.Invoke();
+                            }
+                            return;
+                        }
                         bool nextGuideway=RailDefinitionKind.IsElevatedGuideway(family,selected.Id);
                         if(elevatedGuideway||nextGuideway) {
                             if(elevatedGuideway&&nextGuideway)RailBridgeTypeApplication.ChangeGuidewayClass(RuntimeRoot,draft,selected);

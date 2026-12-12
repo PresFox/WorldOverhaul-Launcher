@@ -64,6 +64,10 @@ internal static class RailClassUiTests
             Check(railTile.IsEnabled, "Create content must open the rail class catalogue.");
             railTile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
+            var createClass = Controls<Button>().Single(b => b.Name == "RailClassCreateNew");
+            Check(!createClass.IsEnabled && createClass.IsEffectivelyVisible &&
+                createClass.GetVisualDescendants().OfType<TextBlock>().Any(label => label.Text == "(coming soon)"),
+                "The catalogue must not offer rail class creation.");
             if (entries.Any(RailClassLibrary.IsReadOnly))
             {
                 var viewMetro = Controls<Button>().Single(b => b.Name == "ViewRailClass_METRO");
@@ -345,6 +349,46 @@ internal static class RailClassUiTests
                 "The overview must list editable classes and read-only Metro.");
             foreach(var entry in entries)Check(Controls<Control>().Any(c=>Equals(ToolTip.GetTip(c),entry.Id)),"Shared labels must retain visible profile identity: "+entry.Id);
             Capture("rail-classes.png");
+            // A profile save is independent of the definition waiting behind the picker.
+            var concrete = entries.Single(e => e.Id == "CONVENTIONAL_CONCRETE");
+            string text = "$RAIL_CLASS " + concrete.Id + "\n$FORM SURFACE\n";
+            var pending = new DefinitionDraft(Path.Combine(root,"config/infrastructure"), "rails",
+                new InfrastructureDefinition("sample.ini", "Sample", "", "", false, text));
+            var pick = window.ChooseDefinitionRailClassAsync(window, pending, () => library.Load());
+            PumpUntil(() => window.OwnedWindows.Any(w => w.Name == "RailClassPicker"));
+            var selector = window.OwnedWindows.Single(w => w.Name == "RailClassPicker");
+            Button Action(Window owner, string name) => owner.GetVisualDescendants().OfType<Button>().Single(b => b.Name == name);
+            void Press(Window owner, string name) => Action(owner,name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Capture("rail-class-selector.png", selector);
+            var search = selector.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "RailClassSearch");
+            search.Text = "not-a-class";
+            Dispatcher.UIThread.RunJobs();
+            Check(!Action(selector,"EditSelectedRailClass").IsEnabled && !Action(selector,"SelectRailClass").IsEnabled,
+                "Hidden selections must not be editable or selectable.");
+            search.Text = "CONVENTIONAL";
+            Dispatcher.UIThread.RunJobs();
+            Press(selector,"EditSelectedRailClass");
+            PumpUntil(() => selector.OwnedWindows.Any(w => w.Name == "RailClassPickerEditor"));
+            var nested = selector.OwnedWindows.Single(w => w.Name == "RailClassPickerEditor");
+            Check(nested.Content is BasicRailClassEditor, "The selector opened a different editor.");
+            var nestedSpeed = nested.GetVisualDescendants().OfType<NumericUpDown>().Single(n => n.Name == "RailClass_MaxTrackSpeed");
+            nestedSpeed.Value -= 5;
+            Press(nested, "SaveRailClass");
+            PumpUntil(() => nested.OwnedWindows.Any(w => w.Title == "Save rail class"));
+            var saveDialog = nested.OwnedWindows.Single(w => w.Title == "Save rail class");
+            saveDialog.GetVisualDescendants().OfType<Button>().Single(b=>b.Classes.Contains("saveAction"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpUntil(() => !nested.IsVisible && Action(selector, "EditSelectedRailClass").IsEnabled ||
+                nested.GetVisualDescendants().OfType<CatalogueNotificationArea>().Any(c => c.IsVisible));
+            Check(!nested.IsVisible && selector.IsVisible && search.Text == "CONVENTIONAL" && pending.Text == text,
+                "A class save must return to the same filtered picker without changing its parent definition.");
+            var newSpeed = (double)nestedSpeed.Value!.Value;
+            Check(MainWindow.RailClassMaximumTrackSpeed(library.Load().Single(e=>e.Id==concrete.Id)) == newSpeed,
+                "Nested Save did not update the copied profile.");
+            Press(selector,"SelectRailClass");
+            PumpUntil(() => pick.IsCompleted);
+            Check(pick.GetAwaiter().GetResult() is {} picked && picked.Id == concrete.Id &&
+                MainWindow.RailClassMaximumTrackSpeed(picked) == newSpeed, "Picker returned a stale class after Save.");
             window.Close();Console.WriteLine("PASS: rail-class navigation, catalogue cards, combined section changes, persistent assembled preview, class Details, draft-only edits, cancel/discard preservation, basic operating limits, eight component pickers and editor renders. No live files or Steam/game calls.");return 0;
         }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
     }

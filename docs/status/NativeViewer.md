@@ -10,6 +10,15 @@ class opens for viewing only. It remains selectable for rail definitions. Save v
 and patches only the selected profile in `config/infrastructure/rails/profiles/rail_classes.ini`.
 The direct route is `worldOverhaul.exe --edit-asset rail_classes CONVENTIONAL_CONCRETE`.
 
+The class selectors for tracks, rail bridges and guideways open this same
+Basic/Advanced editor from Edit rail class. Saving a shared class returns to
+the filtered selector and refreshes the class choices. Selecting a different
+class still requires confirmation. Closing the selector refreshes the current
+definition's inherited values and preview without replacing the unsaved draft.
+Metro remains selectable with editing disabled. In Content creator mode the
+catalogue and selectors show a disabled Create new tile marked coming soon.
+The older Appearance/Details editor has no launcher entry point.
+
 Basic opens by default. Track includes the initial and maximum selectable curve
 radii. Both must be positive, and the maximum must cover the minimum and initial
 radii. Equipment shows sleeper and mast spacing. The editor preserves any

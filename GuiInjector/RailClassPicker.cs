@@ -32,17 +32,17 @@ public sealed partial class MainWindow
     }
 
     internal async Task<RailClassEntry?> ChooseDefinitionRailClassAsync(Window owner, DefinitionDraft draft,
-        IReadOnlyList<RailClassEntry> existing)
+        Func<IReadOnlyList<RailClassEntry>> load,
+        string emptyMessage = "No rail classes are installed. Check rails/profiles/rail_classes.ini.")
     {
-        var images = new List<Bitmap>();
+        var library = new RailClassLibrary(RuntimeRoot);
         string? currentId = draft.Get("RAIL_CLASS");
-        var current = existing.FirstOrDefault(entry => string.Equals(entry.Id, currentId, StringComparison.OrdinalIgnoreCase));
-        var choices = existing.Where(entry => string.IsNullOrWhiteSpace(currentId) || entry == current || SharesUpgradeCategory(entry, current))
-            .OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(entry => entry.Id, StringComparer.OrdinalIgnoreCase).ToArray();
-        RailClassEntry? selected = choices.FirstOrDefault(entry => string.Equals(entry.Id, draft.Get("RAIL_CLASS"), StringComparison.OrdinalIgnoreCase));
+        RailClassEntry[] choices = [];
+        RailClassEntry? selected = null;
+        bool editing = false;
         var dialog = new Window {
-            Name = "RailClassPicker", Title = "Choose rail class", Width = 1000, Height = 680,
+            // Fit the four regular classes alongside the creator tile on the standard launcher window.
+            Name = "RailClassPicker", Title = "Choose rail class", Width = Math.Min(1080, owner.ClientSize.Width), Height = 680,
             MinWidth = 480, MinHeight = 340, ShowInTaskbar = false, Icon = owner.Icon,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Brush.Parse("#F5EFE1")
         };
@@ -59,18 +59,26 @@ public sealed partial class MainWindow
         Grid.SetRow(status, 2); body.Children.Add(status);
         var cancel = EditorActionButton("Cancel", () => dialog.Close((RailClassEntry?)null));
         cancel.Name = "CancelRailClass"; cancel.IsCancel = true; cancel.Classes.Add("secondaryAction");
-        var apply = EditorActionButton("Select rail class", () => { if (selected != null) dialog.Close(selected); });
+        var apply = EditorActionButton("Select rail class", () => { if (!editing && selected != null) dialog.Close(selected); });
         apply.Name = "SelectRailClass"; apply.IsDefault = true; apply.Classes.Add("saveAction");
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, apply } };
+        var edit = new Button { Name = "EditSelectedRailClass", Content = "Edit rail class", Classes = { "editorAction" } };
+        UiAudience.SetMinimumMode(edit, LauncherMode.ContentEditor);
+        var footer = new Grid { ColumnDefinitions = new("Auto,*,Auto,Auto"), ColumnSpacing = 8 };
+        footer.Children.Add(edit);
+        Grid.SetColumn(cancel, 2); footer.Children.Add(cancel);
+        Grid.SetColumn(apply, 3); footer.Children.Add(apply);
         Grid.SetRow(footer, 3); body.Children.Add(footer);
         dialog.Content = body;
-        var tiles = new Dictionary<RailClassEntry, Button>();
+        var list = new CatalogueCardList<RailClassEntry>(cards, RailClassCreateCard());
         void Selection()
         {
-            bool visibleSelection = selected != null && cards.Children.Contains(tiles[selected]);
-            apply.IsEnabled = visibleSelection;
+            bool visibleSelection = selected != null && list.Find(selected) != null;
+            apply.IsEnabled = !editing && visibleSelection;
+            edit.IsEnabled = !editing && visibleSelection && !RailClassLibrary.IsReadOnly(selected!);
             status.Text = visibleSelection ? $"Selected: {selected!.Name} ({selected.Id})" : "Choose a compatible rail class.";
-            foreach (var (entry, tile) in tiles) {
+            if (visibleSelection && RailClassLibrary.IsReadOnly(selected!)) status.Text += " · View only";
+            foreach (var entry in choices) {
+                if (list.Find(entry) is not Button tile) continue;
                 bool active = entry == selected;
                 var frame = (Border)tile.Content!;
                 frame.BorderBrush = Brush.Parse(active ? "#365F79" : "#B6B39F");
@@ -80,32 +88,77 @@ public sealed partial class MainWindow
         }
         void Filter()
         {
-            cards.Children.Clear();
             string query = search.Text?.Trim() ?? "";
-            foreach (var entry in choices.Where(entry => entry.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) || entry.Id.Contains(query, StringComparison.OrdinalIgnoreCase)))
-                cards.Children.Add(tiles[entry]);
+            var matches = choices.Where(entry => entry.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                entry.Id.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+            list.Render(matches, Tile);
             scroll.Offset = default;
             Selection();
-            if (cards.Children.Count == 0) status.Text = choices.Length > 0 ? "No rail classes match this search." :
-                "No rail classes are available for this definition.";
+            if (matches.Length == 0) status.Text = choices.Length > 0 ? "No rail classes match this search." : emptyMessage;
+        }
+        Control Tile(RailClassEntry entry, List<Bitmap> images)
+        {
+            var groups = entry.VehicleGroup.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(RailGroupLabel).ToArray();
+            var frame = RailClassCard(entry, groups, images);
+            frame.BorderThickness = new(2);
+            var tile = new Button {
+                Name = "ClassPick_" + entry.Id, Content = frame, Padding = new(0), BorderThickness = new(0),
+                Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
+            };
+            AutomationProperties.SetName(tile, entry.Name + " (" + entry.Id + ")");
+            tile.Click += (_, _) => { selected = entry; Selection(); };
+            return tile;
+        }
+        void Reload(string? highlight)
+        {
+            var existing = load();
+            var current = existing.FirstOrDefault(entry => string.Equals(entry.Id, currentId, StringComparison.OrdinalIgnoreCase));
+            choices = existing.Where(entry => string.IsNullOrWhiteSpace(currentId) || entry == current || SharesUpgradeCategory(entry, current))
+                .OrderBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(entry => entry.Id, StringComparer.OrdinalIgnoreCase).ToArray();
+            selected = choices.FirstOrDefault(entry => string.Equals(entry.Id, highlight, StringComparison.OrdinalIgnoreCase));
+            Filter();
+        }
+        async Task EditSelected()
+        {
+            if (editing || !edit.IsEnabled || selected == null || busy || savingDefinition ||
+                UiAudience.CurrentMode < LauncherMode.ContentEditor || RailClassLibrary.IsReadOnly(selected)) return;
+            editing = true;
+            Selection();
+            string? notice = null;
+            try
+            {
+                var entry = selected;
+                if (!await OpenBasicRailClassEditor(library, entry, dialog)) return;
+                try { Reload(entry.Id); }
+                catch
+                {
+                    // The save succeeded but the list could not be rebuilt. A stale
+                    // class must not be sent back to the definition in that case.
+                    choices = [];
+                    selected = null;
+                    Filter();
+                    throw;
+                }
+                notice = selected == null ? "Saved. The class no longer fits this definition." :
+                    "Saved " + entry.Name + " (" + entry.Id + ").";
+            }
+            catch (Exception ex) { notice = ex.Message; }
+            finally
+            {
+                editing = false;
+                Selection();
+                if (notice != null) status.Text = notice;
+            }
         }
         try {
-            foreach (var entry in choices) {
-                var groups = entry.VehicleGroup.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(RailGroupLabel).ToArray();
-                var frame = RailClassCard(entry, groups, images);
-                frame.BorderThickness = new(2);
-                var tile = new Button {
-                    Name = "ClassPick_" + entry.Id, Content = frame, Padding = new(0), BorderThickness = new(0),
-                    Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
-                };
-                AutomationProperties.SetName(tile, entry.Name + " (" + entry.Id + ")");
-                tile.Click += (_, _) => { selected = entry; Selection(); };
-                tiles.Add(entry, tile);
-            }
+            edit.Click += async (_, _) => await EditSelected();
+            dialog.Closing += (_, e) => { if (editing) e.Cancel = true; };
             search.TextChanged += (_, _) => Filter();
-            Filter();
+            Reload(currentId);
+            if (choices.Length == 0) throw new IOException(emptyMessage);
             return await dialog.ShowDialog<RailClassEntry?>(owner);
-        } finally { foreach (var image in images) image.Dispose(); }
+        } finally { list.Release(); }
     }
 }

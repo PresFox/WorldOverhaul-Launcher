@@ -80,7 +80,7 @@ public sealed partial class MainWindow
             try { await OpenBasicRailClassEditor(library, entry); }
             catch (Exception ex) { Report(ex.Message); }
         }
-        var list = new CatalogueCardList<RailClassEntry>(cards, null);
+        var list = new CatalogueCardList<RailClassEntry>(cards, RailClassCreateCard());
         releaseCatalogueCards = list.Release;
 
         void RenderCards()
@@ -119,6 +119,14 @@ public sealed partial class MainWindow
         };
         ConfigureCatalogueSort(sort, state, ["Name", "Gauge"], RenderCards);
         Refresh();
+    }
+
+    static Control RailClassCreateCard()
+    {
+        var card = CatalogueCreateCard(null);
+        card.Name = "RailClassCreateNew";
+        AutomationProperties.SetName(card, "Create new rail class (coming soon)");
+        return card;
     }
 
     private static string RailGroupLabel(string token) => token.Equals("HSR", StringComparison.OrdinalIgnoreCase) ? "HSR" : CoreFriendly(token);

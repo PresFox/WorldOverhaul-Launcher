@@ -66,6 +66,9 @@ internal static class RailDefinitionEditorTests
                 string relative=match.Groups[1].Value,source=Configuration.Within(media,relative);if(File.Exists(source))CopyFile(source,Configuration.Within(copyMedia,relative));
             }
         SelfTests.SuppressSteamRefresh=true;SelfTests.SuppressRemoteFeeds=true;
+        var initialUiMode=UiAudience.CurrentMode;
+        InjectorConfiguration.LoadOrCreate(copyRuntime).SaveUiMode(LauncherMode.ContentCreator);
+        UiAudience.SetCurrentMode(LauncherMode.ContentCreator);
         Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions {UseHeadlessDrawing=false}).SetupWithoutStarting();
         var passed=new List<object>();var failures=new List<string>();
         string profile=Path.Combine(root,"rails/profiles/rail_classes.ini"),profileHash=Hash(profile);
@@ -124,6 +127,49 @@ internal static class RailDefinitionEditorTests
                         Check(available.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expected),
                             "Rail picker choices do not match the selected class's upgrade category.");
                         if(elevated)Check(available.SequenceEqual(new[]{currentClass.Id}),"Guideway picker must show only its own class.");
+
+                        // The class edit action belongs to the shared track/bridge class picker.
+                        // Exercise it with an explicitly selected, compatible non-Metro profile,
+                        // then cancel the nested edit and verify both layers of draft state.
+                        var previousMode=UiAudience.CurrentMode;
+                        string profileBefore=Hash(profile);
+                        try {
+                            var create=Named<Control>(picker,"RailClassCreateNew");
+                            Check(UiAudience.GetMinimumMode(create)==LauncherMode.ContentCreator&&Shown(create)&&!create.IsEnabled&&
+                                Controls<TextBlock>(create).Any(text=>text.Text=="(coming soon)"),
+                                "Create-new rail class tile must be visible to ContentCreator and disabled as Coming soon.");
+                            UiAudience.SetCurrentMode(LauncherMode.Player);Pump();
+                            Check(!Shown(create),"Create-new rail class tile leaked into Player mode.");
+                            UiAudience.SetCurrentMode(LauncherMode.ContentEditor);Pump();
+                            Check(Shown(Named<Control>(picker,"RailClassCreateNew"))==false,
+                                "Create-new rail class tile leaked into ContentEditor mode.");
+                            var edit=Named<Button>(picker,"EditSelectedRailClass");
+                            Check(UiAudience.GetMinimumMode(edit)==LauncherMode.ContentEditor,
+                                "Rail class Edit action must be available to ContentEditor.");
+                            string editableClass=available.First(id=>id!="METRO");
+                            Click(Named<Button>(picker,"ClassPick_"+editableClass));
+                            Check(edit.IsEnabled,"Edit remained disabled for a selected compatible non-Metro class.");
+                            Click(edit);
+                            Wait(()=>picker.OwnedWindows.Any(w=>w.Name=="RailClassPickerEditor"),
+                                "The shared class picker did not open its nested class editor.");
+                            var classEditor=picker.OwnedWindows.Single(w=>w.Name=="RailClassPickerEditor");
+                            Check(Named<Control>(classEditor,"RailClassEditor") is BasicRailClassEditor&&
+                                Named<TabControl>(classEditor,"RailClassSettingsTabs").ItemCount==2&&
+                                Named<Button>(classEditor,"CancelRailClass")!=null&&Named<Button>(classEditor,"SaveRailClass")!=null,
+                                "Nested picker editor did not contain the existing Basic/Advanced editor controls.");
+                            var radius=Named<NumericUpDown>(classEditor,"RailClass_MinimumRadius");
+                            radius.Value=(radius.Value??40)+1;Pump();
+                            Click(Named<Button>(classEditor,"CancelRailClass"));
+                            Wait(()=>classEditor.OwnedWindows.Any(w=>w.Title=="Unsaved changes"),"Missing nested discard guard.");
+                            Click(Controls<Button>(classEditor.OwnedWindows.Single(w=>w.Title=="Unsaved changes"))
+                                .Single(b=>b.Content as string=="Discard changes"));
+                            Wait(()=>!classEditor.IsVisible,"Nested rail class editor did not cancel.");
+                            Check(picker.IsVisible&&Named<TextBlock>(picker,"RailClassPickerSelection").Text?.Contains(editableClass,StringComparison.Ordinal)==true,
+                                "Cancelling nested edit did not return to the picker with its selection intact.");
+                            Check(Summary(Named<Control>(window,"RailClassSummary"))==originalSummary&&
+                                Named<TextBox>(window,"DefinitionName").Text==draftName&&Hash(profile)==profileBefore,
+                                "Cancelling nested edit changed the pending definition, selected class, or profile file.");
+                        } finally { UiAudience.SetCurrentMode(previousMode);Pump(); }
                         Click(Named<Button>(picker,"ClassPick_"+selectedClass));
                         Check(Summary(Named<Control>(window,"RailClassSummary"))==originalSummary,"Picker selection changed the draft before confirmation. Before: "+originalSummary+"; after: "+Summary(Named<Control>(window,"RailClassSummary")));
                         Click(Named<Button>(picker,"CancelRailClass"));Wait(()=>!picker.IsVisible,"Rail class picker did not cancel.");
@@ -304,6 +350,7 @@ internal static class RailDefinitionEditorTests
                 passed.Add(TestBridgeWidth(root,copyRuntime,sources.Single(s=>s.Sample.Id=="rail_bridge").Source));
             }catch(Exception error){failures.Add("rail_bridge width: "+error.Message);Console.WriteLine("FAIL rail_bridge width: "+error);}
         }finally {
+            UiAudience.SetCurrentMode(initialUiMode);
             var changed=protectedFiles.Where(p=>!File.Exists(p.Key)||Hash(p.Key)!=p.Value).Select(p=>new {path=p.Key,before=p.Value,after=File.Exists(p.Key)?Hash(p.Key):null}).ToArray();
             if(changed.Length>0) {
                 File.WriteAllText(Path.Combine(output,"changed-inputs.json"),JsonSerializer.Serialize(changed,new JsonSerializerOptions {WriteIndented=true}));

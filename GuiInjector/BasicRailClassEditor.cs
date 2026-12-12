@@ -5,23 +5,68 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.Injector;
 
 public sealed partial class MainWindow
 {
-    internal async Task OpenBasicRailClassEditor(RailClassLibrary library, RailClassEntry entry, bool headless = false)
+    internal async Task<bool> OpenBasicRailClassEditor(RailClassLibrary library, RailClassEntry entry, Window? picker = null)
     {
         using var draft = library.EditBasic(entry);
-        await ShowCatalogueWorkspace(Create, editor => editor.Dirty, _ => savingDefinition, RailClassOverview);
+        Window host = this;
+        bool savedProfile = false;
+        if (picker == null)
+        {
+            await ShowCatalogueWorkspace(Create, editor => editor.Dirty, _ => savingDefinition, RailClassOverview);
+            return savedProfile;
+        }
+
+        // A definition can already own the main window and its unsaved-change
+        // guard. Keep that workspace intact until the picker returns.
+        if (UiAudience.CurrentMode < LauncherMode.ContentEditor || RailClassLibrary.IsReadOnly(entry)) return false;
+        host = new CatalogueEditorWindow
+        {
+            Name = "RailClassPickerEditor", Title = "Edit rail class — " + entry.Id, Icon = picker.Icon,
+            Background = Brush.Parse("#F0E9D8"), Foreground = Brush.Parse("#302D26"), FontSize = 14
+        };
+        bool discard = false, asking = false;
+        using var page = Create(host.Close, host.Close);
+        host.Content = page;
+        NativeViewerViewport.SetCloseEditorOnInitializationFailure(page, () => { discard = true; host.Close(); });
+        host.Closing += (_, e) =>
+        {
+            if (savedProfile || discard) return;
+            if (savingDefinition || asking) { e.Cancel = true; return; }
+            if (!page.Dirty) return;
+            e.Cancel = true;
+            _ = ConfirmDiscard();
+        };
+        await host.ShowDialog(picker);
+        return savedProfile;
+
+        async Task ConfirmDiscard()
+        {
+            asking = true;
+            try
+            {
+                if (await ConfirmCoreAction(host, "Unsaved changes", "Discard your rail class changes?", "Discard changes"))
+                {
+                    discard = true;
+                    host.Close();
+                }
+            }
+            finally { asking = false; }
+        }
 
         BasicRailClassEditor Create(Action saved, Action cancel)
         {
-            var preview = new RailClassAssetPreview(draft, gameRoot, headless, message => log.Write(message), basic: true);
+            var preview = new RailClassAssetPreview(draft, gameRoot, ReviewDefinitionExports, message => log.Write(message), basic: true);
             var save = EditorAsyncButton("Save", async () =>
             {
-                if (savingDefinition || busy || Content is not BasicRailClassEditor editor || !editor.CheckValues()) return;
-                if (!await ConfirmCoreAction(this, "Save rail class",
+                if (savingDefinition || busy || host.Content is not BasicRailClassEditor editor || !editor.CheckValues()) return;
+                if (picker != null && UiAudience.CurrentMode < LauncherMode.ContentEditor) return;
+                if (!await ConfirmCoreAction(host, "Save rail class",
                     "Every track and bridge using this class will use the new settings on the next game launch. Save changes?",
                     "Save", "saveAction")) return;
                 savingDefinition = true;
@@ -29,8 +74,9 @@ public sealed partial class MainWindow
                 try
                 {
                     await library.SaveBasicAsync(draft);
+                    savedProfile = true;
                     saved();
-                    SetStatus("Rail class saved. Changes apply on the next game launch.");
+                    if (picker == null) SetStatus("Rail class saved. Changes apply on the next game launch.");
                 }
                 catch (Exception error)
                 {

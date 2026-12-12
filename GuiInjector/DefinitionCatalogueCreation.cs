@@ -78,16 +78,15 @@ public sealed partial class MainWindow
                         string? DonorClass(InfrastructureDefinition definition) =>
                             InfrastructureDefinitions.Directives(definition.Original)
                                 .FirstOrDefault(directive => directive.Key == "$RAIL_CLASS").Value;
-                        var classes = new RailClassLibrary(RuntimeRoot).Load()
+                        IReadOnlyList<RailClassEntry> LoadClasses() => new RailClassLibrary(RuntimeRoot).Load()
                             .Where(entry => RailDefinitionKind.IsGuidewayClass(entry.Id) == guideway &&
                                 RailClassSupportsDefinition(entry, pending) &&
                                 (type == null
                                     ? donors.Any(definition => string.Equals(DonorClass(definition), entry.Id, StringComparison.OrdinalIgnoreCase))
                                     : RailBridgeTypeApplication.SupportsRailClass(type, entry.Id))).ToArray();
-                        if (classes.Length == 0) throw new IOException(guideway
+                        var railClass = await ChooseDefinitionRailClassAsync(this, pending, LoadClasses, guideway
                             ? "No guideway template with a compatible maglev or monorail class is installed."
                             : "No rail class fits this bridge type. Choose another bridge type.");
-                        var railClass = await ChooseDefinitionRailClassAsync(this, pending, classes);
                         if (railClass == null || !CanContinue() || busy) return;
                         if (type != null)
                             pending = RailBridgeCreation.New(pending, type, railClass);

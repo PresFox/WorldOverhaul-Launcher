@@ -255,7 +255,7 @@ public sealed partial class MainWindow
         return button;
     }
 
-    internal static Control CatalogueCreateCard(Action create)
+    internal static Control CatalogueCreateCard(Action? create)
     {
         var plus = CatalogueText("+", 31, "#FFFFFF");
         plus.TextAlignment = TextAlignment.Center;
@@ -276,7 +276,14 @@ public sealed partial class MainWindow
         };
         UiAudience.SetMinimumMode(button, LauncherMode.ContentCreator);
         AutomationProperties.SetName(button, "Create new definition");
-        button.Click += (_, _) => create();
+        if (create != null) button.Click += (_, _) => create();
+        else
+        {
+            button.IsEnabled = false;
+            var soon = CatalogueText("(coming soon)", 13, "#526553");
+            soon.TextAlignment = TextAlignment.Center;
+            ((StackPanel)button.Content).Children.Add(soon);
+        }
         return button;
     }
 
