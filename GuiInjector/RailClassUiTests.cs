@@ -77,6 +77,27 @@ internal static class RailClassUiTests
             bool? initialCrossing = crossing.IsChecked;
             crossing.IsChecked = !initialCrossing;
             Check(save.IsEnabled && File.ReadAllText(path) == original, "Building crossing changes must stay in the draft.");
+            var settingsTabs = Controls<TabControl>().Single(t => t.Name == "RailClassSettingsTabs");
+            var sharedPreview = Controls<RailClassAssetPreview>().Single();
+            Check(settingsTabs.SelectedIndex == 0 && settingsTabs.Items.Count == 2, "Open on Basic.");
+            settingsTabs.SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            var advanced = Controls<ScrollViewer>().Single(s => s.Name == "RailClassAdvancedSettings");
+            var readout = advanced.GetVisualDescendants().OfType<TextBlock>()
+                .Where(t => t.Name?.StartsWith("RailClassAdvanced_") == true).ToDictionary(t => t.Name!, t => t.Text);
+            Check(advanced.IsEffectivelyVisible && !speed.IsEffectivelyVisible &&
+                !advanced.GetVisualDescendants().Any(c => c is TextBox or NumericUpDown or CheckBox or ComboBox) &&
+                readout.Count == 40 && readout["RailClassAdvanced_GAUGE"] == SettingsTokens.Read(entries[0].Block, "GAUGE") &&
+                readout["RailClassAdvanced_REQUIRED_PHASE"] == string.Join(Environment.NewLine, entries[0].RequiredPhases) &&
+                readout["RailClassAdvanced_ADHESION"] == (SettingsTokens.Read(entries[0].Block, "ADHESION") ?? "—"),
+                "Advanced must show the authored values without editing them.");
+            Check(sharedPreview.IsEffectivelyVisible && save.IsEnabled, "Advanced lost the preview or pending changes.");
+            Capture("rail-class-advanced.png");
+            settingsTabs.SelectedIndex = 0;
+            Dispatcher.UIThread.RunJobs();
+            Check(!advanced.IsEffectivelyVisible && speed.IsEffectivelyVisible && crossing.IsChecked != initialCrossing &&
+                ReferenceEquals(Controls<RailClassAssetPreview>().Single(), sharedPreview) && File.ReadAllText(path) == original,
+                "Switching tabs changed the preview, draft or file.");
             crossing.IsChecked = initialCrossing;
             Check(!save.IsEnabled, "Restoring the original crossing setting must leave the profile unchanged.");
             var tables = Controls<RailClassPreviewTables>().Single();

@@ -10,7 +10,14 @@ width and construction without a track builder stay as authored. Save validates
 and patches only the selected profile in `config/infrastructure/rails/profiles/rail_classes.ini`.
 The direct route is `worldOverhaul.exe --edit-asset rail_classes CONVENTIONAL_CONCRETE`.
 
-The two panels sit side by side above the viewer. Edit on each surface row
+Basic opens by default. Advanced shows 40 additional read-only rail class
+settings grouped by purpose. Hovering over a row shows its INI token. A dash
+means the directive is absent. Switching tabs preserves the draft and camera.
+The nine train dynamics values are optional and absent from the seven current
+profiles. Infrastructure supports them, but the launcher's native reader has
+no matching directives yet.
+
+On Basic, two panels sit side by side above the viewer. Edit on each surface row
 chooses an installed sleeper model, rail material, ballast, rail texture or
 sleeper material. Catenary and signal sets each have an Edit button beside
 their lateral offset. Select applies the highlighted set to the draft. Cancel

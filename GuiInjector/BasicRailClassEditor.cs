@@ -73,10 +73,11 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
         RowDefinitions = new("Auto,Auto,Auto,*,*");
         RowSpacing = DefinitionEditorHeader.ContentSpacing;
         SetIsSharedSizeScope(this, true);
-        var heading = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        heading.Children.Add(new TextBlock { Text = "Rail class", FontSize = 21, FontWeight = FontWeight.SemiBold });
-        heading.Children.Add(new TextBlock { Text = draft.Id, FontSize = 13, Foreground = Brush.Parse("#555D50") });
-        Children.Add(new DefinitionEditorHeader.Bar(heading, null, DefinitionEditorHeader.Actions(cancel, save, alignWithTabs: true)));
+        var tabs = DefinitionEditorHeader.TabStrip("RailClassSettingsTabs",
+            DefinitionEditorHeader.Tab("Basic", "RailClassBasicTab", shareButtonWidth: true),
+            DefinitionEditorHeader.Tab("Advanced", "RailClassAdvancedTab", shareButtonWidth: true));
+        Children.Add(new DefinitionEditorHeader.Bar(tabs, null,
+            DefinitionEditorHeader.Actions(cancel, save, alignWithTabs: true), allowWrap: true));
         SetRow(messages, 1);
         Children.Add(messages);
 
@@ -115,6 +116,22 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
         preview.AssetsLoaded += assets.ShowAssets;
         SetRow(assets, 3);
         Children.Add(assets);
+        var advanced = new ScrollViewer { Name = "RailClassAdvancedSettings", IsVisible = false,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        SetRow(advanced, 2);
+        SetRowSpan(advanced, 2);
+        Children.Add(advanced);
+        tabs.SelectionChanged += (_, _) =>
+        {
+            bool showAdvanced = tabs.SelectedIndex == 1;
+            if (showAdvanced == advanced.IsVisible) return;
+            if (showAdvanced) advanced.Content ??= RailClassAdvancedSettings.Build(draft.Block, className);
+            // Reserve the Basic settings row so the shared viewport never
+            // moves or refits the user's camera when switching tabs.
+            RowDefinitions[2].Height = showAdvanced ? new GridLength(scroll.Bounds.Height) : GridLength.Auto;
+            scroll.IsVisible = assets.IsVisible = !showAdvanced;
+            advanced.IsVisible = showAdvanced;
+        };
         SetRow(preview, 4);
         Children.Add(preview);
         save.IsEnabled = false;
