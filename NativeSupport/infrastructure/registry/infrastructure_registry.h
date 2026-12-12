@@ -475,6 +475,19 @@ struct RailMetroGeometry {
     float stripOuterOffsetMeters{1.95f};
 };
 
+// Optional profile data. The editor validates this even when the game runs
+// with its own train dynamics. An omitted setting is distinct from zero.
+struct RailDynamicsDefinition {
+    std::optional<float> adhesion;
+    std::optional<float> rollingResistanceA, rollingResistanceB;
+    std::optional<float> airDrag;
+    std::optional<float> curveTolerance;
+    std::optional<float> servicePassengerBrake, serviceFreightBrake;
+    std::optional<float> emergencyBrake;
+    std::optional<float> stationSpeedKmh, stopReleaseSpeedKmh;
+    std::optional<float> gradeForce;
+};
+
 struct RailClassDefinition {
     std::wstring internalName;
     // Optional authored builder label; distinct class IDs may share this label.
@@ -534,6 +547,7 @@ struct RailClassDefinition {
     // Case-normalized authoring category; empty when unspecified.
     std::wstring upgradeCategory;
     RailMetroGeometry metroGeometry;
+    RailDynamicsDefinition dynamics;
     std::vector<ConstructionPhase> catalogueConstruction;
 };
 

@@ -12,18 +12,20 @@ The direct route is `worldOverhaul.exe --edit-asset rail_classes CONVENTIONAL_CO
 
 Basic opens by default. Track includes the initial and maximum selectable curve
 radii. Both must be positive, and the maximum must cover the minimum and initial
-radii. Equipment can select an installed wire material. The editor leaves the
-track builder bypass, badge and tutorial directives untouched and hides them.
+radii. Equipment shows sleeper and mast spacing. The editor preserves any
+legacy track builder bypass, badge and tutorial directives without displaying them.
 Advanced shows 34 additional read-only rail class
 settings grouped by purpose. Hovering over a row shows its INI token. A dash
 means the directive is absent. Switching tabs preserves the draft and camera.
-The nine train dynamics values are optional and absent from the seven current
-profiles. Infrastructure supports them, but the launcher's native reader has
-no matching directives yet.
+The seven standard classes provide all nine optional train dynamics directives.
+The viewer and definition validator check the same ranges and argument counts
+as Infrastructure. A single service brake rate applies to passenger and freight
+trains. Advanced shows the authored values even with rail dynamics disabled.
 
 On Basic, two panels sit side by side above the viewer. Edit on each surface row
 chooses an installed sleeper model, rail material, ballast, rail texture or
-sleeper material. Catenary and signal sets each have an Edit button beside
+sleeper material. The Railway wires row in the same Component table opens the
+wire material selector. Catenary and signal sets each have an Edit button beside
 their lateral offset. Select applies the highlighted set to the draft. Cancel
 leaves it alone. Default for signals restores inheritance from Infrastructure.
 The Bridges panel lets users allow crossing over buildings. It shows the class
@@ -45,8 +47,10 @@ controls were checked on concrete, monorail, narrow gauge and metro. Only metro
 produced the wall and strip layers in those runs. On a copied concrete profile,
 choosing wooden sleepers changed the rendered model and increasing the signal
 offset by 0.2 m moved all four signals. Save and reopen preserved just those
-edits, the two curve radius changes, a speed change and the explicit signal pack. The launcher rail class
-UI and editor-token tests also passed.
+edits, the two curve radius changes, a speed change and the explicit signal pack.
+The launcher rail class UI, editor-token and native profile tests passed.
+The offline Infrastructure registry test read 77 dynamics fields from each of
+the standard and gameDev profiles. The checks did not enable train dynamics.
 
 ## Railway crossing catalogue editor (12 December 2026)
 

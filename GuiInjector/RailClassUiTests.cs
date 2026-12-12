@@ -82,9 +82,11 @@ internal static class RailClassUiTests
             Check(settingsTabs.SelectedIndex == 0 && settingsTabs.Items.Count == 2, "Open on Basic.");
             var initial = Controls<NumericUpDown>().Single(n => n.Name == "RailClass_InitialCurveRadius");
             var maximum = Controls<NumericUpDown>().Single(n => n.Name == "RailClass_MaximumSelectableRadius");
-            Check(initial.IsEffectivelyVisible && maximum.IsEffectivelyVisible &&
-                Controls<Button>().Single(b => b.Name == "RailClassEdit_WIRE_MATERIAL").IsEffectivelyVisible,
-                "Both radii and wire material belong on Basic.");
+            Check(initial.IsEffectivelyVisible && maximum.IsEffectivelyVisible, "Both radii belong on Basic.");
+            var components = Controls<ScrollViewer>().Single(s => s.Name == "RailClassAppearanceTable");
+            Check(components.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Railway wires") &&
+                Controls<Button>().Single(b => b.Name == "RailClassEdit_WIRE_MATERIAL") is { IsEffectivelyVisible: true } wire &&
+                wire.GetVisualAncestors().Contains(components), "Railway wires must be editable in the component table.");
             decimal? originalMaximum = maximum.Value;
             maximum.Value = initial.Value - 1;
             Check(!save.IsEnabled, "An initial curve radius above the maximum was accepted.");
@@ -116,7 +118,7 @@ internal static class RailClassUiTests
             Check(Controls<ScrollViewer>().Count(s => s.IsEffectivelyVisible &&
                 s.Name is "RailClassAppearanceTable" or "RailClassPacksTable") == 2, "Both asset panels must be visible.");
             Check(tables.GetVisualDescendants().OfType<Button>().Count(b => b.Name?.StartsWith("RailClassEdit_")==true &&
-                b.IsEnabled) == 7, "Each appearance and equipment row needs a working Edit button.");
+                b.IsEnabled) == 8, "Each appearance and equipment row needs a working Edit button.");
             Check(Controls<NumericUpDown>().Count(n => n.Name is "RailClass_CatenaryOffset" or "RailClass_SignalPostLateral" &&
                 n.GetVisualAncestors().Contains(tables)) == 2, "Both lateral offsets belong with the pack selectors.");
             foreach (string key in new[] { "CATANARY_SET", "SIGNAL_MODEL" })

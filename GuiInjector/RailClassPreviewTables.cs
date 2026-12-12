@@ -12,9 +12,9 @@ namespace WorldOverhaul.Injector;
 internal sealed class RailClassPreviewTables : Grid
 {
     readonly TextBlock era = Label("Mid era");
-    readonly ScrollViewer appearance = Table("RailClassAppearanceTable");
+    readonly Grid components = Appearance();
+    readonly int fixedRows;
     readonly bool guideway;
-    internal Control WireMaterial { get; }
 
     internal RailClassPreviewTables(string runtime, RailClassLibrary library, RailClassDraft draft,
         NumericUpDown? mastOffset, NumericUpDown signalOffset, Action changed)
@@ -22,6 +22,8 @@ internal sealed class RailClassPreviewTables : Grid
         guideway = draft.Settings.GetValueOrDefault("FORM_SUPPORT") == "BRIDGE";
         ColumnDefinitions = new("2*,3*");
         ColumnSpacing = 10;
+        var appearance = Table("RailClassAppearanceTable");
+        appearance.Content = components;
         Children.Add(appearance);
         var packs = Table("RailClassPacksTable");
         SetColumn(packs, 1);
@@ -31,7 +33,6 @@ internal sealed class RailClassPreviewTables : Grid
         using var catalogue = new RailClassAssets(runtime, draft);
         if (!guideway)
         {
-            var rows = Appearance();
             foreach (var (key, label) in new[] {
                 ("SLEEPER_MODEL", "Sleepers"), ("RAIL_MATERIAL", "Rails"), ("BALLAST_MATERIAL", "Ballast"),
                 ("RAIL_TEXTURE", "Rail surface"), ("SLEEPER_MATERIAL", "Sleeper surface") })
@@ -67,13 +68,13 @@ internal sealed class RailClassPreviewTables : Grid
                     picker.IsVisible = false;
                     source.IsVisible = true;
                 };
-                Row(rows, Label(label), new Grid { Children = { source, picker } }, edit);
+                Row(components, Label(label), new Grid { Children = { source, picker } }, edit);
             }
-            appearance.Content = rows;
         }
 
-        WireMaterial = Pack("WIRE_MATERIAL", "Wire material");
-        WireMaterial.Margin = new Thickness(0, 4, 0, 0);
+        var wire = Selector("WIRE_MATERIAL", "Wire material");
+        Row(components, Label("Railway wires"), wire.Source, wire.Edit);
+        fixedRows = components.RowDefinitions.Count;
         var equipment = new Grid { ColumnDefinitions = new("*,172"), Background = Edge,
             RowSpacing = 1, ColumnSpacing = 1 };
         era.HorizontalAlignment = HorizontalAlignment.Right;
@@ -84,6 +85,14 @@ internal sealed class RailClassPreviewTables : Grid
         packs.Content = equipment;
 
         Control Pack(string key, string label)
+        {
+            var (source, edit) = Selector(key, label);
+            SetColumn(edit, 1);
+            return Field(label, new Grid { ColumnDefinitions = new("*,74"), ColumnSpacing = 8,
+                MinHeight = 32, Children = { source, edit } });
+        }
+
+        (TextBlock Source, Button Edit) Selector(string key, string label)
         {
             var (options, active, available, error) = Choices(key);
             var source = Label(active?.Name ?? "Unavailable");
@@ -98,9 +107,7 @@ internal sealed class RailClassPreviewTables : Grid
                 active = selection;
                 Apply(key, source, selection);
             };
-            SetColumn(edit, 1);
-            return Field(label, new Grid { ColumnDefinitions = new("*,74"), ColumnSpacing = 8,
-                MinHeight = 32, Children = { source, edit } });
+            return (source, edit);
         }
 
         void Apply(string key, TextBlock source, RailClassAssetOption selection)
@@ -182,17 +189,21 @@ internal sealed class RailClassPreviewTables : Grid
     {
         era.Text = char.ToUpperInvariant(selectedEra[0]) + selectedEra[1..] + " era";
         if (!guideway || !reply.TryGetProperty("railAssets", out var assets)) return;
-        // Deck and tower models belong to the guideway definition, outside
-        // the five surface selectors of a ground class.
-        var rows = Appearance();
+        // Refresh only the preview's deck and tower rows. The authored wire
+        // selection belongs to the class and survives a change of era.
+        while (components.RowDefinitions.Count > fixedRows)
+        {
+            components.Children.RemoveRange(components.Children.Count - components.ColumnDefinitions.Count,
+                components.ColumnDefinitions.Count);
+            components.RowDefinitions.RemoveAt(components.RowDefinitions.Count - 1);
+        }
         foreach (var item in assets.EnumerateArray())
         {
             string? role = item.GetProperty("role").GetString();
             if (role is not ("guideway" or "tower")) continue;
             string file = Path.GetFileName(item.GetProperty("model").GetString()!);
-            Row(rows, Label(role == "tower" ? "End tower" : "Guideway"), Label(file), Label(""));
+            Row(components, Label(role == "tower" ? "End tower" : "Guideway"), Label(file), Label(""));
         }
-        appearance.Content = rows;
     }
 
     static readonly IBrush Edge = Brush.Parse("#C9C0AB"), Header = Brush.Parse("#E5DDC8"),

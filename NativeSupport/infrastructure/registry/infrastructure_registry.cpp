@@ -821,6 +821,47 @@ const Directive* First(const std::vector<Directive>& directives, std::wstring_vi
 
 #include "registry/family_profile_parser.inl"
 
+// Return false only for directives handled by the rest of the profile reader.
+bool ReadRailDynamics(const Directive& directive, RailDynamicsDefinition& d, bool& invalid,
+    const fs::path& path, const std::wstring& className, std::vector<RegistryIssue>& issues) {
+    const auto& token = directive.token;
+    const auto& args = directive.arguments;
+    auto reject = [&](const wchar_t* reason) {
+        Issue(issues, path, directive.line, className + L" -> $" + token + L" " + reason);
+        invalid = true;
+    };
+    auto scalar = [&](std::optional<float>& field, bool allowZero, bool fraction = false) {
+        const auto value = args.size() == 1 ? ParseFloat(args[0]) : std::nullopt;
+        if (field) reject(L"may occur only once");
+        else if (!value || (allowZero ? *value < 0 : *value <= 0) || (fraction && *value > 1))
+            reject(fraction ? L"expects a number above zero and at most one" :
+                allowZero ? L"expects one nonnegative number" : L"expects one positive number");
+        else field = *value;
+    };
+    if (token == L"ADHESION") scalar(d.adhesion, false);
+    else if (token == L"AIR_DRAG") scalar(d.airDrag, true);
+    else if (token == L"CURVE_TOLERANCE") scalar(d.curveTolerance, false, true);
+    else if (token == L"EMERGENCY_BRAKE") scalar(d.emergencyBrake, false);
+    else if (token == L"STATION_SPEED") scalar(d.stationSpeedKmh, false);
+    else if (token == L"STOP_RELEASE_SPEED") scalar(d.stopReleaseSpeedKmh, false);
+    else if (token == L"GRADE_FORCE") scalar(d.gradeForce, true);
+    else if (token == L"ROLLING_RESISTANCE") {
+        const auto a = args.size() == 2 ? ParseFloat(args[0]) : std::nullopt;
+        const auto b = args.size() == 2 ? ParseFloat(args[1]) : std::nullopt;
+        if (d.rollingResistanceA) reject(L"may occur only once");
+        else if (!a || !b || *a < 0 || *b < 0) reject(L"expects two nonnegative coefficients");
+        else { d.rollingResistanceA = *a; d.rollingResistanceB = *b; }
+    } else if (token == L"SERVICE_BRAKE") {
+        const auto passenger = args.empty() ? std::nullopt : ParseFloat(args[0]);
+        const auto freight = args.size() == 2 ? ParseFloat(args[1]) : passenger;
+        if (d.servicePassengerBrake) reject(L"may occur only once");
+        else if (args.size() > 2 || !passenger || !freight || *passenger <= 0 || *freight <= 0)
+            reject(L"expects a positive passenger brake rate and an optional positive freight rate");
+        else { d.servicePassengerBrake = *passenger; d.serviceFreightBrake = *freight; }
+    } else return false;
+    return true;
+}
+
 bool LoadRailClasses(const fs::path& path, std::vector<RailClassDefinition>& output,
     std::vector<RegistryIssue>& issues) {
     // Rail profiles are independent blocks. Preserve malformed-line markers so
@@ -1147,6 +1188,8 @@ bool LoadRailClasses(const fs::path& path, std::vector<RailClassDefinition>& out
             }
             continue;
         }
+        if (active && ReadRailDynamics(directive, active->value.dynamics, active->invalid,
+                path, active->value.internalName, issues)) continue;
         if (!active || directive.arguments.size() != 1) {
             Issue(issues, path, directive.line,
                 (active ? active->value.internalName + L" -> " : L"") +

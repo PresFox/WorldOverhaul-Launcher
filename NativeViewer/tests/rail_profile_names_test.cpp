@@ -1,4 +1,5 @@
 #include "registry/tests/registry_test_fixture.h"
+#include "registry/offline_content.h"
 
 #include <algorithm>
 #include <cmath>
@@ -94,6 +95,50 @@ void valid_names_and_legacy() {
         "Reading display labels allocated/wrote persistent identity state");
 }
 
+void optional_dynamics_survive_preview_and_validation() {
+    RegistryFixture fixture;
+    auto text = profile("CONCRETE", "$NAME Standard\n"
+        "# Resistance and braking\n"
+        "$ADHESION 0.30\n$ROLLING_RESISTANCE 10 0.10\n$AIR_DRAG 0.5\n$GRADE_FORCE 1\n"
+        "$CURVE_TOLERANCE 0.50\n$SERVICE_BRAKE 0.9 0.5\n$EMERGENCY_BRAKE 1.4\n"
+        "$STATION_SPEED 60\n$STOP_RELEASE_SPEED 15\n");
+    const std::string bypass = "$CONSTRUCTION_WITHOUT_TRACK_BUILDER 0\n";
+    text.erase(text.find(bypass), bypass.size());
+    auto result = build(fixture, text + profile("BEAM", "$ROLLING_RESISTANCE 0 0.20\n$SERVICE_BRAKE 1.2\n") +
+        profile("LEGACY", ""));
+    require(result.registry && result.registry->RailClasses().size() == 3, "Dynamics lost a valid rail class");
+    const auto* concrete = result.registry->FindRailClass(L"CONCRETE");
+    require(concrete && !concrete->constructionWithoutTrackBuilder && concrete->badgeFilename.empty(),
+        "Omitted badge or construction switch changed defaults");
+    const auto preview = reg::ReadRailClassPreviewProfile(
+        fixture.root / "config/rails/profiles/rail_classes.ini", L"CONCRETE");
+    for (const auto* d : {&concrete->dynamics, &preview.dynamics}) {
+        require(d->adhesion == .30f && d->rollingResistanceA == 10 && d->rollingResistanceB == .10f &&
+            d->airDrag == .5f && d->curveTolerance == .5f && d->servicePassengerBrake == .9f &&
+            d->serviceFreightBrake == .5f && d->emergencyBrake == 1.4f && d->stationSpeedKmh == 60 &&
+            d->stopReleaseSpeedKmh == 15 && d->gradeForce == 1, "Rail dynamics did not round-trip");
+    }
+    const auto* beam = result.registry->FindRailClass(L"BEAM");
+    const auto* legacy = result.registry->FindRailClass(L"LEGACY");
+    require(beam && beam->dynamics.rollingResistanceA == 0 && beam->dynamics.serviceFreightBrake == 1.2f &&
+        legacy && !legacy->dynamics.rollingResistanceA && !legacy->dynamics.serviceFreightBrake,
+        "Single service brake, zero coefficient or missing profile override misread");
+}
+
+void malformed_dynamics_reject_only_their_block() {
+    RegistryFixture fixture;
+    std::string text;
+    for (const auto* invalid : {"$ADHESION 0\n", "$ROLLING_RESISTANCE 10\n", "$ROLLING_RESISTANCE 1 -1\n",
+        "$AIR_DRAG nan\n", "$AIR_DRAG 0\n$AIR_DRAG 0\n", "$CURVE_TOLERANCE 1.01\n",
+        "$SERVICE_BRAKE 1 0\n", "$SERVICE_BRAKE 1 1 1\n", "$EMERGENCY_BRAKE -1\n",
+        "$STATION_SPEED 0\n", "$STOP_RELEASE_SPEED 0\n", "$GRADE_FORCE -1\n"}) {
+        text += profile("INVALID_" + std::to_string(text.size()), invalid);
+    }
+    const auto result = build(fixture, text + profile("VALID_AFTER", "$CURVE_TOLERANCE 1\n$GRADE_FORCE 0\n"));
+    require(result.registry && result.registry->RailClasses().size() == 1 &&
+        result.registry->FindRailClass(L"VALID_AFTER"), "Invalid dynamics accepted or next class lost");
+}
+
 void invalid_names_reject_only_their_block() {
     const std::vector<std::string> malformed{
         "$NAME\n", "$NAME \"\"\n", "$NAME \"  \t  \"\n", "$NAME First Second\n",
@@ -156,9 +201,11 @@ void name_comments_are_quote_aware_and_scoped() {
 int main() {
     try {
         valid_names_and_legacy();
+        optional_dynamics_survive_preview_and_validation();
+        malformed_dynamics_reject_only_their_block();
         invalid_names_reject_only_their_block();
         name_comments_are_quote_aware_and_scoped();
-        std::cout << "PASS: rail profile names, stable IDs, legacy compatibility and malformed-name recovery\n";
+        std::cout << "PASS: rail profile names, dynamics, stable IDs, legacy compatibility and error recovery\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

@@ -115,7 +115,6 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
         var mast = Setting(null, "CATENARY_OFFSET", "CatenaryOffset", "Mast offset (m)", .1m);
         var signal = Setting(null, "SIGNAL_POST_LATERAL", "SignalPostLateral", "Signal offset (m)", .1m, optional: true)!;
         var assets = new RailClassPreviewTables(runtimeRoot, library, draft, mast, signal, Changed);
-        equipment.Children.Add(assets.WireMaterial);
         preview.AssetsLoaded += assets.ShowAssets;
         SetRow(assets, 3);
         Children.Add(assets);
