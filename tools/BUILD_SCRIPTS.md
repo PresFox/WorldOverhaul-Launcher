@@ -17,8 +17,22 @@ The equivalent separate commands are `cmake --preset release` and
 `cmake --build --preset release`. The latter runs the `wo_release` target.
 One CMake project builds the updater, both validators and the native viewer.
 The .NET publisher uses those binaries and builds the launcher and hosted editor.
-The updater and launcher take their version from
-`GuiInjector/distribution/launcher-baseline.json`.
+The updater and launcher default to the version in
+`GuiInjector/distribution/launcher-baseline.json`. To select one version for
+a release, configure with a three-part version and then build the configured tree.
+
+```powershell
+cmake --preset release "-DWORLD_OVERHAUL_LAUNCHER_VERSION:STRING=0.3.11"
+cmake --build --preset release
+```
+
+The apphost, `include/WorldOverhaul.Injector.dll` and bundled updater use
+file version `0.3.11.0` and product version `0.3.11` in this example.
+The output `launcher-baseline.json` records `0.3.11`. The checked-in marker,
+project and resource files stay unchanged. A new `cmake --preset release`
+without the override resets a reused build folder to the authored default.
+The one-step workflow also configures the preset again, so use the two
+commands above for an override.
 
 | Location relative to `_WODEV` | Purpose |
 | --- | --- |

@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 $sourceRoot = $PSScriptRoot
 $launcherRoot = Split-Path $sourceRoot -Parent
 if ($CMakeReleaseAssets) {
-    if ($Configuration -ne 'Release' -or !$BuildRoot -or !$OutputRoot -or $Deploy -or $LoaderPath -or $Version) {
+    if ($Configuration -ne 'Release' -or !$BuildRoot -or !$OutputRoot -or $Deploy -or $LoaderPath) {
         throw 'Use the CMake release preset to package launcher assets and prebuilt helpers.'
     }
     . (Join-Path $launcherRoot 'cmake/release.ps1')
@@ -66,11 +66,13 @@ $buildArguments = @("-p:Version=$Version")
 if ($CMakeReleaseAssets) {
     $native = Join-Path $BuildRoot 'native'
     $updater = Join-Path $native 'Release/worldoverhaul_updater.exe'
-    if ((Get-Item -LiteralPath $updater).VersionInfo.FileVersion -ne "$Version.0") {
-        throw 'The CMake updater version does not match the launcher baseline.'
+    $updaterVersion = (Get-Item -LiteralPath $updater).VersionInfo
+    if ($updaterVersion.FileVersion -ne "$Version.0" -or $updaterVersion.ProductVersion -ne $Version) {
+        throw "The CMake updater version does not match launcher release $Version."
     }
     Test-UpdaterDependencies $updater
     $buildArguments += @('-p:LauncherNativePrebuilt=true', '-p:RestoreLockedMode=true',
+        '-p:IncludeSourceRevisionInInformationalVersion=false',
         "-p:DefinitionValidatorBuildDir=$native", "-p:NativeViewerBuildDir=$native")
 } else {
     $buildArguments += @("-p:DefinitionValidatorBuildDir=$(Join-Path $BuildRoot 'native-validator')",
@@ -80,6 +82,12 @@ if ($Configuration -ne 'Debug') { $buildArguments += '-p:Optimize=true' }
 dotnet publish (Join-Path $sourceRoot 'WorldOverhaul.Injector.csproj') -c $Configuration -r win-x64 --self-contained true --artifacts-path (Join-Path $BuildRoot 'dotnet') -o $publishRoot @buildArguments
 if ($LASTEXITCODE -ne 0) { throw 'Injector build failed.' }
 if ($CMakeReleaseAssets) {
+    foreach ($relative in 'worldOverhaul.exe', 'include/WorldOverhaul.Injector.dll') {
+        $binary = Get-Item -LiteralPath (Join-Path $publishRoot $relative)
+        if ($binary.VersionInfo.FileVersion -ne "$Version.0" -or $binary.VersionInfo.ProductVersion -ne $Version) {
+            throw "$relative does not match launcher release $Version."
+        }
+    }
     Copy-LauncherReleaseAssets $CMakeReleaseAssets $publishRoot
 } else {
     # Standalone builds exercise the apphost and build and test their own updater.

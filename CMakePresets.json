@@ -12,6 +12,7 @@
         "BUILD_TESTING": "OFF",
         "INJECTOR_UPDATER_TEST_HOOKS": "OFF",
         "INJECTOR_UPDATER_DIAGNOSTICS": "OFF",
+        "WORLD_OVERHAUL_LAUNCHER_VERSION": { "type": "STRING", "value": "" },
         "WORLD_OVERHAUL_RELEASE_ROOT": { "type": "PATH", "value": "${sourceDir}/../../Release" },
         "WORLD_OVERHAUL_RELEASE_ASSET_ROOT": { "type": "PATH", "value": "${sourceDir}/../../gameDev/WorldOverhaul" }
       }

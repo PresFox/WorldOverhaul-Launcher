@@ -23,16 +23,27 @@ endif()
 
 set(WORLD_OVERHAUL_RELEASE_ROOT "" CACHE PATH "Release destination parent (empty disables packaging)")
 set(WORLD_OVERHAUL_RELEASE_ASSET_ROOT "" CACHE PATH "WorldOverhaul runtime with launcher assets")
+set(WORLD_OVERHAUL_LAUNCHER_VERSION "" CACHE STRING
+    "Release version for the launcher and updater (x.y.z, empty uses the authored launcher baseline)")
 if(WORLD_OVERHAUL_RELEASE_ROOT)
     if(NOT WORLD_OVERHAUL_RELEASE_ASSET_ROOT OR NOT CMAKE_CONFIGURATION_TYPES STREQUAL "Release"
        OR INJECTOR_UPDATER_TEST_HOOKS OR INJECTOR_UPDATER_DIAGNOSTICS)
         message(FATAL_ERROR "Use the release preset with launcher assets and the production updater.")
     endif()
-    # Use the same authored version as the apphost, including on incremental builds.
+    # Resolve once so that the native resource and managed publication agree,
+    # including when Release Studio reuses a build directory.
     set(baseline "${CMAKE_CURRENT_SOURCE_DIR}/GuiInjector/distribution/launcher-baseline.json")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${baseline}")
-    file(READ "${baseline}" baseline_json)
-    string(JSON WORLD_OVERHAUL_INJECTOR_UPDATER_VERSION GET "${baseline_json}" version)
+    if("${WORLD_OVERHAUL_LAUNCHER_VERSION}" STREQUAL "")
+        file(READ "${baseline}" baseline_json)
+        string(JSON launcher_version GET "${baseline_json}" version)
+    elseif("${WORLD_OVERHAUL_LAUNCHER_VERSION}" MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
+        set(launcher_version "${WORLD_OVERHAUL_LAUNCHER_VERSION}")
+    else()
+        message(FATAL_ERROR "WORLD_OVERHAUL_LAUNCHER_VERSION must be x.y.z or empty")
+    endif()
+    set(WORLD_OVERHAUL_INJECTOR_UPDATER_VERSION "${launcher_version}")
+    message(STATUS "WorldOverhaul launcher and updater release version: ${launcher_version}")
 endif()
 
 add_subdirectory(debugInjector)
@@ -51,7 +62,7 @@ if(WORLD_OVERHAUL_RELEASE_ROOT)
         COMMAND "${WO_POWERSHELL}" -NoProfile -NonInteractive
             -File "${CMAKE_CURRENT_SOURCE_DIR}/GuiInjector/build.ps1" -Configuration "$<CONFIG>"
             -BuildRoot "${CMAKE_BINARY_DIR}" -OutputRoot "${WORLD_OVERHAUL_RELEASE_ROOT}/launcher"
-            -CMakeReleaseAssets "${WORLD_OVERHAUL_RELEASE_ASSET_ROOT}"
+            -CMakeReleaseAssets "${WORLD_OVERHAUL_RELEASE_ASSET_ROOT}" -Version "${launcher_version}"
         DEPENDS ${helpers}
         COMMENT "Publishing the self-contained WorldOverhaul launcher"
         VERBATIM)

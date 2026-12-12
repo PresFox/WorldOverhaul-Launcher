@@ -1,3 +1,16 @@
+## Shared release version (12 December 2026)
+
+The [launcher release preset](../../tools/BUILD_SCRIPTS.md#launcher-release-preset)
+supports `-DWORLD_OVERHAUL_LAUNCHER_VERSION:STRING=x.y.z`. One version now
+selects the updater resource, launcher apphost, Injector DLL and generated
+baseline. The CMake packaging script checks all three binaries before
+replacing a staged output. Deployment stays disabled.
+
+Isolated builds produced file version 2.7.12.0 and product version 2.7.12
+for all three binaries. The managed build reused existing native helpers.
+The updater returned to 0.3.7.0 when the same build folder was configured
+again without the override. The authored baseline stayed at 0.3.7.
+
 ## Recursive removal and replacement (12 December 2026)
 
 The standalone updater processes these commands in order. With the current
