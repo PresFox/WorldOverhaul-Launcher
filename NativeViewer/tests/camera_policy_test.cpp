@@ -1,4 +1,5 @@
 #include "camera_controller.h"
+#include "rail_preview_course.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -69,10 +70,10 @@ int main(){
  }
  for(const float width:{8.0f,22.0f})for(const float aspect:{1100.0f/350.0f,800.0f/600.0f}){
    const float road_low[]{-width*.5f,-.4f,-100},road_high[]{width*.5f,.2f,100};
-   CameraController road;road.set_top_road_view(road_low,road_high);a=road.camera();
-   const float target_y=-.1f;
+   CameraController road;road.set_aspect_ratio(aspect);road.set_top_road_view(road_low,road_high);a=road.camera();
+   const float target_y=road_high[1];
    const float visible_span=2*(a.y-target_y)*std::tan(viewer_vertical_fov_radians*.5f);
-   assert(near(a.x,5)&&near(a.y,target_y+(width+30)/(2*std::tan(viewer_vertical_fov_radians*.5f))));
+   assert(near(a.x,0)&&near(visible_span*aspect,road_high[2]-road_low[2]));
    assert(near(a.z,0)&&near(a.yaw,-half_pi)&&near(a.pitch,-half_pi));
    auto screen=[&](const SceneVector& world){
      const auto p=pivot_view(a,world);
@@ -80,8 +81,9 @@ int main(){
    };
    const auto first_edge=screen({road_low[0],target_y,0}),last_edge=screen({road_high[0],target_y,0});
    assert(first_edge[1]<last_edge[1]); // Definition order (-X to +X) reads top to bottom.
-   assert(near(first_edge[1],10/visible_span)&&near(last_edge[1],1-20/visible_span));
-   const auto endpoint_a=screen({0,target_y,-10}),endpoint_b=screen({0,target_y,10});
+   assert(near(first_edge[1],.5f-width*.5f/visible_span)&&near(last_edge[1],.5f+width*.5f/visible_span));
+   const auto endpoint_a=screen({0,target_y,road_low[2]}),endpoint_b=screen({0,target_y,road_high[2]});
+   assert(near(endpoint_a[0],0)&&near(endpoint_b[0],1));
    assert(endpoint_b[0]>endpoint_a[0]&&near(endpoint_a[1],endpoint_b[1])); // A_TO_B points right.
    road.set_mode("Orbit");road.set_top_road_view(road_low,road_high);road.wheel(1);
    assert(near(road.camera().yaw,-half_pi));
@@ -147,6 +149,7 @@ int main(){
  // Top-road framing normally clears the ground by much more than a metre,
  // but still respects a supplied terrain surface above the road bounds.
  CameraController raised_road;raised_road.set_ground_query([](float,float){return 100.0f;});
+ raised_road.set_aspect_ratio(3.f);
  float raised_low[]{-4,0,-100},raised_high[]{4,.2f,100};
  raised_road.set_top_road_view(raised_low,raised_high);assert(near(raised_road.camera().y,101));
  // Centre orbit is mouse-only and can look horizontally without putting the
@@ -188,12 +191,11 @@ int main(){
  rejected=false;try{centre.set_mode("BadCentre");}catch(...){rejected=true;}
  assert(rejected&&centre.mode()==CameraMode::CenterOrbit&&same_camera(a,centre.camera()));
  centre.set_mode("CenterOrbit");assert(centre.mode()==CameraMode::CenterOrbit);
- // Top framing keeps the existing asymmetric margins, but orbiting uses the
- // real surface centre rather than the five-metre framing offset.
+ // Top framing centres the surface and fits its full length at the highest point.
  centre.set_top_road_view(centre_low,centre_high);const auto centre_top=centre.camera();
- assert(near(centre_top.x,9)&&near(centre_top.pitch,-half_pi)&&near(centre_top.yaw,-half_pi));
- const float centre_span=2*(centre_top.y-10.1f)*std::tan(viewer_vertical_fov_radians*.5f);
- assert(near(centre_span,34));
+ assert(near(centre_top.x,4)&&near(centre_top.pitch,-half_pi)&&near(centre_top.yaw,-half_pi));
+ const float centre_span=2*(centre_top.y-centre_high[1])*std::tan(viewer_vertical_fov_radians*.5f);
+ assert(near(centre_span*3,centre_high[2]-centre_low[2]));
  centre.drag(.1f,.1f);assert(centre.camera().pitch<-80*half_pi/90); // No old Orbit 70-degree snap.
  centre.drag(0,1000);assert(near(centre.camera().pitch,0)&&near(centre.camera().y,11));
  centred=pivot_view(centre.camera(),centre_pivot);assert(near(centred[0],0)&&near(centred[1],0));
@@ -207,7 +209,7 @@ int main(){
  // An elevated model centre remains its pivot: the one-metre terrain floor
  // only raises low centres, never lowers a host-supplied model's centre.
  const float high_centre_low[]{2,20,-2},high_centre_high[]{6,24,2};
- centre.set_model_bounds(high_centre_low,high_centre_high,3,false,true);
+ centre.set_model_bounds(high_centre_low,high_centre_high,3,false,false);
  centre.set_camera({4,32,-10,0,-half_pi*.5f});centre.drag(0,1000);
  assert(near(centre.camera().pitch,0)&&near(centre.camera().y,22));
  // Road-only zoom limits use the current viewport, not accessory bounds or a
@@ -215,6 +217,20 @@ int main(){
  const float capped_low[]{-6.4f,10,-100},capped_high[]{6.4f,10.2f,100};
  const SceneVector capped_pivot{0,11,0};
  const float tan_half_fov=std::tan(viewer_vertical_fov_radians*.5f);
+ // Extra track should run out of frame on both sides, while the two
+ // approaching locomotives remain in the opening view after a resize.
+ CameraController paired;
+ paired.set_mode("CenterOrbit");
+ const float end=44.f+rail_class_tail_extension_meters;
+ for(float aspect:{3.f,4.5f}){
+   paired.set_rail_class_view({{-6.f,9.f,-end},{6.f,19.f,end}},aspect);
+   for(float side:{-1.f,1.f}){
+     const auto train=pivot_view(paired.camera(),{-2.5f*side,12.f,42.f*side});
+     assert(train[2]>0 && std::abs(train[0])<train[2]*tan_half_fov*aspect && std::abs(train[1])<train[2]*tan_half_fov);
+     const auto tail=pivot_view(paired.camera(),{0,10.f,end*side});
+     assert(std::abs(tail[0])>tail[2]*tan_half_fov*aspect);
+   }
+ }
  const auto assert_fitted=[&](const CameraState& camera,float aspect){
    float furthest_edge=0;
    for(int i=0;i<8;++i){
@@ -327,7 +343,8 @@ int main(){
    const float top_depth=guideway.camera().y-10;
    assert(std::abs(2*top_depth*tan_half_fov*aspect-185)<.01f);
    guideway.wheel(1);
-   assert(std::abs(guideway.camera().y-6-(top_depth+4)*.85f)<.01f);
+   // The guideway view pivots 4.1 m below the beam.
+   assert(std::abs(guideway.camera().y-5.9f-(top_depth+4.1f)*.85f)<.01f);
    guideway.set_aspect_ratio(8);
    assert_guideway_clip(8);
  }

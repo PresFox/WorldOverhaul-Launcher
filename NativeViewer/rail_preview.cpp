@@ -201,7 +201,8 @@ BasicRailSpecimen basic_rail_specimen(const reg::RailClassDefinition& profile, r
     const float approach_clearance = result.signal_station + 3.f;
     result.train_station = -approach_clearance - (train ? train->maximum.z : 10.f);
     const float train_length = train ? train->maximum.z - train->minimum.z : 20.f;
-    result.length = std::max(guideway ? 80.f : 72.f, 2.f * (approach_clearance + train_length + 2.f));
+    const float framed_length = std::max(guideway ? 80.f : 72.f, 2.f * (approach_clearance + train_length + 2.f));
+    result.length = framed_length + 2.f * rail_class_tail_extension_meters;
     return result;
 }
 

@@ -22,7 +22,8 @@ Guideway models come from the bridge definition and remain read-only. No model,
 material, texture or catalogue JSON is written.
 
 The bottom viewer shows a static scissors crossover with one approaching train
-on each track and regular and chain signals. Both approaches fit in Reset view.
+on each track and regular and chain signals. Both tracks extend another 100 m
+at each end. Opening and Reset view keep the trains and crossover in frame.
 Conventional, narrow-gauge and high-speed track use overhead wires. Metro uses
 its contact rails. Monorail and maglev use their guideway sections for the X
 when the class permits splitting and merging. The crossover is a viewer example
@@ -100,9 +101,8 @@ visibility limit. The Monorail fixture adds the installed single 10 m towers,
 the EPS P30 trainset from its vehicle script, and one regular rail-class signal.
 An isolated native render showed six cars seated on the beam with a green
 signal facing the lead cab 14 m ahead. The rail definitions stay in the
-preview fixture throughout the capture. The isolated guideway camera assertions
-passed. The full camera policy test still stops at its earlier width-based
-road framing assertion. The current top-road camera fits the road length.
+preview fixture throughout the capture. The camera policy test passes with the
+current length-based top-road framing, guideway pivot and rail class tails.
 
 ## Utility definition previews (11 December 2026)
 

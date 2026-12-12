@@ -5,6 +5,10 @@
 #include <vector>
 
 namespace native_viewer {
+// Extra straight track at each end of the paired rail class preview, outside
+// the section framed on opening and Reset view.
+inline constexpr float rail_class_tail_extension_meters = 100.f;
+
 // One sampled centreline for the rail ribbons, rigid accessories and production
 // structure planner. Station is the original along-track distance, not world Z.
 struct RailPreviewCourse {
