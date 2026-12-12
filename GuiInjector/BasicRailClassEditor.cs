@@ -60,6 +60,7 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
     readonly Button save;
     readonly CatalogueNotificationArea messages = new() { Name = "RailClassEditorError" };
     readonly List<NumericUpDown> required = [];
+    RailClassAdvancedSettings? advancedFields;
     internal bool Dirty { get; private set; }
 
     internal BasicRailClassEditor(RailClassDraft draft, RailClassAssetPreview preview, Button save, Button cancel,
@@ -127,7 +128,8 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
         {
             bool showAdvanced = tabs.SelectedIndex == 1;
             if (showAdvanced == advanced.IsVisible) return;
-            if (showAdvanced) advanced.Content ??= RailClassAdvancedSettings.Build(draft.Block, className);
+            if (showAdvanced && advancedFields == null)
+                advanced.Content = advancedFields = new RailClassAdvancedSettings(draft, library, className, Changed);
             // Reserve the Basic settings row so the shared viewport never
             // moves or refits the user's camera when switching tabs.
             RowDefinitions[2].Height = showAdvanced ? new GridLength(scroll.Bounds.Height) : GridLength.Auto;
@@ -136,6 +138,11 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
         };
         SetRow(preview, 4);
         Children.Add(preview);
+        if (RailClassLibrary.IsReadOnly(draft))
+        {
+            fields.IsEnabled = assets.IsEnabled = false;
+            messages.SetValidationWarning("The Metro rail class is read-only.");
+        }
         save.IsEnabled = false;
     }
 
@@ -212,10 +219,13 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
 
     internal bool CheckValues()
     {
+        if (RailClassLibrary.IsReadOnly(draft)) return false;
         try
         {
             if (required.Any(input => input.Value == null)) throw new InvalidDataException("Fill in the missing track or bridge value.");
+            advancedFields?.ValidateInputs();
             Dirty = RailClassLibrary.BasicProfileText(draft) != draft.Block;
+            messages.SetValidationWarning(null);
             messages.Clear();
             save.IsEnabled = Dirty;
             return true;
@@ -223,6 +233,7 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
         catch (Exception error) when (error is InvalidDataException or IOException or FormatException or ArgumentException)
         {
             save.IsEnabled = false;
+            messages.Clear();
             messages.SetValidationWarning(error.Message);
             return false;
         }

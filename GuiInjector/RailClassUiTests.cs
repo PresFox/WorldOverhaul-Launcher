@@ -64,6 +64,21 @@ internal static class RailClassUiTests
             Check(railTile.IsEnabled, "Create content must open the rail class catalogue.");
             railTile.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
+            if (entries.Any(RailClassLibrary.IsReadOnly))
+            {
+                var viewMetro = Controls<Button>().Single(b => b.Name == "ViewRailClass_METRO");
+                viewMetro.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(() => Controls<BasicRailClassEditor>().Any());
+                Check(!Controls<Button>().Single(b => b.Name == "SaveRailClass").IsEnabled &&
+                    !Controls<NumericUpDown>().Any(n => n.IsEffectivelyEnabled) &&
+                    !Controls<Button>().Any(b => b.Name?.StartsWith("RailClassEdit_") == true && b.IsEffectivelyEnabled),
+                    "Metro editing must be unavailable.");
+                Controls<TabControl>().Single(t => t.Name == "RailClassSettingsTabs").SelectedIndex = 1;
+                Dispatcher.UIThread.RunJobs();
+                Check(!Controls<NumericUpDown>().Any(n => n.IsEffectivelyEnabled), "Metro Advanced must be read-only.");
+                Controls<Button>().Single(b => b.Name == "CancelRailClass").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                PumpUntil(() => !Controls<BasicRailClassEditor>().Any());
+            }
             var edit = Controls<Button>().Single(b => b.Name == "EditRailClass_" + entries[0].Id);
             edit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             PumpUntil(() => Controls<BasicRailClassEditor>().Any());
@@ -103,17 +118,52 @@ internal static class RailClassUiTests
             settingsTabs.SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();
             var advanced = Controls<ScrollViewer>().Single(s => s.Name == "RailClassAdvancedSettings");
-            var readout = advanced.GetVisualDescendants().OfType<TextBlock>()
-                .Where(t => t.Name?.StartsWith("RailClassAdvanced_") == true).ToDictionary(t => t.Name!, t => t.Text);
+            NumericUpDown Number(string key) => Controls<NumericUpDown>().Single(n => n.Name == "RailClassAdvanced_" + key);
+            ComboBox Network(string key) => Controls<ComboBox>().Single(b => b.Name == "RailClassAdvanced_" + key);
+            void Click(string name) => Controls<Button>().Single(b => b.Name == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var numeric = advanced.GetVisualDescendants().OfType<NumericUpDown>().ToArray();
             Check(advanced.IsEffectivelyVisible && !speed.IsEffectivelyVisible &&
-                !advanced.GetVisualDescendants().Any(c => c is TextBox or NumericUpDown or CheckBox or ComboBox) &&
-                readout.Count == 34 && !new[] { "INITIAL_CURVE_RADIUS", "MAXIMUM_SELECTABLE_RADIUS", "WIRE_MATERIAL",
-                    "BADGE", "TUTORIAL_NAME", "CONSTRUCTION_WITHOUT_TRACK_BUILDER" }.Any(k => readout.ContainsKey("RailClassAdvanced_" + k)) &&
-                readout["RailClassAdvanced_GAUGE"] == SettingsTokens.Read(entries[0].Block, "GAUGE") &&
-                readout["RailClassAdvanced_REQUIRED_PHASE"] == string.Join(Environment.NewLine, entries[0].RequiredPhases) &&
-                readout["RailClassAdvanced_ADHESION"] == (SettingsTokens.Read(entries[0].Block, "ADHESION") ?? "—"),
-                "Advanced must show the authored values without editing them.");
-            Check(sharedPreview.IsEffectivelyVisible && save.IsEnabled, "Advanced lost the preview or pending changes.");
+                numeric.Length == 19 && numeric.All(n => n.IsEffectivelyEnabled) &&
+                advanced.GetVisualDescendants().OfType<ComboBox>().Count() == 6 &&
+                !advanced.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text is "Curves and bridges" or
+                    "Construction" or "Placement mode" or "Metro geometry" or "Building side clearance (m)") &&
+                Number("GAUGE").Value == (decimal)entries[0].Gauge &&
+                Controls<Border>().Count(b => b.Name?.StartsWith("RailClassInfo_") == true && ToolTip.GetTip(b) != null) == 11 &&
+                Controls<Border>().Any(b => b.Name == "RailClassDynamicsNotice" && b.IsEffectivelyVisible),
+                "Advanced must show geometry, network and eleven explained dynamics values.");
+            var gauge = Number("GAUGE");
+            Click(gauge.Name + "_Plus");
+            Check(gauge.Value == (decimal)entries[0].Gauge + .001m, "Gauge increment failed.");
+            Click(gauge.Name + "_Minus");
+            var rolling = Number("ROLLING_RESISTANCE_B");
+            var oldB = rolling.Value;
+            rolling.Value = null;
+            if (oldB != null) Check(!save.IsEnabled, "An incomplete rolling resistance pair was accepted.");
+            rolling.Value = oldB;
+            var curve = Number("CURVE_TOLERANCE");
+            var oldCurve = curve.Value;
+            curve.Value = 1.1m;
+            Check(!save.IsEnabled, "A curve tolerance above one was accepted.");
+            curve.Value = oldCurve;
+            var vehicleGroup = Network("VEHICLE_GROUP");
+            Click("RailClassRemove_VEHICLE_GROUP_" + entries[0].VehicleGroup.Split(' ')[0]);
+            Check(!save.IsEnabled, "Missing vehicle group was accepted.");
+            vehicleGroup.SelectedItem = vehicleGroup.Items.Cast<object>().Single(o =>
+                o.ToString() == DefinitionDraft.Label(entries[0].VehicleGroup));
+            var form = Network("FORM_SUPPORT");
+            Click("RailClassRemove_FORM_SUPPORT_TUNNEL");
+            form.SelectedIndex = 0;
+            PumpUntil(() => Network("REQUIRED_PHASE").ItemCount > entries.Count);
+            var category = Network("UPGRADE_CATEGORY");
+            var oldCategory = category.SelectedIndex;
+            category.SelectedIndex = (oldCategory + 1) % category.ItemCount;
+            category.SelectedIndex = oldCategory;
+            Check(Number("SERVICE_BRAKE_PASSENGER").IsEffectivelyVisible &&
+                Number("SERVICE_BRAKE_FREIGHT").IsEffectivelyVisible && File.ReadAllText(path) == original,
+                "Advanced edits must remain in the draft.");
+            Check(sharedPreview.IsEffectivelyVisible && save.IsEnabled &&
+                !Controls<CatalogueNotificationArea>().Single(c => c.Name == "RailClassEditorError").IsVisible,
+                "Restoring Advanced controls must clear validation while preserving the preview and draft.");
             Capture("rail-class-advanced.png");
             settingsTabs.SelectedIndex = 0;
             Dispatcher.UIThread.RunJobs();
@@ -291,7 +341,8 @@ internal static class RailClassUiTests
             PumpUntil(() => editorTask.IsCompleted);
             editorTask.GetAwaiter().GetResult();
             Check(File.ReadAllText(path)==original&&Controls<Button>().Any(b=>b.Name?.StartsWith("EditRailClass_")==true),"Cancel did not preserve the catalogue and return to overview.");
-            Check(Controls<Button>().Count(b=>b.Name?.StartsWith("EditRailClass_")==true)==entries.Count,"The standalone rail class overview must show the catalogue.");
+            Check(Controls<Button>().Count(b=>b.Name?.StartsWith("EditRailClass_")==true || b.Name=="ViewRailClass_METRO")==entries.Count,
+                "The overview must list editable classes and read-only Metro.");
             foreach(var entry in entries)Check(Controls<Control>().Any(c=>Equals(ToolTip.GetTip(c),entry.Id)),"Shared labels must retain visible profile identity: "+entry.Id);
             Capture("rail-classes.png");
             window.Close();Console.WriteLine("PASS: rail-class navigation, catalogue cards, combined section changes, persistent assembled preview, class Details, draft-only edits, cancel/discard preservation, basic operating limits, eight component pickers and editor renders. No live files or Steam/game calls.");return 0;

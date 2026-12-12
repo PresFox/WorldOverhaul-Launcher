@@ -99,6 +99,27 @@ internal static class RailClassLibraryTests
                 Check(RailClassLibrary.BasicProfileText(unchanged)==profile.Block,
                     "unchanged basic preview changed "+profile.Id);
             }
+            if (profiles.FirstOrDefault(RailClassLibrary.IsReadOnly) is {} metro)
+            {
+                using var locked = library.EditBasic(metro);
+                locked.TrackWidth += .1;
+                Reject(()=>library.SaveBasicAsync(locked).GetAwaiter().GetResult(), "Metro profile save");
+                using var full = library.Edit(metro);
+                Reject(()=>library.SaveAsync(full).GetAwaiter().GetResult(), "Metro asset save");
+            }
+            if (profiles.FirstOrDefault(p => p.Id == "CONVENTIONAL_CONCRETE") is {} concrete)
+            {
+                using var network = library.EditBasic(concrete);
+                network.Gauge += .1;
+                Reject(()=>library.SaveBasicAsync(network).GetAwaiter().GetResult(), "conflicting gauge in a shared vehicle group");
+                network.Gauge = concrete.Gauge;
+                network.ServiceGroup = "CONVENTIONAL";
+                Reject(()=>library.SaveBasicAsync(network).GetAwaiter().GetResult(), "train group used for service");
+                network.ServiceGroup = concrete.ServiceGroup;
+                network.Settings["COMPATIBLE_CONNECTION"] = "ROAD";
+                Reject(()=>library.SaveBasicAsync(network).GetAwaiter().GetResult(), "connection from another manager");
+                Check(File.ReadAllText(file) == concrete.Snapshot, "rejected network or Metro edits changed the catalogue");
+            }
             using(var basic=library.EditBasic(profiles[0]))
             {
                 var untouched=Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories)
@@ -191,7 +212,9 @@ internal static class RailClassLibraryTests
     private static void CheckBasicDraft(RailClassLibrary library,string file,string text)
     {
         string selected=text.Replace("$GAUGE 1.435\r\n","\t$GAUGE\t1.435  ; keep gauge\n")
+            .Replace("$TRACK_WIDTH 3\r\n","  $TRACK_WIDTH 3  # keep width\r\n$BALLAST_HEIGHT 0.30\r\n$BALLAST_EDGE_HEIGHT 0.12\r\n$SLEEPER_HEIGHT 0.18\r\n$RAIL_BASE_HEIGHT 0.08\r\n$RAIL_PROFILE_HEIGHT 0.16\r\n")
             .Replace("$RAIL_TEXTURE rail.dds","$RAIL_TEXTURE rail.dds\r\n$WIRE_MATERIAL original_wire # retain\r\n$BADGE test.png\r\n$TUTORIAL_NAME intro")
+            .Replace("$SERVICE_GROUP RAIL_SERVICE\r\n","$SERVICE_GROUP RAIL_SERVICE\r\n$COMPATIBLE_CONNECTION old_rail\r\n$UPGRADE_CATEGORY rail_upgrade\r\n$FORM_SUPPORT SURFACE\r\n$ADHESION 0.21\r\n$ROLLING_RESISTANCE 0.001 0.002\r\n$AIR_DRAG 0.003\r\n$CURVE_TOLERANCE 0.004\r\n$SERVICE_BRAKE 0.5 0.6\r\n$EMERGENCY_BRAKE 0.7\r\n$STATION_SPEED 8\r\n$STOP_RELEASE_SPEED 4\r\n$GRADE_FORCE 1.2\r\n")
             .Replace("$ALLOW_SPLIT_AND_MERGE 1", "$ALLOW_SPLIT_AND_MERGE 1\r\n$BRIDGE_BUILDING_SIDE_CLEARANCE 1.50 # keep\r\n$BRIDGE_CAN_CROSS_BUILDINGS 0")
             .Replace("$MIN_BRIDGE_HEIGHT 3\r\n","$MIN_BRIDGE_HEIGHT 3.000\t// keep clearance\r\n")
             .Replace("# retained note\r\n","# retained note\r\n$NAME \"Rail #1\" # name note\n")
@@ -202,6 +225,17 @@ internal static class RailClassLibraryTests
         byte[] source=File.ReadAllBytes(file);
         Check(draft.Assets==null && draft.Settings["MAX_TRACK_SPEED"]=="120",
             "basic draft created asset editing state or omitted an authored speed");
+        Check(draft.Gauge==1.435 && draft.TrackWidth==3 && draft.Settings["BALLAST_HEIGHT"]=="0.30" &&
+            draft.Settings["BALLAST_EDGE_HEIGHT"]=="0.12" && draft.Settings["SLEEPER_HEIGHT"]=="0.18" &&
+            draft.Settings["RAIL_BASE_HEIGHT"]=="0.08" && draft.Settings["RAIL_PROFILE_HEIGHT"]=="0.16" &&
+            draft.VehicleGroup=="CONVENTIONAL" && draft.ServiceGroup=="RAIL_SERVICE" &&
+            draft.Settings["COMPATIBLE_CONNECTION"]=="old_rail" && draft.Settings["UPGRADE_CATEGORY"]=="rail_upgrade" &&
+            draft.Settings["FORM_SUPPORT"]=="SURFACE" && draft.Settings["ADHESION"]=="0.21" &&
+            draft.Settings["ROLLING_RESISTANCE"]=="0.001 0.002" && draft.Settings["AIR_DRAG"]=="0.003" &&
+            draft.Settings["CURVE_TOLERANCE"]=="0.004" && draft.Settings["SERVICE_BRAKE"]=="0.5 0.6" &&
+            draft.Settings["EMERGENCY_BRAKE"]=="0.7" && draft.Settings["STATION_SPEED"]=="8" &&
+            draft.Settings["STOP_RELEASE_SPEED"]=="4" && draft.Settings["GRADE_FORCE"]=="1.2",
+            "advanced profile values were not loaded into the editable basic draft");
         Check(RailClassLibrary.BasicProfileText(draft)==draft.Block,"basic unchanged draft rewrote the profile");
         library.SaveBasicAsync(draft).GetAwaiter().GetResult();
         Check(source.SequenceEqual(File.ReadAllBytes(file)),"basic unchanged save rewrote the catalogue");
@@ -212,7 +246,26 @@ internal static class RailClassLibraryTests
         draft.TrackWidth=5;
         draft.MinimumRadius=45;
         draft.VehicleGroup="ALTERED";
+        draft.ServiceGroup="ALTERED_SERVICE";
         draft.RequiredPhases.Clear();
+        draft.Settings["BALLAST_HEIGHT"]="0.35";
+        draft.Settings["BALLAST_EDGE_HEIGHT"]="0.14";
+        draft.Settings["SLEEPER_HEIGHT"]="0.20";
+        draft.Settings["RAIL_BASE_HEIGHT"]="0.09";
+        draft.Settings["RAIL_PROFILE_HEIGHT"]="0.19";
+        draft.Settings["RAIL_PROFILE_HALF_WIDTH"]="0.08";
+        draft.Settings["COMPATIBLE_CONNECTION"]="new_rail";
+        draft.Settings["UPGRADE_CATEGORY"]="new_upgrade";
+        draft.Settings["FORM_SUPPORT"]="BRIDGE";
+        draft.Settings["ADHESION"]="0.31";
+        draft.Settings["ROLLING_RESISTANCE"]="0.011 0.022";
+        draft.Settings["AIR_DRAG"]="0.033";
+        draft.Settings["CURVE_TOLERANCE"]="0.044";
+        draft.Settings["SERVICE_BRAKE"]="0.55 0.66";
+        draft.Settings["EMERGENCY_BRAKE"]="0.77";
+        draft.Settings["STATION_SPEED"]="18";
+        draft.Settings["STOP_RELEASE_SPEED"]="14";
+        draft.Settings["GRADE_FORCE"]="1.22";
         draft.Settings["CONSTRUCTION_WITHOUT_TRACK_BUILDER"]="1";
         draft.Settings["ALLOW_SPLIT_AND_MERGE"]="0";
         draft.Settings["BRIDGE_BUILDING_SIDE_CLEARANCE"]="3";
@@ -225,12 +278,27 @@ internal static class RailClassLibraryTests
         draft.Settings.Remove("SIGNAL_MODEL");
         draft.Settings["MIN_BRIDGE_HEIGHT"]="3";
         draft.Settings["SIGNAL_POST_LATERAL"]="2.25";
-        string expected=draft.Block.Replace("$MINIMUM_RADIUS 40","$MINIMUM_RADIUS 45")
+        string expected=draft.Block.Replace("\t$GAUGE\t1.435  ; keep gauge\n","\t$GAUGE\t0.76  ; keep gauge\n")
+            .Replace("  $TRACK_WIDTH 3  # keep width","  $TRACK_WIDTH 5  # keep width")
+            .Replace("$MINIMUM_RADIUS 40","$MINIMUM_RADIUS 45")
+            .Replace("$VEHICLE_GROUP CONVENTIONAL","$VEHICLE_GROUP ALTERED")
+            .Replace("$SERVICE_GROUP RAIL_SERVICE","$SERVICE_GROUP ALTERED_SERVICE")
+            .Replace("$REQUIRED_PHASE SOVIET_CONSTRUCTION_RAILWAY_LAYING\r\n","")
+            .Replace("$BALLAST_HEIGHT 0.30","$BALLAST_HEIGHT 0.35").Replace("$BALLAST_EDGE_HEIGHT 0.12","$BALLAST_EDGE_HEIGHT 0.14")
+            .Replace("$SLEEPER_HEIGHT 0.18","$SLEEPER_HEIGHT 0.2").Replace("$RAIL_BASE_HEIGHT 0.08","$RAIL_BASE_HEIGHT 0.09")
+            .Replace("$RAIL_PROFILE_HEIGHT 0.16","$RAIL_PROFILE_HEIGHT 0.19")
+            .Replace("$UPGRADE_CATEGORY rail_upgrade","$UPGRADE_CATEGORY NEW_UPGRADE").Replace("$FORM_SUPPORT SURFACE","$FORM_SUPPORT BRIDGE")
+            .Replace("$COMPATIBLE_CONNECTION old_rail","$COMPATIBLE_CONNECTION NEW_RAIL")
+            .Replace("$ADHESION 0.21","$ADHESION 0.31").Replace("$ROLLING_RESISTANCE 0.001 0.002","$ROLLING_RESISTANCE 0.011 0.022")
+            .Replace("$AIR_DRAG 0.003","$AIR_DRAG 0.033").Replace("$CURVE_TOLERANCE 0.004","$CURVE_TOLERANCE 0.044")
+            .Replace("$SERVICE_BRAKE 0.5 0.6","$SERVICE_BRAKE 0.55 0.66").Replace("$EMERGENCY_BRAKE 0.7","$EMERGENCY_BRAKE 0.77")
+            .Replace("$STATION_SPEED 8","$STATION_SPEED 18").Replace("$STOP_RELEASE_SPEED 4","$STOP_RELEASE_SPEED 14")
+            .Replace("$GRADE_FORCE 1.2","$GRADE_FORCE 1.22")
             .Replace("$WIRE_MATERIAL original_wire","$WIRE_MATERIAL existing_wire")
             .Replace("$BRIDGE_CAN_CROSS_BUILDINGS 0","$BRIDGE_CAN_CROSS_BUILDINGS 1")
             .Replace("$BALLAST_MATERIAL ballast_1","$BALLAST_MATERIAL existing_ballast-2")
             .Replace("\t$SIGNAL_MODEL native_2  # signal note","\t  # signal note")
-            .Replace("$RAIL_CLASS_PROFILE_ADD","$SIGNAL_POST_LATERAL 2.25\r\n$SLEEPER_MATERIAL existing_sleeper\r\n$RAIL_CLASS_PROFILE_ADD");
+            .Replace("$RAIL_CLASS_PROFILE_ADD","$SIGNAL_POST_LATERAL 2.25\r\n$SLEEPER_MATERIAL existing_sleeper\r\n$RAIL_PROFILE_HALF_WIDTH 0.08\r\n$RAIL_CLASS_PROFILE_ADD");
         Check(RailClassLibrary.BasicProfileText(draft)==expected && source.SequenceEqual(File.ReadAllBytes(file)),
             "basic draft changed formatting, altered unsupported fields or wrote its preview");
         draft.Settings["INITIAL_CURVE_RADIUS"]="0";
@@ -240,6 +308,28 @@ internal static class RailClassLibraryTests
         draft.Settings["INITIAL_CURVE_RADIUS"]="40";
         draft.Settings["MAXIMUM_SELECTABLE_RADIUS"]="42";
         Reject(()=>RailClassLibrary.BasicProfileText(draft),"maximum selectable radius below the class minimum");
+        draft.Settings["MAXIMUM_SELECTABLE_RADIUS"]="2500";
+        draft.Settings["BALLAST_HEIGHT"]="not-a-number";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"non-numeric editable rail geometry");
+        draft.Settings["BALLAST_HEIGHT"]="0.35";
+        draft.Settings["ROLLING_RESISTANCE"]="0.1\n$FUTURE_SETTING injected";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"line injection in editable train dynamics");
+        draft.Settings["ROLLING_RESISTANCE"]="0.011 0.022";
+        draft.Gauge=0;
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"zero editable gauge");
+        draft.Gauge=.76;
+        draft.TrackWidth=double.NaN;
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"non-finite editable track width");
+        draft.TrackWidth=5;
+        draft.VehicleGroup="bad-group";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"invalid vehicle group token");
+        draft.VehicleGroup="ALTERED";
+        draft.Settings["COMPATIBLE_CONNECTION"]="valid bad-token";
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"invalid compatible connection token");
+        draft.Settings["COMPATIBLE_CONNECTION"]="new_rail";
+        draft.RequiredPhases=["BAD PHASE"];
+        Reject(()=>RailClassLibrary.BasicProfileText(draft),"invalid required phase token");
+        draft.RequiredPhases=[];
         draft.Settings.Remove("INITIAL_CURVE_RADIUS");
         draft.Settings.Remove("MAXIMUM_SELECTABLE_RADIUS");
         draft.Settings["RAIL_TEXTURE"]="../rail.dds";

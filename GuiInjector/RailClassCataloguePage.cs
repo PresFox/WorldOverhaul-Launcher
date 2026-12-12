@@ -186,6 +186,13 @@ public sealed partial class MainWindow
         body.Children.Add(facts);
         if (edit != null) {
             var button = CatalogueEditButton(entry.Name + " (" + entry.Id + ")", edit, "EditRailClass_" + entry.Id);
+            if (RailClassLibrary.IsReadOnly(entry))
+            {
+                button.ContentTemplate = null;
+                button.Content = "View only";
+                button.Name = "ViewRailClass_" + entry.Id;
+                AutomationProperties.SetName(button, "View " + entry.Name + " (read-only)");
+            }
             button.HorizontalAlignment = HorizontalAlignment.Left;
             var footer = CatalogueCardFooter(button, false);
             Grid.SetRow(footer, 3);

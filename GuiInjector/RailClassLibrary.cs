@@ -30,13 +30,13 @@ internal sealed class RailClassDraft:RailClassEntry, IDisposable
     internal RailClassAssets Assets {get;set;} = null!;
     public void Dispose() => Assets?.Dispose();
 }
-internal sealed class RailClassLibrary(string runtimeRoot)
+internal sealed partial class RailClassLibrary(string runtimeRoot)
 {
     private const string ProfilePath="config/infrastructure/rails/profiles/rail_classes.ini";
     private readonly string path=Configuration.Within(runtimeRoot,ProfilePath);
     internal string ProfileTexturePath(string file) => Configuration.Within(Path.GetDirectoryName(path)!, file);
     private static readonly Regex Blocks=new(@"(?ms)^[\t ]*\$RAIL_CLASS_PROFILE[\t ]+([^\r\n]+)\r?\n.*?^[\t ]*\$RAIL_CLASS_PROFILE_ADD[\t ]*(?:\r?\n|$)");
-    private static readonly Regex Token=new(@"^[A-Za-z0-9_]+$");
+    private static readonly Regex Token=new(@"\A[A-Za-z0-9_]+\z");
     private static readonly Regex ProfileEnd=new(@"(?m)^[\t ]*\$RAIL_CLASS_PROFILE_ADD[\t ]*(?<ending>\r?\n|$)");
     private static readonly UTF8Encoding StrictUtf8=new(false,true);
     private static ReadOnlySpan<byte> Utf8Bom => [0xef,0xbb,0xbf];
@@ -61,6 +61,34 @@ internal sealed class RailClassLibrary(string runtimeRoot)
         using var assets=new RailClassAssets(runtimeRoot,draft);
         return assets.Options(key).Select(option=>option.Reference).ToArray();
     }
+
+    internal IReadOnlyList<string> RailConnections()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "RAIL" };
+        string root = Configuration.Within(runtimeRoot, "config/infrastructure/connections");
+        if (!Directory.Exists(root)) return ["RAIL"];
+        foreach (string directory in Directory.EnumerateDirectories(root))
+        {
+            var files = Directory.EnumerateFiles(directory).Where(file =>
+                Path.GetExtension(file).Equals(".ini", StringComparison.OrdinalIgnoreCase) &&
+                !Path.GetFileName(file).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (files.Length != 1) continue;
+            string file = Configuration.Within(runtimeRoot, Path.GetRelativePath(runtimeRoot, files[0]));
+            try
+            {
+                string definition = File.ReadAllText(file, StrictUtf8);
+                string? name = SettingsTokens.Read(definition, "INTERNAL_NAME")?.Replace("\"", "");
+                string? manager = SettingsTokens.Read(definition, "MANAGER_ID")?.Replace("\"", "");
+                if (name != null && Token.IsMatch(name) && !char.IsDigit(name[0]) &&
+                    int.TryParse(manager, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int id) && id == 1)
+                    names.Add(name.ToUpperInvariant());
+            }
+            catch (InvalidDataException) { }
+            catch (DecoderFallbackException) { }
+        }
+        return names.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
     internal IReadOnlyList<RailClassEntry> Load(bool forListing = false)
     {
         var (bytes,text,hasBom)=ReadBytes();
@@ -119,7 +147,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
     private static RailClassDraft BasicDraft(RailClassEntry entry)
     {
         var draft=Clone(entry,true);
-        foreach(string key in BasicNumericSettings)
+        foreach(string key in BasicNumericSettings.Concat(AdvancedDynamicsSettings))
             if(SettingsTokens.Read(entry.Block,key) is { } value)draft.Settings[key]=value;
         return draft;
     }
@@ -149,7 +177,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
     }
     private static void ValidateNames(string value,string label)
     {
-        var names=value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        var names=ProfileArguments(value,label);
         if(names.Length==0||names.Any(n=>!Token.IsMatch(n))||names.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=names.Length)
             throw new InvalidDataException(label+" must contain distinct names separated by spaces (letters, numbers and underscores only).");
     }
@@ -158,6 +186,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
     {
         var original=Parse(draft.Snapshot).SingleOrDefault(entry=>entry.Id==draft.Existing?.Id)
             ??throw new InvalidDataException("Choose an existing rail class.");
+        if(IsReadOnly(original))return original.Block;
         using var candidate=BasicDraft(original);
         string block=original.Block;
         void Set(string key,string value)
@@ -167,10 +196,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
                 block=SettingsTokens.Set(block,key,value);
                 return;
             }
-            var end=ProfileEnd.Match(block);
-            string newline=end.Groups["ending"].Value;
-            if(newline.Length==0)newline=block[..end.Index].EndsWith("\r\n")?"\r\n":"\n";
-            block=block.Insert(end.Index,"$"+key+" "+value+newline);
+            block=AppendProfileValues(block,key,[value]);
         }
         void Number(string key,double oldValue,double newValue)
         {
@@ -207,14 +233,6 @@ internal sealed class RailClassLibrary(string runtimeRoot)
             }
             candidate.Settings[key]=after;
         }
-        Validate(candidate);
-        // The native reader uses these defaults only when the directive is absent.
-        // It permits an initial radius below the minimum for a particular form.
-        float initial = float.Parse(candidate.Settings.GetValueOrDefault("INITIAL_CURVE_RADIUS", "50"), CultureInfo.InvariantCulture);
-        float maximum = float.Parse(candidate.Settings.GetValueOrDefault("MAXIMUM_SELECTABLE_RADIUS", "2500"), CultureInfo.InvariantCulture);
-        if (initial > maximum || (float)candidate.MinimumRadius > maximum)
-            throw new InvalidDataException("The maximum selectable radius must be at least the minimum and initial curve radii.");
-
         Number("MINIMUM_RADIUS",original.MinimumRadius,candidate.MinimumRadius);
         Number("MAXIMUM_GRADE",original.MaximumGrade,candidate.MaximumGrade);
         Number("BRIDGE_MINIMUM_RADIUS",original.BridgeMinimumRadius,candidate.BridgeMinimumRadius);
@@ -227,7 +245,8 @@ internal sealed class RailClassLibrary(string runtimeRoot)
             string? before=SettingsTokens.Read(original.Block,key);
             if(!draft.Settings.TryGetValue(key,out string? after))
             {
-                if(key=="SIGNAL_MODEL" && before!=null)block=InheritSignalModel(block);
+                if(key=="SIGNAL_MODEL" && before!=null)
+                    block=RemoveProfileValue(block,SettingsTokens.Entries(block,key)[0]);
                 continue;
             }
             if(after==before)continue;
@@ -235,12 +254,19 @@ internal sealed class RailClassLibrary(string runtimeRoot)
             if(!safeReference.IsMatch(after))throw new InvalidDataException("Choose a valid reference for "+key+".");
             Set(key,after);
         }
+        block=ApplyBasicAdvanced(block,draft,candidate);
+        Validate(candidate);
+        // The native reader uses these defaults only when the directive is absent.
+        // It permits an initial radius below the minimum for a particular form.
+        float initial = float.Parse(candidate.Settings.GetValueOrDefault("INITIAL_CURVE_RADIUS", "50"), CultureInfo.InvariantCulture);
+        float maximum = float.Parse(candidate.Settings.GetValueOrDefault("MAXIMUM_SELECTABLE_RADIUS", "2500"), CultureInfo.InvariantCulture);
+        if (initial > maximum || (float)candidate.MinimumRadius > maximum)
+            throw new InvalidDataException("The maximum selectable radius must be at least the minimum and initial curve radii.");
         return block;
     }
 
-    private static string InheritSignalModel(string block)
+    private static string RemoveProfileValue(string block,Match token)
     {
-        var token=SettingsTokens.Entries(block,"SIGNAL_MODEL")[0];
         string tail=token.Groups["tail"].Value;
         if(!string.IsNullOrWhiteSpace(tail))
         {
@@ -268,6 +294,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
 
     internal Task SaveBasicAsync(RailClassDraft draft) => Task.Run(() =>
     {
+        RequireEditable(draft.Existing);
         using var lease=RequiredPreparation.Acquire(runtimeRoot);
         Configuration.Within(runtimeRoot,ProfilePath);
         var (original,text,hasBom)=ReadBytes();
@@ -279,9 +306,12 @@ internal sealed class RailClassLibrary(string runtimeRoot)
         if(block==match.Value)return;
 
         string candidate=text.Remove(match.Index,match.Length).Insert(match.Index,block);
+        var profiles=Parse(candidate);
         var dependencies=DependencySnapshot();
+        ValidateBasicNetwork(Parse(match.Value).Single(),profiles);
         ValidateBasicReferences(match.Value,block);
-        ValidatePhases(candidate);
+        ValidateBasicConnections(match.Value,block);
+        ValidatePhases(profiles);
         string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try
         {
@@ -290,6 +320,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
             ValidateNative(temp,id,[],[]);
             RequireDependencies(dependencies);
             ValidateBasicReferences(match.Value,block);
+            ValidateBasicConnections(match.Value,block);
             Configuration.Within(runtimeRoot,ProfilePath);
             if(!ReadBytes().Bytes.AsSpan().SequenceEqual(original))
                 throw new IOException("Rail classes changed while saving. Reopen and try again.");
@@ -301,14 +332,19 @@ internal sealed class RailClassLibrary(string runtimeRoot)
         }
     });
 
-    private void ValidatePhases(string candidate)
+    internal IReadOnlyList<CoreCatalogueItem> ConstructionPhases()
     {
         string config=Path.Combine(runtimeRoot,"config");
-        var phases=CoreCatalogueValidation.Parse(CoreCatalogueValidation.Read(config,"core/vehicle_skills.ini"),
-            CoreCatalogueValidation.Read(config,"core/construction_phases.ini"),config);
-        foreach(var entry in Parse(candidate))
+        return CoreCatalogueValidation.Parse(CoreCatalogueValidation.Read(config,"core/vehicle_skills.ini"),
+            CoreCatalogueValidation.Read(config,"core/construction_phases.ini"),config).Where(item=>item.Kind=="PHASE").ToArray();
+    }
+
+    private void ValidatePhases(IReadOnlyList<RailClassEntry> profiles)
+    {
+        var phases=ConstructionPhases().Select(item=>item.Token.TrimStart('$')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach(var entry in profiles)
             foreach(string phase in entry.RequiredPhases)
-                if(!phases.Any(item=>item.Kind=="PHASE"&&item.Token.TrimStart('$').Equals(phase,StringComparison.OrdinalIgnoreCase)))
+                if(!phases.Contains(phase))
                     throw new InvalidDataException("Unknown construction phase: "+phase);
     }
     internal static string ExportPreview(RailClassDraft draft,string id) =>
@@ -341,6 +377,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
     internal Task SaveAsync(RailClassDraft d)=>Task.Run(()=>Save(d));
     private void Save(RailClassDraft d)
     {
+        RequireEditable(d.Existing);
         using var lease=RequiredPreparation.Acquire(runtimeRoot);
         if(Configuration.Within(runtimeRoot,ProfilePath)!=path)throw new IOException("The rail class path changed.");
         Validate(d);if(Read()!=d.Snapshot)throw new IOException("Rail classes changed outside this editor. Reopen and try again.");
@@ -352,7 +389,7 @@ internal sealed class RailClassLibrary(string runtimeRoot)
         }
         string candidateText=Export(d,id);
         var dependencies=DependencySnapshot();
-        ValidatePhases(candidateText);
+        ValidatePhases(Parse(candidateText));
         string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         byte[] original=File.ReadAllBytes(path);
         bool bom=original.AsSpan().StartsWith(new byte[]{239,187,191});

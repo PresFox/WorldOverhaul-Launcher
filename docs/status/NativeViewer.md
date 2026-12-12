@@ -5,8 +5,8 @@
 Infrastructure and Create content open the same editor for existing rail classes.
 It edits operating limits, equipment spacing, appearance references and bridge
 limits. The name appears as plain text. The wood and concrete profiles show their
-individual class names since both use the builder label Standard. Gauge, track
-width and construction without a track builder stay as authored. Save validates
+individual class names since both use the builder label Standard. The Metro
+class opens for viewing only. It remains selectable for rail definitions. Save validates
 and patches only the selected profile in `config/infrastructure/rails/profiles/rail_classes.ini`.
 The direct route is `worldOverhaul.exe --edit-asset rail_classes CONVENTIONAL_CONCRETE`.
 
@@ -14,13 +14,19 @@ Basic opens by default. Track includes the initial and maximum selectable curve
 radii. Both must be positive, and the maximum must cover the minimum and initial
 radii. Equipment shows sleeper and mast spacing. The editor preserves any
 legacy track builder bypass, badge and tutorial directives without displaying them.
-Advanced shows 34 additional read-only rail class
-settings grouped by purpose. Hovering over a row shows its INI token. A dash
-means the directive is absent. Switching tabs preserves the draft and camera.
+Advanced edits gauge, width and six track heights or dimensions. Network uses
+removable selections for vehicle groups, service groups, connections, supported
+forms and required phases. Upgrade category is a single choice. The editor checks
+shared gauges, distinct train and service groups, installed rail connections
+and known construction phases on Save. It preserves curve sampling, bridge
+clearance, placement mode and metro geometry without showing those controls.
+Switching tabs preserves the draft and camera.
 The seven standard classes provide all nine optional train dynamics directives.
 The viewer and definition validator check the same ranges and argument counts
 as Infrastructure. A single service brake rate applies to passenger and freight
-trains. Advanced shows the authored values even with rail dynamics disabled.
+trains. Advanced shows separate rows for rolling resistance A and B and for
+passenger and freight braking. An empty freight field shows the inherited rate.
+The settings take effect only when rail dynamics is enabled in Infrastructure.
 
 On Basic, two panels sit side by side above the viewer. The six component rows
 and the catenary and signal sets share one modal tile picker. The first tile,
