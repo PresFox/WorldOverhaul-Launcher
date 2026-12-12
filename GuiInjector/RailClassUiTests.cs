@@ -63,18 +63,48 @@ internal static class RailClassUiTests
                 Controls<RailClassAssetPreview>().Single().IsEffectivelyVisible, "A settings-only class must show the live preview.");
             var speed = Controls<NumericUpDown>().Single(input => input.Name == "RailClass_MaxTrackSpeed");
             var save = Controls<Button>().Single(button => button.Name == "SaveRailClass");
-            Check(Controls<TextBox>().Single(input => input.Name == "RailClassName").IsReadOnly &&
+            Check(!string.IsNullOrWhiteSpace(Controls<TextBlock>().Single(input => input.Name == "RailClassName").Text) &&
+                !Controls<TextBox>().Any(input => input.Name == "RailClassName") &&
                 !Controls<Control>().Any(c => c.Name is "RailClass_Gauge" or "RailClass_TrackWidth" or
                     "RailClassTabs" or "RailClass_CONSTRUCTION_WITHOUT_TRACK_BUILDER"), "Protected fields must stay out of basic editing.");
             var tables = Controls<RailClassPreviewTables>().Single();
             Check(Controls<ScrollViewer>().Count(s => s.IsEffectivelyVisible &&
                 s.Name is "RailClassAppearanceTable" or "RailClassPacksTable") == 2, "Both asset panels must be visible.");
             Check(tables.GetVisualDescendants().OfType<Button>().Count(b => b.Name?.StartsWith("RailClassEdit_")==true &&
-                b.IsEnabled) == 5, "Each appearance row needs a working Edit button.");
+                b.IsEnabled) == 7, "Each appearance and equipment row needs a working Edit button.");
             Check(Controls<NumericUpDown>().Count(n => n.Name is "RailClass_CatenaryOffset" or "RailClass_SignalPostLateral" &&
                 n.GetVisualAncestors().Contains(tables)) == 2, "Both lateral offsets belong with the pack selectors.");
+            foreach (string key in new[] { "CATANARY_SET", "SIGNAL_MODEL" })
+            {
+                Check(!Controls<ComboBox>().Any(c => c.Name == "RailClass_" + key), key + " must not use a dropdown.");
+                var name = Controls<TextBlock>().Single(c => c.Name == "RailClass_" + key);
+                var button = Controls<Button>().Single(b => b.Name == "RailClassEdit_" + key);
+                string? originalName = name.Text;
+                void Choose(bool confirm)
+                {
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    PumpUntil(() => window.OwnedWindows.Any(w => w.Name == "RailClassPackPicker"));
+                    var picker = window.OwnedWindows.Single(w => w.Name == "RailClassPackPicker");
+                    var list = picker.GetVisualDescendants().OfType<ListBox>().Single();
+                    Check(list.SelectedIndex >= 0 && list.ItemCount > 1 && list.SelectedItem?.ToString() == name.Text,
+                        key + " did not highlight the current set.");
+                    if (name.Text == originalName) list.SelectedIndex = (list.SelectedIndex + 1) % list.ItemCount;
+                    else list.SelectedItem = list.Items.Single(item => item?.ToString() == originalName);
+                    string? expected = confirm ? list.SelectedItem?.ToString() : name.Text;
+                    picker.GetVisualDescendants().OfType<Button>().Single(b => confirm ? b.IsDefault : b.IsCancel)
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    PumpUntil(() => !window.OwnedWindows.Contains(picker) && name.Text == expected);
+                    Check(File.ReadAllText(path) == original, key + " wrote to disk before Save.");
+                }
+                Choose(false);
+                Check(!save.IsEnabled && name.Text == originalName, key + " changed on Cancel.");
+                Choose(true);
+                Check(save.IsEnabled && name.Text != originalName, key + " did not stage a reference change.");
+                Choose(true);
+                Check(!save.IsEnabled && name.Text == originalName, key + " did not restore the original selection.");
+            }
             ComboBox Select(string key) => Controls<ComboBox>().Single(c => c.Name == "RailClass_" + key);
-            foreach (string key in new[] {"CATANARY_SET", "SIGNAL_MODEL", "SLEEPER_MODEL", "RAIL_MATERIAL",
+            foreach (string key in new[] {"SLEEPER_MODEL", "RAIL_MATERIAL",
                 "BALLAST_MATERIAL", "RAIL_TEXTURE", "SLEEPER_MATERIAL"})
             {
                 var picker = Select(key);

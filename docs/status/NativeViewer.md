@@ -4,7 +4,7 @@
 
 Infrastructure and Create content open the same editor for existing rail classes.
 It edits operating limits, equipment spacing, appearance references and bridge
-limits. The name is read-only. The wood and concrete profiles show their
+limits. The name appears as plain text. The wood and concrete profiles show their
 individual class names since both use the builder label Standard. Gauge, track
 width and construction without a track builder stay as authored. Save validates
 and patches only the selected profile in `config/infrastructure/rails/profiles/rail_classes.ini`.
@@ -12,8 +12,11 @@ The direct route is `worldOverhaul.exe --edit-asset rail_classes CONVENTIONAL_CO
 
 The two panels sit side by side above the viewer. Edit on each surface row
 chooses an installed sleeper model, rail material, ballast, rail texture or
-sleeper material. Catenary and signal sets sit beside the corresponding lateral
-offsets. Choosing Default for signals restores inheritance from Infrastructure.
+sleeper material. Catenary and signal sets each have an Edit button beside
+their lateral offset. Select applies the highlighted set to the draft. Cancel
+leaves it alone. Default for signals restores inheritance from Infrastructure.
+Infrastructure takes permission to split and merge on bridges from the class.
+An individual bridge can override the class default for building side clearance.
 Guideway models come from the bridge definition and remain read-only. No model,
 material, texture or catalogue JSON is written.
 

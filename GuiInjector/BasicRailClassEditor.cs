@@ -82,7 +82,8 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
 
         var fields = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 10 };
         var track = Section(fields, 0, "Track");
-        AddRow(track, "Name", new TextBox { Name = "RailClassName", Text = className, IsReadOnly = true, MinHeight = 32 });
+        AddRow(track, "Name", new TextBlock { Name = "RailClassName", Text = className, FontSize = 14,
+            FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
         Setting(track, "MAX_TRACK_SPEED", "MaxTrackSpeed", "Maximum speed (km/h)", 5, optional: true);
         Number(track, "MinimumRadius", "Min. curve radius (m)", draft.MinimumRadius, 1, value => draft.MinimumRadius = value);
         Number(track, "MaximumGrade", "Max. grade (%)", draft.MaximumGrade, .5m, value => draft.MaximumGrade = value);
@@ -137,7 +138,7 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
 
     static void AddRow(StackPanel section, string label, Control field)
     {
-        var row = new Grid { ColumnDefinitions = new(field is TextBox ? "Auto,*" : "*,132"), ColumnSpacing = 8 };
+        var row = new Grid { ColumnDefinitions = new(field is TextBlock ? "Auto,*" : "*,132"), ColumnSpacing = 8, MinHeight = 32 };
         row.Children.Add(new TextBlock { Text = label, FontSize = 14, TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center });
         AutomationProperties.SetName(field, label);
