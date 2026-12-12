@@ -30,7 +30,7 @@ bool EqualsIgnoreCaseAscii(std::string_view left, std::string_view right) {
 }
 
 // Only key=value lines count as settings. Whitespace around '=' is harmless;
-// former $TOKEN lines are never treated as active launcher settings.
+// former $TOKEN lines are never treated as active settings.
 std::string_view KeyOf(std::string_view line) {
     const std::string_view trimmed = Trim(line);
     const std::size_t equals = trimmed.find('=');
@@ -57,7 +57,7 @@ bool ValidateKey(const std::string& key, std::string& error) {
 
 bool ValidateSection(const std::string& section, std::string& error) {
     if (!section.empty()) {
-        error = "launcher settings use a flat key=value file; section must be empty";
+        error = "appendSetting requires a flat key=value file with an empty section";
         return false;
     }
     return true;
@@ -66,9 +66,8 @@ bool ValidateSection(const std::string& section, std::string& error) {
 }  // namespace
 
 bool MigrateLauncherSettings(const std::wstring& runtime_root, std::string& error) {
-    constexpr const char* relative = "config/launcher/settings.ini";
-    if (!RevalidateLinkFreeRelativePath(runtime_root, relative, false, error)) return false;
-    const auto destination = CombinePath(runtime_root, ToWide(relative));
+    if (!RevalidateLinkFreeRelativePath(runtime_root, kLauncherSettingsPath, false, error)) return false;
+    const auto destination = CombinePath(runtime_root, ToWide(kLauncherSettingsPath));
     if (FileExists(destination)) return true;
     std::wstring source;
     for (const char* legacy : {"injector.ini", "config/gui_injector/injector.ini"}) {
@@ -130,10 +129,7 @@ bool MigrateLauncherSettings(const std::wstring& runtime_root, std::string& erro
             if (separator != std::string::npos) converted += '\n';
             position = separator == std::string::npos ? original.size() : separator + 1;
         }
-        const auto temporary_relative = std::string(relative) + ".migrate-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64());
-        if (!RevalidateLinkFreeRelativePath(runtime_root, temporary_relative, false, error)) return false;
-        temporary = CombinePath(runtime_root, ToWide(temporary_relative));
-        WriteFileBytes(temporary, converted);
+        temporary = WriteTemporarySibling(destination, converted);
         // No replacement flag: settings created concurrently always win.
         if (!MoveFileIfAbsent(temporary, destination)) {
             const auto failure = GetLastError();
@@ -204,7 +200,7 @@ bool ApplyAppendSetting(const std::wstring& path, const std::string& section, co
         }
     }
     if (text.find('\0') != std::string::npos) {
-        error = "config/launcher/settings.ini contains a NUL byte";
+        error = "settings file contains a NUL byte";
         return false;
     }
     if (SettingsContainsKey(text, section, key)) {

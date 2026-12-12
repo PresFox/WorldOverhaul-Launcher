@@ -163,21 +163,18 @@ void TestPathSafety() {
     Check(!ValidateRelativePath("include/a.dll.", error), "path: trailing dot rejected");
     Check(!ValidateRelativePath("", error), "path: empty rejected");
 
-    Check(IsLauncherOwnedDestination("worldOverhaul.exe", error), "ownership: launcher executable accepted");
-    Check(IsLauncherOwnedDestination("navigation.ini", error), "ownership: navigation.ini accepted");
-    Check(IsLauncherOwnedDestination("include/sub/dir/file.dll", error), "ownership: nested include accepted");
-    Check(!IsLauncherOwnedDestination("worldOverhaulLoader.dll", error), "ownership: loader dll rejected");
-    Check(!IsLauncherOwnedDestination("bin/WorldOverhaul.dll", error), "ownership: component dll rejected");
-    Check(!IsLauncherOwnedDestination("config/core/settings.ini", error), "ownership: component config rejected");
-    Check(!IsLauncherOwnedDestination("include", error), "ownership: bare include folder rejected");
-    Check(IsSettingsDestination("config/launcher/settings.ini", error), "ownership: launcher settings accepted");
-    Check(!IsSettingsDestination("injector.ini", error), "ownership: former settings path rejected");
-    Check(!IsLauncherOwnedDestination("config/launcher/settings.ini", error), "ownership: settings cannot be copied or removed");
-    Check(!IsSettingsDestination("configuration.ini", error), "ownership: other settings rejected");
-    Check(!IsLauncherOwnedDestination(kReceiptRelativePath, error),
-          "ownership: the updater receipt is not a manifest destination");
-    Check(!IsLauncherOwnedDestination("state/gui_injector/other.json", error),
-          "ownership: no destination below state/ is accepted");
+    for (const char* path : {"worldOverhaul.exe", "navigation.ini", "include/sub/dir/file.dll",
+                             "WorldOverhaulLoader.dll", "bin/WorldOverhaul.dll", "config/core/settings.ini",
+                             "config/launcher/settings.ini", "vfx/launcher/trainmodels/rail.nmf",
+                             "tutorials/launcher/start.txt", "state/gui_injector/other.json", "plain-file"}) {
+        Check(ValidateManifestDestination(path, error), std::string("destination allowed: ") + path);
+    }
+    for (const char* path : {kReceiptRelativePath, "STATE\\Gui_Injector\\Injector-Update-Receipt.JSON",
+                             "state/gui_injector", "launcher-baseline.json", "launcher-baseline.json/child",
+                             "WorldOverhaul_Updater.exe",
+                             "bin/../x.dll", "vfx\\..\\x", "config/nul.txt", "aux/config.ini", "COM1"}) {
+        Check(!ValidateManifestDestination(path, error), std::string("destination rejected: ") + path);
+    }
 }
 
 void TestManifest() {
@@ -234,7 +231,7 @@ void TestManifest() {
                          R"("destination":"state/gui_injector/injector-update-receipt.json","sha256":")" +
                              std::string(64, 'a') + R"("}]})",
                          "stable", "0.1.8", manifest, error),
-          "manifest: a destination below state/ is rejected");
+          "manifest: the updater receipt cannot be supplied by a package");
     Check(!ParseManifest(R"({"schemaVersion":1,"type":"injector","branch":"stable","version":"0.1.8",)"
                          R"("minimumInstallerVersion":"0.1.8","operations":[{"operation":"copy","source":"a",)"
                          R"("destination":"include/a.dll","sha256":")" + std::string(64, 'a') +
@@ -259,8 +256,31 @@ void TestManifest() {
           "manifest: appended setting key normalized");
     Check(ParseManifest(appendManifest("config/launcher/settings.ini", "", "discord_username", "\"\""),
                         "stable", "0.1.8", manifest, error), "manifest: empty string value accepted");
-    Check(!ParseManifest(appendManifest("injector.ini", "", "language", "\"en\""),
-                         "stable", "0.1.8", manifest, error), "manifest: former root settings path rejected");
+    Check(ParseManifest(appendManifest("config/core/settings.ini", "", "hints", "\"1\""),
+                        "stable", "0.1.8", manifest, error), "manifest: component settings accepted");
+    Check(!ParseManifest(appendManifest(kReceiptRelativePath, "", "hints", "\"1\""),
+                         "stable", "0.1.8", manifest, error), "manifest: append to receipt rejected");
+    Check(!ParseManifest(appendManifest("../settings.ini", "", "hints", "\"1\""),
+                         "stable", "0.1.8", manifest, error), "manifest: append traversal rejected");
+    const auto parse_ops = [&](const std::string& operations) {
+        Manifest parsed;
+        return ParseManifest(R"({"schemaVersion":1,"type":"injector","branch":"stable","version":"0.1.8",)"
+                             R"("minimumInstallerVersion":"0.1.8","operations":[)" + operations + "]}",
+                             "stable", "0.1.8", parsed, error);
+    };
+    Check(parse_ops(R"({"operation":"copy","source":"payload/x","destination":"vfx/launcher/x","sha256":")" +
+                    std::string(64, 'b') + R"("},{"operation":"remove","destination":"obsolete.ini"})"),
+          "manifest: asset copy and root cleanup accepted");
+    Check(!parse_ops(R"({"operation":"remove","destination":"VFX\\Old"},{"operation":"remove","destination":"vfx/old"})"),
+          "manifest: case and separator aliases rejected");
+    Check(!parse_ops(R"({"operation":"remove","destination":"x/y"},{"operation":"remove","destination":"x"})"),
+          "manifest: file cannot also be a parent directory");
+    Check(parse_ops(R"({"operation":"appendSetting","path":"cfg.ini","section":"","key":"a","value":"1"},)"
+                    R"({"operation":"appendSetting","path":"cfg.ini","section":"","key":"b","value":"0"})"),
+          "manifest: distinct settings in one file accepted");
+    Check(!parse_ops(R"({"operation":"remove","destination":"cfg.ini"},)"
+                     R"({"operation":"appendSetting","path":"cfg.ini","section":"","key":"b","value":"0"})"),
+          "manifest: competing file and setting operations rejected");
     Check(!ParseManifest(appendManifest("config/launcher/settings.ini", "", "$LANGUAGE", "\"en\""),
                          "stable", "0.1.8", manifest, error), "manifest: token setting rejected");
     Check(!ParseManifest(appendManifest("config/launcher/settings.ini", "", "dll_allowed", "null"),
@@ -353,8 +373,27 @@ void TestDirectApply() {
     setting.key = "language"; setting.has_value = true; setting.value = "en";
     PlanEntry receipt; receipt.kind = OperationKind::Receipt; receipt.relative_destination = kReceiptRelativePath;
     receipt.content = "success";
-    plan.entries = {copy, remove, setting, receipt};
+    PlanEntry component = setting;
+    component.relative_destination = "config/core/settings.ini";
+    component.key = "hints"; component.value = "1";
+    plan.entries = {component};
     Logger logger; std::string error;
+    Check(ApplyDirect(plan, logger, error), "direct append to component settings");
+    Check(ReadFileBytes(CombinePath(plan.install_root, L"config/core/settings.ini")) == "hints=1\n",
+          "component settings contain just the missing key");
+    Check(!FileExists(CombinePath(plan.install_root, ToWide(kLauncherSettingsPath))),
+          "component settings do not migrate launcher preferences");
+    Plan cleanup;
+    cleanup.install_root = CombinePath(temp.path(), L"cleanup");
+    WriteFileBytes(CombinePath(cleanup.install_root, L"injector.ini"), "$UI_MODE player\n");
+    auto retire = remove;
+    retire.relative_destination = "injector.ini";
+    cleanup.entries = {retire, setting};
+    Check(ApplyDirect(cleanup, logger, error) &&
+          !FileExists(CombinePath(cleanup.install_root, L"injector.ini")) &&
+          ReadFileBytes(CombinePath(cleanup.install_root, ToWide(kLauncherSettingsPath))) == "ui_mode=player\nlanguage=en\n",
+          "launcher preferences survive a removal before appendSetting");
+    plan.entries = {copy, remove, setting, receipt};
     Check(ApplyDirect(plan, logger, error), "direct apply copy/remove/setting/receipt: " + error);
     Check(ReadFileBytes(CombinePath(plan.install_root, L"include/a.dll")) == "new", "direct copied source");
     Check(!FileExists(CombinePath(plan.install_root, L"old")), "direct removed file");
@@ -392,6 +431,9 @@ void TestReadOnlyReplacement() {
     const auto source = CombinePath(root, L"source");
     const auto dest = CombinePath(root, L"dest");
     WriteFileBytes(source, "new"); WriteFileBytes(dest, "old");
+    WriteFileBytes(dest + L".tmp", "untouched");
+    WriteFileBytes(dest + L".updater-new", "untouched");
+    WriteFileBytes(CombinePath(root, L".updater-write-probe"), "untouched");
     SetFileAttributesW(source.c_str(), FILE_ATTRIBUTE_READONLY);
     SetFileAttributesW(dest.c_str(), FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN);
     Check(CopyFileReplace(source, dest), "replace read-only destination from read-only source");
@@ -415,6 +457,12 @@ void TestReadOnlyReplacement() {
         Check(!DeleteFileIfExists(dest), "locked removal fails");
         Check((GetFileAttributesW(dest.c_str()) & FILE_ATTRIBUTE_READONLY) != 0, "failed removal restores read-only");
     }
+    std::string probe_error;
+    Check(ProbeDirectoryWritable(root, probe_error), "probe destination directory");
+    Check(ReadFileBytes(dest + L".tmp") == "untouched" &&
+          ReadFileBytes(dest + L".updater-new") == "untouched" &&
+          ReadFileBytes(CombinePath(root, L".updater-write-probe")) == "untouched",
+          "staging and write probes preserve unrelated files");
     Check(DeleteFileIfExists(dest), "remove read-only file");
     DeleteDirectoryRecursively(root);
 }

@@ -142,6 +142,8 @@ bool RevalidateLinkFreeRelativePath(const std::wstring& root, const std::string&
 
 std::string ReadFileBytes(const std::wstring& path);  // throws std::runtime_error
 void WriteFileBytes(const std::wstring& path, const std::string& bytes);
+// Creates a new sibling exclusively. The caller must move or remove it.
+std::wstring WriteTemporarySibling(const std::wstring& destination, const std::string& bytes);
 void WriteFileBytesAtomic(const std::wstring& path, const std::string& bytes);
 bool MoveFileIfAbsent(const std::wstring& source, const std::wstring& destination);
 bool CopyFileReplace(const std::wstring& source, const std::wstring& destination);

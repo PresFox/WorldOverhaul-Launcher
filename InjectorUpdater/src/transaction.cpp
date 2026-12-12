@@ -2,6 +2,7 @@
 #include "log.h"
 #include "settings.h"
 #include "util.h"
+#include <algorithm>
 #include <cstdlib>
 namespace updater {
 namespace {
@@ -18,6 +19,17 @@ void SetTestCrashAfterMutations(int count) {
 }
 bool ApplyDirect(const Plan& plan, Logger& logger, std::string& error) {
     int mutations = 0;
+    // Carry preferences forward before an earlier manifest operation can
+    // replace or remove their legacy source. Other settings never trigger it.
+    const auto launcher_settings = NormalizeForComparison(CombinePath(plan.install_root, ToWide(kLauncherSettingsPath)));
+    const bool migrate = std::any_of(plan.entries.begin(), plan.entries.end(), [&](const PlanEntry& entry) {
+        return entry.kind == OperationKind::AppendSetting &&
+               NormalizeForComparison(CombinePath(plan.install_root, ToWide(entry.relative_destination))) == launcher_settings;
+    });
+    if (migrate && !MigrateLauncherSettings(plan.install_root, error)) {
+        error = "cannot carry forward launcher settings: " + error;
+        return false;
+    }
     for (const auto& entry : plan.entries) {
         logger.Trace("apply begin: " + entry.relative_destination);
         std::string reason;
@@ -59,10 +71,6 @@ bool ApplyDirect(const Plan& plan, Logger& logger, std::string& error) {
                 break;
             case OperationKind::AppendSetting: {
                 logger.Trace("append setting begin: " + entry.key);
-                if (!MigrateLauncherSettings(plan.install_root, reason)) {
-                    error = "cannot carry forward launcher settings: " + reason;
-                    return false;
-                }
                 SettingsResult result;
                 if (!ApplyAppendSetting(destination, entry.section, entry.key, entry.has_value, entry.value, result, reason)) {
                     error = "cannot append setting to '" + entry.relative_destination + "': " + reason;

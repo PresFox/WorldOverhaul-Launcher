@@ -3,9 +3,8 @@
 // Manifest parsing and validation for the injector package feed.
 //
 // Only the three documented operations exist. Unknown operation kinds, unknown
-// members, traversal, ADS syntax, links and destinations outside launcher
-// ownership are all rejected here, before the ready handshake lets the launcher
-// close: a rejected manifest must not be able to change anything.
+// members, traversal and ADS syntax are rejected here. Preflight also checks
+// the actual installation paths for links and conflicts before signalling ready.
 
 #include <string>
 #include <string_view>
@@ -26,7 +25,7 @@ enum class OperationKind {
 struct Operation {
     OperationKind kind = OperationKind::Copy;
     std::string source;       // copy: package-relative source path
-    std::string destination;  // copy/remove: install-root-relative destination
+    std::string destination;  // install-root-relative file for all three operations
     std::string sha256;       // copy: expected lowercase hex digest of the payload
     std::string section;      // appendSetting: must be empty (flat settings)
     std::string key;          // appendSetting: INI key
@@ -51,12 +50,9 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
 // stream, no wildcard and no control character.
 bool ValidateRelativePath(std::string_view utf8, std::string& error);
 
-// The launcher owns exactly these install-root entries: worldOverhaul.exe,
-// navigation.ini, and files below include/. config/launcher/settings.ini is
-// launcher owned but may only be modified through appendSetting, never replaced
-// wholesale, so a feed package cannot overwrite user settings.
-bool IsLauncherOwnedDestination(std::string_view utf8, std::string& error);
-bool IsSettingsDestination(std::string_view utf8, std::string& error);
+// A manifest may name individual files anywhere under WorldOverhaul, apart
+// from the updater and the installer's and updater's own version records.
+bool ValidateManifestDestination(std::string_view utf8, std::string& error);
 
 const char* OperationKindName(OperationKind kind);
 

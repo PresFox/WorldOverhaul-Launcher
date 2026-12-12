@@ -1,6 +1,7 @@
 #include "manifest.h"
 
 #include "json.h"
+#include "updater.h"
 #include "util.h"
 
 #include <algorithm>
@@ -40,16 +41,23 @@ bool RejectUnknownMembers(const Json& object, const std::set<std::string>& known
     return true;
 }
 
-std::string FileNameOf(std::string_view utf8) {
-    const std::size_t separator = utf8.find_last_of("/\\");
-    return separator == std::string_view::npos ? std::string(utf8) : std::string(utf8.substr(separator + 1));
+// Use the same key for slash variants and case variants on Windows.
+std::wstring DestinationKey(std::string_view relative) {
+    auto key = ToLower(ToWide(relative));
+    std::replace(key.begin(), key.end(), L'\\', L'/');
+    return key;
 }
 
-bool EqualsAsciiIgnoreCase(std::string_view left, std::string_view right) {
-    if (left.size() != right.size()) {
-        return false;
-    }
-    return ToLowerAscii(left) == ToLowerAscii(right);
+bool IsDeviceName(std::string_view segment) {
+    auto stem = segment.substr(0, segment.find('.'));
+    while (!stem.empty() && stem.back() == ' ') stem.remove_suffix(1);
+    const auto name = ToLowerAscii(stem);
+    if (name == "con" || name == "prn" || name == "aux" || name == "nul" ||
+        name == "conin$" || name == "conout$") return true;
+    if (!name.starts_with("com") && !name.starts_with("lpt")) return false;
+    const auto number = std::string_view(name).substr(3);
+    return (number.size() == 1 && number[0] >= '0' && number[0] <= '9') ||
+           number == "\xC2\xB9" || number == "\xC2\xB2" || number == "\xC2\xB3";
 }
 
 }  // namespace
@@ -103,6 +111,10 @@ bool ValidateRelativePath(std::string_view utf8, std::string& error) {
             error = "path contains an empty segment";
             return false;
         }
+        if (IsDeviceName(segment)) {
+            error = "path contains a reserved Windows device name";
+            return false;
+        }
         if (segment == "." || segment == "..") {
             error = "path contains a relative segment";
             return false;
@@ -125,56 +137,18 @@ bool ValidateRelativePath(std::string_view utf8, std::string& error) {
     return true;
 }
 
-namespace {
-
-// Splits on both separators after ValidateRelativePath accepted the text.
-std::vector<std::string> SplitPath(std::string_view utf8) {
-    std::vector<std::string> segments;
-    std::size_t position = 0;
-    while (position <= utf8.size()) {
-        const std::size_t separator = utf8.find_first_of("/\\", position);
-        const std::size_t end = separator == std::string_view::npos ? utf8.size() : separator;
-        segments.emplace_back(utf8.substr(position, end - position));
-        if (separator == std::string_view::npos) {
-            break;
-        }
-        position = separator + 1;
-    }
-    return segments;
-}
-
-}  // namespace
-
-bool IsLauncherOwnedDestination(std::string_view utf8, std::string& error) {
-    if (!ValidateRelativePath(utf8, error)) {
+bool ValidateManifestDestination(std::string_view utf8, std::string& error) {
+    if (!ValidateRelativePath(utf8, error)) return false;
+    const auto key = DestinationKey(utf8);
+    if (GetFileName(key) == L"worldoverhaul_updater.exe") {
+        error = "the updater executable is managed separately";
         return false;
     }
-    const std::vector<std::string> segments = SplitPath(utf8);
-    if (segments.size() == 1) {
-        if (EqualsAsciiIgnoreCase(segments[0], "worldOverhaul.exe")) {
-            return true;
-        }
-        if (EqualsAsciiIgnoreCase(segments[0], "navigation.ini")) {
-            return true;
-        }
-        error = "'" + std::string(utf8) +
-                "' is outside launcher ownership (worldOverhaul.exe, navigation.ini, include/**)";
-        return false;
-    }
-    if (EqualsAsciiIgnoreCase(segments[0], "include") && segments.size() >= 2) {
-        return true;
-    }
-    error = "'" + std::string(utf8) +
-            "' is outside launcher ownership (worldOverhaul.exe, navigation.ini, include/**)";
-    return false;
-}
-
-bool IsSettingsDestination(std::string_view utf8, std::string& error) {
-    if (!ValidateRelativePath(utf8, error)) {
-        return false;
-    }
-    if (!EqualsAsciiIgnoreCase(utf8, "config/launcher/settings.ini")) {
-        error = "settings may only be appended to config/launcher/settings.ini, not '" + std::string(utf8) + "'";
+    const auto receipt = ToWide(kReceiptRelativePath);
+    const auto baseline = ToWide(kBaselineMarkerName);
+    if (key == baseline || key.starts_with(baseline + L"/") ||
+        key == receipt || receipt.starts_with(key + L"/") || key.starts_with(receipt + L"/")) {
+        error = "destination conflicts with the installer baseline or update receipt";
         return false;
     }
     return true;
@@ -260,7 +234,8 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
         error = "manifest has more than " + std::to_string(kMaxOperations) + " operations";
         return false;
     }
-    std::set<std::string> destinations;
+    std::map<std::wstring, OperationKind> destinations;
+    std::set<std::wstring> directories;
     for (std::size_t index = 0; index < operations.size(); ++index) {
         const Json& entry = operations[index];
         const std::string prefix = "operations[" + std::to_string(index) + "]";
@@ -302,10 +277,6 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
                 error = prefix + " source is invalid: " + error;
                 return false;
             }
-            if (!IsLauncherOwnedDestination(operation.destination, error)) {
-                error = prefix + " destination is invalid: " + error;
-                return false;
-            }
             if (!IsHexDigest(operation.sha256)) {
                 error = prefix + " sha256 must be 64 hexadecimal characters";
                 return false;
@@ -322,10 +293,6 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
                 return false;
             }
             operation.destination = entry.at("destination").as_string();
-            if (!IsLauncherOwnedDestination(operation.destination, error)) {
-                error = prefix + " destination is invalid: " + error;
-                return false;
-            }
         } else {
             operation.kind = OperationKind::AppendSetting;
             for (const char* required : {"path", "section", "key", "value"}) {
@@ -340,10 +307,6 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
                 return false;
             }
             operation.destination = entry.at("path").as_string();
-            if (!IsSettingsDestination(operation.destination, error)) {
-                error = prefix + " path is invalid: " + error;
-                return false;
-            }
             operation.section = entry.at("section").as_string();
             operation.key = entry.at("key").as_string();
             const Json& value = entry.at("value");
@@ -371,22 +334,34 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
             }
             operation.key = ToLowerAscii(operation.key);
             if (!operation.section.empty()) {
-                error = prefix + " section must be empty; launcher settings are flat key=value entries";
+                error = prefix + " section must be empty for flat key=value settings";
                 return false;
             }
         }
 
-        if (operation.kind != OperationKind::AppendSetting) {
-            const std::string key = ToLowerAscii(operation.destination);
-            if (destinations.find(key) != destinations.end()) {
-                error = prefix + " repeats destination '" + operation.destination + "'";
+        if (!ValidateManifestDestination(operation.destination, error)) {
+            error = prefix + " destination is invalid: " + error;
+            return false;
+        }
+        // Multiple additions to a settings file are valid. A copy or removal
+        // cannot share that file, or name a directory another operation needs.
+        const auto key = DestinationKey(operation.destination);
+        const auto [existing, inserted] = destinations.emplace(key, operation.kind);
+        if (!inserted && (operation.kind != OperationKind::AppendSetting || existing->second != operation.kind)) {
+            error = prefix + " repeats destination '" + operation.destination + "'";
+            return false;
+        }
+        if (directories.contains(key)) {
+            error = prefix + " targets a directory required by another operation";
+            return false;
+        }
+        for (auto slash = key.find(L'/'); slash != std::wstring::npos; slash = key.find(L'/', slash + 1)) {
+            const auto directory = key.substr(0, slash);
+            if (destinations.contains(directory)) {
+                error = prefix + " needs a directory targeted as a file by another operation";
                 return false;
             }
-            destinations.insert(key);
-            if (EqualsAsciiIgnoreCase(FileNameOf(operation.destination), "worldoverhaul_updater.exe")) {
-                error = prefix + " would replace the updater itself; self replacement is not supported";
-                return false;
-            }
+            directories.insert(directory);
         }
         manifest.operations.push_back(std::move(operation));
     }

@@ -1,3 +1,23 @@
+## Standalone updater file destinations (12 December 2026)
+
+The native updater accepts schema 1 `copy`, `remove` and `appendSetting` for
+individual files relative to the WorldOverhaul installation, including root
+files and nested assets, tutorials, component binaries and configuration.
+Missing parent folders are created for writes. An explicit copy replaces the
+entire target file and a removal deletes it. To preserve player choices, use
+`appendSetting` with an empty section for flat key=value files. Only an append
+to `config/launcher/settings.ini` imports the old launcher settings first.
+
+The updater reserves its executable name, the installer baseline, its receipt,
+active log and ready file. Relative paths, link checks, hashes and the existing
+handoff remain required. No wildcards or recursive removals are supported.
+The launcher and Release Studio still have their own narrower destination rules.
+
+The standalone Windows x64 Release build compiled in
+`_WODEV/build/launcher/standalone-updater/Release` with a local 0.3.9 version
+override. The launcher release baseline is unchanged. No tests, installation or
+publication ran.
+
 ## Launcher settings relocation (2026-11-16)
 
 appendSetting targets config/launcher/settings.ini exclusively. Its section

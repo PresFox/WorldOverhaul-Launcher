@@ -488,6 +488,10 @@ bool HasReparsePointAncestor(const std::wstring& path) {
 bool RevalidateLinkFreeRelativePath(const std::wstring& root, const std::string& relative, bool final_is_directory,
                                     std::string& error) {
     std::wstring current = GetFullPath(root);
+    if (!IsPathWithin(CombinePath(current, ToWide(relative)), current)) {
+        error = "path is outside the selected root";
+        return false;
+    }
     std::size_t position = 0;
     while (position <= relative.size()) {
         std::size_t separator = relative.find_first_of("/\\", position);
@@ -553,26 +557,50 @@ std::string ReadFileBytes(const std::wstring& path) {
     return bytes;
 }
 
-void WriteFileBytes(const std::wstring& path, const std::string& bytes) {
+// Legitimate release files may have .tmp or .updater-new suffixes. Never
+// overwrite an existing neighbour when staging a write or probing access.
+static std::wstring TemporaryPathIn(const std::wstring& directory) {
+    static LONG sequence = 0;
+    return CombinePath(directory, L".wo-update-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                       std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(InterlockedIncrement(&sequence)));
+}
+
+static void WriteBytes(const std::wstring& path, const std::string& bytes, DWORD creation) {
     const std::wstring full = GetFullPath(path);
     CreateDirectories(GetDirectoryName(full));
-    UniqueHandle file(CreateFileW(WithLongPathPrefix(full).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+    UniqueHandle file(CreateFileW(WithLongPathPrefix(full).c_str(), GENERIC_WRITE, 0, nullptr, creation,
                                   FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!file) {
         throw std::runtime_error("cannot create '" + ToUtf8(path) + "': " + FormatLastError());
     }
-    std::size_t offset = 0;
-    while (offset < bytes.size()) {
-        DWORD written = 0;
-        const DWORD request = static_cast<DWORD>(bytes.size() - offset);
-        if (!WriteFile(file.get(), bytes.data() + offset, request, &written, nullptr)) {
-            throw std::runtime_error("write failed for '" + ToUtf8(path) + "': " + FormatLastError());
+    try {
+        std::size_t offset = 0;
+        while (offset < bytes.size()) {
+            DWORD written = 0;
+            const DWORD request = static_cast<DWORD>(bytes.size() - offset);
+            if (!WriteFile(file.get(), bytes.data() + offset, request, &written, nullptr) || !written) {
+                throw std::runtime_error("write failed for '" + ToUtf8(path) + "': " + FormatLastError());
+            }
+            offset += written;
         }
-        offset += written;
+        if (!FlushFileBuffers(file.get())) {
+            throw std::runtime_error("flush failed for '" + ToUtf8(path) + "': " + FormatLastError());
+        }
+    } catch (...) {
+        file.reset();
+        if (creation == CREATE_NEW) DeleteFileIfExists(full);
+        throw;
     }
-    if (!FlushFileBuffers(file.get())) {
-        throw std::runtime_error("flush failed for '" + ToUtf8(path) + "': " + FormatLastError());
-    }
+}
+
+void WriteFileBytes(const std::wstring& path, const std::string& bytes) {
+    WriteBytes(path, bytes, CREATE_ALWAYS);
+}
+
+std::wstring WriteTemporarySibling(const std::wstring& destination, const std::string& bytes) {
+    auto temporary = TemporaryPathIn(GetDirectoryName(GetFullPath(destination)));
+    WriteBytes(temporary, bytes, CREATE_NEW);
+    return temporary;
 }
 
 // Only the read-only flag is relaxed; never change access-control permissions.
@@ -600,8 +628,7 @@ static bool MoveReplacement(const std::wstring& temporary, const std::wstring& d
 
 void WriteFileBytesAtomic(const std::wstring& path, const std::string& bytes) {
     const std::wstring full = GetFullPath(path);
-    const std::wstring temporary = full + L".tmp";
-    WriteFileBytes(temporary, bytes);
+    const auto temporary = WriteTemporarySibling(full, bytes);
     if (!MoveReplacement(temporary, full)) {
         const std::string message = FormatLastError();
         DeleteFileIfExists(temporary);
@@ -617,12 +644,8 @@ bool MoveFileIfAbsent(const std::wstring& source, const std::wstring& destinatio
 bool CopyFileReplace(const std::wstring& source, const std::wstring& destination) {
     const std::wstring destination_full = GetFullPath(destination);
     CreateDirectories(GetDirectoryName(destination_full));
-    const std::wstring temporary = destination_full + L".updater-new";
-    DeleteFileIfExists(temporary);
-    if (!CopyFileW(WithLongPathPrefix(GetFullPath(source)).c_str(), WithLongPathPrefix(temporary).c_str(), FALSE)) {
-        const DWORD failure = GetLastError();
-        DeleteFileIfExists(temporary);
-        SetLastError(failure);
+    const auto temporary = TemporaryPathIn(GetDirectoryName(destination_full));
+    if (!CopyFileW(WithLongPathPrefix(GetFullPath(source)).c_str(), WithLongPathPrefix(temporary).c_str(), TRUE)) {
         return false;
     }
     if (!MoveReplacement(temporary, destination_full)) {
@@ -739,9 +762,9 @@ bool ProbeDirectoryWritable(const std::wstring& directory, std::string& error) {
         error = "'" + ToUtf8(directory) + "' is not a directory";
         return false;
     }
-    const std::wstring probe = CombinePath(directory, L".updater-write-probe");
+    const auto probe = TemporaryPathIn(directory);
     UniqueHandle file(CreateFileW(WithLongPathPrefix(probe).c_str(), GENERIC_WRITE | DELETE,
-                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_NEW,
                                   FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr));
     if (!file) {
         error = "cannot write in '" + ToUtf8(directory) + "': " + FormatLastError();

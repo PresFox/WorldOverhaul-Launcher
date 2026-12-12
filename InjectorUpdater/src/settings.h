@@ -1,6 +1,6 @@
 #pragma once
 
-// Settings additions for launcher-owned config/launcher/settings.ini.
+// Settings additions for flat key=value files under the installation root.
 //
 // The file is line oriented and the updater never rewrites, reorders or
 // reformats an existing line, so user settings and comments survive
@@ -20,6 +20,8 @@
 #include <string>
 
 namespace updater {
+
+inline constexpr const char* kLauncherSettingsPath = "config/launcher/settings.ini";
 
 enum class SettingsResult { Appended, AlreadyPresent };
 

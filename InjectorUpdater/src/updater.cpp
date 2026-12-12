@@ -397,7 +397,9 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
                 FormatVersion(minimum) + " with " + std::to_string(manifest.operations.size()) + " operations");
 
     logger.Trace("diagnostic build " __DATE__ " " __TIME__ "; executable=" + ToUtf8(options.self_path) + "; file-only logging; stderr disabled");
-    const std::wstring self = NormalizeForComparison(options.self_path);
+    const auto self = NormalizeForComparison(options.self_path);
+    const auto ready = NormalizeForComparison(options.ready_file);
+    const auto log_path = NormalizeForComparison(logger.path());
     std::uint64_t total_bytes = 0;
     std::vector<std::wstring> probe_directories;
     const auto add_probe = [&probe_directories](const std::wstring& directory) {
@@ -465,8 +467,9 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
             error = "destination '" + operation.destination + "' is unsafe: " + reason;
             return false;
         }
-        if (NormalizeForComparison(entry.destination) == self) {
-            error = "operation targets the running updater itself ('" + operation.destination + "')";
+        const auto target = NormalizeForComparison(entry.destination);
+        if (target == self || target == ready || target == log_path) {
+            error = "operation targets a file used by the running updater ('" + operation.destination + "')";
             return false;
         }
 
@@ -480,10 +483,7 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
         logger.Trace("verify complete: " + operation.destination);
     }
 
-    // Appended after the payload so Apply writes it last. A manifest cannot
-    // collide with it: every manifest destination must be launcher-owned
-    // (worldOverhaul.exe, navigation.ini, include/**, config/launcher/settings.ini), and this
-    // receipt lives below state/.
+    // The manifest parser reserves this path. Commit the receipt last.
     PlanEntry receipt;
     receipt.kind = OperationKind::Receipt;
     receipt.relative_destination = kReceiptRelativePath;
