@@ -67,6 +67,7 @@ const char* OperationKindName(OperationKind kind) {
         case OperationKind::Copy: return "copy";
         case OperationKind::Remove: return "remove";
         case OperationKind::AppendSetting: return "appendSetting";
+        case OperationKind::MigrationMarker: return "migration marker";
         case OperationKind::Receipt: return "receipt";
     }
     return "unknown";
@@ -146,9 +147,11 @@ bool ValidateManifestDestination(std::string_view utf8, std::string& error) {
     }
     const auto receipt = ToWide(kReceiptRelativePath);
     const auto baseline = ToWide(kBaselineMarkerName);
-    if (key == baseline || key.starts_with(baseline + L"/") ||
+    const auto marker = ToWide(kMigrationMarker);
+    if (key == marker || key.starts_with(marker + L"/") ||
+        key == baseline || key.starts_with(baseline + L"/") ||
         key == receipt || receipt.starts_with(key + L"/") || key.starts_with(receipt + L"/")) {
-        error = "destination conflicts with the installer baseline or update receipt";
+        error = "destination conflicts with the migration marker, installer baseline or update receipt";
         return false;
     }
     return true;
@@ -365,6 +368,96 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
         }
         manifest.operations.push_back(std::move(operation));
     }
+    return true;
+}
+
+bool LoadPackageManifest(const Options& options, Manifest& manifest, std::string& error) {
+    const auto read = [&](const std::string& name, const FileInfo& info, const std::string& expected,
+                          Manifest& result) {
+        if (!info.exists || info.is_directory || info.is_reparse_point) {
+            error = "the package requires a regular, unlinked " + name;
+            return false;
+        }
+        try {
+            // Hash and parse the same bytes, even if Steam replaces the package during preflight.
+            const auto bytes = ReadFileBytes(CombinePath(options.package, ToWide(name)));
+            if (ToLowerAscii(Sha256HexOfBuffer(bytes)) != ToLowerAscii(expected)) {
+                error = name + " does not match the authenticated SHA-256";
+                return false;
+            }
+            if (!ParseManifest(bytes, options.branch, options.version, result, error)) {
+                error = name + ": " + error;
+                return false;
+            }
+            return true;
+        } catch (const std::exception& failure) {
+            error = "cannot verify " + name + ": " + failure.what();
+            return false;
+        }
+    };
+
+    Manifest published;
+    if (!read("manifest.json", QueryFileInfo(CombinePath(options.package, L"manifest.json")),
+              options.manifest_sha256, published)) return false;
+
+    // Completion belongs to this installation, independent of branch, version or package.
+    // A marked installation needs only the ordinary published instructions.
+    const auto marker = QueryFileInfo(CombinePath(options.install_root, ToWide(kMigrationMarker)));
+    if (marker.exists) {
+        if (marker.is_directory || marker.is_reparse_point) {
+            error = "the .migrated marker must be a regular, unlinked file";
+            return false;
+        }
+        manifest = std::move(published);
+        return true;
+    }
+    if (marker.query_error != ERROR_FILE_NOT_FOUND) {
+        error = "cannot check for .migrated: " + FormatWindowsError(marker.query_error);
+        return false;
+    }
+
+    // Older launchers can authenticate a second document as a normal payload file.
+    // An unlisted file in the Workshop directory must never supply instructions.
+    const auto record = DestinationKey(kMigrationRecord);
+    const Operation* declaration = nullptr;
+    for (const auto& operation : published.operations) {
+        if (operation.kind != OperationKind::Copy || ToLowerAscii(operation.source) != kMigrationFile) continue;
+        if (declaration || DestinationKey(operation.destination) != record) {
+            error = "manifest.json must declare migrate.json exactly once as a copy to include/migrate.json";
+            return false;
+        }
+        declaration = &operation;
+    }
+
+    const auto info = QueryFileInfo(CombinePath(options.package, ToWide(kMigrationFile)));
+    if (!declaration) {
+        if (info.exists) {
+            error = "migrate.json is present but its SHA-256 is not declared in manifest.json";
+            return false;
+        }
+        if (info.query_error != ERROR_FILE_NOT_FOUND) {
+            error = "cannot check for migrate.json: " + FormatWindowsError(info.query_error);
+            return false;
+        }
+        manifest = std::move(published);
+        return true;
+    }
+
+    Manifest migration;
+    if (!read(kMigrationFile, info, declaration->sha256, migration)) return false;
+    if (migration.minimum_installer_version != published.minimum_installer_version) {
+        error = "migrate.json and manifest.json must specify the same minimumInstallerVersion";
+        return false;
+    }
+    for (const auto& operation : migration.operations) {
+        const auto key = DestinationKey(operation.destination);
+        if (key == record || key.starts_with(record + L"/") || record.starts_with(key + L"/")) {
+            error = "migrate.json cannot target its own installation record or a required directory";
+            return false;
+        }
+    }
+    migration.migration_sha256 = declaration->sha256;
+    manifest = std::move(migration);
     return true;
 }
 

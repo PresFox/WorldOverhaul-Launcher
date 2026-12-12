@@ -1,3 +1,51 @@
+## One-time Workshop migration (12 December 2026)
+
+The standalone updater still accepts the same launcher arguments. The feed,
+ready handshake and receipt identify the SHA-256 of the package's `manifest.json`.
+Only the updater selects the instructions to apply.
+
+| Installation and Workshop package | Instructions |
+|---|---|
+| A regular `WorldOverhaul/.migrated` file exists, even if empty | Run `manifest.json`. Ignore migration instructions across all branches and versions. |
+| No marker and no migration supplied or declared | Run `manifest.json`. Leave the installation eligible for migration. |
+| No marker and an authenticated package-root `migrate.json` | Run only the commands in `migrate.json`. |
+| No marker and a missing declared migration, unlisted file, hash mismatch or invalid migration | Stop before handoff. Do not fall back to normal commands. |
+
+Use the same schema 1 injector format, branch, version and minimum installer
+version in both documents. Generate the complete migration first. Put one copy
+entry like this in the normal manifest, substituting the SHA-256 of the final
+`migrate.json` bytes for the placeholder.
+
+```json
+{
+  "operation": "copy",
+  "source": "migrate.json",
+  "destination": "include/migrate.json",
+  "sha256": "<64 hexadecimal characters>"
+}
+```
+
+The migration must leave the ordinary launcher files in the state expected
+by the normal manifest for the launcher's installed-file check. Do not put
+the above copy in the migration itself. The updater handles that record.
+An existing marker skips interpretation of the migration. Files still listed
+as ordinary copies must remain available and pass their hashes.
+
+After all migration commands succeed, the updater writes `.migrated` atomically
+with the migration hash for diagnostics. Only its presence matters. Both
+manifests are forbidden from modifying the marker. The updater then stores
+`include/migrate.json` and commits its normal receipt. An interruption before
+the marker can leave partial changes, so commands must be safe to repeat.
+An interruption after the marker allows a normal repair without repeating
+migration. The updater rechecks selection after the launcher closes.
+
+The isolated Windows x64 Release build used local version 0.3.10 in
+`_WODEV/build/launcher/standalone-updater-migration/Release`. Added process
+fixtures for interruption, retry, repeat updates and invalid packages.
+Tests were not run. No deployment, publishing or release baseline changes.
+The Workshop updater must have a higher file version than the installed one
+for older launchers to pick it up.
+
 ## Standalone updater file destinations (12 December 2026)
 
 The native updater accepts schema 1 `copy`, `remove` and `appendSetting` for

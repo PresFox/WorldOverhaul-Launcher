@@ -26,6 +26,7 @@ struct Plan {
     std::string branch;
     std::string version;
     std::string manifest_sha256;
+    std::string migration_sha256;  // Empty for normal updates, including already migrated installations.
     // Payload operations first; the updater appends its own receipt entry last.
     std::vector<PlanEntry> entries;
 };

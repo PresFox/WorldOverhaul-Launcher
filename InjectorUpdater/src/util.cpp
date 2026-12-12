@@ -343,9 +343,10 @@ std::string Sha256HexOfFile(const std::wstring& path) {
 
 FileInfo QueryFileInfo(const std::wstring& path) {
     FileInfo info;
-    const std::wstring full = GetFullPath(path);
-    const DWORD attributes = GetFileAttributesW(WithLongPathPrefix(full).c_str());
+    const std::wstring full = WithLongPathPrefix(GetFullPath(path));
+    const DWORD attributes = GetFileAttributesW(full.c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES) {
+        info.query_error = GetLastError();
         return info;
     }
     info.exists = true;
@@ -353,7 +354,7 @@ FileInfo QueryFileInfo(const std::wstring& path) {
     info.is_reparse_point = (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     if (!info.is_directory) {
         WIN32_FILE_ATTRIBUTE_DATA data{};
-        if (GetFileAttributesExW(WithLongPathPrefix(full).c_str(), GetFileExInfoStandard, &data)) {
+        if (GetFileAttributesExW(full.c_str(), GetFileExInfoStandard, &data)) {
             info.size = (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
         }
     }

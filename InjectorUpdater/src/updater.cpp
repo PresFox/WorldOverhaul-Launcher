@@ -344,39 +344,29 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
         return false;
     }
 
-    const std::wstring manifest_path = CombinePath(plan.package_root, L"manifest.json");
-    const FileInfo manifest_info = QueryFileInfo(manifest_path);
-    if (!manifest_info.exists || manifest_info.is_directory) {
-        error = "the package has no manifest.json";
-        return false;
-    }
-    if (manifest_info.is_reparse_point) {
-        error = "the package manifest.json is a reparse point";
-        return false;
-    }
-    std::string manifest_text;
-    try {
-        manifest_text = ReadFileBytes(manifest_path);
-    } catch (const std::exception& failure) {
-        error = failure.what();
-        return false;
-    }
-    std::string digest;
-    try {
-        digest = ToLowerAscii(Sha256HexOfBuffer(manifest_text));
-    } catch (const std::exception& failure) {
-        error = std::string("cannot hash the manifest: ") + failure.what();
-        return false;
-    }
-    if (digest != plan.manifest_sha256) {
-        error = "manifest.json does not match the authenticated digest (expected " + plan.manifest_sha256 +
-                ", found " + digest + ")";
-        return false;
-    }
-
     Manifest manifest;
-    if (!ParseManifest(manifest_text, options.branch, options.version, manifest, error)) {
+    if (!LoadPackageManifest(options, manifest, error)) {
         return false;
+    }
+    if (!manifest.migration_sha256.empty()) {
+        plan.migration_sha256 = manifest.migration_sha256;
+        logger.Info("using migrate.json in place of manifest.json; sha256=" + manifest.migration_sha256);
+        // Commit once all migration commands succeed, before either launcher completion
+        // signal. If bookkeeping is interrupted, a normal repair can finish it.
+        Operation marker;
+        marker.kind = OperationKind::MigrationMarker;
+        marker.destination = kMigrationMarker;
+        manifest.operations.push_back(std::move(marker));
+        // The launcher checks this installed copy's hash on restart. Generate the
+        // record here so migrate.json need not contain its own hash.
+        Operation record;
+        record.kind = OperationKind::Copy;
+        record.source = kMigrationFile;
+        record.destination = kMigrationRecord;
+        record.sha256 = manifest.migration_sha256;
+        manifest.operations.push_back(std::move(record));
+    } else {
+        logger.Info("using manifest.json for a normal update");
     }
 
     Version baseline;
@@ -686,8 +676,14 @@ int RunWorker(const Options& options, Logger& logger) {
         return kExitParentExitTimeout;
     }
     logger.Info("launcher exited; verifying and applying directly from Workshop");
-    if (!BuildPlan(options, plan, error, logger) ||
-        !StopOtherLaunchers(options, logger, error) || !ApplyDirect(plan, logger, error)) {
+    // A marker created or removed while waiting must not switch the accepted instructions.
+    const auto accepted_migration = plan.migration_sha256;
+    bool verified = BuildPlan(options, plan, error, logger);
+    if (verified && plan.migration_sha256 != accepted_migration) {
+        error = "migration selection changed while waiting for the launcher to close; retry the update";
+        verified = false;
+    }
+    if (!verified || !StopOtherLaunchers(options, logger, error) || !ApplyDirect(plan, logger, error)) {
         logger.Error("update failed: " + error);
 #ifndef INJECTOR_UPDATER_TEST_HOOKS
         const auto message = ToWide("The launcher update failed.\n\n" + error +

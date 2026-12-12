@@ -78,6 +78,16 @@ bool ApplyDirect(const Plan& plan, Logger& logger, std::string& error) {
                 }
                 break;
             }
+            case OperationKind::MigrationMarker: {
+                const auto temporary = WriteTemporarySibling(destination, plan.migration_sha256 + "\n");
+                if (!MoveFileIfAbsent(temporary, destination)) {
+                    const auto failure = GetLastError();
+                    DeleteFileIfExists(temporary);
+                    error = "cannot commit .migrated: " + FormatWindowsError(failure);
+                    return false;
+                }
+                break;
+            }
             case OperationKind::Receipt:
                 logger.Trace("receipt write begin");
                 WriteFileBytesAtomic(destination, entry.content);

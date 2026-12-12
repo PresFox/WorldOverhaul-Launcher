@@ -111,6 +111,7 @@ struct FileInfo {
     bool is_directory = false;
     bool is_reparse_point = false;
     std::uint64_t size = 0;
+    DWORD query_error = ERROR_SUCCESS;  // Distinguish an absent optional file from an unreadable one.
 };
 
 FileInfo QueryFileInfo(const std::wstring& path);

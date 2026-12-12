@@ -12,13 +12,17 @@
 
 namespace updater {
 
+struct Options;
+inline constexpr char kMigrationFile[] = "migrate.json";
+inline constexpr char kMigrationRecord[] = "include/migrate.json";
+inline constexpr char kMigrationMarker[] = ".migrated";
+
 enum class OperationKind {
     Copy,
     Remove,
     AppendSetting,
-    // Updater-internal only. Every plan ends with one receipt operation that
-    // records the branch/version this updater actually installed; a manifest
-    // can never name it (ParseManifest rejects unknown operation names).
+    // Updater-internal only. Neither can be requested by either JSON document.
+    MigrationMarker,
     Receipt,
 };
 
@@ -38,6 +42,8 @@ struct Manifest {
     std::string version;
     std::string minimum_installer_version;
     std::vector<Operation> operations;
+    // Set by LoadPackageManifest only, never accepted as a JSON field.
+    std::string migration_sha256;
 };
 
 // Parses the manifest and cross-checks it against the values the launcher passed
@@ -45,13 +51,16 @@ struct Manifest {
 bool ParseManifest(const std::string& text, std::string_view expected_branch, std::string_view expected_version,
                    Manifest& manifest, std::string& error);
 
+// Authenticate the published manifest, then select exactly one set of instructions.
+bool LoadPackageManifest(const Options& options, Manifest& manifest, std::string& error);
+
 // A manifest path must be a plain relative path: no drive, no UNC prefix, no
 // absolute root, no '.'/'..' segment, no empty segment, no alternate data
 // stream, no wildcard and no control character.
 bool ValidateRelativePath(std::string_view utf8, std::string& error);
 
 // A manifest may name individual files anywhere under WorldOverhaul, apart
-// from the updater and the installer's and updater's own version records.
+// from the updater, migration marker and the installer's and updater's own version records.
 bool ValidateManifestDestination(std::string_view utf8, std::string& error);
 
 const char* OperationKindName(OperationKind kind);

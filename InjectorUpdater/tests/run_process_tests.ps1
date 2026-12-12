@@ -6,6 +6,7 @@
 # nothing here touches the game, the real launcher or a live installation.
 #
 #   success        payload applied, receipt committed, launcher restarted
+#   migration      authenticated replacement plan runs once per installation
 #   handshake      the ready file exists before anything is mutated
 #   identity       a wrong creation stamp or a dead parent is refused
 #   tamper         manifest digest, payload digest and version mismatches are refused
@@ -109,11 +110,12 @@ function Add-Payload($fixture, [string]$relative, [string]$content) {
     Write-Text $path $content
     return File-Hash $path
 }
-function Write-Manifest($fixture, [string[]]$operations, [string]$version = '0.1.8', [string]$branch = 'stable') {
+function Write-Manifest($fixture, [string[]]$operations, [string]$version = '0.1.8', [string]$branch = 'stable',
+                        [ValidateSet('manifest.json','migrate.json')][string]$name = 'manifest.json') {
     $text = '{"schemaVersion":1,"type":"injector","branch":"' + $branch + '","version":"' + $version +
             '","minimumInstallerVersion":"0.1.8","operations":[' + ($operations -join ',') + ']}'
-    Write-Text (Join-Path $fixture.Package 'manifest.json') $text
-    return File-Hash (Join-Path $fixture.Package 'manifest.json')
+    Write-Text (Join-Path $fixture.Package $name) $text
+    return File-Hash (Join-Path $fixture.Package $name)
 }
 function Copy-Op([string]$source, [string]$destination, [string]$sha) {
     return '{"operation":"copy","source":"' + $source + '","destination":"' + $destination + '","sha256":"' + $sha + '"}'
@@ -185,6 +187,7 @@ function Invoke-SuccessAndRestart {
     Assert-Equal 0 $code 'exit code 0'
     Assert-True (Test-Path -LiteralPath $f.Ready) 'ready handshake written'
     Assert-FileEqual (Join-Path $f.Install 'include\a.dll') 'PAYLOAD-1' 'payload applied'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $f.Install '.migrated'))) 'normal update leaves migration available'
     Assert-True (-not (Test-Path -LiteralPath $f.Journal)) 'no journal is left behind'
     Assert-True (Test-Path -LiteralPath $f.Log) 'updater log written'
 
@@ -212,6 +215,68 @@ function Invoke-SuccessAndRestart {
     else { Assert-True $false 'installed-version receipt written' }
 
     Assert-True (Wait-Lines $f.ParentLog 2 5000) 'launcher restarted once (two starts logged in total)'
+}
+
+function Invoke-OneTimeMigration {
+    Start-Case 'migration: interrupted first attempt, full retry, then ordinary updates only'
+    $f = New-Fixture 'migration'
+    $marker = Join-Path $f.Install '.migrated'
+    $asset = Join-Path $f.Install 'vfx\launcher\item.json'
+    $normal = Join-Path $f.Install 'include\normal.txt'
+    $sha = Add-Payload $f 'item.json' 'MIGRATION'
+    $migration = Write-Manifest $f @((Copy-Op 'payload/item.json' 'vfx/launcher/item.json' $sha)) -name 'migrate.json'
+    $regular = Add-Payload $f 'normal.txt' 'REGULAR'
+    $outer = Write-Manifest $f @((Copy-Op 'migrate.json' 'include/migrate.json' $migration),
+                                 (Copy-Op 'payload/normal.txt' 'include/normal.txt' $regular))
+    foreach ($attempt in 'interrupt','retry','next') {
+        Reset-Handshake $f
+        $extra = if ($attempt -eq 'interrupt') { '--test-crash-after-mutations 1' } else { '' }
+        $parent = Start-TestParent $f ('--wait-ready ' + (Quote-Arg $f.Ready))
+        $identity = Get-ParentIdentity $f
+        $updater = Start-TestUpdater -Fixture $f -ParentPid $identity.Pid -ParentTicks $identity.Ticks -Extra $extra
+        $code = Wait-Updater $updater
+        if ($attempt -eq 'interrupt') {
+            Assert-Equal 70 $code 'interrupted before migration marker'
+            Assert-True (-not (Test-Path -LiteralPath $marker)) 'interrupted migration stays retryable'
+            Assert-True (-not (Test-Path -LiteralPath $f.Receipt)) 'interruption has no receipt'
+            continue
+        }
+        Assert-Equal 0 $code "migration $attempt succeeds"
+        Assert-True (Test-Path -LiteralPath $marker -PathType Leaf) 'root marker present'
+        Assert-Equal $outer (Read-Text $f.Ready | ConvertFrom-Json).manifestSha256 'ready uses published digest'
+        Assert-Equal $outer (Read-Text $f.Receipt | ConvertFrom-Json).manifestSha256 'receipt uses published digest'
+        if ($attempt -eq 'retry') {
+            Assert-FileEqual $asset 'MIGRATION' 'migration payload installed'
+            Assert-True (-not (Test-Path -LiteralPath $normal)) 'regular commands were skipped'
+            Assert-Equal $migration (File-Hash (Join-Path $f.Install 'include\migrate.json')) 'installed migration record'
+            Write-Text $asset 'PRESERVE'
+            Write-Text $marker ''
+        } else {
+            Assert-FileEqual $asset 'PRESERVE' 'migration did not repeat'
+            Assert-FileEqual $normal 'REGULAR' 'ordinary commands used on next run'
+            Assert-FileEqual $marker '' 'even an empty marker is sufficient and stays untouched'
+        }
+    }
+
+    foreach ($bad in 'unlisted','tampered','reserved','missing') {
+        $f = New-Fixture ('migration-' + $bad)
+        $target = if ($bad -eq 'reserved') { '.MiGrAtEd' } else { 'old.txt' }
+        $badMigration = Write-Manifest $f @(('{"operation":"remove","destination":"' + $target + '"}')) -name 'migrate.json'
+        $ops = @('{"operation":"remove","destination":"include/keep.txt"}')
+        if ($bad -ne 'unlisted') { $ops += Copy-Op 'migrate.json' 'include/migrate.json' $badMigration }
+        $null = Write-Manifest $f $ops
+        $file = Join-Path $f.Package 'migrate.json'
+        if ($bad -eq 'tampered') { Write-Text $file ((Read-Text $file) + ' ') }
+        if ($bad -eq 'missing') { Remove-Item -LiteralPath $file }
+        $parent = Start-TestParent $f ('--wait-ready ' + (Quote-Arg $f.Ready) + ' --ready-timeout-ms 4000')
+        try {
+            $identity = Get-ParentIdentity $f
+            $updater = Start-TestUpdater -Fixture $f -ParentPid $identity.Pid -ParentTicks $identity.Ticks
+            Assert-Equal 5 (Wait-Updater $updater) "invalid migration ($bad) fails preflight"
+            Assert-True (-not (Test-Path -LiteralPath $f.Ready)) 'no handoff on invalid migration'
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $f.Install '.migrated'))) 'no marker on failure'
+        } finally { Stop-Parent $parent }
+    }
 }
 
 function Invoke-HandshakeOrder {
@@ -538,6 +603,7 @@ New-Item -ItemType Directory -Path $WorkRoot -Force | Out-Null
 $script:WorkRoot = $WorkRoot
 
 Invoke-SuccessAndRestart
+Invoke-OneTimeMigration
 Invoke-HandshakeOrder
 Invoke-ExtraLaunchers
 Invoke-ParentIdentity
