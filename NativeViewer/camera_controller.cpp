@@ -548,7 +548,9 @@ void CameraController::set_rail_class_view(const ModelBounds& bounds,float aspec
     for(int axis=0;axis<3;++axis)pivot_[axis]=(low[axis]+high[axis])*.5f;
     // Fit the approaches as well as the switch. Their lengths include the
     // two locomotives and a small margin beyond the back of each one.
-    const float azimuth=-84.f*pi/180,elevation=48.f*pi/180;
+    // The shallow asset-table layout has controls across its bottom edge.
+    // Level the approaches so the near locomotive clears the time slider.
+    const float azimuth=std::lerp(-84.f,-89.f,std::clamp(aspect-3.f,0.f,1.f))*pi/180,elevation=48.f*pi/180;
     const auto centre=orbit_pivot();
     const CameraState origin{centre.x,centre.y,centre.z,azimuth-pi,-elevation};
     const float distance=-native_viewer::bounds_fit_inset(bounds,origin,aspect,1.f,1.f);

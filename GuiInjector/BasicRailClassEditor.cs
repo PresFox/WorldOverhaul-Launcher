@@ -46,7 +46,7 @@ public sealed partial class MainWindow
             save.Name = "SaveRailClass";
             var cancelButton = EditorActionButton("Cancel", cancel);
             cancelButton.Name = "CancelRailClass";
-            return new BasicRailClassEditor(draft, preview, save, cancelButton);
+            return new BasicRailClassEditor(draft, preview, save, cancelButton, RuntimeRoot);
         }
     }
 }
@@ -60,14 +60,14 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
     readonly List<NumericUpDown> required = [];
     internal bool Dirty { get; private set; }
 
-    internal BasicRailClassEditor(RailClassDraft draft, RailClassAssetPreview preview, Button save, Button cancel)
+    internal BasicRailClassEditor(RailClassDraft draft, RailClassAssetPreview preview, Button save, Button cancel, string runtimeRoot)
     {
         this.draft = draft;
         this.preview = preview;
         this.save = save;
         Name = "RailClassEditor";
         Margin = new(DefinitionEditorHeader.PageInset);
-        RowDefinitions = new("Auto,Auto,Auto,*");
+        RowDefinitions = new("Auto,Auto,Auto,*,*");
         RowSpacing = DefinitionEditorHeader.ContentSpacing;
         SetIsSharedSizeScope(this, true);
         var heading = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -117,8 +117,12 @@ internal sealed class BasicRailClassEditor : Grid, IDisposable
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         SetRow(scroll, 2);
         Children.Add(scroll);
-        SizeChanged += (_, _) => scroll.MaxHeight = Math.Max(170, Bounds.Height * .49);
-        SetRow(preview, 3);
+        SizeChanged += (_, _) => scroll.MaxHeight = Math.Max(160, Bounds.Height * .39);
+        var assets = new RailClassPreviewTables(runtimeRoot);
+        preview.AssetsLoaded += assets.ShowAssets;
+        SetRow(assets, 3);
+        Children.Add(assets);
+        SetRow(preview, 4);
         Children.Add(preview);
         save.IsEnabled = false;
     }

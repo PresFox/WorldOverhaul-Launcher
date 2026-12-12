@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -96,6 +97,7 @@ internal sealed class RailClassAssetPreview : Grid, IDisposable
 
     internal string ViewingEra => era.SelectedIndex switch { 1 => "old", 2 => "mid", 3 => "late", _ => "default" };
     internal event Action? EraChanged;
+    internal event Action<JsonElement, string>? AssetsLoaded;
     internal Func<bool>? CanChangeEra { get; set; }
 
     void OnEraChanged(object? sender, SelectionChangedEventArgs args)
@@ -163,8 +165,9 @@ internal sealed class RailClassAssetPreview : Grid, IDisposable
                         NativeViewerRailCatalogueDraft[] aliases = basic ? [] : draft.Assets.PreviewFiles(directory)
                             .Select(file => new NativeViewerRailCatalogueDraft(file.Source, file.Draft)).ToArray();
                         bool preserveView = sceneRevision > 0 && !needsFrame && focused == selection;
+                        var requestedEra = ViewingEra;
                         var reply = await connection.SetRailClassPreviewAsync(
-                            profile, classId, ViewingEra, aliases, selectedSection, preserveView, tramPoleId, basic: basic);
+                            profile, classId, requestedEra, aliases, selectedSection, preserveView, tramPoleId, basic: basic);
                         if (disposed || client != connection || viewport?.Client != connection) return;
 
                         sceneRevision = reply.GetProperty("sceneRevision").GetInt64();
@@ -177,6 +180,7 @@ internal sealed class RailClassAssetPreview : Grid, IDisposable
                         directory = null;
                         if (current == revision)
                         {
+                            if (basic) AssetsLoaded?.Invoke(reply, requestedEra);
                             status.Text = empty ? (basic ? "This class has no track geometry." : "Choose rail assets to assemble the preview.") : "";
                             status.IsVisible = empty;
                         }

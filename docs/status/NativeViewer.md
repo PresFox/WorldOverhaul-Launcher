@@ -9,6 +9,13 @@ only the selected profile in `config/infrastructure/rails/profiles/rail_classes.
 Class IDs, catalogue references, models, materials and textures stay in place.
 The direct route is `worldOverhaul.exe --edit-asset rail_classes CONVENTIONAL_CONCRETE`.
 
+The settings stay visible above two read-only tabs. Appearance lists the models,
+generated surfaces, materials and instance counts. Catenary & signals lists
+the equipment, pack names and catalogue IDs. Both use the native scene's
+resolved files for the selected era. The tables and the bottom viewer split
+the remaining height equally. The concrete and monorail previews were checked
+with both tabs, Mid and Old eras, camera reset and an unsaved draft.
+
 The bottom viewer shows a static scissors crossover with one approaching train
 on each track and regular and chain signals. Both approaches fit in Reset view.
 Conventional, narrow-gauge and high-speed track use overhead wires. Metro uses

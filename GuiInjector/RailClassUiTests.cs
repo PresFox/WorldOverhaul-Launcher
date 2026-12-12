@@ -61,9 +61,29 @@ internal static class RailClassUiTests
                 Controls<RailClassAssetPreview>().Single().IsEffectivelyVisible, "A settings-only class must show the live preview.");
             var speed = Controls<NumericUpDown>().Single(input => input.Name == "RailClass_MaxTrackSpeed");
             var save = Controls<Button>().Single(button => button.Name == "SaveRailClass");
+            var tables = Controls<RailClassPreviewTables>().Single();
+            var assetTabs = Controls<TabControl>().Single(c => c.Name == "RailClassTabs");
+            var sample = System.Text.Json.JsonSerializer.SerializeToElement(new { railAssets = new[]
+            {
+                new { role = "sleeper", model = "meshes/tie.nmf", material = "finishes/wood.mtl", count = 84 },
+                new { role = "mast", model = "old/mast.nmf", material = "old/pole.mtl", count = 6 },
+                new { role = "regular", model = "old/light.nmf", material = "old/lens.mtl", count = 2 }
+            } });
+            tables.ShowAssets(sample, "old");
+            bool Shows(string value) => tables.GetVisualDescendants().OfType<TextBlock>()
+                .Any(t => t.IsEffectivelyVisible && t.Text == value);
+            PumpUntil(() => Shows("tie.nmf") && Shows("84"));
+            Check(!Shows("mast.nmf") && Shows("Old era") && !save.IsEnabled, "Appearance must reflect the scene without changing the draft.");
+            assetTabs.SelectedIndex = 1;
+            PumpUntil(() => Shows("mast.nmf") && Shows("light.nmf"));
+            Check(!Shows("tie.nmf") && speed.IsEffectivelyVisible && !save.IsEnabled &&
+                !tables.GetVisualDescendants().Any(c => c is TextBox or NumericUpDown or ComboBox or CheckBox),
+                "Pack details must remain read-only alongside class settings.");
             speed.Value = 0;
             Check(!save.IsEnabled, "Zero speed was accepted.");
             speed.Value = 87;
+            assetTabs.SelectedIndex = 0;
+            PumpUntil(() => Shows("tie.nmf") && speed.Value == 87);
             Check(save.IsEnabled && File.ReadAllText(path) == original, "Editing a valid limit must be draft-only.");
             Capture("rail-class-basic.png");
             Controls<Button>().Single(b=>b.Name=="CancelRailClass").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

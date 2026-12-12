@@ -45,9 +45,58 @@
 #include <sstream>
 #include <map>
 #include <set>
+#include <tuple>
 
 namespace {
 using updater::Json;
+
+// Report the files selected by the native catalogue and era resolver. Group
+// repeated instances here so a single sleeper model is sent only once.
+Json rail_class_assets(const native_viewer::RoadPreviewData& data) {
+    using Path = std::filesystem::path;
+    std::map<std::tuple<std::string, Path, Path>, int> used;
+    for (const auto& model : data.accessories) {
+        const auto& id = model.id;
+        const auto role = id.starts_with("rail_sleeper_") ? "sleeper" :
+            id.starts_with("rail_mast_") ? "mast" :
+            id.starts_with("rail_holder_") ? "holder" :
+            id.starts_with("rail_signal_regular_") ? "regular" :
+            id.starts_with("rail_signal_chain_") ? "chain" :
+            id.starts_with("rail_structure_") ? "guideway" :
+            id.starts_with("monorail_endpoint_tower_") ? "tower" :
+            model.shader_profile == native_viewer::ModelShaderProfile::Vehicle ? "train" : "model";
+        ++used[{role,model.mesh_path,model.material_path}];
+    }
+    // The engine generates the track surfaces in strips. There is no model
+    // count for them and the number of render passes is not an asset count.
+    for (const auto& layer : data.layers) {
+        const auto& id = layer.id;
+        const auto role = id.starts_with("rail_ballast_") ? "ballast" :
+            id.starts_with("rail_profile_") ? "rail" :
+            id.starts_with("rail_catenary_wire") ? "wire" :
+            id.starts_with("rail_metro_walls") ? "wall" :
+            id.starts_with("rail_metro_strip") ? "contact" :
+            id.starts_with("rail_sleeper_ribbon") ? "flatSleeper" :
+            id.starts_with("rail_flat_ribbon") ? "flatRail" : nullptr;
+        if (role) used[{role,Path{},layer.material_path}] = 0;
+    }
+    const auto path_text = [](const Path& path) {
+        const auto text = path.generic_u8string();
+        return Json::String(std::string(text.begin(),text.end()));
+    };
+    auto assets = Json::Array();
+    for (const auto& [key,count] : used) {
+        const auto& [role,model,material] = key;
+        auto item = Json::Object();
+        item.set("role",Json::String(role));
+        item.set("model",path_text(model));
+        item.set("material",path_text(material));
+        item.set("count",Json::Integer(count));
+        assets.push(std::move(item));
+    }
+    return assets;
+}
+
 bool running=true, embedded=false, input_enabled=true, interactive=false, hidden=false,mouse_orbit_mode=false,ground_mode=false,editor_mode=false,intentional_capture_release=false;
 bool hover_clear_requested{};
 bool input_suspended{};
@@ -1749,6 +1798,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         &&rail_class_preview_revision==road_scene_revision;
                     auto data=native_viewer::prepare_rail_class_preview(runtime/"config/infrastructure",
                         runtime/"vfx/infrastructure",root/"media_soviet",preview);
+                    if(preview.basic)response.set("railAssets",rail_class_assets(data));
                     const bool empty=data.layers.empty()&&data.accessories.empty();
                     load_road(preview.profile_file,preview.era,data.length,preserve,{},false,true,"auto",false,6.f,{}, {},&data,preview.basic);
                     if(!preserve)focus_rail_class(request.find("section")?request.string_at("section"):"overview");
