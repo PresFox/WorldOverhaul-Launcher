@@ -96,12 +96,8 @@ internal static class DefinitionExportTests
                         string saved=File.ReadAllText(review),folder=Path.GetDirectoryName(file)!;
                         if(item.Family=="electricity") {
                             var draft=new DefinitionDraft(root,item.Family,item.Definition);
-                            string expectedRecipe=draft.Text;
-                            if(ElectricityConstruction.UsesPylon(draft)) {
-                                expected.Remove("PHASES_UNCHANGED");
-                                if(expected.TryGetValue("PILLAR_DISTANCE",out var spacing))draft.Set("PILLAR_DISTANCE",spacing);
-                                expectedRecipe=draft.PreviewText();
-                            }
+                            if(expected.TryGetValue("PILLAR_DISTANCE",out var spacing))draft.Set("PILLAR_DISTANCE",spacing);
+                            string expectedRecipe=draft.PreviewText();
                             static IEnumerable<(string,string)> Rows(string text)=>InfrastructureDefinitions.Directives(text)
                                 .Where(row=>row.Key is "$PHASE" or "$COST_RESOURCE" or "$SHOW" or "$AMOUNT_BASIS");
                             Check(Rows(expectedRecipe).SequenceEqual(Rows(saved)),"Saved electricity recipe differs from expected.");
@@ -142,19 +138,18 @@ internal static class DefinitionExportTests
                         var draft=new DefinitionDraft(root,item.Family,item.Definition);
                         bool pylon=ElectricityConstruction.UsesPylon(draft);
                         if(pylon)SetText("PILLAR_DISTANCE",expected["PILLAR_DISTANCE"]="75");
-                        else expected["PHASES_UNCHANGED"]="1";
                         Find<TabControl>("ElectricityDefinitionTabs").SelectedIndex=1;Pump();
                         Find<Slider>("CostModifier").Value=150;Pump();expected["COST_BUILD_MODIFY"]="1.5";
-                        if(!pylon)return;
-                        var resources=InfrastructureDefinitions.Directives(ElectricityConstruction.Recipe(draft,perPylon:true))
-                            .Where(row=>row.Key=="$COST_RESOURCE").Select(row=>row.Value.Split(' ')).ToArray();
-                        decimal first=decimal.Parse(resources[0][1],Invariant);
-                        var amount=Find<NumericUpDown>("BaseCost0_0");
-                        Check(amount.Value==first,"Expected the amount for one pylon.");
-                        amount.Value=22m;amount.RaiseEvent(new RoutedEventArgs(Avalonia.Input.InputElement.LostFocusEvent));Pump();
+                        var slider=Find<Slider>("CostModifier");
                         Click(window,"Reset changes");
-                        Check(Find<NumericUpDown>("BaseCost0_0").Value==first,"Pylon reset failed.");
-                        Find<Slider>("CostModifier").Value=150;Pump();
+                        Check(slider.Value==100,"Electricity cost reset did not return to 100 percent.");
+                        if(pylon)draft.Set("PILLAR_DISTANCE",expected["PILLAR_DISTANCE"]);
+                        string recipe=pylon?ElectricityConstruction.Recipe(draft,perPylon:true):draft.PreviewText();
+                        RoadConstructionUiTests.CheckBasePrices(window,recipe);
+                        slider.Value=150;Pump();
+                        if(!pylon)return;
+                        var resources=InfrastructureDefinitions.Directives(recipe)
+                            .Where(row=>row.Key=="$COST_RESOURCE").Select(row=>row.Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)).ToArray();
                         if(draft.Get("INTERNAL_NAME")=="eletric_low2") {
                             // Verify the visible 1 m row, including quantities below the ordinary 0.01 display precision.
                             var totals=Find<StackPanel>("EraConstructionCosts");
@@ -198,13 +193,13 @@ internal static class DefinitionExportTests
             }
             if(!args.Contains("--extended-only")) {
             foreach(var item in sources) {
-                Test(item,"unchanged",e=>{e["NAME_STR"]=item.Definition.Name;e["PHASES_UNCHANGED"]="1";});
+                Test(item,"unchanged",e=>{e["NAME_STR"]=item.Definition.Name;});
                 Test(item,"basic",e=>{
                     e["NAME_STR"]=item.Definition.Name+" [editor test]";SetText("DefinitionName",e["NAME_STR"]);
                     var draft=new DefinitionDraft(root,item.Family,item.Definition);
                     string? key=DefinitionDraft.Scalars.FirstOrDefault(k=>draft.IsBasic(k)&&draft.Get(k)!=null);
                     if(key!=null){double value=double.Parse(draft.Get(key)!,Invariant);e[key]=(value>0?value*1.1:0.25).ToString("0.######",Invariant);SetText(key,e[key]);}
-                    int percent=(sequence%3) switch {0=>10,1=>100,_=>200};Find<Slider>("CostModifier").Value=percent;Pump();e["COST_BUILD_MODIFY"]=(percent/100m).ToString(Invariant);e["PHASES_UNCHANGED"]="1";
+                    int percent=(sequence%3) switch {0=>10,1=>100,_=>200};Find<Slider>("CostModifier").Value=percent;Pump();e["COST_BUILD_MODIFY"]=(percent/100m).ToString(Invariant);
                 });
                 if(sequence%20==0)Console.WriteLine($"UI progress: {results.Count} cases; {results.Count(r=>!r.Passed)} failures");
             }
@@ -223,7 +218,7 @@ internal static class DefinitionExportTests
             Test(fence,"fence-geometry",e=>{e["CENTERLINE_SAMPLE_SPACING"]="1.25";e["VERTICAL_OFFSET"]="-0.25";foreach(var pair in e)SetText(pair.Key,pair.Value);});
             Test(fence,"invalid-fence-radii",_=>SetText("INITIAL_CURVE_RADIUS","0.001"),reject:true);
             var railBridge=sources.First(x=>x.Family=="rail_bridges"&&InfrastructureEdit.Value(x.Definition.Original,"PILLAR_DISTANCE")!=null);
-            Test(railBridge,"pillar-distance",e=>{e["PILLAR_DISTANCE"]="33";SetText("PILLAR_DISTANCE","33");e["PHASES_UNCHANGED"]="1";});
+            Test(railBridge,"pillar-distance",e=>{e["PILLAR_DISTANCE"]="33";SetText("PILLAR_DISTANCE","33");});
             foreach(string family in new[]{"roads","footpaths","road_bridges"}) {
                 var item=sources.First(x=>x.Family==family&&x.Definition.Error==null);
                 Test(item,"surface-lights-icon",e=>{
@@ -275,7 +270,7 @@ internal static class DefinitionExportTests
             var classes=InfrastructureDefinitions.Directives(File.ReadAllText(Path.Combine(root,"rails/profiles/rail_classes.ini"))).Where(d=>d.Key=="$RAIL_CLASS_PROFILE").Select(d=>d.Value).ToArray();
             foreach(string railClass in classes.Where(c=>c!="CONVENTIONAL_CONCRETE"))Test(sampleRail,"rail-class-"+railClass,e=>{Select("Railclass",Array.IndexOf(classes,railClass));e["RAILCLASS"]=railClass;});
             for(int step=1;step<=20;step++) {
-                int percent=step*10;Test(sampleRail,"modifier-"+percent,e=>{Find<Slider>("CostModifier").Value=percent;Pump();e["COST_BUILD_MODIFY"]=(percent/100m).ToString(Invariant);e["PHASES_UNCHANGED"]="1";});
+                int percent=step*10;Test(sampleRail,"modifier-"+percent,e=>{Find<Slider>("CostModifier").Value=percent;Pump();e["COST_BUILD_MODIFY"]=(percent/100m).ToString(Invariant);});
             }
             var sewage=sources.First(x=>x.Family=="pipes"&&InfrastructureEdit.Value(x.Definition.Original,"NETWORK_KIND")=="SEWAGE");
             Test(sewage,"sewage-to-water",e=>{Select("Networkkind",0);e["NETWORK_KIND"]="WATER";});

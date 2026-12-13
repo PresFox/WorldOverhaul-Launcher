@@ -1,7 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
-using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -24,10 +23,12 @@ internal static class RoadConstructionUiTests
                 InfrastructureDefinitions.Directives(d.Original).Any(t=>t.Key=="$COST_RESOURCE")&&
                 decimal.TryParse(InfrastructureEdit.Value(d.Original,"MAX_DRIVING_SPEED"),NumberStyles.Float,CultureInfo.InvariantCulture,out var speed)&&speed is >0 and <=80)
                 ??throw new IOException("Construction UI requires a road with a base recipe and a speed of 80 km/h or less.");
-            var draft=new DefinitionDraft(root,"roads",source);string before=draft.Text;
+            var draft=new DefinitionDraft(root,"roads",source);
             var completion=window.EditInfrastructure(root,"roads",source,draft);Dispatcher.UIThread.RunJobs();
             var editorHost=RoadEditorWindowTests.EditorHost(window);
             Check(!completion.IsCompleted,"editor did not open");
+            string before=draft.Text;
+            string openingRecipe=draft.PreviewText();
             RoadEditorWindowTests.SelectTab(editorHost,2);
             var output=editorHost.GetVisualDescendants().OfType<StackPanel>().Single(c=>c.Name=="EraConstructionCosts");
             StackPanel WaitForProjection(StackPanel? previous=null)
@@ -58,19 +59,50 @@ internal static class RoadConstructionUiTests
                 projection=WaitForProjection(projection);
                 CheckEra(year);
             }
-            var fields=editorHost.GetVisualDescendants().OfType<NumericUpDown>().Where(c=>c.Name?.StartsWith("BaseCost")==true).ToArray();
-            Check(fields.Length>0,"base amounts are not editable");
-            var field=fields[0];decimal value=field.Value!.Value+0.125m;field.Value=value;
-            field.RaiseEvent(new RoutedEventArgs(InputElement.LostFocusEvent));Dispatcher.UIThread.RunJobs();
-            Check(draft.Text==ConstructionBaseEdit.Set(before,0,0,value),"base edit changed unrelated definition content");
+            CheckBasePrices(editorHost, openingRecipe);
+            var modifier=editorHost.GetVisualDescendants().OfType<Slider>().Single(c=>c.Name=="CostModifier");
+            modifier.Value=modifier.Value==150?180:150;Dispatcher.UIThread.RunJobs();
+            Check(draft.Dirty&&InfrastructureEdit.Modifier(draft.PreviewText())==(decimal)modifier.Value/100,
+                "cost modifier did not update the draft");
+            CheckBasePrices(editorHost, openingRecipe);
+            projection=WaitForProjection(projection);
+            editorHost.GetVisualDescendants().OfType<Button>().Single(c=>c.Name=="ResetConstructionCosts")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
+            Check(modifier.Value==100&&InfrastructureEdit.Modifier(draft.PreviewText())==1,
+                "reset did not return the cost modifier to 100 percent");
+            CheckBasePrices(editorHost, openingRecipe);
             projection=WaitForProjection(projection);
             Check(output.GetVisualDescendants().OfType<Control>().Any(c=>c.Name=="ComponentConstructionCostsInfo")
                 &&projection.GetVisualDescendants().OfType<Grid>().Any(g=>g.Name=="ConstructionTotals"),"component costs or totals are missing");
             Check(File.ReadAllText(source.Path)==source.Original,"editing wrote definition before Save");
+            modifier.Value=150;Dispatcher.UIThread.RunJobs();
             editorHost.Close();Dispatcher.UIThread.RunJobs();
             RoadEditorWindowTests.OwnedWindows(window).Single(w=>w.Title=="Unsaved changes").GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()=="Discard changes").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Dispatcher.UIThread.RunJobs();
             Check(completion.IsCompletedSuccessfully&&!completion.Result,"discard did not finish editor");
-            Console.WriteLine("PASS: construction viewing eras remain clean, base edits are isolated, native era/total panels render.");return 0;
+            Console.WriteLine("PASS: construction viewing eras remain clean, catalogue base amounts are read-only and modifier reset is isolated, native era/total panels render.");return 0;
         } finally {window.Close();Dispatcher.UIThread.RunJobs();}
+    }
+    internal static void CheckBasePrices(Control host,string recipe)
+    {
+        var expected=new Dictionary<string,decimal>();
+        int phase=-1,resource=0;
+        foreach(var row in InfrastructureDefinitions.Directives(recipe))
+        {
+            if(row.Key=="$PHASE"){phase++;resource=0;}
+            if(row.Key!="$COST_RESOURCE"||phase<0)continue;
+            var parts=row.Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            expected.Add($"BaseCost{phase}_{resource++}",decimal.Parse(parts[1],NumberStyles.Float,CultureInfo.InvariantCulture));
+        }
+        var fields=host.GetVisualDescendants().OfType<NumericUpDown>()
+            .Where(c=>c.Name?.StartsWith("BaseCost",StringComparison.Ordinal)==true).ToArray();
+        if(expected.Count==0||fields.Length!=expected.Count||
+            !fields.All(c=>c.Name is {} name&&expected.TryGetValue(name,out var amount)&&c.Value==amount&&
+                c.IsReadOnly&&!c.ShowButtonSpinner&&!c.AllowSpin)||
+            fields.Select(c=>c.Name).Distinct().Count()!=expected.Count)
+            throw new IOException("Base-price controls do not match the read-only catalogue recipe.");
+        if(host.GetVisualDescendants().OfType<Button>().Any(c=>c.Name is {} name&&
+            new[]{"AddConstructionPhase","ChangeConstructionPhase","DeleteConstructionPhase","AddPhaseResource","RemovePhaseResource"}
+                .Any(prefix=>name.StartsWith(prefix,StringComparison.Ordinal))))
+            throw new IOException("Definition construction prices expose phase or resource editing actions.");
     }
 }

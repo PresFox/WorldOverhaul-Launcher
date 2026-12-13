@@ -88,6 +88,7 @@ internal static class InfrastructureCreation
                 Classify("AIRPORT","TAXIWAY");Set("AIRPORT_KIND","TAXIWAY");Set("SURFACE_CLASS","PAVED");
                 EmptyFields("MAX_SPEED","WIDTH","MIN_LENGTH","MIN_CURVE_RADIUS","DEFAULT_CURVE_RADIUS","MAX_CURVE_RADIUS","MAX_SLOPE_COMPONENT","MAX_CROSS_SLOPE_ANGLE","EARTHWORK_SLOPE_ANGLE","BASE_SURFACE","SURFACE");break;
             case "cableways":
+                Set("INSTANT_CONSTRUCTION");
                 EmptyFields("WIRES_MATERIAL","ROPE_HALF_WIDTH_LIGHT","ROPE_HALF_WIDTH_HEAVY","MAX_ROUTE_LENGTH","MIN_TERRAIN_CLEARANCE","SAG_COEFFICIENT","SAMPLE_DISTANCE");break;
             case "conveyors":
                 Classify("CONVEYORS","AGGREGATE");Set("TRANSPORT_FAMILY","AGGREGATE");

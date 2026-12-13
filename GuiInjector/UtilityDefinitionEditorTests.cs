@@ -5,7 +5,6 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Interactivity;
-using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -58,7 +57,13 @@ internal static class UtilityDefinitionEditorTests
                 var sample=entry.Sample;
                 string path=Path.Combine(root,Path.GetRelativePath(liveRoot,entry.Source.Path));
                 DefinitionDraft Open()=>new(root,sample.Family,InfrastructureDefinitions.Parse(path,File.ReadAllText(path),sample.Family)!);
+                bool staleFence=sample.Id=="fence_prefab";
+                if(staleFence)File.WriteAllText(path,ConstructionBaseEdit.Set(File.ReadAllText(path),0,0,12345m));
                 var original=Open();string untouched=original.Text;
+                if(staleFence)
+                    Check(Prices(untouched).Contains(("$COST_RESOURCE","workers 12345"))&&
+                        !Prices(original.PreviewText()).Contains(("$COST_RESOURCE","workers 12345")),
+                        "Opening the fence did not replace its deliberately stale worker price.");
                 bool instant=original.Get("INSTANT_CONSTRUCTION")!=null;
                 Check(instant==(sample.Id=="fence_plank_free"),"Unexpected instant-construction fixture: "+sample.Id);
                 var before=Project(original,"default");var old=Project(original,"old");
@@ -88,12 +93,19 @@ internal static class UtilityDefinitionEditorTests
                     Click(advanced);Check(advancedBody.IsVisible,"Advanced heading does not expand.");Click(advanced);
                     foreach(var field in Controls<TextBox>(advancedBody).Where(c=>!string.IsNullOrEmpty(c.Name)))
                         Check(original.Get(field.Name!)!=null,"Advanced settings invented an unauthored/default property: "+field.Name);
+                    if(!instant&&sample.Family!="conveyors")
+                    {
+                        tabs.SelectedIndex=1;Pump();
+                        RoadConstructionUiTests.CheckBasePrices(window,original.PreviewText());
+                        tabs.SelectedIndex=0;Pump();
+                    }
                     Check(File.ReadAllText(path)==untouched,"Opening/tabs wrote the definition.");
                     var value=Named<TextBox>(window,sample.Scalar);
                     string changed=sample.Scalar=="VERTICAL_OFFSET"?"-0.125":sample.Scalar=="CAPACITY"?"1100":sample.Scalar=="EFFECTIVE_RADIUS"?"0.45":"12";
                     value.Text=changed;Named<TextBox>(window,"DefinitionName").Text=entry.Source.Name+" regression";Pump();
                     var options=DefinitionCatalogueReferences.Read(copyRuntime,sample.Family,sample.Model,original.Get("NETWORK_KIND"),original.Text);
-                    var replacement=options.FirstOrDefault(o=>o.Id!=selected)??options.First(o=>o.Id==selected);
+                    var replacement=staleFence?options.Single(o=>o.Id=="fence_1"):
+                        options.FirstOrDefault(o=>o.Id!=selected)??options.First(o=>o.Id==selected);
                     Click(Named<Button>(window,"ChangeUtilityModel_"+sample.Model));
                     Wait(()=>window.OwnedWindows.Any(w=>w.Name=="UtilityModelPicker"),"Model picker did not open.");
                     var picker=window.OwnedWindows.Single(w=>w.Name=="UtilityModelPicker");
@@ -102,13 +114,29 @@ internal static class UtilityDefinitionEditorTests
                     Check(string.IsNullOrEmpty(Named<TextBlock>(window,"DefinitionEditorError").Text),"Model selection failed: "+Named<TextBlock>(window,"DefinitionEditorError").Text);
                     tabs.SelectedIndex=1;Pump();
                     Check(!Shown(Named<StackPanel>(window,"UtilityLineSettings"))&&Shown(Named<StackPanel>(window,"UtilityConstructionPage")),"Cost tab routing failed.");
+                    var expectedDraft=Open();
+                    expectedDraft.Set(sample.Model,selected);
+                    expectedDraft.Set(sample.Scalar,changed);
+                    string expectedRecipe=expectedDraft.PreviewText();
+                    if(staleFence)
+                        Check(!Prices(expectedRecipe).SequenceEqual(Prices(original.PreviewText()))&&
+                            Prices(expectedRecipe).Any(row=>row.Item1=="$COST_RESOURCE"&&row.Item2.StartsWith("boards ",StringComparison.Ordinal))&&
+                            !Prices(expectedRecipe).Any(row=>row.Item1=="$COST_RESOURCE"&&row.Item2.StartsWith("prefabpanels ",StringComparison.Ordinal)),
+                            "The replacement plank fence did not price boards instead of prefab panels.");
                     if(!instant)Named<Slider>(window,"CostModifier").Value=150;
-                    if(sample.Id=="fence_prefab") {
-                        var amount=Named<NumericUpDown>(window,"BaseCost0_0");
-                        amount.Value=0.321m;
-                        amount.RaiseEvent(new RoutedEventArgs(InputElement.LostFocusEvent));Pump();
+                    if(sample.Family=="conveyors")
+                        Check(!Controls<NumericUpDown>(window).Any(c=>c.Name?.StartsWith("BaseCost",StringComparison.Ordinal)==true),
+                            "Catalogue-owned conveyor recipe showed definition price fields.");
+                    else if(!instant)
+                        RoadConstructionUiTests.CheckBasePrices(window,expectedRecipe);
+                    if(staleFence)
+                    {
+                        Click(Named<Button>(window,"ResetConstructionCosts"));
+                        var modifier=Named<Slider>(window,"CostModifier");
+                        Check(modifier.Value==100,"Reset did not return the cost modifier to 100 percent.");
+                        RoadConstructionUiTests.CheckBasePrices(window,expectedRecipe);
+                        modifier.Value=150;Pump();
                     }
-                    if(sample.Family=="conveyors")Check(!Controls<NumericUpDown>(window).Any(c=>c.Name?.StartsWith("BaseCost",StringComparison.Ordinal)==true),"Catalogue-owned conveyor recipe exposed base edits.");
                     tabs.SelectedIndex=0;Pump();Check(Named<TextBox>(window,sample.Scalar).Text==changed,"Tab routing lost scalar edit.");
                     var save=Controls<Button>(window).Single(b=>b.Content?.ToString()=="Save");
                     Wait(()=>save.IsEnabled,"Save remains disabled: "+sample.Id);Click(save);Wait(()=>closed,"Review Save did not close: "+sample.Id);
@@ -123,13 +151,11 @@ internal static class UtilityDefinitionEditorTests
                     var reopened=Open();Check(!reopened.Dirty&&reopened.Get(sample.Scalar)==changed&&reopened.Get(sample.Model)==selected,"Saved edit did not reopen cleanly.");
                     Check((reopened.Get("INSTANT_CONSTRUCTION")!=null)==instant,"Save changed instant construction.");
                     if(!instant)Check(reopened.Get("COST_BUILD_MODIFY")=="1.5","Cost modifier did not roundtrip.");
-                    if(sample.Id=="fence_prefab")Check(InfrastructureDefinitions.Directives(reopened.Text).Any(d=>d.Key=="$COST_RESOURCE"&&d.Value=="workers 0.321"),"Edited construction resource did not roundtrip.");
                     Check(reopened.Get("INTERNAL_NAME")==sample.Id,"Save changed identity.");
-                    // Definition-owned recipes survive catalogue model selection.
-                    // Only the explicit numeric resource edit may change an amount.
-                    string expectedRecipe=sample.Id=="fence_prefab"?ConstructionBaseEdit.Set(untouched,0,0,0.321m):untouched;
-                    Check(InfrastructureDefinitions.Directives(expectedRecipe).Where(d=>d.Key=="$COST_RESOURCE").SequenceEqual(InfrastructureDefinitions.Directives(reopened.Text).Where(d=>d.Key=="$COST_RESOURCE")),"Model selection changed the authored construction recipe.");
-                    Check(InfrastructureDefinitions.Directives(reviewed).Where(d=>d.Key=="$COST_RESOURCE").SequenceEqual(InfrastructureDefinitions.Directives(reopened.Text).Where(d=>d.Key=="$COST_RESOURCE")),"Commit changed the reviewed base resources.");
+                    Check(Prices(expectedRecipe).SequenceEqual(Prices(reviewed)),
+                        "Review export did not use the selected model's catalogue recipe.");
+                    Check(Prices(reviewed).SequenceEqual(Prices(reopened.Text)),
+                        "Production Save changed the reviewed catalogue recipe.");
                     _=Project(reopened,"default");
                     evidence.Add(new {sample.Family,sample.Id,instant,modelBefore=original.Get(sample.Model),modelAfter=selected,modelChanged=original.Get(sample.Model)!=selected,scalar=sample.Scalar,changed,uiReview=true,productionSave=true});
                     Console.WriteLine("PASS utility UI and production save/reopen: "+sample.Id);
@@ -141,6 +167,8 @@ internal static class UtilityDefinitionEditorTests
         Check(failures.Count==0,string.Join(Environment.NewLine,failures));
         return 0;
     }
+    static IEnumerable<(string,string)> Prices(string text)=>InfrastructureDefinitions.Directives(text)
+        .Where(d=>d.Key is "$PHASE" or "$COST_RESOURCE" or "$SHOW" or "$AMOUNT_BASIS");
     static JsonElement Project(DefinitionDraft draft,string era){using var json=JsonDocument.Parse(DefinitionSave.ProjectCostsAsync(draft,era).GetAwaiter().GetResult());return json.RootElement.Clone();}
     static void Check(bool value,string message){if(!value)throw new IOException(message);}
     static string Hash(string path)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));

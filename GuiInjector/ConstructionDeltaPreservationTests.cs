@@ -4,33 +4,43 @@ internal static class ConstructionDeltaPreservationTests
 {
     internal static void Run()
     {
-        static void Check(bool condition,string message){if(!condition)throw new IOException(message);}
-        static void Reject(Action action,string message){try{action();}catch(IOException){return;}throw new IOException(message);}
-        RoadPhase Phase(double amount)=>new("P","SEGMENT_LENGTH",1,"",new(){{"gravel",amount}});
-        const string original="$PHASE P\n$SHOW 1\n$COST_RESOURCE gravel 100 # manual\n";
-        var structure=Phase(2) with {Basis="NATIVE_SEGMENT_QUANTITY",Occurrence=0};
-        Check(RoadLayoutDraft.ApplyRecipeDelta(original,[structure],[structure.Scale(2)],"\n")==original.Replace("100 #","102 #"),"Bound structural phase lost its implicit native amount basis.");
-        const string gated="$PHASE P\n$SHOW 1\n$ACTIVE_FROM_YEAR 1940\n$ACTIVE_BEFORE_YEAR 1980\n$FUTURE_PHASE_DATA retained\n$COST_RESOURCE gravel 40 # gated\n";
-        string result=RoadLayoutDraft.ApplyRecipeDelta(original+gated,[Phase(2)],[Phase(5)],"\n");
-        Check(result==original.Replace("100 #","103 #")+gated,"Ungated contribution changed a year-gated phase.");
-        Reject(()=>RoadLayoutDraft.ApplyRecipeDelta(original+original,[Phase(2)],[Phase(5)],"\n"),"Ambiguous repeated phases were silently adjusted.");
-        result=RoadLayoutDraft.ApplyRecipeDelta(original+original,[Phase(2) with {Occurrence=1}],[Phase(5) with {Occurrence=1}],"\n");
-        Check(result==original+original.Replace("100 #","103 #"),"Bound repeated-phase occurrence changed the wrong phase.");
-        Reject(()=>RoadLayoutDraft.ApplyRecipeDelta(original.Replace("100 #","1 #"),[Phase(5)],[Phase(2)],"\n"),"Insufficient subtraction silently clamped or spilled.");
-        Reject(()=>RoadLayoutDraft.ApplyRecipeDelta(gated,[Phase(5)],[Phase(2)],"\n"),"Missing ungated phase consumed a gated phase.");
-        string discounted=original.Replace("100 #","1 #")+gated;
-        Check(RoadLayoutDraft.ApplyRecipeDelta(discounted,[Phase(5)],[Phase(2)],"\n",limitToAuthoredAmounts:true)==discounted.Replace("gravel 1 #","gravel 0 #"),
-            "An underfunded footpath cost consumed another phase.");
-        Check(RoadLayoutDraft.ApplyRecipeDelta(gated,[Phase(5)],[Phase(2)],"\n",limitToAuthoredAmounts:true)==gated,
-            "An absent footpath contribution changed an authored phase.");
-        var multi=Phase(2) with {Shows=["1","2"],ActiveFromYear="1940",ActiveBeforeYear="1980"};
-        string multiple=multi.Write("\r\n");
-        result=RoadLayoutDraft.ApplyRecipeDelta(multiple,[multi],[multi.Scale(2)],"\r\n");
-        Check(result==multiple.Replace("gravel 2","gravel 4"),"Multiple SHOW or year gates were lost.");
-        result=RoadLayoutDraft.ApplyRecipeDelta(original,[],[multi],"\n");
-        Check(result==original+multi.Write("\n"),"Appended phase lost its full signature.");
-        Reject(()=>RoadLayoutDraft.ApplyRecipeDelta(original+"$COST_RESOURCE gravel 5\n",[Phase(2)],[Phase(5)],"\n"),"Repeated resource rows were guessed.");
-        Check(RoadLayoutDraft.ApplyRecipeDelta(gated,[multi],[multi],"\n")==gated,"Unchanged recipe was rewritten.");
-        Console.WriteLine("PASS: construction phase signatures, years, repeated SHOW/phase/resource rows, exact occurrence and all-or-nothing subtraction.");
+        const string newline = "\r\n";
+        const string header = "$INTERNAL_NAME example\r\n$COST_BUILD_MODIFY 1.4\r\n";
+        const string oldRecipe = "$PHASE OLD # phase note\r\n$SHOW 9\r\n$ACTIVE_FROM_YEAR 1920\r\n" +
+            "$FUTURE_PHASE_DATA retained\r\n$COST_RESOURCE gravel 100 # old amount note\r\n" +
+            "$COST_RESOURCE gravel 23\r\n# keep this note\r\n" +
+            "$PHASE OLD\r\n$COST_RESOURCE steel 9 // second phase note\r\n";
+        const string footer = "$FUTURE_PLACEMENT retained\r\n$SURFACE asphalt\r\n";
+        var first = new RoadPhase("BUILD", "SEGMENT_LENGTH", null, "", new() { ["workers"] = 2, ["gravel"] = 0.5 })
+        {
+            Shows = ["1", "2"], ActiveFromYear = "1940", ActiveBeforeYear = "1980"
+        };
+        var second = new RoadPhase("BUILD", "BRIDGE_PILLAR_QUANTITY", 3, "", new() { ["steel"] = 4 });
+        var extra = new RoadPhase("FINISH", "SEGMENT_LENGTH", null, "", new() { ["workers"] = 1 });
+        string generated = first.Write(newline) + second.Write(newline) + extra.Write(newline);
+        string original = header + oldRecipe + footer;
+        string result = ConstructionResourceEdits.ReplacePhases(original, generated);
+
+        Check(Recipe(result).SequenceEqual(Recipe(generated)),
+            "The complete replacement must use catalogue resources, amount bases, SHOW channels, and year bounds.");
+        Check(result.StartsWith(header, StringComparison.Ordinal) && result.EndsWith(footer, StringComparison.Ordinal),
+            "Replacing construction must preserve the identity, multiplier and trailing placement directives.");
+        foreach (string line in new[] { "# phase note", "$FUTURE_PHASE_DATA retained", "# old amount note",
+            "# keep this note", "// second phase note" })
+            Check(result.Split(newline).Count(value => value == line) == 1, "Missing or duplicated construction note: " + line);
+        Check(!result.Replace(newline, "", StringComparison.Ordinal).Contains('\n'), "Replacing phases changed line endings.");
+        Check(ConstructionResourceEdits.ReplacePhases(result, generated) == result,
+            "Regenerating identical catalogue phases must leave the definition unchanged.");
+        Check(ConstructionResourceEdits.ReplacePhases(header + footer, generated) == header + footer + generated,
+            "A definition with no phases must gain the complete generated recipe.");
+        Console.WriteLine("PASS: construction recipe replacement retains comments, metadata, modifier and line endings.");
+    }
+
+    static IEnumerable<(string Key, string Value)> Recipe(string text) => InfrastructureDefinitions.Directives(text)
+        .Where(d => d.Key is "$PHASE" or "$COST_RESOURCE" or "$AMOUNT_BASIS" or "$SHOW" or "$ACTIVE_FROM_YEAR" or "$ACTIVE_BEFORE_YEAR");
+
+    static void Check(bool condition, string message)
+    {
+        if (!condition) throw new IOException(message);
     }
 }

@@ -1,0 +1,994 @@
+{
+  "schema_version": 1,
+  "bridge_catalogue_source": "approved build/launcher/rail-bridge-catalogue-eight/rail_bridges/bridges.json",
+  "rail_sources": "Launcher base catalogue. Initial rates from the indicated rail definitions. Bridge track channels exclude the separately priced deck and pillars.",
+  "rail_recipes": [
+    {
+      "power": "NONE",
+      "form": "SURFACE",
+      "source": "config/infrastructure/rails/native/rail_wood/rail_wood.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.583333333,
+            "gravel": 0.25,
+            "boards": 0.083333333,
+            "steel": 0.041666667
+          }
+        }
+      ],
+      "class": "CONVENTIONAL_WOOD"
+    },
+    {
+      "power": "NONE",
+      "form": "SURFACE",
+      "source": "config/infrastructure/rails/native/rail_concrete/rail_concrete.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.583333333,
+            "gravel": 0.25,
+            "prefabpanels": 0.083333333,
+            "steel": 0.041666667
+          }
+        }
+      ],
+      "class": "CONVENTIONAL_CONCRETE"
+    },
+    {
+      "power": "OVERHEAD",
+      "form": "SURFACE",
+      "source": "config/infrastructure/rails/native/rail_eletric/rail_eletric.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.583333333,
+            "gravel": 0.25,
+            "prefabpanels": 0.083333333,
+            "steel": 0.041666667
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_WIRE_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.166666667,
+            "prefabpanels": 0.025,
+            "steel": 0.025,
+            "ecomponents": 0.005
+          }
+        }
+      ],
+      "class": "CONVENTIONAL_CONCRETE"
+    },
+    {
+      "power": "OVERHEAD",
+      "form": "SURFACE",
+      "source": "config/infrastructure/rails/native/rail_eletric_wood/rail_eletric_wood.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.583333333,
+            "gravel": 0.25,
+            "boards": 0.083333333,
+            "steel": 0.041666667
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_WIRE_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.166666667,
+            "steel": 0.075,
+            "ecomponents": 0.003333333
+          }
+        }
+      ],
+      "class": "CONVENTIONAL_WOOD"
+    },
+    {
+      "power": "NONE",
+      "form": "SURFACE",
+      "source": "config/infrastructure/rails/custom/rail_narrow_gauge/rail_narrow_gauge.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_NGRAIL_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            "0"
+          ],
+          "cost": {
+            "workers": 0.3,
+            "gravel": 0.16,
+            "boards": 0.06,
+            "steel": 0.03
+          }
+        }
+      ],
+      "class": "NARROW_GAUGE"
+    },
+    {
+      "power": "OVERHEAD",
+      "form": "SURFACE",
+      "source": "config/infrastructure/rails/custom/rail_narrow_gauge_electric/rail_narrow_gauge_electric.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_NGRAIL_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            "0"
+          ],
+          "cost": {
+            "workers": 0.3,
+            "gravel": 0.16,
+            "boards": 0.06,
+            "steel": 0.03
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_NGRAIL_WIRING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            "1"
+          ],
+          "cost": {
+            "workers": 0.166666667,
+            "steel": 0.075,
+            "ecomponents": 0.003333333
+          }
+        }
+      ],
+      "class": "NARROW_GAUGE"
+    },
+    {
+      "power": "OVERHEAD",
+      "form": "SURFACE",
+      "source": "config/infrastructure/rails/custom/rail_high_speed/rail_high_speed.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            "0"
+          ],
+          "cost": {
+            "workers": 0.85,
+            "gravel": 0.18,
+            "prefabpanels": 0.22,
+            "steel": 0.1
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_WIRE_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            "1"
+          ],
+          "cost": {
+            "workers": 0.25,
+            "prefabpanels": 0.04,
+            "steel": 0.06,
+            "ecomponents": 0.012
+          }
+        }
+      ],
+      "class": "HSR"
+    },
+    {
+      "power": "INTEGRATED",
+      "form": "SURFACE",
+      "source": "config/infrastructure/rails/custom/rail_maglev/rail_maglev.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_MAGLEV_STRUCTURE",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            "0"
+          ],
+          "cost": {
+            "workers": 1.2,
+            "gravel": 0.12,
+            "prefabpanels": 0.35,
+            "steel": 0.18
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_MAGLEV_MAGNETS",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.35,
+            "steel": 0.04,
+            "ecomponents": 0.05
+          }
+        }
+      ],
+      "class": "MAGLEV"
+    },
+    {
+      "power": "INTEGRATED",
+      "form": "SURFACE",
+      "source": "config/infrastructure/rails/native/rail_metro/rail_metro.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.583333333,
+            "gravel": 0.25,
+            "prefabpanels": 0.083333333,
+            "steel": 0.041666667,
+            "ecomponents": 0.016666667
+          }
+        }
+      ],
+      "class": "METRO"
+    },
+    {
+      "power": "NONE",
+      "form": "TUNNEL",
+      "source": "config/infrastructure/rails/native/rail_tunel/rail_tunel.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_GROUNDWORKS",
+          "amount_basis": "FIXED",
+          "show_channels": [],
+          "cost": {
+            "workers": 250.0,
+            "steel": 10.0,
+            "bricks": 55.0
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_TUNNELING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 22.5
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_GROUNDWORKS",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 1.666666667,
+            "bricks": 0.583333333,
+            "steel": 0.016666667,
+            "boards": 0.016666667
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.583333333,
+            "gravel": 0.25,
+            "prefabpanels": 0.083333333,
+            "steel": 0.041666667
+          }
+        }
+      ],
+      "class": "CONVENTIONAL_CONCRETE"
+    },
+    {
+      "power": "NONE",
+      "form": "TUNNEL",
+      "source": "config/infrastructure/rails/custom/rail_tunel_narrow_gauge/rail_tunel_narrow_gauge.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_GROUNDWORKS",
+          "amount_basis": "FIXED",
+          "show_channels": [],
+          "cost": {
+            "workers": 250.0,
+            "steel": 10.0,
+            "bricks": 55.0
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_TUNNELING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 22.5
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_GROUNDWORKS",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 1.666666667,
+            "bricks": 0.583333333,
+            "steel": 0.016666667,
+            "boards": 0.016666667
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_NGRAIL_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.3,
+            "gravel": 0.16,
+            "boards": 0.06,
+            "steel": 0.03
+          }
+        }
+      ],
+      "class": "NARROW_GAUGE"
+    },
+    {
+      "power": "OVERHEAD",
+      "form": "TUNNEL",
+      "source": "config/infrastructure/rails/custom/rail_tunel_high_speed/rail_tunel_high_speed.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_GROUNDWORKS",
+          "amount_basis": "FIXED",
+          "show_channels": [],
+          "cost": {
+            "workers": 320.0,
+            "steel": 16.0,
+            "bricks": 65.0
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_TUNNELING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 26.0
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_GROUNDWORKS",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 2.0,
+            "bricks": 0.65,
+            "prefabpanels": 0.15,
+            "steel": 0.04
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.85,
+            "gravel": 0.18,
+            "prefabpanels": 0.22,
+            "steel": 0.1
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_WIRE_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.25,
+            "prefabpanels": 0.04,
+            "steel": 0.06,
+            "ecomponents": 0.012
+          }
+        }
+      ],
+      "class": "HSR"
+    },
+    {
+      "power": "INTEGRATED",
+      "form": "TUNNEL",
+      "source": "config/infrastructure/rails/native/rail_tunel_metro/rail_tunel_metro.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_GROUNDWORKS",
+          "amount_basis": "FIXED",
+          "show_channels": [],
+          "cost": {
+            "workers": 250.0,
+            "steel": 10.0,
+            "bricks": 55.0
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_TUNNELING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 22.5
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_GROUNDWORKS",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 1.666666667,
+            "bricks": 0.583333333,
+            "steel": 0.016666667,
+            "boards": 0.016666667
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [],
+          "cost": {
+            "workers": 0.583333333,
+            "gravel": 0.25,
+            "prefabpanels": 0.083333333,
+            "steel": 0.041666667,
+            "ecomponents": 0.016666667
+          }
+        }
+      ],
+      "class": "METRO"
+    },
+    {
+      "power": "OVERHEAD",
+      "form": "BRIDGE",
+      "source": "config/infrastructure/rail_bridges/native/rail_bridge_t/rail_bridge_t.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            0
+          ],
+          "cost": {
+            "workers": 0.408333333,
+            "prefabpanels": 0.083333333,
+            "steel": 0.041666667
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_WIRE_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            1
+          ],
+          "cost": {
+            "workers": 0.166666667,
+            "prefabpanels": 0.025,
+            "steel": 0.025,
+            "ecomponents": 0.005
+          }
+        }
+      ],
+      "class": "CONVENTIONAL_CONCRETE"
+    },
+    {
+      "power": "OVERHEAD",
+      "form": "BRIDGE",
+      "source": "config/infrastructure/rail_bridges/custom/rail_bridge_wood_t/rail_bridge_wood_t.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            0
+          ],
+          "cost": {
+            "workers": 0.408333333,
+            "boards": 0.083333333,
+            "steel": 0.041666667
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_WIRE_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            1
+          ],
+          "cost": {
+            "workers": 0.166666667,
+            "prefabpanels": 0.025,
+            "steel": 0.025,
+            "ecomponents": 0.005
+          }
+        }
+      ],
+      "class": "CONVENTIONAL_WOOD"
+    },
+    {
+      "power": "OVERHEAD",
+      "form": "BRIDGE",
+      "source": "config/infrastructure/rail_bridges/custom/rail_bridge_narrow_gauge_basic_electric/rail_bridge_narrow_gauge_basic_electric.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_NGRAIL_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            0
+          ],
+          "cost": {
+            "workers": 0.408333333,
+            "prefabpanels": 0.083333333,
+            "steel": 0.041666667
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_NGRAIL_WIRING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            1
+          ],
+          "cost": {
+            "workers": 0.166666667,
+            "prefabpanels": 0.025,
+            "steel": 0.025,
+            "ecomponents": 0.005
+          }
+        }
+      ],
+      "class": "NARROW_GAUGE"
+    },
+    {
+      "power": "OVERHEAD",
+      "form": "BRIDGE",
+      "source": "config/infrastructure/rail_bridges/custom/rail_bridge_high_speed_basic/rail_bridge_high_speed_basic.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            0
+          ],
+          "cost": {
+            "workers": 0.75,
+            "prefabpanels": 0.2,
+            "steel": 0.12
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_WIRE_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            1
+          ],
+          "cost": {
+            "workers": 0.25,
+            "prefabpanels": 0.04,
+            "steel": 0.06,
+            "ecomponents": 0.012
+          }
+        }
+      ],
+      "class": "HSR"
+    },
+    {
+      "power": "INTEGRATED",
+      "form": "BRIDGE",
+      "source": "config/infrastructure/rail_bridges/native/rail_bridge_metro_curved/rail_bridge_metro_curved.ini",
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            0
+          ],
+          "cost": {
+            "workers": 0.408333333,
+            "prefabpanels": 0.083333333,
+            "steel": 0.041666667,
+            "ecomponents": 0.016666667
+          }
+        }
+      ],
+      "class": "METRO"
+    }
+  ],
+  "bridge_types": [
+    {
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            3
+          ],
+          "cost": {
+            "workers": 0.3125,
+            "bricks": 0.09375
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_STEEL_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            2
+          ],
+          "cost": {
+            "workers": 0.375,
+            "steel": 0.1875
+          }
+        }
+      ],
+      "id": "rail_bridge",
+      "name": "Railway bridge",
+      "alignment": "straight",
+      "models": {
+        "PRIMARY_MODEL": {
+          "sha256": "1DDEE882026AF3117FCA9DE7B2199DB9A165B0B024D3F433EDC299D7FB408893",
+          "name": "railbridge_primary.nmf"
+        },
+        "SECONDARY_MODEL": {
+          "sha256": "5661ECD43506788067EC00BC60FC3645F51D51A028F3CF8C6E96D91C827BB1CD",
+          "name": "railbridge_secondary.nmf"
+        },
+        "PILLAR_MODEL": {
+          "sha256": "56C0BF57F9A1681497E8F61C0E5AD5DFB0DE4B4F843019AFEB084E9222DFF11A",
+          "name": "railbridge_pilier.nmf"
+        }
+      },
+      "compatible": [
+        "NARROW_GAUGE",
+        "CONVENTIONAL_WOOD",
+        "CONVENTIONAL_CONCRETE",
+        "METRO",
+        "HSR"
+      ]
+    },
+    {
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            3
+          ],
+          "cost": {
+            "workers": 0.21875,
+            "bricks": 0.065625
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_STEEL_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            2
+          ],
+          "cost": {
+            "workers": 0.045,
+            "steel": 0.0225
+          }
+        }
+      ],
+      "id": "rail_bridge_curved",
+      "name": "Curved railway bridge",
+      "alignment": "curved",
+      "models": {
+        "PRIMARY_MODEL": {
+          "sha256": "289277F87EA9C58DDBBF26B9C8A36F1D09B3A9D6EB997B2721789751446BD65F",
+          "name": "railbridge_new1_primary.nmf"
+        },
+        "SECONDARY_MODEL": {
+          "sha256": "929703D6182275D56CEC12C9F3359A0F9C0D8FFF4D990719BFBC56FBC62A310D",
+          "name": "railbridge_curved.nmf"
+        },
+        "PILLAR_MODEL": {
+          "sha256": "63D59C0B0E4298161E3E50029554A68C4EA0E75AFDC382AF67172BB481ADEEBE",
+          "name": "railbridge_new1_pilier.nmf"
+        }
+      },
+      "compatible": [
+        "NARROW_GAUGE",
+        "CONVENTIONAL_WOOD",
+        "CONVENTIONAL_CONCRETE",
+        "METRO",
+        "HSR"
+      ]
+    },
+    {
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            3
+          ],
+          "cost": {
+            "workers": 0.34375,
+            "bricks": 0.103125
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_STEEL_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            2
+          ],
+          "cost": {
+            "workers": 0.7125,
+            "steel": 0.35625
+          }
+        }
+      ],
+      "id": "rail_bridge_metro_new1",
+      "name": "Railway bridge – steel",
+      "alignment": "straight",
+      "models": {
+        "PRIMARY_MODEL": {
+          "sha256": "289277F87EA9C58DDBBF26B9C8A36F1D09B3A9D6EB997B2721789751446BD65F",
+          "name": "railbridge_new1_primary.nmf"
+        },
+        "SECONDARY_MODEL": {
+          "sha256": "C79C98C290162FB6E668DC46C3BBCFE582F6BA182B6B7494BF10110A719822E9",
+          "name": "railbridge_new1_secondary.nmf"
+        },
+        "PILLAR_MODEL": {
+          "sha256": "63D59C0B0E4298161E3E50029554A68C4EA0E75AFDC382AF67172BB481ADEEBE",
+          "name": "railbridge_new1_pilier.nmf"
+        }
+      },
+      "compatible": [
+        "NARROW_GAUGE",
+        "CONVENTIONAL_WOOD",
+        "CONVENTIONAL_CONCRETE",
+        "METRO",
+        "HSR"
+      ]
+    },
+    {
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            3
+          ],
+          "cost": {
+            "workers": 0.40625,
+            "bricks": 0.121875
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_STEEL_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            2
+          ],
+          "cost": {
+            "workers": 1.0125,
+            "steel": 0.50625
+          }
+        }
+      ],
+      "id": "rail_bridge_metro_new2",
+      "name": "Railway bridge – concrete",
+      "alignment": "straight",
+      "models": {
+        "PRIMARY_MODEL": {
+          "sha256": "BA1B09FAF2CBE477CE4675AEE794364BAF6CD16982C6426B5CC1DD44F0A9C8B1",
+          "name": "railbridge_new2_primary.nmf"
+        },
+        "SECONDARY_MODEL": {
+          "sha256": "19FAB6C3B8ECD40A8FDE3257870AE4104529F9A96D7855D3BA88BFD9F03267CE",
+          "name": "railbridge_new2_secondary.nmf"
+        },
+        "PILLAR_MODEL": {
+          "sha256": "32CCAC062703B4C93C6423294778682609D1B89EE7887C9F8923FA0043FABB7C",
+          "name": "railbridge_new2_pilier.nmf"
+        }
+      },
+      "compatible": [
+        "NARROW_GAUGE",
+        "CONVENTIONAL_WOOD",
+        "CONVENTIONAL_CONCRETE",
+        "METRO",
+        "HSR"
+      ]
+    },
+    {
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            3
+          ],
+          "cost": {
+            "workers": 0.754846766,
+            "bricks": 0.22645403
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_STEEL_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            2
+          ],
+          "cost": {
+            "workers": 0.375,
+            "steel": 0.1875
+          }
+        }
+      ],
+      "id": "rail_bridge_stone",
+      "name": "Stone railway bridge",
+      "alignment": "straight",
+      "models": {
+        "PRIMARY_MODEL": {
+          "sha256": "6DB4910786D88041E12233DA0B1C24F30DFD071E8CB5120F10159F4B247855EA",
+          "name": "railbridge_stone_primary.nmf"
+        },
+        "SECONDARY_MODEL": {
+          "sha256": "EFA8D721959B2508A5EB24EB77517425AE360AB15516A55F9B39149334A88F15",
+          "name": "railbridge_stone_secondary.nmf"
+        },
+        "PILLAR_MODEL": {
+          "sha256": "A0332D410871A233A5DC0EB8BE732EF6D0F8387700E1D2E03A2C818DFFD4A346",
+          "name": "railbridge_stone_pillar.nmf"
+        }
+      },
+      "compatible": [
+        "NARROW_GAUGE",
+        "CONVENTIONAL_WOOD",
+        "CONVENTIONAL_CONCRETE",
+        "METRO"
+      ]
+    },
+    {
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            3
+          ],
+          "cost": {
+            "workers": 0.754830942,
+            "boards": 0.226449283
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_STEEL_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            2
+          ],
+          "cost": {
+            "workers": 0.375,
+            "boards": 0.15,
+            "steel": 0.0125
+          }
+        }
+      ],
+      "id": "rail_bridge_wood",
+      "name": "Wooden railway bridge",
+      "alignment": "straight",
+      "models": {
+        "PRIMARY_MODEL": {
+          "sha256": "25B2FB38D971F7D0EE51FFC8002F3B5C88E7B724D118941B229AD713F3A06A85",
+          "name": "railbridge_wood_primary.nmf"
+        },
+        "SECONDARY_MODEL": {
+          "sha256": "F579166D8EB5CF9A43EB31CDA0CCBED46379809F22BBCA26308F8A92E1457F93",
+          "name": "railbridge_wood_secondary.nmf"
+        },
+        "PILLAR_MODEL": {
+          "sha256": "A26271436FE89B8535F60C208F86F8AF92E01B09F0BEB8B1276362902B450BF9",
+          "name": "railbridge_wood_pillar.nmf"
+        }
+      },
+      "compatible": [
+        "NARROW_GAUGE",
+        "CONVENTIONAL_WOOD",
+        "CONVENTIONAL_CONCRETE"
+      ]
+    },
+    {
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_MAGLEV_STRUCTURE",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            0,
+            2,
+            3
+          ],
+          "cost": {
+            "workers": 2.95,
+            "concrete": 0.675,
+            "steel": 0.575,
+            "prefabpanels": 0.5,
+            "mcomponents": 0.06
+          }
+        },
+        {
+          "phase": "SOVIET_CONSTRUCTION_MAGLEV_MAGNETS",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            1,
+            5
+          ],
+          "cost": {
+            "workers": 1.5,
+            "steel": 0.35,
+            "mcomponents": 0.05,
+            "aluminium": 0.1,
+            "ecomponents": 0.2
+          }
+        }
+      ],
+      "id": "rail_bridge_maglev_basic",
+      "name": "Maglev guideway",
+      "alignment": "curved",
+      "models": {
+        "PRIMARY_MODEL": {
+          "sha256": "186769425D43AE079B27EF41E0E99DFD3D81F2FEF64C2799BA73FD6DF4E493F4",
+          "name": "maglev_primary.nmf"
+        },
+        "SECONDARY_MODEL": {
+          "sha256": "17AB0461159C24EDCDDE1346852DC6B7C32334FE8E30176C9F687A38A1A6162A",
+          "name": "maglev_secondary.nmf"
+        },
+        "PILLAR_MODEL": {
+          "sha256": "2CA050F9941333882B81EB6BD442FD93B54B49FF58E3DFCBC9BD407AAE697A91",
+          "name": "maglev_pillar.nmf"
+        }
+      },
+      "compatible": [
+        "MAGLEV"
+      ]
+    },
+    {
+      "construction_phases": [
+        {
+          "phase": "SOVIET_CONSTRUCTION_MONORAIL_BEAM_LAYING",
+          "amount_basis": "SEGMENT_LENGTH",
+          "show_channels": [
+            2,
+            0,
+            1
+          ],
+          "cost": {
+            "workers": 1.8,
+            "prefabpanels": 0.2,
+            "steel": 0.07,
+            "ecomponents": 0.015
+          }
+        }
+      ],
+      "id": "rail_bridge_monorail",
+      "name": "Monorail guideway",
+      "alignment": "curved",
+      "models": {
+        "PRIMARY_MODEL": {
+          "sha256": "26D3028BC3C481E3A19BC1CD276B177EE96A30B9322FF8F1F39553275E19BAFE",
+          "name": "monorail_primary.nmf"
+        },
+        "SECONDARY_MODEL": {
+          "sha256": "B95D16DE9FFC08349C277B88886A9F42DC32FF65E25DDCEE7B48F1A54D6B5824",
+          "name": "monorail_secondary.nmf"
+        },
+        "PILLAR_MODEL": {
+          "sha256": "28255F070CF828D58764962724B3BB6E3E5B3BA2B85C4ED008DA4CDBBF83E176",
+          "name": "monorail_pillar.nmf"
+        }
+      },
+      "compatible": [
+        "MONORAIL"
+      ]
+    }
+  ]
+}

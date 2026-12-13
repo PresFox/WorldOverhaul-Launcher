@@ -1309,8 +1309,11 @@ bool ValidateRoadBridgeSideDirectives(const DefinitionDraft& definition,
                 definition.internalName + L" -> $" + directive.token + L" " + reason);
             return false;
         };
-        if (definition.domain != InfrastructureDomain::RoadBridges)
-            return fail(L"is valid only in road-bridge definitions");
+        // The game also accepts ground ramps. Merge hardware remains bridge-only.
+        const bool groundRamp = directive.token == L"IS_RAMP" && definition.domain == InfrastructureDomain::Roads;
+        if (definition.domain != InfrastructureDomain::RoadBridges && !groundRamp)
+            return fail(directive.token == L"IS_RAMP" ? L"is valid only in road and road-bridge definitions"
+                                                      : L"is valid only in road-bridge definitions");
         if (!seen.insert(directive.token).second) return fail(L"may occur once");
         if (flag) {
             if (!directive.arguments.empty()) return fail(L"is a zero-argument presence flag");

@@ -111,7 +111,7 @@ internal static class LanePropSelectorTests
         var library = new RoadContentLibrary(runtime);
         string barrier = library.Load(RoadContentKind.Barriers).First(e => LaneLightDialog.IsNative(e)).Id;
         string furniture = library.Load(RoadContentKind.Props).First(e => LaneLightDialog.IsNative(e)).Id;
-        string lane(string content) => "$LANE_SPECIAL_DIVIDER\n# keep lane comment\n$WIDTH 3\n$SURFACE " + catalogue.Surfaces[0].Id +
+        string lane(string content) => "$LANE_SPECIAL_DIVIDER\n# keep lane comment\n$WIDTH 3\n$SURFACE " + catalogue.Surfaces.First(surface => surface.Phases.Count > 0).Id +
             "\n$DIRECTION NONE\n$SUPPORTS NONE\n$CROSSING NONE\n$FUTURE_LANE keep\n" + content + "$LANE_ADD\n";
         if (text == null) {
             text = "$INTERNAL_NAME lane_prop_fixture\n$NAME_STR \"Lane prop fixture\"\n$FUTURE_TOP keep\n$ROAD_LAYOUT_START\n" +
@@ -123,9 +123,6 @@ internal static class LanePropSelectorTests
                 "$ROAD_LAYOUT_END\n$MESH\n$MODEL unrelated.nmf\n$MATERIAL unrelated.mtl\n$DISTANCE 33\n$FUTURE_GLOBAL keep\n$MESH_ADD\n" +
                 "$PHASE SOVIET_CONSTRUCTION_STEEL_LAYING\n$COST_RESOURCE steel 100 # manual base\n" +
                 "$PHASE SOVIET_CONSTRUCTION_STEEL_LAYING\n$COST_RESOURCE steel 23 # repeated phase\n";
-            // The authored road already contains one contribution per placed barrier.
-            for (int laneIndex = 0; laneIndex < 2; laneIndex++)
-                text = DefinitionCatalogueReferences.AdjustBase(text, runtime, "roads", "BARRIER_MODEL", null, barrier, "\n");
         }
         var source = new InfrastructureDefinition(Path.Combine(root, "roads/custom/lane_prop_fixture/road.ini"), "Fixture", "", "", false, text);
         var draft = new DefinitionDraft(root, "roads", source);
@@ -153,6 +150,10 @@ internal static class LanePropSelectorTests
             Check(layout.Draft.Text == original && layout.Draft.LayoutAssets["pending.dds"].SequenceEqual(new byte[] { 1, 7, 9 }), "preview changed draft or pending assets: " + kind);
             Check(preview.Contains(secondLane) && preview.Contains("$FUTURE_GLOBAL keep") && preview.Contains("$FUTURE_TREE keep"), "unrelated blocks changed: " + kind);
             Check(preview.Contains("$OFFSET 0.75 # offset") && preview.Contains("$DISTANCE 15.5 # spacing") && preview.Contains("$ROTATION 123 # facing"), "placement comments or values lost: " + kind);
+            Check(!preview.Contains("$COST_RESOURCE steel 100", StringComparison.Ordinal) &&
+                !preview.Contains("$COST_RESOURCE steel 23", StringComparison.Ordinal) &&
+                preview.Contains("# manual base", StringComparison.Ordinal) && preview.Contains("# repeated phase", StringComparison.Ordinal),
+                "The preview must replace authored amounts with catalogue prices and retain their notes: " + kind);
             layout.ReplaceLaneProp(lane, kind, candidate); Check(layout.Draft.Text == preview, "commit differs from preview: " + kind);
             layout.Apply(); Check(layout.Draft.Text == preview, "ordinary Apply rewrote surgical commit: " + kind);
             var reopened = Open(runtime, catalogue, preview); var placed = reopened.ReadLaneProp(reopened.Lanes[0], kind)!;

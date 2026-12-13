@@ -88,11 +88,10 @@ internal sealed partial class RoadLayoutDraft
         if(!double.IsFinite(distance)||distance<=0)throw new IOException("Enter a positive spacing.");
     }
     internal string PreviewLaneProp(RoadLane lane, LanePropKind kind, LanePropPlacement? replacement)=>
-        LanePropText(lane,kind,replacement,committing:false,out _);
+        LanePropText(lane,kind,replacement);
 
-    private string LanePropText(RoadLane lane, LanePropKind kind, LanePropPlacement? replacement,bool committing,out List<RoadPhase>? footpathRecipe)
+    private string LanePropText(RoadLane lane, LanePropKind kind, LanePropPlacement? replacement)
     {
-        footpathRecipe=lastRecipe;
         if(replacement!=null)RoadLight.ValidateStartSpacing(replacement.StartSpacingMeters);
         var previous=ReadLaneProp(lane,kind);
         if(replacement!=null&&(!double.IsFinite(replacement.Offset)||!double.IsFinite(replacement.Rotation)||replacement.Spacing is double value&&!double.IsFinite(value)))throw new IOException("Enter valid placement values.");
@@ -113,17 +112,12 @@ internal sealed partial class RoadLayoutDraft
             var outside=MeshBlock.Matches(result).Cast<Match>().FirstOrDefault(m=>m.Value==legacy&&!LaneBlock.Matches(result).Cast<Match>().Any(l=>m.Index>=l.Index&&m.Index+m.Length<=l.Index+l.Length));
             if(outside!=null)result=result.Remove(outside.Index,outside.Length);
         }
-        if(IsGroundFootpath&&kind==LanePropKind.Barrier) {
-            result=FootpathLaneText(result);
-            if(previous?.CatalogueId==replacement?.CatalogueId||lastRecipe==null)return result;
-            footpathRecipe=Recipe(lane,replacement==null?null:PropFor(kind,replacement.CatalogueId));
-            return ApplyContributionDelta(result,lastRecipe,footpathRecipe,Draft.Newline,rememberFootpathProjection:committing);
-        }
-        return DefinitionCatalogueReferences.AdjustBase(result,Catalogue.Runtime,Draft.Family,PropToken(kind),previous?.CatalogueId,replacement?.CatalogueId??"",Draft.Newline);
+        if(IsGroundFootpath&&kind==LanePropKind.Barrier)result=FootpathLaneText(result);
+        return RepriceLayout(result);
     }
     internal void ReplaceLaneProp(RoadLane lane, LanePropKind kind, LanePropPlacement? replacement)
     {
-        string text=LanePropText(lane,kind,replacement,committing:true,out var footpathRecipe);
+        string text=LanePropText(lane,kind,replacement);
         if(text==Draft.Text)return;
         var extras=new List<string>();
         foreach(string extra in lane.Extra) {
@@ -141,8 +135,7 @@ internal sealed partial class RoadLayoutDraft
             if(legacyBarrierOwners.Remove(lane,out var legacy))managedBarrierBlocks.Remove(legacy);
         }
         Draft.Text=text;sourceText=text;lastWritten=text;scalarEdits.Clear();
-        lastRecipe=IsGroundFootpath&&kind==LanePropKind.Barrier?footpathRecipe:Recipe();
-        lastContributionState=ContributionState();laneLightBaselineState=Snapshot();ValidationError=null;
+        laneLightBaselineState=Snapshot();ValidationError=null;
     }
     private static string WriteLaneProp(LanePropPlacement placement,LanePropKind kind,string newline)
     {

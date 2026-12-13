@@ -55,8 +55,9 @@ internal static class CurrentDefinitionSaveTests
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);File.Copy(source,target,true);
             }
         var catalogue=new RoadCatalogue(copyRuntime);
-        string replacementSurface=catalogue.Surfaces.First(s=>s.Name.Contains("Cobblestone",StringComparison.OrdinalIgnoreCase)).Id;
+        var footpaths=new RoadCatalogue(copyRuntime,footpath:true);
         foreach(var sample in sources) {
+            var active=sample.Family=="footpaths"?footpaths:catalogue;
             string path=Path.Combine(root,Path.GetRelativePath(liveRoot,sample.Source.Path));
             DefinitionDraft Open()=>new(root,sample.Family,InfrastructureDefinitions.Parse(path,File.ReadAllText(path),sample.Family)!);
             var draft=Open();
@@ -73,8 +74,11 @@ internal static class CurrentDefinitionSaveTests
             string renamed=sample.Source.Name+" audit save";
             draft.Text=InfrastructureEdit.Set(draft.Text,"NAME_STR","\""+renamed+"\"");
             string? blueprintBefore=null;
+            string? replacementSurface=null;
             if(sample.Family is "roads" or "footpaths") {
-                draft.Layout=new RoadLayoutDraft(draft,catalogue);
+                draft.Layout=new RoadLayoutDraft(draft,active);
+                draft.Layout.ClampDrivingSpeed();
+                replacementSurface=active.Surfaces.First(s=>s.Id!=draft.Layout.Lanes[0].Surface&&s.Phases.Count>0).Id;
                 string blueprint=Path.Combine(draft.AssetFolder,"blueprint.dds");
                 if(File.Exists(blueprint))blueprintBefore=Hash(blueprint);
                 draft.Layout.Lanes[0].Surface=replacementSurface;
@@ -82,6 +86,7 @@ internal static class CurrentDefinitionSaveTests
             } else if(sample.Family=="rails")draft.Set("MAX_SPEED","79");
             else {
                 draft.Layout=new RoadLayoutDraft(draft,catalogue);
+                draft.Layout.ClampDrivingSpeed();
                 draft.Layout.Lanes[0].Direction=draft.Layout.Lanes[0].Direction=="A_TO_B"?"B_TO_A":"A_TO_B";
                 draft.Layout.Apply();
             }
@@ -89,16 +94,22 @@ internal static class CurrentDefinitionSaveTests
                 if(draft.Flag(prefix) is {Length:>0} flag)draft.Text+="\n$"+flag+"\n";
             string icon=draft.Get("ICON")!;
             string iconHash=Hash(Configuration.Within(draft.AssetFolder,icon));
+            static string Recipe(string text)=>string.Join("\n",InfrastructureDefinitions.Directives(text)
+                .Where(row=>row.Key is "$PHASE" or "$COST_RESOURCE" or "$SHOW" or "$AMOUNT_BASIS"));
+            string expected=Recipe(draft.PreviewText());
             string saved=DefinitionSave.Prepare(draft).Commit();
             Check(Path.GetFullPath(saved).Equals(Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase),"Save returned another definition path: "+saved+" instead of "+path);
             var reopened=Open();
+            Check(Recipe(reopened.Text)==expected&&Recipe(reopened.PreviewText())==expected,"Saved prices changed on reopen.");
             foreach(string prefix in new[]{"CATEGORY_","SUBCATEGORY_"})
                 Check(InfrastructureDefinitions.Directives(reopened.Text).Count(d=>d.Key.StartsWith("$"+prefix,StringComparison.OrdinalIgnoreCase))<=1,"Save duplicated classification.");
             Check(reopened.Get("NAME_STR")==renamed,"Saved name did not reopen.");
             Check(reopened.Get("INTERNAL_NAME")==draft.Get("INTERNAL_NAME"),"Save changed definition identity.");
-            Check(Hash(Configuration.Within(reopened.AssetFolder,icon))==iconHash,"Required icon was removed/changed.");
+            if(sample.Family=="roads")
+                Check(File.Exists(Configuration.Within(reopened.AssetFolder,reopened.Get("ICON")!)),"Generated road icon missing.");
+            else Check(Hash(Configuration.Within(reopened.AssetFolder,icon))==iconHash,"Required icon was removed/changed.");
             if(sample.Family is "roads" or "footpaths") {
-                var layout=new RoadLayoutDraft(reopened,catalogue);
+                var layout=new RoadLayoutDraft(reopened,active);
                 Check(layout.Lanes[0].Surface==replacementSurface,"Surface selection did not reopen.");
                 string blueprint=Configuration.Within(reopened.AssetFolder,reopened.Get("BLUEPRINT_TEXTURE")!);
                 Check(File.Exists(blueprint),"Generated blueprint dependency was removed.");

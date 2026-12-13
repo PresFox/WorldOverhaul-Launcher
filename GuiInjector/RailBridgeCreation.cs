@@ -52,21 +52,12 @@ internal static class RailBridgeCreation
             if (source.Flag("CATEGORY_") is { Length: > 0 } category) draft.SetFlag("CATEGORY_", category);
             if (source.Get("POWER_MODE") is {} power) draft.Set("POWER_MODE", power);
         }
-        string? catalogueClass = InfrastructureEdit.Value(type.DefinitionText, "RAIL_CLASS");
-        var sourceClass = catalogueClass == null ? railClass : draft.ReadRailClass(catalogueClass) ?? railClass;
-        bool integratedGuideway = railClass.Id is "MAGLEV" or "MONORAIL" &&
-            sourceClass.Id == railClass.Id && type.ConstructionRecipe.Length > 0 &&
-            InfrastructureDefinitions.Directives(type.ConstructionRecipe)
-                .Any(row => row.Key == "$PHASE" && railClass.RequiredPhases.Contains(row.Value, StringComparer.OrdinalIgnoreCase));
-        if (integratedGuideway) draft.Set("POWER_MODE", "INTEGRATED");
-        string recipe = integratedGuideway ? type.ConstructionRecipe :
-            RailConstructionRecipe.WithoutSelection(type.ConstructionRecipe, sourceClass);
-        if (recipe.Length > 0) {
-            string newline = draft.Newline;
-            draft.Text += (draft.Text.EndsWith('\n') ? "" : newline) + recipe.ReplaceLineEndings(newline);
-        }
-        draft.ApplyRailClass(railClass, type, initializeSpeed: true, updateRecipe: !integratedGuideway);
+        if (RailDefinitionKind.IsGuidewayClass(railClass.Id)) draft.Set("POWER_MODE", "INTEGRATED");
+        // A blank draft has no structural assets to match until Apply stages
+        // the selected type. Price the complete selection once.
+        draft.ApplyRailClass(railClass, type, initializeSpeed: true, updateRecipe: false);
         RailBridgeTypeApplication.Apply(draft, type);
+        draft.Text = RailConstructionRecipe.Reprice(draft);
         return draft;
     }
 }

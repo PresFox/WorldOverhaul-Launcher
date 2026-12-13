@@ -8,6 +8,7 @@ internal static class ElectricityConstructionTests
     const string Groundworks = "SOVIET_CONSTRUCTION_GROUNDWORKS";
     const string CableLaying = "SOVIET_CONSTRUCTION_CABLE_LAYING";
     const string TrenchFilling = "SOVIET_CONSTRUCTION_CABLE_TRENCH_FILLING";
+    const string LegacyOverride = "# LAUNCHER_PYLON_COST_OVERRIDE";
 
     const string Catalogue = """
         {
@@ -32,7 +33,15 @@ internal static class ElectricityConstructionTests
               "id": 3, "internal_name": "cable", "category": "underground", "name": "Underground cable",
               "asset_directory": "underground_cable_3", "models": { "cable": "cable.nmf", "portal": "portal.nmf" },
               "construction_phases": [
-                { "phase": "SOVIET_CONSTRUCTION_WIRE_LAYING", "cost": { "workers": 99, "steel": 99 } }
+                { "phase": "SOVIET_CONSTRUCTION_CABLE_LAYING", "cost": { "workers": 0.6, "steel": 0.04 } },
+                { "phase": "SOVIET_CONSTRUCTION_CABLE_TRENCH_FILLING", "cost": { "workers": 0.15, "gravel": 0.2 } }
+              ]
+            },
+            {
+              "id": 4, "internal_name": "cable", "category": "underground", "name": "Second underground cable",
+              "asset_directory": "underground_cable_4", "models": { "cable": "cable.nmf", "portal": "portal.nmf" },
+              "construction_phases": [
+                { "phase": "SOVIET_CONSTRUCTION_CABLE_LAYING", "cost": { "workers": 0.8, "ecomponents": 0.03 } }
               ]
             }
           ]
@@ -60,16 +69,16 @@ internal static class ElectricityConstructionTests
             string runtime = Path.Combine(fixture, "WorldOverhaul");
             string root = Path.Combine(runtime, "config/infrastructure");
             string catalogueFolder = Directory.CreateDirectory(Path.Combine(runtime, "vfx/infrastructure/content/electricity")).FullName;
-            File.WriteAllText(Path.Combine(catalogueFolder, "electricity.json"), Catalogue);
-            CheckOverhead(root);
-            CheckEdits(root);
+            string cataloguePath = Path.Combine(catalogueFolder, "electricity.json");
+            File.WriteAllText(cataloguePath, Catalogue);
             CheckNewAndInvalidSpacing(root);
             CheckUnderground(root);
+            CheckOverhead(root, cataloguePath);
         }
         finally { Directory.Delete(fixture, true); }
     }
 
-    static void CheckOverhead(string root)
+    static void CheckOverhead(string root, string cataloguePath)
     {
         const string oldRecipe = """
             $PHASE SOVIET_CONSTRUCTION_CABLE_TRENCH_FILLING
@@ -77,11 +86,14 @@ internal static class ElectricityConstructionTests
             $COST_RESOURCE workers 30
             $COST_RESOURCE gravel 10
             """;
-        string original = Overhead + "\n" + oldRecipe + "\n$VERTICAL_OFFSET 20\n";
+        string original = Overhead + "\n" + oldRecipe + "\n$VERTICAL_OFFSET 20\n" +
+            LegacyOverride + " overhead_pylon_1 20\n";
         var draft = Open(root, "overhead", original);
         string beforeSelection = draft.PreviewText();
+        Check(!draft.Dirty, "Generating a catalogue recipe changed the opening draft.");
         CheckPhases(beforeSelection, WireLaying);
         CheckPhase(beforeSelection, WireLaying, ("workers", 0.4m), ("steel", 0.1m));
+        CheckExport(draft, beforeSelection, 1.5m);
         draft.Set("ELECTRICITY_MODEL", "overhead_pylon_2");
         string selected = draft.PreviewText();
         CheckPhases(selected, Groundworks, WireLaying);
@@ -89,47 +101,36 @@ internal static class ElectricityConstructionTests
         CheckPhase(selected, WireLaying, ("workers", 0.2m), ("ecomponents", 0.025m));
 
         draft.Set("PILLAR_DISTANCE", "40");
-        draft.ValidateSave();
+        draft.Set("COST_BUILD_MODIFY", "1.8");
         string preview = draft.PreviewText();
         CheckPhases(preview, Groundworks, WireLaying);
         CheckPhase(preview, Groundworks, ("workers", 0.025m), ("concrete", 0.075m));
         CheckPhase(preview, WireLaying, ("workers", 0.1m), ("ecomponents", 0.0125m));
-        string saved = File.ReadAllText(draft.SaveReview());
+        string saved = CheckExport(draft, preview, 1.8m);
         Check(saved.IndexOf(WireLaying, StringComparison.Ordinal) < saved.IndexOf("$VERTICAL_OFFSET", StringComparison.Ordinal),
             "The extra phase should stay with the construction section.");
-        Check(Recipe(preview).SequenceEqual(Recipe(saved)), "The review export and cost preview disagree.");
-        Check(InfrastructureEdit.Modifier(saved) == 1.5m,
-            "The separate construction modifier must survive without being multiplied into the recipe.");
         Check(saved.Contains("# Keep the definition note.", StringComparison.Ordinal) &&
             InfrastructureEdit.Value(saved, "CAPACITY_MW") == "42", "Converting the recipe changed the definition's other settings.");
-        Check(File.ReadAllText(draft.Source.Path) == original, "Review export changed the source definition.");
 
-        for (int i = 1; i <= 2; i++)
-        {
-            var reopened = Open(root, "reopened_" + i, saved);
-            reopened.ValidateSave();
-            Check(!reopened.Dirty, "Reopening an unchanged exported definition must leave it clean.");
-            Check(Recipe(reopened.PreviewText()).SequenceEqual(Recipe(saved)),
-                "Reopening rescaled or duplicated the already converted per-metre recipe.");
-            string resaved = File.ReadAllText(reopened.SaveReview());
-            Check(resaved == saved, "A second export must equal the first without edits.");
-        }
-    }
-
-    static void CheckEdits(string root)
-    {
-        var draft = Open(root, "manual", Overhead + "\n");
-        ElectricityConstruction.Edit(draft, text => ConstructionBaseEdit.Set(text, 0, 0, 12m));
-        CheckPhase(draft.PreviewText(), WireLaying, ("workers", 0.6m), ("steel", 0.1m));
-        var saved = File.ReadAllText(draft.SaveReview());
-        var reopened = Open(root, "manual_saved", saved);
-        Check(File.ReadAllText(reopened.SaveReview()) == saved, "A manual override compounded on Save.");
-        reopened.Set("PILLAR_DISTANCE", "40");
-        CheckPhase(reopened.PreviewText(), WireLaying, ("workers", 0.3m), ("steel", 0.05m));
-        reopened.Set("ELECTRICITY_MODEL", "overhead_pylon_2");
-        CheckPhase(reopened.PreviewText(), WireLaying, ("workers", 0.1m), ("ecomponents", 0.0125m));
+        var reopened = CheckReopened(root, "overhead_reopened", saved, 1.8m);
+        reopened.Set("PILLAR_DISTANCE", "80");
+        string respaced = reopened.PreviewText();
+        CheckPhases(respaced, Groundworks, WireLaying);
+        CheckPhase(respaced, Groundworks, ("workers", 0.0125m), ("concrete", 0.0375m));
+        CheckPhase(respaced, WireLaying, ("workers", 0.05m), ("ecomponents", 0.00625m));
+        CheckExport(reopened, respaced, 1.8m);
         reopened.Set("ELECTRICITY_MODEL", "overhead_pylon_1");
-        CheckPhase(reopened.PreviewText(), WireLaying, ("workers", 0.2m), ("steel", 0.05m));
+        string reselected = reopened.PreviewText();
+        CheckPhases(reselected, WireLaying);
+        CheckPhase(reselected, WireLaying, ("workers", 0.1m), ("steel", 0.025m));
+        string previousRecipe = CheckExport(reopened, reselected, 1.8m);
+
+        File.WriteAllText(cataloguePath, Catalogue.Replace("\"workers\": 8, \"steel\": 2", "\"workers\": 16, \"steel\": 4", StringComparison.Ordinal));
+        var afterCatalogueEdit = Open(root, "overhead_after_catalogue_edit", previousRecipe);
+        string repriced = afterCatalogueEdit.PreviewText();
+        CheckPhases(repriced, WireLaying);
+        CheckPhase(repriced, WireLaying, ("workers", 0.2m), ("steel", 0.05m));
+        CheckExport(afterCatalogueEdit, repriced, 1.8m);
     }
 
     static void CheckNewAndInvalidSpacing(string root)
@@ -137,9 +138,10 @@ internal static class ElectricityConstructionTests
         string folder = Path.Combine(root, "electricity/custom/new_overhead");
         string path = Path.Combine(folder, "definition.ini");
         var draft = new DefinitionDraft(root, "electricity", Parse(path, Overhead + "\n")) { NewDefinition = true };
-        draft.ValidateSave();
-        CheckPhases(draft.PreviewText(), WireLaying);
-        CheckPhase(draft.PreviewText(), WireLaying, ("workers", 0.4m), ("steel", 0.1m));
+        string preview = draft.PreviewText();
+        CheckPhases(preview, WireLaying);
+        CheckPhase(preview, WireLaying, ("workers", 0.4m), ("steel", 0.1m));
+        Check(Recipe(draft.ValidateSave()).SequenceEqual(Recipe(preview)), "The new pylon preview and validated recipe disagree.");
         Check(!Directory.Exists(folder), "Validation or projection created the new definition on disk.");
 
         foreach (string value in new[] { "", "0", "-2", "NaN" })
@@ -173,14 +175,51 @@ internal static class ElectricityConstructionTests
             $AMOUNT_BASIS SEGMENT_LENGTH
             $COST_RESOURCE workers 0.2
             """;
-        var draft = Open(root, "underground", original + "\n");
-        draft.ValidateSave();
+        var draft = Open(root, "underground", original + "\n" + LegacyOverride + " underground_cable_3 25\n");
         string preview = draft.PreviewText();
-        string saved = File.ReadAllText(draft.SaveReview());
-        CheckPhases(saved, CableLaying, TrenchFilling);
-        Check(Recipe(preview).SequenceEqual(Recipe(original)) && Recipe(saved).SequenceEqual(Recipe(original)),
-            "Underground electricity must keep its INI recipe even when the catalogue entry contains costs.");
+        CheckPhases(preview, CableLaying, TrenchFilling);
+        CheckPhase(preview, CableLaying, ("workers", 0.6m), ("steel", 0.04m));
+        CheckPhase(preview, TrenchFilling, ("workers", 0.15m), ("gravel", 0.2m));
+        string saved = CheckExport(draft, preview, 1.5m);
         Check(saved.Contains("# Keep the cable cost note.", StringComparison.Ordinal), "Underground recipe comments must survive.");
+
+        var reopened = CheckReopened(root, "underground_reopened", saved, 1.5m);
+        reopened.Set("PILLAR_DISTANCE", "60");
+        string respaced = reopened.PreviewText();
+        Check(Recipe(respaced).SequenceEqual(Recipe(saved)), "Cable rates changed with pillar spacing.");
+        CheckExport(reopened, respaced, 1.5m);
+
+        reopened.Set("ELECTRICITY_MODEL", "underground_cable_4");
+        reopened.Set("COST_BUILD_MODIFY", "0.7");
+        string selected = reopened.PreviewText();
+        CheckPhases(selected, CableLaying);
+        CheckPhase(selected, CableLaying, ("workers", 0.8m), ("ecomponents", 0.03m));
+        CheckReopened(root, "underground_reselected", CheckExport(reopened, selected, 0.7m), 0.7m);
+    }
+
+    static string CheckExport(DefinitionDraft draft, string preview, decimal modifier)
+    {
+        string validated = draft.ValidateSave();
+        string saved = File.ReadAllText(draft.SaveReview());
+        Check(Recipe(validated).SequenceEqual(Recipe(preview)) && Recipe(saved).SequenceEqual(Recipe(preview)),
+            "Preview, validation and review export generated different recipes.");
+        foreach (string text in new[] { preview, validated, saved })
+        {
+            Check(InfrastructureEdit.Modifier(text) == modifier, "The separate construction modifier did not survive the projection.");
+            Check(!text.Contains(LegacyOverride, StringComparison.Ordinal), "The legacy pylon cost override marker survived projection.");
+        }
+        Check(File.ReadAllText(draft.Source.Path) == draft.Source.Original, "Review export changed the source definition.");
+        return saved;
+    }
+
+    static DefinitionDraft CheckReopened(string root, string folder, string saved, decimal modifier)
+    {
+        var reopened = Open(root, folder, saved);
+        string preview = reopened.PreviewText();
+        Check(!reopened.Dirty, "Reopening an unchanged exported definition must leave it clean.");
+        Check(Recipe(preview).SequenceEqual(Recipe(saved)), "Reopening rescaled or duplicated the generated per-metre recipe.");
+        Check(CheckExport(reopened, preview, modifier) == saved, "A second export must equal the first without edits.");
+        return reopened;
     }
 
     static DefinitionDraft Open(string root, string folder, string text)
@@ -214,7 +253,7 @@ internal static class ElectricityConstructionTests
             return (Resource: fields[0], Amount: decimal.Parse(fields[1], NumberStyles.Float, CultureInfo.InvariantCulture));
         });
         Check(amounts.OrderBy(row => row.Resource).SequenceEqual(expected.OrderBy(row => row.Resource)),
-            $"Phase {phase} did not divide the selected pylon's resource amounts by spacing.");
+            $"Phase {phase} has incorrect per-metre resource amounts.");
     }
 
     static void Check(bool success, string message)

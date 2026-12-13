@@ -1,0 +1,169 @@
+{
+  "foot_tunnels": {
+    "construction_phases": [
+      {
+        "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+        "amount_basis": "PORTAL_COUNT",
+        "cost": {
+          "workers": 20.0,
+          "bricks": 6.0,
+          "concrete": 2.5
+        }
+      },
+      {
+        "phase": "SOVIET_CONSTRUCTION_TUNNELING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 3.333333333,
+          "bricks": 1.25,
+          "concrete": 0.166666667,
+          "steel": 0.133333333,
+          "boards": 0.116666667
+        }
+      }
+    ]
+  },
+  "road_tunnels": {
+    "construction_phases": [
+      {
+        "phase": "SOVIET_CONSTRUCTION_SKELETON_CASTING",
+        "amount_basis": "PORTAL_COUNT",
+        "cost": {
+          "workers": 375.0,
+          "steel": 7.5,
+          "concrete": 42.5
+        }
+      },
+      {
+        "phase": "SOVIET_CONSTRUCTION_ROAD_BORING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 25.0,
+          "concrete": 0.416666667,
+          "steel": 0.016666667,
+          "boards": 0.016666667
+        }
+      }
+    ]
+  },
+  "road_bridge_new1": {
+    "reference_width_m": 9.576553344726562,
+    "construction_phases": [
+      {
+        "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.277285062,
+          "bricks": 0.0831855186
+        }
+      },
+      {
+        "phase": "SOVIET_CONSTRUCTION_STEEL_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.375,
+          "steel": 0.1875
+        }
+      },
+      {
+        "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.408333333,
+          "prefabpanels": 0.0833333333,
+          "steel": 0.0416666667
+        }
+      }
+    ]
+  },
+  "road_bridge_new2": {
+    "reference_width_m": 10.874419689178467,
+    "construction_phases": [
+      {
+        "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.3125,
+          "bricks": 0.09375
+        }
+      },
+      {
+        "phase": "SOVIET_CONSTRUCTION_STEEL_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.375,
+          "steel": 0.1875
+        }
+      },
+      {
+        "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.408333333,
+          "prefabpanels": 0.0833333333,
+          "steel": 0.0416666667
+        }
+      }
+    ]
+  },
+  "road_bridge_new3": {
+    "reference_width_m": 12.298080921173096,
+    "construction_phases": [
+      {
+        "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.208215251,
+          "bricks": 0.0624645752
+        }
+      },
+      {
+        "phase": "SOVIET_CONSTRUCTION_STEEL_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.375,
+          "steel": 0.1875
+        }
+      },
+      {
+        "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.408333333,
+          "prefabpanels": 0.0833333333,
+          "steel": 0.0416666667
+        }
+      }
+    ]
+  },
+  "road_bridge_new4": {
+    "reference_width_m": 12.298086166381836,
+    "construction_phases": [
+      {
+        "phase": "SOVIET_CONSTRUCTION_BRICKS_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.156279473,
+          "bricks": 0.0468838418
+        }
+      },
+      {
+        "phase": "SOVIET_CONSTRUCTION_STEEL_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.375,
+          "steel": 0.1875
+        }
+      },
+      {
+        "phase": "SOVIET_CONSTRUCTION_RAILWAY_LAYING",
+        "amount_basis": "SEGMENT_LENGTH",
+        "cost": {
+          "workers": 0.408333333,
+          "prefabpanels": 0.0833333333,
+          "steel": 0.0416666667
+        }
+      }
+    ]
+  }
+}

@@ -1,3 +1,34 @@
+## Catalogue pricing for all definition editors (13 December 2026)
+
+The editor recalculates base phases, workdays and materials on open,
+on selection or geometry changes, and for review and production saves.
+The definition keeps its modifier. Era additions appear separately and
+stay out of the INI. Conveyors and factory connections have no saved
+phases. Catalogue editors retain their price controls. This supersedes
+the pylon override behaviour described below.
+
+Road ramps on land use lane prices. Elevated ramps include their bridge
+type. The launcher validator now accepts the ground ramp flag as
+Infrastructure does. See [definition construction costs](../launcher.md#definition-construction-costs)
+for the embedded catalogues used where the installation lacks prices.
+
+The isolated Release and gameDev-compatible Debug builds passed launcher
+self-tests. The installed launcher passed `--definition-pricing-test`
+against all 217 gameDev definitions in 17 families. The test changes old
+rates and adds a bogus phase in memory, checks the modifier and reopens
+the result. For Save validation, 31 drafts needed existing speed or width
+limits applied in memory. All 217 original files stayed byte-identical.
+The rebuilt native validator projected the same 1,448 base amounts in
+607 phases and 40 separate mid-era additions on copied candidates.
+
+Offline checks covered 43 electricity editor exports, road catalogue and
+era switching, utility and rail editor controls, bridge creation, width,
+and production save and reopen on copies. The extra refresh suite used
+a synthetic marking fixture because gameDev lacks `road_avenue_country_lights`.
+The development installation retains its previous launcher baseline
+with the pricing changes, symbols and rebuilt definition validator.
+No game launch or in-game construction test.
+
 ## Overhead electricity construction costs (13 December 2026)
 
 The line editor takes workdays and materials from the selected pylon and

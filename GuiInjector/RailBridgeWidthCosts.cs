@@ -58,19 +58,8 @@ internal static class RailBridgeWidthCosts
             token is not ("SOVIET_CONSTRUCTION_WIRE_LAYING" or "SOVIET_CONSTRUCTION_NGRAIL_WIRING" or "SOVIET_CONSTRUCTION_MAGLEV_MAGNETS") && Structure(block);
     }
 
-    internal static string NormalizeDonorPhase(string phase, string recipe)
-    {
-        decimal appliedScale = RecordedScale(recipe);
-        return appliedScale == 1 ? phase : ScaleRecipe(phase, 1 / appliedScale, SeparateStructure(recipe));
-    }
-
-    // Donor rows are authored at their original price. Apply the current width
-    // adjustment once when inserting them, never to retained draft rows.
-    internal static string ScaleDonorPhase(string phase, string currentRecipe)
-    {
-        decimal targetScale = RecordedScale(currentRecipe);
-        return targetScale == 1 ? phase : ScaleRecipe(phase, targetScale, SeparateStructure(currentRecipe));
-    }
+    internal static string ScaleCatalogueRecipe(string recipe, string text) =>
+        ScaleRecipe(recipe, RecordedScale(text));
 
     static string ScaleRecipe(string text, decimal ratio, bool? separateStructure = null)
     {

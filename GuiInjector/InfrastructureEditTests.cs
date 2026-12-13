@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -6,7 +6,7 @@ using Avalonia.VisualTree;
 namespace WorldOverhaul.Injector;
 internal static class InfrastructureEditTests
 {
-    private const string Sample="# Keep\r\n$INTERNAL_NAME example\r\n$NAME_STR \"Example\" # name note\r\n$CAPACITY_MW 42\r\n$CATEGORY_ELECTRICITY_LOW_VOLTAGE\r\n$SUBCATEGORY_OVERHEAD\r\n$ICON icon.png\r\n#$DISABLED\r\n$MAINTYPE 4\r\n$SUBTYPE 10\r\n$PHASE SOVIET_CONSTRUCTION_WIRE_LAYING\r\n$COST_RESOURCE workers 2\r\n$COST_RESOURCE steel 0.5\r\n";
+    private const string Sample="# Keep\r\n$INTERNAL_NAME example\r\n$NAME_STR \"Example\" # name note\r\n$CAPACITY_MW 42\r\n$PILLAR_DISTANCE 20\r\n$ELECTRICITY_MODEL overhead_pylon_1\r\n$CATEGORY_ELECTRICITY_LOW_VOLTAGE\r\n$SUBCATEGORY_OVERHEAD\r\n$ICON icon.png\r\n#$DISABLED\r\n$MAINTYPE 4\r\n$SUBTYPE 10\r\n$PHASE SOVIET_CONSTRUCTION_WIRE_LAYING\r\n$COST_RESOURCE workers 2\r\n$COST_RESOURCE steel 0.5\r\n";
     private static void Check(bool ok,string message){if(!ok)throw new Exception(message);}
     private static void Reject(Action action){try{action();}catch(IOException){return;}throw new Exception("Invalid edit accepted");}
     internal static void Run(string folder)
@@ -19,7 +19,13 @@ internal static class InfrastructureEditTests
         Reject(()=>ConstructionResourceEdits.Add(added,0,"rawgravel",1));
         Reject(()=>ConstructionResourceEdits.Add(Sample,0,"raw gravel",1));
         Reject(()=>ConstructionResourceEdits.Add(Sample,0,"rawgravel",0));
-        string file=Path.Combine(folder,"edit-fixture/electricity/definition.ini"),root=Path.Combine(folder,"edit-fixture");Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,Sample,new System.Text.UTF8Encoding(true));
+        string runtime=Path.Combine(folder,"edit-fixture"),root=Path.Combine(runtime,"config/infrastructure");
+        string catalogue=Directory.CreateDirectory(Path.Combine(runtime,"vfx/infrastructure/content/electricity")).FullName;
+        File.WriteAllText(Path.Combine(catalogue,"electricity.json"),"""
+            {"eraSupported":0,"electricity":[{"id":1,"internal_name":"pylon","asset_directory":"overhead_pylon_1","category":"overhead","models":{"pylon":"one.nmf"},
+             "construction_phases":[{"phase":"SOVIET_CONSTRUCTION_WIRE_LAYING","cost":{"workers":40,"steel":10}}]}]}
+            """);
+        string file=Path.Combine(root,"electricity/definition.ini");Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,Sample,new System.Text.UTF8Encoding(true));
         var definition=InfrastructureDefinitions.Parse(file,Sample,"electricity")!;
         Check(InfrastructureEdit.Modifier(Sample)==1,"Absent cost does not default to 100%");
         Check(InfrastructureEdit.Costs(Sample,1.5m).Contains("workers: 3")&&InfrastructureEdit.Costs(Sample,1.5m).Contains("steel: 0.75"),"Cost preview wrong");
@@ -28,7 +34,7 @@ internal static class InfrastructureEditTests
         string review=Path.Combine(Path.GetDirectoryName(file)!,"definition_injector.bak");
         string saved=File.ReadAllText(review);
         Check(File.ReadAllText(file)==Sample,"Review export changed source");
-        Check(saved==Sample.Replace("\"Example\"","\"New name\"").Replace("$CAPACITY_MW 42","$CAPACITY_MW 84")+"$COST_BUILD_MODIFY 1.5\r\n","Editor changed unrelated lines");
+        Check(saved==Sample.Replace("\"Example\"","\"New name\"").Replace("$CAPACITY_MW 42","$CAPACITY_MW 84").Replace("$COST_RESOURCE workers 2","$AMOUNT_BASIS SEGMENT_LENGTH\r\n$COST_RESOURCE workers 2")+"$COST_BUILD_MODIFY 1.5\r\n","Editor changed unrelated lines");
         Check(File.ReadAllBytes(review)[0]==239,"BOM lost");
         File.AppendAllText(file,"# external edit");
         Reject(()=>InfrastructureEdit.SaveReview(root,definition,"electricity","Stale",new Dictionary<string,string>(),1m,null));
@@ -55,25 +61,30 @@ internal static class InfrastructureEditTests
         var draft=new DefinitionDraft(root,"rails",InfrastructureDefinitions.Parse(railPath,rail,"rails")!);
         draft.Electrify(true);draft.Electrify(true);
         Check(InfrastructureDefinitions.Directives(draft.Text).Count(d=>d.Key=="$PHASE"&&d.Value=="SOVIET_CONSTRUCTION_WIRE_LAYING")==1 &&
-            draft.Text.Contains("$COST_RESOURCE ecomponents 0.05"),"Electrification did not stage one editable overhead wiring phase with the matching recipe amount.");
+            draft.Text.Contains("$COST_RESOURCE ecomponents 0.005"),"Electrification failed to use the catalogue wiring rate.");
         Check(draft.Flag("SUBCATEGORY_")=="SUBCATEGORY_ELECTRIC"&&draft.Get("POWER_MODE")=="OVERHEAD","Electric selection not synchronized");
         Check(File.ReadAllText(railPath)==rail,"Draft wrote source");
-        draft.Electrify(false);Check(!draft.Text.Contains("WIRE_LAYING")&&draft.Text.Contains("$MAINTYPE 1")&&draft.Text.Contains("$COST_RESOURCE steel 1"),"Removing wiring damaged unrelated tokens");
+        draft.Electrify(false);Check(!draft.Text.Contains("WIRE_LAYING")&&draft.Text.Contains("$MAINTYPE 1")&&draft.Text.Contains("$COST_RESOURCE steel 0.041666667"),"Removing wiring damaged unrelated tokens");
         string authoredWiring=rail+"$PHASE SOVIET_CONSTRUCTION_WIRE_LAYING\n$COST_RESOURCE ecomponents 0.123\n";
         var authoredDraft=new DefinitionDraft(root,"rails",InfrastructureDefinitions.Parse(railPath,authoredWiring,"rails")!);
         authoredDraft.Electrify(true);authoredDraft.Electrify(false);
-        Check(!authoredDraft.Text.Contains("WIRE_LAYING")&&authoredDraft.Text.Contains("$COST_RESOURCE steel 1"),
+        Check(!authoredDraft.Text.Contains("WIRE_LAYING")&&authoredDraft.Text.Contains("$COST_RESOURCE steel 0.041666667"),
             "Turning overhead off did not remove the earlier wiring phase independently of the track recipe.");
         string railReview=draft.SaveReview();Check(railReview.EndsWith("_injector.bak")&&File.ReadAllText(railPath)==rail,"Unsafe review export");
         Check(InfrastructureDefinitions.Read(root,"rails").Count==2,"Review export was discovered as a definition");
         InfrastructureDefinition Electricity(string name,string voltage,string placement,int capacity)=>InfrastructureDefinitions.Parse(name+".ini",Sample.Replace("Example",name).Replace("LOW_VOLTAGE",voltage).Replace("OVERHEAD",placement).Replace("CAPACITY_MW 42","CAPACITY_MW "+capacity),"electricity")!;
         var ordered=InfrastructureDefinitions.LogicalOrder(new[]{Electricity("A","HIGH_VOLTAGE","OVERHEAD",1),Electricity("B","LOW_VOLTAGE","UNDERGROUND",1),Electricity("C","LOW_VOLTAGE","OVERHEAD",20),Electricity("D","LOW_VOLTAGE","OVERHEAD",2)},"electricity");
         Check(string.Join("",ordered.Select(d=>d.Name))=="DCBA","Electricity sort lost voltage/placement/capacity grouping");
+        string fenceCatalogue=Directory.CreateDirectory(Path.Combine(runtime,"vfx/infrastructure/content/fences")).FullName;
+        File.WriteAllText(Path.Combine(fenceCatalogue,"fences.json"),"""
+            {"eraSupported":0,"fences":[{"id":1,"internal_name":"fence","asset_directory":"fence_1","construction_phases":[{"phase":"SOVIET_CONSTRUCTION_PANELS_LAYING",
+             "amount_basis":"FENCE_MESH_QUANTITY","cost":{"workers":1,"concrete":3}}]}]}
+            """);
         string fenceFolder=Path.Combine(root,"fences/native/wall");Directory.CreateDirectory(fenceFolder);string fenceFile=Path.Combine(fenceFolder,"wall.ini");
-        const string fence="$INTERNAL_NAME wall\n$NAME_STR \"Wall\"\n$CATEGORY_FENCE\n$SUBCATEGORY_REGULAR\n$CENTERLINE_SAMPLE_SPACING 4\n$PLACEMENT_CLEARANCE_RADIUS 2\n$VERTICAL_OFFSET -0.05\n$MINIMUM_RADIUS 0.1\n$MAXIMUM_SELECTABLE_RADIUS 200\n$INITIAL_CURVE_RADIUS 10\n$PRIMARY_MODEL wall.nmf\n$PRIMARY_MATERIAL wall.mtl\n$PHASE SOVIET_CONSTRUCTION_PANELS_LAYING\n$AMOUNT_BASIS FENCE_MESH_QUANTITY\n$COST_RESOURCE workers 1\n$COST_RESOURCE concrete 3\n$MAINTYPE 10\n$SUBTYPE 1\n";
+        const string fence="$INTERNAL_NAME wall\n$NAME_STR \"Wall\"\n$CATEGORY_FENCE\n$SUBCATEGORY_REGULAR\n$CENTERLINE_SAMPLE_SPACING 4\n$PLACEMENT_CLEARANCE_RADIUS 2\n$VERTICAL_OFFSET -0.05\n$MINIMUM_RADIUS 0.1\n$MAXIMUM_SELECTABLE_RADIUS 200\n$INITIAL_CURVE_RADIUS 10\n$FENCE_MODEL fence_1\n$PHASE SOVIET_CONSTRUCTION_PANELS_LAYING\n$AMOUNT_BASIS FENCE_MESH_QUANTITY\n$COST_RESOURCE workers 1\n$COST_RESOURCE concrete 3\n$MAINTYPE 10\n$SUBTYPE 1\n";
         File.WriteAllText(fenceFile,fence);var fences=InfrastructureDefinitions.Read(root,"fences");Check(fences.Count==1&&fences[0].Info.Contains("4 m"),"Fence discovery and facts");
         var fenceDraft=new DefinitionDraft(root,"fences",fences[0]);fenceDraft.Set("CENTERLINE_SAMPLE_SPACING","3");fenceDraft.Set("VERTICAL_OFFSET","-0.1");string fenceOutput=fenceDraft.SaveReview();
-        Check(File.ReadAllText(fenceFile)==fence&&File.ReadAllText(fenceOutput).Contains("$AMOUNT_BASIS FENCE_MESH_QUANTITY")&&File.ReadAllText(fenceOutput).Contains("$COST_RESOURCE concrete 3"),"Fence review changed source or recipe basis");
+        Check(File.ReadAllText(fenceFile)==fence&&File.ReadAllText(fenceOutput).Contains("$AMOUNT_BASIS SEGMENT_LENGTH")&&File.ReadAllText(fenceOutput).Contains("$COST_RESOURCE concrete 0.15"),"Fence review changed source or used the wrong sample spacing");
         fenceDraft.Set("MINIMUM_RADIUS","20");Reject(()=>fenceDraft.Save());fenceDraft.Set("MINIMUM_RADIUS","0");Reject(()=>fenceDraft.Save());
         byte[] mesh=new byte[88+256+112];
         "fromObj\0"u8.CopyTo(mesh);void U(int at,uint value)=>System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(mesh.AsSpan(at,4),value);

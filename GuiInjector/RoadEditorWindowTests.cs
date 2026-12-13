@@ -76,16 +76,16 @@ internal static class RoadEditorWindowTests
                 using var image = new RenderTargetBitmap(new PixelSize(1280, 900), new Vector(96, 96));
                 image.Render(clean.Editor); image.Save(Path.Combine(output, capture.Item2));
             }
-            SelectTab(clean.Editor, 2);
-            Named<Button>(clean.Editor, "AddPhaseResource0").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
-            var picker = clean.Editor.OwnedWindows.Single(w => w.Name == "ConstructionResourcePicker");
-            Check(!owner.OwnedWindows.Contains(picker), "Construction picker belongs to launcher instead of road editor");
+            SelectTab(clean.Editor, 0);
+            Click(clean.Editor, "+ Add lane");
+            var picker = clean.Editor.OwnedWindows.OfType<RoadLaneDialog>().Single();
+            Check(!owner.OwnedWindows.Contains(picker), "Lane picker belongs to launcher instead of road editor");
             Click(picker, "Cancel");
-            Check(!clean.Draft.Dirty && clean.Editor.IsVisible, "Cancelling resource picker modified or closed the road editor");
+            Check(!clean.Draft.Dirty && clean.Editor.IsVisible, "Cancelling lane picker modified or closed the road editor");
             clean.Editor.Close(); Pump();
             Wait(() => clean.Completion.IsCompleted, "Clean title-bar Close did not complete");
             Check(!clean.Completion.Result && !OwnedWindows(owner).Any(), "Clean title-bar Close left a window open or saved");
-            passed.Add("Separate full-launcher-size window with native preview container and no Cancel; nested resource picker; clean title-bar Close; source unchanged");
+            passed.Add("Separate full-launcher-size window with native preview container and no Cancel; nested lane picker; clean title-bar Close; source unchanged");
 
             // The Settings image must come from the current draft, including for
             // an existing road that has never had its generated previews saved.

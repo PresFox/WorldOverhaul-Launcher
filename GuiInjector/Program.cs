@@ -16,7 +16,7 @@ internal static class Program
         if(args.Contains("--launcher-mode-test"))return LauncherModeTests.Run(args);
         if(args.Contains("--rail-definition-editor-test")) {
             try { return RailDefinitionEditorTests.Run(Argument(args,"--runtime-root")??throw new ArgumentException("--runtime-root required"),
-                Argument(args,"--output")??throw new ArgumentException("--output required"),Argument(args,"--catalogue")); }
+                Argument(args,"--output")??throw new ArgumentException("--output required"),Argument(args,"--catalogue"),args.Contains("--bridge-pricing-only")); }
             catch(Exception error){Console.Error.WriteLine(error);return 1;}
         }
         if(args.Contains("--utility-definition-editor-test")) {
@@ -53,11 +53,12 @@ internal static class Program
                 return 0;
             }catch(Exception error){Console.Error.WriteLine(error);return 1;}
         }
-        string[] refreshTests=["--definition-refresh-test","--definition-preview-assets-test","--tree-content-editor-test","--surface-marking-refresh-test","--surface-marking-refresh-ui-test","--road-content-refresh-test","--native-asset-preview-test"];
+        string[] refreshTests=["--definition-pricing-test","--definition-refresh-test","--definition-preview-assets-test","--tree-content-editor-test","--surface-marking-refresh-test","--surface-marking-refresh-ui-test","--road-content-refresh-test","--native-asset-preview-test"];
         if(refreshTests.Any(args.Contains)) {
             try {
                 string output=Argument(args,"--output")??throw new ArgumentException("--output required");
                 string runtime=Argument(args,"--runtime-root")??throw new ArgumentException("--runtime-root required");
+                if(args.Contains("--definition-pricing-test"))DefinitionPricingTests.Run(runtime,output);
                 if(args.Contains("--definition-refresh-test")) {DefinitionSelectionTests.Run(output,runtime);DefinitionFieldContractTests.Run(output);RoadBoundaryMarkingTests.Run(runtime);ConstructionDeltaPreservationTests.Run();}
                 if(args.Contains("--tree-content-editor-test"))TreeContentEditorTests.Run(output,runtime);
                 if(args.Contains("--surface-marking-refresh-test"))SurfaceMarkingRefreshTests.Run(output,runtime);

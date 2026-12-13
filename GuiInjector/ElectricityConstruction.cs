@@ -9,17 +9,15 @@ namespace WorldOverhaul.Injector;
 // quantities by metres, so the definition and the validator need rates instead.
 internal static class ElectricityConstruction
 {
-    // Only explicit edits to the phase table get a marker. It records the
-    // distance represented by the edited rows so they survive a spacing change.
+    // Early editor versions left this marker on definitions with hand-edited costs.
     const string Override = "# LAUNCHER_PYLON_COST_OVERRIDE";
     static readonly Regex OverrideLine = new(@"(?m)^" + Override + @"[ \t]+(?<model>\S+)[ \t]+(?<metres>\S+)[ \t]*(?:\r?\n|$)");
     static readonly Regex Amount = new(@"(?m)^(?<prefix>[ \t]*\$COST_RESOURCE[ \t]+\S+[ \t]+)(?<value>[^\s#]+)");
 
     internal static bool UsesPylon(DefinitionDraft draft)
     {
-        if (draft.Family != "electricity" || draft.Get("INSTANT_CONSTRUCTION") != null) return false;
-        // Legacy local models have no catalogue recipe. Cables can have a
-        // PILLAR_DISTANCE too, but keep their own cable and trench phases.
+        if (draft.Family != "electricity") return false;
+        // Cables can also have a PILLAR_DISTANCE. Only overhead lines use it for pricing.
         if (!draft.NewDefinition && draft.Get("ELECTRICITY_MODEL") == null) return false;
         string placement = draft.Flag("SUBCATEGORY_");
         return placement == "SUBCATEGORY_OVERHEAD" || (placement.Length == 0 && draft.Get("MAINTYPE") == "10");
@@ -72,30 +70,13 @@ internal static class ElectricityConstruction
 
     internal static string WithoutOverride(string text) => OverrideLine.Replace(text, "");
 
-    // Keep the original INI untouched in the draft until the user actually
-    // edits something. In particular, never infer units from legacy INI amounts.
     internal static string Recipe(DefinitionDraft draft, bool perPylon = false)
     {
-        string text = draft.Text;
-        if (!UsesPylon(draft)) return text;
+        if (!UsesPylon(draft)) throw new IOException("Select an overhead pylon to use per-pylon costs.");
         string model = draft.Get("ELECTRICITY_MODEL") ?? "";
         if (model.Length == 0) throw new IOException("Choose a pylon to calculate construction costs.");
         decimal metres = perPylon ? 1 : Distance(Spacing(draft));
-        var marker = OverrideLine.Match(text);
-        if (marker.Success && marker.Groups["model"].Value == model) {
-            var original = Distance(marker.Groups["metres"].Value);
-            return OverrideLine.Replace(Scale(text, original, metres),
-                _ => $"{Override} {model} {metres.ToString(CultureInfo.InvariantCulture)}{draft.Newline}");
-        }
         string recipe = Scale(CatalogueRecipe(draft, model), 1, metres);
-        return ConstructionResourceEdits.ReplacePhases(WithoutOverride(text), recipe);
-    }
-
-    internal static void Edit(DefinitionDraft draft, Func<string,string> edit)
-    {
-        if (!UsesPylon(draft)) { draft.Text = edit(draft.Text); return; }
-        string text = WithoutOverride(edit(Recipe(draft, perPylon: true)));
-        draft.Text = text + (text.EndsWith('\n') ? "" : draft.Newline) +
-            $"{Override} {draft.Get("ELECTRICITY_MODEL")} 1{draft.Newline}";
+        return ConstructionResourceEdits.ReplacePhases(WithoutOverride(draft.Text), recipe);
     }
 }

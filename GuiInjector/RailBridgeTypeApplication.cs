@@ -76,8 +76,7 @@ internal static class RailBridgeTypeApplication
         staged.ApplyRailClass(selected, type, updateRecipe: false);
         Apply(staged, type);
         if (!fromCatalogue) staged.Text = Marker.Replace(staged.Text, "");
-        staged.Text = InfrastructureEdit.WithModifier(ConstructionResourceEdits.RestoreRecipe(staged.Text,
-            type.ConstructionRecipe), InfrastructureEdit.Modifier(draft.Text));
+        staged.Text = RailConstructionRecipe.Reprice(staged);
         draft.LayoutAssets = staged.LayoutAssets;
         draft.ImportedAssets = staged.ImportedAssets;
         draft.BridgeModels = staged.BridgeModels;

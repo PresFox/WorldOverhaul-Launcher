@@ -33,6 +33,32 @@ To hide a definition from launcher editing lists, put `##EDIT_EXCLUDE##` alone
 on the first line of its INI. The marker is case-sensitive and applies to all
 entries in that file. They remain available to definitions that reference them.
 
+## Definition construction costs
+
+Opening a definition recalculates its base phases, workdays and materials
+from the selected catalogue entries. Changing the selection, dimensions or
+spacing updates the prices. Opening the editor leaves the original file alone.
+Change the quantities in the catalogue editor. The definition editor shows
+the calculated values and lets you adjust the cost modifier.
+
+The era selector shows the catalogue additions for that era separately.
+The total includes base and era costs with the modifier applied once. Save
+writes only the base phases and the separate `$COST_BUILD_MODIFY` value.
+Infrastructure supplies the era costs at build time. Conveyors and factory
+connections take their entire recipe from the catalogue and save no phases.
+**Reset changes** refreshes prices and returns the modifier to 100%.
+
+Road lanes use the surface rate times lane width. Bridges and elevated
+ramps also include the deck and supports. The launcher bundles
+[structural rates](../GuiInjector/StructureConstructionPrices.json) for
+tunnels and older decks without a selectable type. The
+[rail price catalogue](../GuiInjector/RailConstructionPrices.json)
+contains track, tunnel and wiring rates by class and form, plus the eight
+bridge types for installations without a matching bridge catalogue.
+These tables are versioned with the launcher. Editing a definition INI
+does not change catalogue prices. If the editor cannot identify the required
+recipe, resolve the selection before saving.
+
 ## Utility definition editors
 
 The water, sewage, heating, industrial pipe, conveyor and fence definition
@@ -44,14 +70,10 @@ cost contains the recipe and cost modifier. Aggregate and bulk conveyors take
 their recipes from their catalogue entry for the selected era.
 
 For an overhead electricity line, **Construction cost** starts with the
-selected catalogue pylon's workdays and materials. Edit the amounts for
-one pylon. The totals and the saved definition divide each amount by the
-pillar distance in metres. The cost modifier stays separate. Changing the
-pylon or using **Reset changes** restores catalogue quantities. Editing
-the phase table creates a line-specific override, marked by a
-`# LAUNCHER_PYLON_COST_OVERRIDE` comment with the model and spacing so it
-can be rescaled on the next edit. Underground lines keep their cable and
-trench recipes.
+selected catalogue pylon's workdays and materials for one pylon. The totals
+and saved definition divide each amount by the pillar distance in metres.
+Save removes the old line-specific override marker. Underground lines use
+the cable and trench recipe directly.
 
 ## Rail and rail bridge definitions
 
@@ -95,14 +117,15 @@ Selecting a type stages its decks, pillars, materials, textures and icon. A new
 rail class or bridge type lowers the definition's speed if it exceeds the
 applicable limit. Class and electrification changes update the definition's
 category and subcategory. Save writes the chosen assets beside the individual
-bridge’s INI. Each definition owns its rail class, power mode and construction
-recipe. A bridge with local geometry
-can still be edited without a matching catalogue entry.
+bridge’s INI. The definition records its rail class, power mode and calculated
+base costs. Local model copies can retain their type through a recorded type
+identifier, matching models or a known conversion group.
 
 The rail bridge settings page renders the crossing between two banks that
 meet the track at both ends. It keeps the camera when you change bridge type
 or width. Changing rail class updates the track-laying phase and its resources
-from the installed rail definitions for that class and form. Overhead power
+from the rail price catalogue for that class and form. Bridge track omits
+the ground ballast charge. Overhead power
 adds its wiring phase. Removing overhead power removes that phase. Integrated
 guideways use their own construction recipes. The editor keeps the bridge's
 separate deck and pillar phases. New bridges start with the structural recipe
@@ -112,11 +135,10 @@ from their catalogue entry. Save checks the phases required by the rail class.
 The **Construction cost** tab uses the full page for tracks and rail bridges.
 Return to Settings to see the same native preview and camera. Use the three
 era buttons above **Total** to see the estimate at the corresponding starting
-prices. The total includes the construction phases present in the
-definition, plus any construction resources supplied by the selected rail class.
+prices. The total combines the current base phases and the era additions.
 Widening the deck increases its structural workdays and materials in proportion
 to the width. Separate track and electrification phases keep their per-metre
-rates. Reset restores the opening construction rates at the current width.
+rates. Reset recalculates at the current width.
 
 ## Verification carried forward
 

@@ -18,7 +18,8 @@ internal sealed class DefinitionDraft
     internal bool NewDefinition;
     internal bool IsNew=>NewDefinition||LibrarySource!=null;
     internal bool IsEmptyNewRoad=>NewDefinition&&Family=="roads"&&(Layout==null||Layout.Lanes.Count==0);
-    internal bool IsEmptyNewLayout=>IsNew&&(Family is "roads" or "road_bridges")&&(Layout==null||Layout.Lanes.Count==0);
+    internal bool IsEmptyNewLayout=>IsNew&&(Family is "roads" or "road_bridges")&&
+        (Layout!=null?Layout.Lanes.Count==0:!RoadText.Tokens(Text).Any(t=>t.Key=="LANE_ADD"));
     internal string AssetFolder=>Path.GetDirectoryName((LibrarySource??Source).Path)!;
     internal Dictionary<string,byte[]> LayoutAssets = new(StringComparer.OrdinalIgnoreCase);
     // Detached source assets survive layout regeneration until an explicit Save.
@@ -46,7 +47,7 @@ internal sealed class DefinitionDraft
     internal string? Get(string key) => InfrastructureDefinitions.Directives(Text).FirstOrDefault(d=>d.Key=="$"+key).Value;
     internal string PreviewText(string? text=null)
     {
-        string preview=text??ElectricityConstruction.Recipe(this);
+        string preview=text??DefinitionPricing.BaseText(this);
         preview=Layout?.NormalizeLightFacing(preview)??preview;
         if(Layout is { } layout&&(layout.Bridge||layout.IsGroundFootpath))preview=layout.WithCrossingDefaults(preview);
         preview=DefinitionFieldContract.WithBridgeDefaults(this,preview);
@@ -67,9 +68,10 @@ internal sealed class DefinitionDraft
         if(value.Any(c=>c=='\r'||c=='\n'||c=='#'||c=='"')||value.Contains("//"))throw new IOException("Invalid value for "+Label(key));
         var regex=new Regex(@"^(?<prefix>[ \t]*\$"+Regex.Escape(key)+@"\b)[^\r\n]*",RegexOptions.Multiline|RegexOptions.IgnoreCase);
         if(regex.Matches(Text).Count>1)throw new IOException("Repeated property cannot be edited: "+Label(key));
-        string basis=DefinitionCatalogueReferences.AdjustBase(Text,Directory.GetParent(Root)!.Parent!.FullName,Family,key,Get(key),value,Newline);
+        // Pricing is derived from the complete selection after the edit. Never
+        // subtract one catalogue entry from an old definition's amounts.
+        DefinitionCatalogueReferences.ValidateReference(this,key,value);
         string line="$"+key+(value.Length>0?" "+value:"");
-        Text=basis;
         if(regex.IsMatch(Text))Text=regex.Replace(Text,m=> {
             int comment=m.Value.IndexOf('#');
             int slash=m.Value.IndexOf("//",StringComparison.Ordinal);
@@ -163,7 +165,7 @@ internal sealed class DefinitionDraft
             throw new IOException("Choose a rail class in the same upgrade category as " + current + ".");
         string next = InfrastructureEdit.Set(Text, "RAIL_CLASS", railClass.Id);
         if (updateRecipe)
-            next = RailConstructionRecipe.Update(this, next, railClass, refreshTrack: initializeSpeed);
+            next = RailConstructionRecipe.Update(this, next);
         Text = ApplyRailSelection(next, railClass, bridgeType, initializeSpeed);
     }
 
@@ -174,7 +176,7 @@ internal sealed class DefinitionDraft
         if (Family is not ("rails" or "rail_bridges")) return;
         string next = InfrastructureEdit.Set(Text, "POWER_MODE", powerMode);
         var railClass = ReadRailClass();
-        next = RailConstructionRecipe.Update(this, next, railClass);
+        next = RailConstructionRecipe.Update(this, next);
         Text = ApplyRailSelection(next, railClass, bridgeType);
     }
 
@@ -259,10 +261,10 @@ internal sealed class DefinitionDraft
             RailBridgeClearance.Calculate(this).WidthError(RailBridgeWidth.Read(this).WidthMetres) is {} widthError)
             throw new IOException(widthError);
         RailBridgeTypeApplication.ValidateSelectedType(this);
-        string candidate=ElectricityConstruction.Recipe(this);
+        string candidate=DefinitionPricing.BaseText(this);
         // Catalogue-owned families have no editable definition recipe.
         if(Family is not ("conveyors" or "factory_connections")&&Get("INSTANT_CONSTRUCTION")==null&&!ConstructionResourceEdits.HasWorkers(candidate))
-            throw new IOException("Add workers with a workday amount greater than zero to at least one construction phase before saving.");
+            throw new IOException("The selected catalogue entries need construction phases with positive workdays.");
         if(Family=="fences") {
             // The native fence reader supplies these values when a definition omits them.
             double Number(string key,double fallback) {

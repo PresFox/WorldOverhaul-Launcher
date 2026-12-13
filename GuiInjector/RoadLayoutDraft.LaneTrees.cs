@@ -122,10 +122,7 @@ internal sealed partial class RoadLayoutDraft
             text = text.Insert(insert, WriteLaneTree(replacement, Draft.Newline));
         }
         string result = Draft.Text.Remove(original.Index, original.Length).Insert(original.Index, text);
-        // Era holes add their recipe in the registry. Flat holes use the same
-        // subtract-old/add-new base adjustment as other catalogue selectors.
-        return DefinitionCatalogueReferences.AdjustBase(result, Catalogue.Runtime, Draft.Family, "TREE_HOLE_MODEL",
-            previous?.HoleId, replacement?.HoleId ?? "", Draft.Newline);
+        return RepriceLayout(result);
     }
 
     internal void ReplaceLaneTree(RoadLane lane, LaneTreePlacement? replacement)

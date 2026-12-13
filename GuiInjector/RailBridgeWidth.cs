@@ -36,6 +36,7 @@ internal static class RailBridgeWidth
         string runtime = Directory.GetParent(draft.Root)!.Parent!.FullName;
         var match = RailBridgeTypeLibrary.Match(runtime, draft);
         var type = match.Entry;
+        string? priceType = type?.Id ?? RailConstructionPrices.MatchBridge(draft)?.Id;
         var originals = ModelKeys.ToDictionary(key => key, key => type != null ? File.ReadAllBytes(type.Models[key]) : Bytes(draft, key));
         double baseline = Width(originals[current.WidthModelKey], current.WidthModelKey);
         double factor = widthMetres / baseline;
@@ -61,9 +62,10 @@ internal static class RailBridgeWidth
         }
         next = ScaleMarker.Replace(next, "");
         next = TypeMarker.Replace(next, "");
+        if (priceType != null)
+            next = Append(next, "# LAUNCHER_RAIL_BRIDGE_TYPE " + priceType, draft.Newline);
         if (type != null)
         {
-            next = Append(next, "# LAUNCHER_RAIL_BRIDGE_TYPE " + type.Id, draft.Newline);
             next = Append(next, "# LAUNCHER_RAIL_BRIDGE_WIDTH_SCALE " + factor.ToString("R", CultureInfo.InvariantCulture), draft.Newline);
         }
         RailBridgeTypeApplication.PruneDetachedAssets(draft, next, assets, imported);

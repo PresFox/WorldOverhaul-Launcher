@@ -176,7 +176,8 @@ internal static partial class RoadLayoutTests
         foreach(string name in new[]{"asphalt_lane","sidewalk_lane"}) {
             string dir=Path.Combine(content,"surfaces",name);Directory.CreateDirectory(dir);
             File.WriteAllText(Path.Combine(dir,name+".mtl"),"$END\n");File.WriteAllBytes(Path.Combine(dir,"preview.png"),Png(SKColors.Gray));
-            surfaces.Add(new{id=++surfaceId,internal_name=name,name,asset_directory=name,material=name+".mtl",preview="preview.png"});
+            surfaces.Add(new{id=++surfaceId,internal_name=name,name,asset_directory=name,material=name+".mtl",preview="preview.png",
+                construction_phases=new[]{new {phase="SOVIET_CONSTRUCTION_GRAVEL_LAYING",cost=new {workers=1,gravel=.1}}}});
         }
         Json("surfaces","surfaces",new{surfaces});
         Json("barriers","barriers",new{barriers=Array.Empty<object>()});
@@ -344,7 +345,13 @@ internal static partial class RoadLayoutTests
         string exported=File.ReadAllText(saved);string icon=RoadText.Get(exported,"ICON")!;Check(File.Exists(Path.Combine(Path.GetDirectoryName(saved)!,icon)),"generated icon not saved");Check(!Directory.EnumerateFiles(Path.GetDirectoryName(saved)!,"*icon_basic*").Any(),"generated basic icon written");
         foreach(var asset in draft.LayoutAssets.Where(p=>!p.Key.EndsWith(".mtl")))Check(Directory.EnumerateFiles(Path.GetDirectoryName(saved)!).Any(p=>File.ReadAllBytes(p).SequenceEqual(asset.Value)),"review asset missing");
         var pathDraft=Draft(runtime,"footpaths",Lane(3,false,true));var path=new RoadLayoutDraft(pathDraft,cat);pathDraft.Layout=path;path.SetLight("LEFT",true);path.SetLight("RIGHT",true);path.Apply();Check(path.Lights.Count==1&&path.Lights[0].Position=="RIGHT"&&pathDraft.Text.Contains("$LIGHT_MODEL "+path.Lights[0].CatalogueId+"\n")&&!pathDraft.Text.Contains("$LAMP\n"),"footpath lighting restrictions");
-        var bridgeDraft=Draft(runtime,"road_bridges",Lane(4.6,true,false)+Lane(4.6,true,false));var bridge=new RoadLayoutDraft(bridgeDraft,cat);bridgeDraft.Layout=bridge;
+        var bridgeDraft=Draft(runtime,"road_bridges",Lane(4.6,true,false)+Lane(4.6,true,false));
+        // The geometry fixture uses a minimal synthetic mesh. Supply its
+        // catalogue price independently of the definition's stale steel cost.
+        cat.Bridges.Add(new("bridge","Bridge",bridgeDraft.AssetFolder,
+            new(){{"PRIMARY_MODEL","bridge.nmf"}},new(),new(),10,
+            [new("SOVIET_CONSTRUCTION_STEEL_LAYING","BRIDGE_PILLAR_QUANTITY",null,"",new(){{"steel",3}})],""));
+        var bridge=new RoadLayoutDraft(bridgeDraft,cat);bridgeDraft.Layout=bridge;
         bridge.Outside="white";bridge.BridgeWidth=9;bridge.Apply();Reject(bridge.ValidateSave,"undersized bridge");
         bridge.BridgeWidth=bridge.RequiredBridgeWidth;bridge.Apply();Check(Math.Abs(bridge.BridgeWidth-9.2)<.0001,"full usable deck must fit both 4.6 metre lanes");
         string pillar=RoadText.Get(bridgeDraft.Text,"PILLAR_MODEL")!;Check(Math.Abs(NmfDimensions.Parse(bridgeDraft.LayoutAssets[pillar]).Width-2.76)<.0001,"pillar not scaled by deck factor");Check(bridgeDraft.Get("PILLAR_DISTANCE")=="17","basic pillar setting reset");

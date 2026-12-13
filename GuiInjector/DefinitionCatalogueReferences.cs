@@ -28,26 +28,15 @@ internal static class DefinitionCatalogueReferences
         if(entry.ValueKind!=JsonValueKind.Object||!entry.TryGetProperty("variants",out var variants))return [];
         return variants.ValueKind==JsonValueKind.Array?variants.EnumerateArray().Where(e=>e.TryGetProperty("id",out _)).Select(e=>e.GetProperty("id").GetString()!).ToArray():[];
     }
-    internal static string AdjustBase(string text,string runtimeRoot,string family,string key,string? previous,string next,string newline)
+    internal static void ValidateReference(DefinitionDraft draft,string key,string next)
     {
-        string? catalogue=Catalogue(family,key);
-        if(catalogue==null||previous==next||family is "conveyors" or "factory_connections")return text;
-        var entries=CatalogueFiles.Read(runtimeRoot,catalogue,footpath:family=="footpaths")
-            .SelectMany(file=>file.Entries.EnumerateArray().Select(entry=>(Entry:entry,file.EraSupported))).ToArray();
-        if(catalogue is "plumbing" or "heating" or "industrial_pipes" or "fences" or "electricity") {
-            // Pylon recipes are projected at the current spacing by ElectricityConstruction.
-            // The other definitions own their base phases. The native registry composes era additions.
-            if(entries.Count(e=>Reference(family,catalogue,e.Entry)==next)!=1)
-                throw new IOException("Missing or ambiguous catalogue entry: "+next);
-            return catalogue=="electricity"?ElectricityConstruction.WithoutOverride(text):text;
-        }
-        List<RoadPhase> Recipe(string? id) {
-            if(string.IsNullOrEmpty(id))return [];
-            var found=entries.Where(e=>Reference(family,catalogue,e.Entry)==id).ToArray();
-            if(found.Length!=1)throw new IOException("Missing or ambiguous catalogue entry: "+id);
-            return found[0].EraSupported?[]:RoadCatalogue.Phases(found[0].Entry);
-        }
-        return RoadLayoutDraft.ApplyRecipeDelta(text,Recipe(previous),Recipe(next),newline);
+        string? catalogue=Catalogue(draft.Family,key);
+        if(catalogue==null||draft.Get(key)==next||next.Length==0)return;
+        string runtimeRoot=Directory.GetParent(draft.Root)!.Parent!.FullName;
+        var entries=CatalogueFiles.Read(runtimeRoot,catalogue,footpath:draft.Family=="footpaths")
+            .SelectMany(file=>file.Entries.EnumerateArray());
+        if(entries.Count(e=>Reference(draft.Family,catalogue,e)==next)!=1)
+            throw new IOException("Missing or ambiguous catalogue entry: "+next);
     }
     internal static bool IsReference(string family,string key)=>Catalogue(family,key)!=null;
     private static string Reference(string family,string catalogue,JsonElement entry)=>

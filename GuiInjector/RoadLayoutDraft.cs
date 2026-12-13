@@ -232,8 +232,6 @@ internal sealed partial class RoadLayoutDraft
     private readonly string? originalBridgeId;
     private readonly double originalBridgeWidth;
     private string lastWritten;
-    private List<RoadPhase>? lastRecipe;
-    private string lastContributionState="";
     private readonly List<(RoadLane? Lane,bool AtEnd,string Text,RoadMarking? Marking)> layoutExtensions=[];
     private string initialOutsideMarking="",initialLaneMarking="";
     private readonly Dictionary<string,string?> scalarEdits=[];
@@ -307,6 +305,11 @@ internal sealed partial class RoadLayoutDraft
         }
         if(Bridge) {
             BridgeType=catalogue.Bridges.FirstOrDefault(b=>b.Id==draft.Get("CONVERSION_GROUP")||b.Geometry.GetValueOrDefault("CONVERSION_GROUP")==draft.Get("CONVERSION_GROUP"))??catalogue.Bridges.FirstOrDefault(b=>Path.GetFileName(b.Models["PRIMARY_MODEL"])==draft.Get("PRIMARY_MODEL"));
+            // Prefab ramp meshes have their own names. Their deck material
+            // identifies the structural catalogue entry shared by both widths.
+            if(BridgeType==null&&draft.Get("IS_RAMP")!=null&&
+                Path.GetFileName(draft.Get("PRIMARY_MATERIAL"))=="onelane_prefab.mtl")
+                BridgeType=catalogue.Bridges.SingleOrDefault(b=>b.Id=="road_bridge_prefab");
             foreach(string key in BridgeStructure.ModelTokens)if(draft.Get(key) is string name)originalModels[key]=RoadText.Asset(sourceFolder,name);
             if(draft.IsNew&&BridgeType!=null)BridgeWidth=BridgeType.Width;
             else if(originalModels.TryGetValue("PRIMARY_MODEL",out var primary)&&File.Exists(primary))BridgeWidth=NmfDimensions.Read(primary).Width;
@@ -314,9 +317,7 @@ internal sealed partial class RoadLayoutDraft
         ReadBarriers();
         ReadLayoutExtensions();
         initialOutsideMarking=OutsideMarkingState();initialLaneMarking=LaneMarkingState();
-        lastContributionState=ContributionState();
         originalBridgeId=BridgeType?.Id;originalBridgeWidth=BridgeWidth;initial=Snapshot();initialIconState=IconState();
-        try {lastRecipe=Recipe();} catch(IOException) { /* Unresolved legacy content may be preserved unchanged. */ }
     }
     private string Snapshot()=>JsonSerializer.Serialize(new {lanes=Lanes.Select(l=>new {l.Width,l.IsDivider,l.RenderChannel,l.ExtensionLaneToken,l.Direction,l.Special,l.Surface,l.Barrier,l.BarrierSpacing,l.BarrierSpacingId,l.Pole,l.PolePosition,l.PoleRotation,l.Vehicles,l.Pedestrians,l.Junctions,l.BridgePedestrianCrossing,l.OtherSupports,l.OtherCrossing,l.Extra}),lights=Lights.Select(l=>new{lane=l.Lane==null?-1:Lanes.IndexOf(l.Lane),l.Position,l.Offset,l.CatalogueId,l.Model,l.Material,l.Lamps,l.Extra}),Outside,LaneLines,OutsideStyle,LaneLineStyle,OutsideMarkingId,LaneMarkingId,NoMarkings,PedestrianCrossings,bridge=BridgeType?.Id,BridgeWidth,boundaries=Enumerable.Range(0,Lanes.Count+1).Select(i=>ExtensionsAtBoundary(i).Select(e=>e.Text).ToArray()).ToArray()});
     internal void SetNoMarkings(bool value)
@@ -340,7 +341,8 @@ internal sealed partial class RoadLayoutDraft
             string comment=RoadLight.PlacementComment(match.Value);
             return match.Groups["indent"].Value+"$SURFACE "+surfaceId+(comment.Length>0?" "+comment:"");
         });
-        return Draft.Text.Remove(original.Index,original.Length).Insert(original.Index,block);
+        string text=Draft.Text.Remove(original.Index,original.Length).Insert(original.Index,block);
+        return RepriceLayout(text, previewSurfaceLane:lane, previewSurfaceId:surfaceId);
     }
     internal void ReplaceFootpathSurface(RoadLane lane,string surfaceId)
     {
@@ -502,7 +504,10 @@ internal sealed partial class RoadLayoutDraft
         if(lane.Vehicles||lane.Special=="tram"||lane.OtherSupports.Contains("TRAMS"))categories.Add("ROAD_VEHICLES");if(pedestrians)categories.Add("PEDESTRIANS");
         return categories.Count>0?string.Join(' ',categories.Distinct()):"NONE";
     }
-    internal List<RoadPhase> Recipe(RoadLane? previewBarrierLane=null,RoadProp? previewBarrier=null)
+    internal List<RoadPhase> Recipe() => Recipe(Draft.Text);
+
+    private List<RoadPhase> Recipe(string text,RoadLane? previewSurfaceLane=null,string? previewSurfaceId=null,
+        IEnumerable<RoadLight>? previewLights=null)
     {
         var result=new List<RoadPhase>();
         void Add(RoadPhase p) {
@@ -511,18 +516,19 @@ internal sealed partial class RoadLayoutDraft
             foreach(var pair in p.Cost)result[existing].Cost[pair.Key]=result[existing].Cost.GetValueOrDefault(pair.Key)+pair.Value;
         }
         if(Bridge) {
-            var structural=BridgeType?.Phases??SourceBridgePhases();
-            int phaseIndex=0;
-            foreach(var phase in structural) {
-                var bound=phase;
-                if(boundBridgeRecipeId==BridgeType?.Id&&boundBridgePhaseOccurrences is {} occurrences&&phaseIndex<occurrences.Length)
-                    bound=phase with {Occurrence=occurrences[phaseIndex]};
-                result.Add(bound.Scale(BridgeWidth/(BridgeType?.Width??originalBridgeWidth)) with {Role="bridge structure"});
-                ++phaseIndex;
+            if(BridgeType==null) {
+                var legacy=DefinitionPricing.LegacyBridgeStructure(Draft,BridgeWidth);
+                if(legacy.Count==0)throw new IOException("No construction recipe is available for this bridge model.");
+                foreach(var phase in legacy)Add(phase);
+            }else {
+                if(BridgeType.Phases.Count==0)throw new IOException("No catalogue construction recipe is available for this bridge type.");
+                foreach(var phase in BridgeType.Phases)Add(phase.Scale(BridgeWidth/BridgeType.Width));
             }
         }
         foreach(var lane in Lanes) {
-            var surface=Surface(lane)??throw new IOException("Choose a catalogue surface for each lane before changing the layout.");
+            string? reference=ReferenceEquals(lane,previewSurfaceLane)?previewSurfaceId:lane.Surface;
+            var surface=Catalogue.Surfaces.FirstOrDefault(entry=>entry.Id==reference)
+                ??throw new IOException("Choose a catalogue surface for each lane before changing the layout.");
             foreach(var phase in surface.Phases)Add(phase.Scale(lane.Width));
         }
         var shared=new HashSet<string>(StringComparer.Ordinal);
@@ -530,21 +536,66 @@ internal sealed partial class RoadLayoutDraft
             string key=JsonSerializer.Serialize(new {phase.Signature,phase.Occurrence,Cost=phase.Cost.OrderBy(p=>p.Key)});
             if(shared.Add(key))Add(phase.Scale(1) with {Role="shared poles and footings"});
         }
-        foreach(var light in Lights)foreach(var phase in Catalogue.Specials[LightPreset(light)?.ConstructionKey??"lights"].Phases)AddShared(phase);
+        foreach(var light in previewLights??Lights) {
+            var preset=LightPreset(light)??throw new IOException("No catalogue construction recipe is available for a legacy light.");
+            foreach(var phase in Catalogue.Specials[preset.ConstructionKey].Phases)AddShared(phase);
+        }
         foreach(var lane in Lanes.Where(l=>l.Special!="none")) {
             var pole=PoleFor(lane);
             // Overlay construction is a non-era base contribution; era poles are
             // appended by the registry and must never enter the saved recipe.
             foreach(var phase in Catalogue.Specials[lane.Special].Phases)Add(phase);
+            if(pole==null&&lane.Extra.Any(line=>RoadText.Get(line,"POLE_MODEL")!=null||RoadText.Get(line,"POLE_MATERIAL")!=null))
+                throw new IOException("No catalogue construction recipe is available for a legacy pole.");
             if(pole is {EraSupported:false})foreach(var phase in pole.Phases)Add(phase);
         }
-        foreach(var lane in Lanes) {
-            var prop=ReferenceEquals(lane,previewBarrierLane)?previewBarrier:
-                BarrierFor(lane) is {} barrier?PropFor(LanePropKind.Barrier,barrier.Id):null;
-            if(prop is {EraSupported:false})foreach(var phase in prop.Phases)Add(phase);
+        foreach(Match mesh in MeshBlock.Matches(text)) {
+            string? furniture=RoadText.Get(mesh.Value,"PROP_MODEL");
+            string? barrier=RoadText.Get(mesh.Value,"BARRIER_MODEL");
+            if(furniture==null&&barrier==null&&IsLaneProp(mesh.Value,LanePropKind.Barrier))
+                barrier=Catalogue.Barriers.First(entry=>Path.GetFileName(entry.Model)==RoadText.Get(mesh.Value,"MODEL")&&
+                    Path.GetFileName(entry.Material)==RoadText.Get(mesh.Value,"MATERIAL")).Id;
+            if(barrier!=null) {
+                var prop=PropFor(LanePropKind.Barrier,barrier)
+                    ??throw new IOException("No catalogue construction recipe is available for barrier "+barrier+".");
+                if(!prop.EraSupported)foreach(var phase in prop.Phases)Add(phase);
+            }
+            if(furniture!=null) {
+                if(PropFor(LanePropKind.Furniture,furniture) is {} prop) {
+                    if(!prop.EraSupported)foreach(var phase in prop.Phases)Add(phase);
+                }else {
+                    // The footpath catalogue does not load the road furniture geometry.
+                    foreach(var phase in FlatComponentPhases("props",furniture))Add(phase);
+                }
+            }
         }
+        foreach(var token in RoadText.Tokens(text).Where(token=>token.Key=="TREE_HOLE_MODEL"))
+            foreach(var phase in FlatComponentPhases("tree_holes",token.Value))Add(phase);
         return result;
     }
+
+    private List<RoadPhase> FlatComponentPhases(string catalogue,string reference)
+    {
+        var matches=CatalogueFiles.Read(Catalogue.Runtime,catalogue)
+            .SelectMany(file=>file.Entries.EnumerateArray().Select(entry=>(Entry:entry,file.EraSupported)))
+            .Where(item=>(IsGroundFootpath&&catalogue=="tree_holes"?CatalogueIdentity.FootpathReference(item.Entry):
+                CatalogueIdentity.Reference(item.Entry))==reference).ToArray();
+        if(matches.Length!=1)throw new IOException("No catalogue construction recipe is available for "+reference+".");
+        return matches[0].EraSupported?[]:RoadCatalogue.Phases(matches[0].Entry);
+    }
+
+    private string RepriceLayout(string text,RoadLane? previewSurfaceLane=null,string? previewSurfaceId=null,
+        IEnumerable<RoadLight>? previewLights=null)
+    {
+        // Footbridges and tunnels also need the structural prices assembled by DefinitionPricing.
+        if(Lanes.Count==0||Draft.Family is "foot_bridges" or "road_tunnels" or "foot_tunnels")return text;
+        List<RoadPhase> recipe;
+        try {recipe=Recipe(text,previewSurfaceLane,previewSurfaceId,previewLights);}
+        catch(IOException) {return text;} // A partial catalogue recipe would erase unpriced work.
+        if(recipe.Count==0)return text;
+        return ConstructionResourceEdits.ReplacePhases(text,string.Concat(recipe.Select(phase=>phase.Write(Draft.Newline))));
+    }
+
     internal void Apply()
     {
         try {ApplyCore();Draft.Text=NormalizeLightFacing(Draft.Text);if(Bridge){Draft.Text=WithCrossingDefaults(Draft.Text);if(Lanes.Count>0)Draft.Text=WithAutomaticBridgeClassification(Draft.Text);}lastWritten=Draft.Text;ValidationError=null;}catch(Exception e) when(e is IOException or InvalidOperationException or ArgumentException){ValidationError=e.Message;throw;}
@@ -556,29 +607,13 @@ internal sealed partial class RoadLayoutDraft
     }
     private void ResetConstructionCostsCore()
     {
-        // Recipe deliberately excludes era-supported props. Their projected
-        // additions remain registry-owned, separate from this editable base.
-        var recipe=Recipe();
-        for(int i=0;i<recipe.Count;++i)if(recipe[i].Role=="bridge structure")recipe[i]=recipe[i] with {Occurrence=i};
-        string generated=string.Concat(recipe.Select(p=>p.Write(Draft.Newline)));
-        bool inserted=false;
-        string text=PhaseBlock.Replace(Draft.Text,m=>{
-            string replacement=(inserted?"":generated)+ConstructionResourceEdits.WithoutPhase(m.Value);
-            inserted=true;return replacement;
-        });
-        if(!inserted)text+=(text.Length>0&&!text.EndsWith('\n')?Draft.Newline:"")+generated;
-        text=InfrastructureEdit.WithModifier(text,1m);
+        string text=InfrastructureEdit.WithModifier(RepriceLayout(Draft.Text),1m);
         // Capture pending scalar edits before advancing the recipe baseline.
         // Keep sourceText as the geometric/structural source for bridge scaling.
         ScalarBaseline();
         scalarEdits["COST_BUILD_MODIFY"]=Regex.Match(text,@"(?m)^[ \t]*\$COST_BUILD_MODIFY\b[^\r\n]*").Value;
         scalarEdits["BUILD_COST_MODIFY"]=null;
-        Draft.Text=text;lastWritten=text;lastRecipe=recipe;lastContributionState=ContributionState();
-        footpathBasePhases=null;footpathBaseRecipe=null;footpathProjectedPhases=null;
-        if(Bridge) {
-            boundBridgeRecipeId=BridgeType?.Id;
-            boundBridgePhaseOccurrences=recipe.Where(p=>p.Role=="bridge structure").Select(p=>p.Occurrence).ToArray();
-        }
+        Draft.Text=text;lastWritten=text;
     }
     internal static string WithPoleDefaults(string text)=>LaneBlock.Replace(text,match=>{
         if(match.Groups[1].Value is not ("LANE_SPECIAL_TRAM" or "LANE_SPECIAL_TROLLEY"))return match.Value;
@@ -638,19 +673,13 @@ internal sealed partial class RoadLayoutDraft
         // because that edit differs from the opening snapshot.
         if(Draft.NewDefinition&&Lanes.Count==0){Draft.Text=basis;lastWritten=basis;return;}
         if(laneLightBaselineState!=null&&laneLightBaselineState==Snapshot()) {
-            var state=ContributionState();
-            if(state!=lastContributionState) {
-                var next=Recipe();
-                if(lastRecipe!=null)basis=ApplyContributionDelta(basis,lastRecipe,next,nl);
-                lastRecipe=next;lastContributionState=state;
-            }
+            basis=RepriceLayout(basis);
             Draft.Text=basis;sourceText=basis;lastWritten=basis;scalarEdits.Clear();return;
         }
         laneLightBaselineState=null;
         Draft.LayoutAssets.Clear();Draft.BridgeModels.Clear();
         foreach(var asset in Draft.ImportedAssets)Draft.LayoutAssets[asset.Key]=asset.Value;
         if(!Changed&&!Draft.IsNew){
-            if(ContributionState()!=lastContributionState) {var next=Recipe();if(lastRecipe!=null)basis=ApplyContributionDelta(basis,lastRecipe,next,nl);lastRecipe=next;lastContributionState=ContributionState();}
             Draft.Text=basis;lastWritten=basis;return;
         }
         var layout=new StringBuilder(enclosedLayout?"$ROAD_LAYOUT_START"+nl:"");
@@ -676,7 +705,7 @@ internal sealed partial class RoadLayoutDraft
             AppendGeneratedMarkings(layout,i+1,nl);
         }
         if(enclosedLayout)layout.Append("$ROAD_LAYOUT_END"+nl);
-        string text=ReplaceManaged(RemoveManagedBarriers(basis),layout.ToString(),"",!Draft.IsNew||PhaseBlock.IsMatch(basis)?"":string.Join(nl,Recipe().Select(p=>p.Write(nl))));
+        string text=ReplaceManaged(RemoveManagedBarriers(basis),layout.ToString(),"","");
         if(Bridge) {
             bool typeChanged=BridgeType!=null&&BridgeType.Id!=originalBridgeId;
             if(typeChanged) {
@@ -701,13 +730,8 @@ internal sealed partial class RoadLayoutDraft
                 Draft.LayoutAssets[name]=bytes;text=InfrastructureEdit.Set(text,model.Key,name);
             }
         }
-        var contributionState=ContributionState();
-        if(contributionState!=lastContributionState) {
-            var next=Recipe();
-            if(lastRecipe!=null&&(!Draft.IsNew||(Draft.NewDefinition&&PhaseBlock.IsMatch(basis))))text=ApplyContributionDelta(text,lastRecipe,next,nl);
-            lastRecipe=next;lastContributionState=contributionState;
-        }
         if(Draft.Family=="roads")text=WithAutomaticRoadClassification(text);
+        text=RepriceLayout(text);
         Draft.Text=text;lastWritten=text;
     }
     internal void ValidateSave()
@@ -723,23 +747,6 @@ internal sealed partial class RoadLayoutDraft
         if(ControlValidation?.Invoke() is string invalid)throw new IOException(invalid);
         if(ValidationError!=null)throw new IOException(ValidationError);
         if(Bridge&&BridgeWidth+0.00001<RequiredBridgeWidth)throw new IOException("The usable part of the bridge deck must fit the combined lane width.");
-    }
-    private List<RoadPhase> SourceBridgePhases()
-    {
-        var phases=new List<RoadPhase>();
-        int occurrence=-1;
-        foreach(Match block in PhaseBlock.Matches(sourceText)) {
-            occurrence++;
-            string basis=RoadText.Get(block.Value,"AMOUNT_BASIS")??"NATIVE_SEGMENT_QUANTITY";
-            if(basis=="SEGMENT_LENGTH")continue;
-            var costs=new Dictionary<string,double>();
-            foreach(var token in RoadText.Tokens(block.Value).Where(t=>t.Key=="COST_RESOURCE")) {var values=token.Value.Split(' ',StringSplitOptions.RemoveEmptyEntries);costs[values[0]]=costs.GetValueOrDefault(values[0])+RoadText.Numeric(values[1]);}
-            phases.Add(RoadPhase.FromBlock(block.Value,costs,occurrence) with {Basis=basis,Role="bridge structure"});
-        }
-        // An empty authored structural base is valid. Catalogue-bound bridge
-        // parts can provide their own costs; routine lane edits must not invent
-        // structural phases or force selection of a legacy bridge preset.
-        return phases;
     }
     private string ScalarBaseline()
     {
@@ -776,17 +783,8 @@ internal sealed partial class RoadLayoutDraft
             if(!Regex.Matches(sourceText,pattern).Select(m=>m.Value).SequenceEqual(Regex.Matches(Draft.Text,pattern).Select(m=>m.Value))&&Draft.Flag(prefix) is {Length:>0} flag)
                 result=DefinitionDraft.WithFlag(result,prefix,flag);
         }
-        // Construction is definition-owned. Carry through edits made by its editor,
-        // never regenerate it from catalogue defaults when the layout changes.
-        var phases=PhaseBlock.Matches(Draft.Text).Select(m=>m.Value).ToArray();
-        return ReplacePhaseBlocks(result,phases,Draft.Newline);
-    }
-    private static string ReplacePhaseBlocks(string result,string[] phases,string newline)
-    {
-        if(PhaseBlock.Matches(result).Select(m=>m.Value).SequenceEqual(phases))return result;
-        int index=0;
-        result=PhaseBlock.Replace(result,m=>index<phases.Length?phases[index++]:"");
-        while(index<phases.Length)result+=(result.EndsWith('\n')?"":newline)+phases[index++];
+        // Phase rows are derived, never user edits. Reverting the layout must
+        // restore the clean draft. Preview and Save still reprice it.
         return result;
     }
     // Generic definition controls must not accidentally edit the only remaining

@@ -110,7 +110,11 @@ internal sealed partial class RoadLayoutDraft
         int insert=existing.Count>0?existing[0].Index:Regex.Match(text,@"(?m)^[ \t]*\$LANE_ADD\b").Index;
         foreach(Match block in existing.Cast<Match>().Reverse())text=text.Remove(block.Index,block.Length);
         if(replacement!=null)text=text.Insert(insert,WriteLaneLight(replacement,Draft.Newline));
-        return definition.Remove(original.Index,original.Length).Insert(original.Index,text);
+        string result=definition.Remove(original.Index,original.Length).Insert(original.Index,text);
+        var lights=Lights.Where(light=>!ReferenceEquals(light.Lane,lane)).ToList();
+        int insertion=Lights.FindIndex(light=>ReferenceEquals(light.Lane,lane));
+        if(replacement!=null)lights.Insert(insertion<0?lights.Count:insertion,replacement);
+        return RepriceLayout(result,previewLights:lights);
     }
 
     // This operation applies immediately to the in-memory definition. It does
@@ -136,16 +140,10 @@ internal sealed partial class RoadLayoutDraft
 
     private void CommitLaneEdit(string text)
     {
-        string contribution=ContributionState();
-        List<RoadPhase>? recipe=null;
-        if(contribution!=lastContributionState) {
-            recipe=Recipe();
-            if(lastRecipe!=null)text=ApplyContributionDelta(text,lastRecipe,recipe,Draft.Newline);
-        }
+        text=RepriceLayout(text);
         string snapshot=Snapshot();
         Draft.Text=text;sourceText=text;lastWritten=text;scalarEdits.Clear();
-        if(recipe!=null)lastRecipe=recipe;
-        lastContributionState=contribution;laneLightBaselineState=snapshot;ValidationError=null;
+        laneLightBaselineState=snapshot;ValidationError=null;
     }
 
     private string WriteLaneLight(RoadLight light,string newline)
