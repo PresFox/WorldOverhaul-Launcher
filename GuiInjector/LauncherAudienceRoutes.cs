@@ -10,7 +10,7 @@ public sealed partial class MainWindow
             id.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal) && entry.Parent == "infrastructure")
             return LauncherMode.ContentCreator;
 
-        if (id is "core_phases" or "core_skills" or "infra_definitions" or "infra_traffic" or "infra_rail_classes" ||
+        if (id is "edit_definitions" or "core_phases" or "core_skills" or "infra_definitions" or "infra_traffic" or "infra_rail_classes" ||
             id.StartsWith("infra_edit_", StringComparison.Ordinal) ||
             InfrastructureDefinitions.Families.Any(family => id == "infra_" + family.Id))
             return LauncherMode.ContentEditor;

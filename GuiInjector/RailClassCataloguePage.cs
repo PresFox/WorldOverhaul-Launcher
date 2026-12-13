@@ -21,8 +21,10 @@ public sealed partial class MainWindow
         pageScroll.Offset = default;
         AddInfrastructureHeader();
         var frame = AddCatalogueFrame(out var body);
-        string parent = currentPage == "create_content" ? "create_content" : "infrastructure";
-        body.Children.Add(CatalogueHeading("Rail classes", () => Navigate(parent)));
+        bool fromDefinitions = currentPage == "infra_rail_classes";
+        string parent = fromDefinitions ? "edit_definitions" : assetFromCreateContent ? "create_content" : "infrastructure";
+        string opener = fromDefinitions ? "OpenInfrastructureRailClasses" : "OpenAssetEditor_infra_asset_rail_classes";
+        body.Children.Add(CatalogueHeading("Rail classes", () => ReturnToOverviewCard(parent, opener)));
         body.Children.Add(CatalogueText("Changes apply to every track and bridge using the class on the next game launch.", 14, "#546050"));
 
         var library = new RailClassLibrary(RuntimeRoot);

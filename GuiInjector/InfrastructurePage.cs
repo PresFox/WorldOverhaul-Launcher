@@ -42,9 +42,22 @@ public sealed partial class MainWindow
             int index=menu.FindIndex(m=>m.Id=="workshop");
             menu.Insert(index<0?menu.Count:index,new("infrastructure","root","Infrastructure"));
         }
-        foreach(var route in new[]{new MenuEntry("infra_definitions","infrastructure","Edit definitions"),new MenuEntry("infra_traffic","infrastructure","Traffic settings"),new MenuEntry("infra_rail_classes","infrastructure","Rail classes"),new MenuEntry("infra_tools","infrastructure","Tool settings")}) if(!menu.Any(m=>m.Id==route.Id))menu.Add(route);
-        foreach(var group in InfrastructureDefinitions.EditorGroups)
-            if(!menu.Any(m=>m.Id=="infra_edit_"+group.Id))menu.Add(new("infra_edit_"+group.Id,"infrastructure",group.Label));
+        // Older navigation files can still name Infrastructure as the parent. Keep their labels.
+        void DefinitionRoute(string id, string label, string parent = "edit_definitions")
+        {
+            int index = menu.FindIndex(entry => entry.Id == id);
+            if (index < 0) menu.Add(new(id, parent, label));
+            else menu[index] = menu[index] with { Parent = parent };
+        }
+        DefinitionRoute("edit_definitions", "Edit definitions", "root");
+        DefinitionRoute("infra_rail_classes", "Rail classes");
+        foreach (var group in InfrastructureDefinitions.EditorGroups)
+            DefinitionRoute("infra_edit_" + group.Id, group.Label);
+        foreach(var route in new[]{
+            new MenuEntry("infra_definitions","infrastructure","Edit definitions"),
+            new MenuEntry("infra_traffic","infrastructure","Traffic settings"),
+            new MenuEntry("infra_tools","infrastructure","Tool settings")})
+            if(!menu.Any(m=>m.Id==route.Id))menu.Add(route);
         var existingFamilies=menu.Where(m=>InfrastructureDefinitions.Families.Any(f=>m.Id=="infra_"+f.Id)).ToDictionary(m=>m.Id);
         menu.RemoveAll(m=>existingFamilies.ContainsKey(m.Id));
         foreach(var family in InfrastructureDefinitions.Families)

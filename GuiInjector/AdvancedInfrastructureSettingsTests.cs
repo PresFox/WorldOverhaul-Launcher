@@ -253,6 +253,13 @@ internal static class AdvancedInfrastructureSettingsTests
             string routeDebugPath=Path.Combine(config,"route_debug.ini");
             const string initialRouteDebug="# Retain the route fixture\r\n$ROUTE_DEBUG OFF\r\n$ROUTE_DEBUG_RADIUS 300\r\n";
             File.WriteAllText(routeDebugPath,initialRouteDebug,trafficEncoding);
+            string builderPath=Path.Combine(config,"builder_constants.ini");
+            const string initialBuilder="# Keep the overrides and their original formatting\r\n"+
+                "$FOOTPATH_MIN_LENGTH 1.0\r\n$RAIL_BRIDGE_END_EXEMPT_FACTOR 18.0\r\n$TOOL_PLACE_PREVIEW_MIN_INTERVAL 0.0\r\n"+
+                "$TOOL_PLACE_SNAP_END_STICK_RADIUS 2.5\r\n$TOOL_PLACE_DOT_END_SIZE 0.50\r\n"+
+                "$TOOL_PLACE_DOT_END_GRAB_PERCENT 500  # grab\r\n$TOOL_PLACE_DOT_END_RELEASE_PERCENT 650\r\n"+
+                "$FUTURE_CONSTANT 8.00\r\n";
+            File.WriteAllText(builderPath,initialBuilder,trafficEncoding);
             string runtimeRoot=Path.Combine(root,"WorldOverhaul");
             string profiles=Path.Combine(config,"rails","profiles");
             Directory.CreateDirectory(profiles);
@@ -411,24 +418,28 @@ internal static class AdvancedInfrastructureSettingsTests
                 ["OpenContentEditors_transport"]=["airplane","helicopter","ship"],
                 ["OpenContentEditors_cableway_fence"]=["cableway","fence"]
             };
-            var definitionEditors=InfrastructureDefinitions.EditorGroups.Select(group=>Find<Button>("OpenContentEditors_"+group.Id)).ToArray();
-            Check(definitionEditors.Length==editorArtwork.Count&&definitionEditors.All(button=>editorArtwork.ContainsKey(button.Name!)),
-                "every definition editor group must use the approved category artwork");
-            var railClassButton=Find<Button>("OpenInfrastructureRailClasses");
-            var contentEditors=definitionEditors.Append(railClassButton).ToArray();
-            CheckSection(editorBody,"InfrastructureContentEditors",contentEditors);
-            var editorGrid=Find<Grid>("InfrastructureContentEditorsGrid");
-            Check(editorGrid.Children.OfType<Button>().OrderBy(Grid.GetRow).ThenBy(Grid.GetColumn).SequenceEqual(contentEditors)&&
-                contentEditors.Take(2).Select(button=>button.Name).SequenceEqual(new[]{"OpenContentEditors_roads_footpaths","OpenContentEditors_railways"}),
-                "the merged road and railway groups must appear first and Rail classes must appear last");
-            Check(AutomationProperties.GetName(contentEditors[0])=="Roads, footpaths & road bridges"&&
-                AutomationProperties.GetName(contentEditors[1])=="Railways & railway bridges",
-                "the merged cards must identify the definition types they open");
             var trafficButton=Find<Button>("OpenInfrastructureTraffic");
             Check(AutomationProperties.GetName(trafficButton)=="Configure basic traffic behavior"&&
-                AutomationProperties.GetName(railClassButton)=="Rail classes"&&railClassButton.IsEnabled,
-                "Traffic and Rail classes must open their respective settings");
+                editorBody.GetVisualDescendants().OfType<Button>().Where(b=>b.Classes.Contains("infrastructureOverviewAction"))
+                    .SequenceEqual(new[]{trafficButton}),
+                "Traffic must be the only action in Infrastructure Editor configuration");
             CheckSection(editorBody,"InfrastructureConfiguration",trafficButton);
+            var builder=Find<StackPanel>("BuilderSettings");
+            var builderSliders=builder.GetVisualDescendants().OfType<Slider>().ToArray();
+            Check(builder.GetVisualAncestors().Contains(editorBody)&&builderSliders.Length==30&&
+                builderSliders.All(s=>s.IsSnapToTickEnabled&&s.Name is not ("Builder_FOOTPATH_MIN_LENGTH" or
+                    "Builder_RAIL_BRIDGE_END_EXEMPT_FACTOR" or "Builder_TOOL_PLACE_PREVIEW_MIN_INTERVAL"))&&
+                !builder.GetVisualDescendants().OfType<TextBox>().Any(),
+                "Builder settings must show only the 30 slider overrides under the Editor block");
+            const string freeEnd="Builder_TOOL_PLACE_DOT_END_";
+            var endSize=Find<Slider>(freeEnd+"SIZE");
+            var grab=Find<Slider>(freeEnd+"GRAB_PERCENT");
+            var release=Find<Slider>(freeEnd+"RELEASE_PERCENT");
+            bool ShowsReach(Slider slider,double metres)=>
+                Find<TextBlock>(slider.Name+"_Value").Text==$"{slider.Value:0.####}%  ·  {metres:0.####} m";
+            Check(ShowsReach(grab,2.5)&&ShowsReach(release,3.25)&&
+                ShowsReach(Find<Slider>("Builder_TOOL_PLACE_DOT_ROAD_END_GRAB_PERCENT"),0.9975),
+                "close-up distances must use the installed limit, size and percentage");
             var configurationGrid=Find<Grid>("InfrastructureConfigurationGrid");
             Check(configurationGrid.Children.OfType<Button>().SequenceEqual(new[]{trafficButton})&&
                 configurationGrid.ColumnDefinitions.Count==1&&Math.Abs(trafficButton.Bounds.Width-configurationGrid.Bounds.Width)<1,
@@ -464,10 +475,11 @@ internal static class AdvancedInfrastructureSettingsTests
             var renderingButton=Find<Button>("OpenInfrastructureRendering");
             CheckSection(creatorBody,"InfrastructureAdvancedConfiguration",toolsButton,renderingButton);
             var configurationButtons=new[]{trafficButton,toolsButton,renderingButton};
-            var actionButtons=contentEditors.Concat(assetEditors).Concat(configurationButtons).ToArray();
             var tileColours=new Dictionary<Button,Color[]>();
-            foreach(var button in actionButtons){
-                bool isContentEditor=contentEditors.Contains(button);
+            void CheckActionButton(Button button,bool isContentEditor){
+                Check(!button.IsEnabled||button.Background is ISolidColorBrush face&&
+                    face.Color.R>=220&&face.Color.G>=210&&face.Color.B>=195&&face.Color.R>=face.Color.G&&face.Color.G>=face.Color.B,
+                    button.Name+" must use a light, warm card face when available");
                 Check(button==trafficButton||button.GetVisualParent() is Grid grid&&grid.ColumnDefinitions.Count>1,
                     button.Name+" must be laid out in a multi-column grid");
                 Check(button.Bounds.Height>0&&(isContentEditor||button.Bounds.Width>button.Bounds.Height),
@@ -545,7 +557,7 @@ internal static class AdvancedInfrastructureSettingsTests
                         layout.TextLines.Sum(line=>line.Length)>=descriptionText.Length,
                         button.Name+" must show the full description at normal launcher width");
                     string editorSubject="Rail class profiles";
-                    if(button!=railClassButton){
+                    if(button.Name!="OpenInfrastructureRailClasses"){
                         var group=InfrastructureDefinitions.EditorGroups.Single(group=>button.Name=="OpenContentEditors_"+group.Id);
                         editorSubject=string.Join(", ",group.Families.Select(id=>InfrastructureDefinitions.Families.Single(family=>family.Id==id).Label));
                     }
@@ -559,16 +571,14 @@ internal static class AdvancedInfrastructureSettingsTests
                 Check(!descendants.OfType<PathIcon>().Any(icon=>icon.Name=="InfrastructureActionChevron")&&ToolTip.GetTip(button)==null,
                     button.Name+" must keep the card clear of floating help and chevrons");
             }
-            Check(actionButtons.Where(button=>button.IsEnabled).All(button=>button.Background is ISolidColorBrush face&&
-                face.Color.R>=220&&face.Color.G>=210&&face.Color.B>=195&&face.Color.R>=face.Color.G&&face.Color.G>=face.Color.B),
-                "available Infrastructure actions must use light, warm card faces");
+            foreach(var button in assetEditors.Concat(configurationButtons)) CheckActionButton(button,false);
             var trafficColour=tileColours[trafficButton].Single();
             Check(trafficColour.B>trafficColour.R&&trafficColour.B>=trafficColour.G,
                 "basic Traffic configuration must use a blue badge");
             var creatorRailClasses=Find<Button>(assetButtonPrefix+"rail_classes");
-            Check(creatorRailClasses.IsEnabled&&AutomationProperties.GetName(creatorRailClasses)=="Rail classes"&&
-                tileColours[railClassButton].Single()==tileColours[creatorRailClasses].Single(),
-                "both Rail classes shortcuts must use the same badge");
+            Check(creatorRailClasses.IsEnabled&&AutomationProperties.GetName(creatorRailClasses)=="Rail classes",
+                "the Creator shortcut must open Rail classes");
+            var creatorRailColour=tileColours[creatorRailClasses].Single();
             void CheckDisclosure(string name,bool expanded)
             {
                 Check(Find<StackPanel>(name+"Body").IsEffectivelyVisible==expanded&&Find<Button>("Toggle"+name).IsEffectivelyVisible&&
@@ -586,6 +596,22 @@ internal static class AdvancedInfrastructureSettingsTests
             CheckDisclosure(editorName,true);
             CheckDisclosure(creatorName,true);
             Render("infrastructure-editor-configuration");
+            endSize.BringIntoView();
+            Render("infrastructure-builder-dots");
+            Check(File.ReadAllBytes(builderPath).SequenceEqual(TrafficBytes(initialBuilder)),
+                "opening the page must leave builder_constants.ini untouched");
+            endSize.Value=0.25;
+            grab.Value=400;
+            Check(ShowsReach(grab,1)&&ShowsReach(release,1.625)&&release.Minimum==400&&grab.Maximum==650,
+                "the free end sizes and slider limits must follow both sliders");
+            endSize.Value=0.5;
+            Find<Slider>("Builder_TOOL_PLACE_SNAP_END_STICK_RADIUS").Value=1.5;
+            Check(ShowsReach(grab,1.5)&&ShowsReach(release,2.4375)&&
+                Find<Slider>("Builder_TOOL_PLACE_DOT_RADIUS").Minimum==1.5,
+                "a capped grab must shorten release in the same proportion");
+            Find<Slider>("Builder_TOOL_PLACE_SNAP_DWELL_MS").Value=0;
+            string savedBuilder=initialBuilder.Replace("RADIUS 2.5","RADIUS 1.5").Replace("500  # grab","400  # grab")+
+                "$TOOL_PLACE_SNAP_DWELL_MS 0\r\n";
             var focusedFace=trafficButton.GetVisualDescendants().OfType<Border>().Single(border=>border.Name=="ButtonFace");
             var initialShadow=focusedFace.BoxShadow;
             Check(trafficButton.Focus(NavigationMethod.Tab),"the Traffic action must accept keyboard focus");
@@ -628,6 +654,8 @@ internal static class AdvancedInfrastructureSettingsTests
                 "invalid capacity was saved or its error disappeared when the Player settings were collapsed");
             Check(File.ReadAllBytes(trafficPath).SequenceEqual(TrafficBytes(savedWarningTraffic)),
                 "a validation error in settings.ini blocked an independent traffic.ini edit");
+            Check(File.ReadAllBytes(builderPath).SequenceEqual(TrafficBytes(savedBuilder)),
+                "builder autosave must preserve the BOM, comments, excluded lines and untouched overrides");
             CheckDisclosure(playerName,false);
             Click("Toggle"+playerName);
             Check(ReferenceEquals(Find<TextBox>("BorderConnectionCapacityMw"),capacity)&&capacity.Text=="NaN",
@@ -664,6 +692,8 @@ internal static class AdvancedInfrastructureSettingsTests
                 File.ReadAllBytes(trafficPath).SequenceEqual(TrafficBytes(expectedPlayerTraffic)),
                 "Infrastructure Back must save both Player settings files losslessly with the Player block collapsed");
             window.Navigate("infrastructure");Dispatcher.UIThread.RunJobs();
+            Check(Find<Slider>(freeEnd+"GRAB_PERCENT").Value==400&&Find<Slider>("Builder_TOOL_PLACE_SNAP_DWELL_MS").Value==0,
+                "reopening the page must restore the edited builder values");
             CheckDisclosure(playerName,false);
             CheckDisclosure(editorName,true);
             CheckDisclosure(creatorName,true);
@@ -707,6 +737,29 @@ internal static class AdvancedInfrastructureSettingsTests
                     !window.GetVisualDescendants().OfType<Button>().Any(button=>button.Name?.StartsWith("OpenFamily_",StringComparison.Ordinal)==true),
                     title+" must have one heading and open without an intermediate family picker");
             }
+            Click("Navigation_edit_definitions");
+            Render("edit-definitions");
+            var definitionEditors=InfrastructureDefinitions.EditorGroups.Select(group=>Find<Button>("OpenContentEditors_"+group.Id)).ToArray();
+            Check(definitionEditors.Length==editorArtwork.Count&&definitionEditors.All(button=>editorArtwork.ContainsKey(button.Name!)),
+                "every definition editor group must use the approved category artwork");
+            var railClassButton=Find<Button>("OpenInfrastructureRailClasses");
+            var contentEditors=definitionEditors.Append(railClassButton).ToArray();
+            var editorGrid=Find<Grid>("InfrastructureContentEditorsGrid");
+            Check(editorGrid.Children.OfType<Button>().OrderBy(Grid.GetRow).ThenBy(Grid.GetColumn).SequenceEqual(contentEditors)&&
+                contentEditors.Take(2).Select(button=>button.Name).SequenceEqual(new[]{"OpenContentEditors_roads_footpaths","OpenContentEditors_railways"}),
+                "the merged road and railway groups must appear first and Rail classes must appear last");
+            Check(AutomationProperties.GetName(contentEditors[0])=="Roads, footpaths & road bridges"&&
+                AutomationProperties.GetName(contentEditors[1])=="Railways & railway bridges",
+                "the merged cards must identify the definition types they open");
+            Check(AutomationProperties.GetName(railClassButton)=="Rail classes"&&railClassButton.IsEnabled,
+                "the Edit definitions shortcut must open Rail classes");
+            foreach(var button in contentEditors) CheckActionButton(button,true);
+            Check(tileColours[railClassButton].Single()==creatorRailColour,
+                "both Rail classes shortcuts must use the same badge");
+            Click("OpenInfrastructureRailClasses");
+            Click("CatalogueBack");
+            Check(Find<Button>("OpenInfrastructureRailClasses").IsEffectivelyVisible,
+                "Rail classes Back must return to Edit definitions");
             void CheckGroupRoute(string groupId,string[] familyIds,(string Tile,string Family)? bridge=null)
             {
                 string cardName="OpenContentEditors_"+groupId;
@@ -730,7 +783,7 @@ internal static class AdvancedInfrastructureSettingsTests
                     CheckCatalogue(title,familyIds);
                 }
                 Click("CatalogueBack");
-                Check(Find<Border>(playerName)!=null,groupId+" Back must return to the Infrastructure overview");
+                Check(Find<Button>(cardName).IsEffectivelyVisible,groupId+" Back must return to Edit definitions");
             }
             CheckGroupRoute("roads_footpaths",["roads","road_tunnels","footpaths","foot_tunnels","road_bridges"],("road_bridge","road_bridges"));
             CheckGroupRoute("railways",["rails","rail_bridges"],("rail_bridge","rail_bridges"));
@@ -739,6 +792,7 @@ internal static class AdvancedInfrastructureSettingsTests
             CheckGroupRoute("industrial",["conveyors","factory_connections","industrial_pipes"]);
             CheckGroupRoute("transport",["airports"]);
             CheckGroupRoute("cableway_fence",["cableways","fences"]);
+            window.Navigate("infrastructure");Dispatcher.UIThread.RunJobs();
             void CheckAssetGroup(string groupId,params (string Id,string Label,string AddButton)[] members)
             {
                 Click(assetButtonPrefix+"group_"+groupId);

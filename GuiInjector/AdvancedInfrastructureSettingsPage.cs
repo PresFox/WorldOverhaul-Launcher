@@ -27,12 +27,21 @@ public sealed partial class MainWindow
         var saveFeedback=new StackPanel {Margin=new(16,0)};
         var player=AddComponentConfiguration(settings,"InfrastructurePlayerConfiguration",
             "Infrastructure player configuration",LauncherMode.Player,ComponentConfigurationBackButton(),saveFeedback);
+        var editorFeedback=new StackPanel {Margin=new(16,0)};
         var editor=AddComponentConfiguration(settings,"InfrastructureEditorConfiguration",
-            "Infrastructure Editor configuration",LauncherMode.ContentEditor);
+            "Infrastructure Editor configuration",LauncherMode.ContentEditor,saveFeedback:editorFeedback);
         var creator=AddComponentConfiguration(settings,"InfrastructureCreatorConfiguration",
             "Infrastructure creator configuration",LauncherMode.ContentCreator);
 
-        var editors=AddConfigurationSection(editor,"InfrastructureContentEditors","Content editors");
+        AddInfrastructureConfiguration(editor,advanced:false);
+        BuilderSettings(editor,editorFeedback);
+        AddInfrastructureAssetEditors(creator);
+        AddInfrastructureConfiguration(creator,advanced:true);
+        InfrastructureSettings(player,saveFeedback);
+    }
+
+    private void EditDefinitionsOverview()
+    {
         var definitionCards=InfrastructureDefinitions.EditorGroups.Select(group=>
             InfrastructureOverviewAction("OpenContentEditors_"+group.Id,group.Label,"infra_edit_"+group.Id,
                 string.Join(", ", group.Families.Select(id=>InfrastructureDefinitions.Families.First(family=>family.Id==id).Label)),
@@ -41,11 +50,7 @@ public sealed partial class MainWindow
             visibleDescription:"Define the tracks a narrow-gauge freight train or a high-speed passenger train can use. Set the gauge, minimum curve radius and steepest grade for every railway that shares the class.");
         var editorGrid=ComponentActionGrid(definitionCards.Append(railClasses),columns:3);
         editorGrid.Name="InfrastructureContentEditorsGrid";
-        editors.Children.Add(editorGrid);
-        AddInfrastructureConfiguration(editor,advanced:false);
-        AddInfrastructureAssetEditors(creator);
-        AddInfrastructureConfiguration(creator,advanced:true);
-        InfrastructureSettings(player,saveFeedback);
+        page.Children.Add(editorGrid);
     }
 
     private Button InfrastructureOverviewAction(string name,string label,string route,string description,string? role=null,

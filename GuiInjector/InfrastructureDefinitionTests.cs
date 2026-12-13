@@ -145,6 +145,25 @@ internal static class InfrastructureDefinitionTests
             ToggleSwitch Enabled(Border card) => card.GetVisualDescendants().OfType<ToggleSwitch>().Single(toggle => toggle.Name == "CatalogueEnabled");
 
             CheckLaunchBar("Home", visible: true);
+            var editLink = Find<Button>("Navigation_edit_definitions");
+            var createLink = Find<Button>("Navigation_create_content");
+            var content = Find<Border>("NavigationGroup_workshop").GetVisualDescendants().OfType<Button>().ToList();
+            Check(editLink.Content as string == "Edit definitions" && content.IndexOf(editLink) + 1 == content.IndexOf(createLink),
+                "Edit definitions must appear just above Create content");
+            UiAudience.SetCurrentMode(LauncherMode.Player);
+            Check(!editLink.IsEffectivelyVisible && !createLink.IsEffectivelyVisible, "Player saw content editing links");
+            window.Navigate("edit_definitions");
+            CheckLaunchBar("Player cannot enter Edit definitions", visible: true);
+            UiAudience.SetCurrentMode(LauncherMode.ContentEditor);
+            Check(editLink.IsEffectivelyVisible && !createLink.IsEffectivelyVisible, "Editor needs only Edit definitions");
+            Click("Navigation_edit_definitions");
+            Click("OpenContentEditors_roads_footpaths");
+            Check(editLink.Classes.Contains("selected") && !Find<Button>("Navigation_infrastructure").Classes.Contains("selected"),
+                "Opening definitions must keep the correct sidebar link selected");
+            UiAudience.SetCurrentMode(LauncherMode.Player);
+            CheckLaunchBar("Leaving an editor-only catalogue", visible: true);
+            UiAudience.SetCurrentMode(LauncherMode.ContentCreator);
+            Check(editLink.IsEffectivelyVisible && createLink.IsEffectivelyVisible, "Creator needs both content editing links");
             window.Navigate("diagnostics");
             CheckLaunchBar("Standalone Diagnostics");
             foreach (string route in new[] { "get_help", "bugreport", "core", "settings", "workshop", "mod_config_test_component", "infrastructure" })
@@ -152,15 +171,19 @@ internal static class InfrastructureDefinitionTests
                 Click("Navigation_" + route);
                 CheckLaunchBar(route);
             }
+            Check(!window.GetVisualDescendants().OfType<Grid>().Any(grid => grid.Name == "InfrastructureContentEditorsGrid"),
+                "Definition cards are still on Infrastructure settings");
+            Click("Navigation_edit_definitions");
+            CheckLaunchBar("Edit definitions");
             Click("OpenContentEditors_roads_footpaths");
             ExpectCards(mixed, walking, vehicles);
             CheckLaunchBar("Roads & Footpaths");
             Click("CatalogueBack");
-            Check(Find<Button>("OpenContentEditors_roads_footpaths").IsEffectivelyVisible, "Catalogue Back did not return to Infrastructure");
-            CheckLaunchBar("Infrastructure after Back");
+            Check(Find<Button>("OpenContentEditors_roads_footpaths").IsEffectivelyVisible, "Catalogue Back did not return to Edit definitions");
+            CheckLaunchBar("Edit definitions after Back");
             Click("Navigation_home");
             CheckLaunchBar("Home after Back", visible: true);
-            Click("Navigation_infrastructure");
+            Click("Navigation_edit_definitions");
             Click("OpenContentEditors_roads_footpaths");
             ExpectCards(mixed, walking, vehicles);
             Check(Find<CheckBox>("CatalogueShowDisabled").IsChecked == true, "Show disabled must start checked");

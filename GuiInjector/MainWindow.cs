@@ -338,6 +338,7 @@ public sealed partial class MainWindow : Window
         SetDllNavigationCount(catalogueIds.Count > 0, enabled);
         var content = AddGroup("Content", "workshop", null);
         AddButton(content, "workshop", "Workshop mods", LauncherMode.Player);
+        AddButton(content, "edit_definitions", audience: LauncherMode.ContentEditor);
         var creatorLinks = new StackPanel { Spacing = 4 };
         AddButton(creatorLinks, "create_content", "Create content");
         AddButton(creatorLinks, "share_content", "Share content");
@@ -382,6 +383,8 @@ public sealed partial class MainWindow : Window
     private void MarkSelection()
     {
         string selected = assetFromCreateContent ? "create_content" : currentPage;
+        if (menu.Any(entry => entry.Id == selected && entry.Parent == "edit_definitions"))
+            selected = "edit_definitions";
         foreach (var pair in navButtons)
             pair.Value.Classes.Set("selected", pair.Key == selected ||
                 (pair.Key == "infrastructure" && selected.StartsWith("infra_", StringComparison.Ordinal)) ||
@@ -423,6 +426,7 @@ public sealed partial class MainWindow : Window
                 case "home": Home(); break;
                 case "workshop": Workshop(); break;
                 case "building_editor": page.Children.Add(Text("Coming soon — the building editor is not available yet.")); break;
+                case "edit_definitions": EditDefinitionsOverview(); break;
                 case "create_content": CreateContentOverview(); break;
                 case "dll_mods": DllMods(); break;
                 case "core": CoreOverview(); break;
@@ -451,7 +455,11 @@ public sealed partial class MainWindow : Window
                     if (id.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal)) { ComponentConfigPage(id[ComponentConfigPrefix.Length..]); break; }
                     var assetEditor=infrastructureAssetEditors.FirstOrDefault(editor=>editor.Route==id);
                     if(assetEditor!=null){if(assetEditor.Open is {} openAsset)openAsset();else page.Children.Add(Text("Coming soon — the asset editor for "+assetEditor.Label+" is not available yet."));break;}
-                    if(editorGroup!=null){InfrastructureCataloguePage(id,editorGroup.Label,editorGroup.Families,()=>Navigate("infrastructure"));break;}
+                    if (editorGroup != null) {
+                        InfrastructureCataloguePage(id, editorGroup.Label, editorGroup.Families,
+                            () => ReturnToOverviewCard(entry.Parent, "OpenContentEditors_" + editorGroup.Id));
+                        break;
+                    }
                     if(directFamily){InfrastructurePage(id[6..]);break;}
                     foreach (var child in menu.Where(x => x.Parent == id)) {
                         var link = Panel(ActionButton(child.Label + "  →", () => Navigate(child.Id)));

@@ -148,19 +148,21 @@ public sealed partial class MainWindow
         if (parent == "infrastructure" && assetFromCreateContent) parent = "create_content";
         string opener = "OpenAssetEditor_" + currentPage;
         string label = parent == "infrastructure" ? "Asset editors" : menu.Single(entry => entry.Id == parent).Label;
-        var back = EditorActionButton("Back to " + label, () =>
-        {
-            Navigate(parent);
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (currentPage != parent) return;
-                var card = page.GetVisualDescendants().OfType<Button>().FirstOrDefault(button => button.Name == opener);
-                card?.Focus();
-                card?.BringIntoView();
-            }, DispatcherPriority.Loaded);
-        }, "secondaryAction");
+        var back = EditorActionButton("Back to " + label, () => ReturnToOverviewCard(parent, opener), "secondaryAction");
         back.Name = "AssetEditorsBack";
         back.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
         return back;
+    }
+
+    private void ReturnToOverviewCard(string parent, string opener)
+    {
+        Navigate(parent);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (currentPage != parent) return;
+            var card = page.GetVisualDescendants().OfType<Button>().FirstOrDefault(button => button.Name == opener);
+            card?.Focus();
+            card?.BringIntoView();
+        }, DispatcherPriority.Loaded);
     }
 }

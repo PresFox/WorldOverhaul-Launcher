@@ -1,3 +1,18 @@
+## Edit definitions and Infrastructure placement settings (13 December 2026)
+
+Content editors and creators can open the seven definition groups and Rail
+classes from Edit definitions in the sidebar. Infrastructure Editor configuration
+keeps Traffic and has eight sections of builder sliders. The percentage readouts
+show close-up grab and release distances after applying the reach limits.
+
+The installed and source copies of `builder_constants.ini` matched. A key
+comparison found 30 distinct sliders for 33 overrides, excluding only
+`FOOTPATH_MIN_LENGTH`, `RAIL_BRIDGE_END_EXEMPT_FACTOR` and
+`TOOL_PLACE_PREVIEW_MIN_INTERVAL`. The isolated Debug build compiled with
+zero warnings and errors and opened against gameDev in launcher-only mode.
+The installed binaries stayed in place. The navigation and autosave regression
+cases compiled but were not run. No game launch.
+
 ## Catalogue pricing for all definition editors (13 December 2026)
 
 The editor recalculates base phases, workdays and materials on open,

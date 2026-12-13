@@ -19,6 +19,7 @@ internal static class Configuration
         new("home", "root", "Home"), new("infrastructure", "root", "Infrastructure"),
         ..InfrastructureDefinitions.Families.Select(f => new MenuEntry("infra_"+f.Id,"infrastructure",f.Label)),
         new("workshop", "root", "Workshop"),
+        new("edit_definitions", "root", "Edit definitions"),
         ..SupportPages, new("diagnostics", "root", "Diagnostics")
     ];
 
