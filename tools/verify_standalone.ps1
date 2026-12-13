@@ -55,14 +55,16 @@ $validator = Join-Path $VerificationRoot 'publish-validator'
 $viewer = Join-Path $VerificationRoot 'publish-viewer'
 $launcherProject = Join-Path $checkout 'GuiInjector/WorldOverhaul.Injector.csproj'
 Invoke-Logged 'launcher-publish' 'dotnet' @('publish',$launcherProject,'-c',$Configuration,'-r','win-x64','--self-contained','true',
-    '--artifacts-path',$managed,'-o',$publish,'-p:RestoreLockedMode=true','-p:LauncherSelfTestStage=true',"-p:DefinitionValidatorBuildDir=$validator","-p:NativeViewerBuildDir=$viewer")
+    '--artifacts-path',$managed,'-o',$publish,'-p:RestoreLockedMode=true',"-p:DefinitionValidatorBuildDir=$validator","-p:NativeViewerBuildDir=$viewer")
+if (Test-Path -LiteralPath (Join-Path $publish 'include/buildingGraph.dll')) {
+    throw 'Standalone launcher verification requires a pre-sync installation without the Infrastructure graph DLL.'
+}
 $buildingProject = Join-Path $checkout 'BuildingEditor/App/WorldOverhaul.BuildingEditor.App.csproj'
 Invoke-Logged 'building-publish' 'dotnet' @('publish',$buildingProject,'-c',$Configuration,'-r','win-x64','--self-contained','true',
     '--artifacts-path',$managed,'-o',(Join-Path $VerificationRoot 'building-publish'),'-p:RestoreLockedMode=true')
 
 # The console host makes diagnostics observable without displaying any UI.
 Invoke-Logged 'launcher-self-tests' 'dotnet' @((Join-Path $publish 'include/WorldOverhaul.Injector.dll'),'--self-test')
-Get-ChildItem -LiteralPath $publish -Filter 'buildingGraph.dll' -File -Recurse -Force | Remove-Item -Force
 # Tests write private scratch data beside the managed entry point. Keep it as
 # evidence outside the publication, rather than shipping it or deleting it.
 $testWork = [IO.Path]::GetFullPath((Join-Path $publish 'include/test-work'))

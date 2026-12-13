@@ -50,9 +50,8 @@ recursively. Runtime `*.state` files, debug symbols and the developer's
 replaces the previous output so removed assets disappear.
 
 Infrastructure owns `include/buildingGraph.dll` on both branches. Launcher
-publication omits this file even when an older editor project supplies a
-fixture for offline tests. Neither launcher Workshop updates nor the
-MSI should install, repair or remove the branch's copy.
+publication and offline verification use the same layout without the DLL.
+The launcher Workshop package and MSI leave the installed copy to Infrastructure.
 
 This is a local staging step. It runs no self-tests and performs no deployment,
 signing or upload. The Loader belongs to Core and components build separately.

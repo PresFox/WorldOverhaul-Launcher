@@ -2,8 +2,8 @@
 
 The tester's only launcher hash mismatch was the exact Stable Infrastructure
 copy of `include/buildingGraph.dll`. Beta supplies a different build too.
-Launcher publication and MSI staging now exclude the file. Any graph fixture
-from an older editor project stays in private self-test staging.
+Launcher publication and MSI staging exclude the file. Offline self-tests
+use the pre-sync layout. The mock Loader uses a data-only header fixture.
 
 The corrected local 0.5.2 launcher manifest matches all 329 files in the
 tester's list. The legacy manifest also pins its corrected migration.

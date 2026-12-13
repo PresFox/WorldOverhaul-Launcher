@@ -113,8 +113,6 @@ function dotnet {
     Assert-OwnedOutput $artifacts
     Write-FixtureFile (Join-Path $artifacts 'mock-dotnet-output.txt')
     if ($project.EndsWith('WorldOverhaul.Injector.csproj')) {
-        # Older hosted editor projects contributed this file during validation.
-        Write-FixtureFile (Join-Path $output 'include/buildingGraph.dll') 'editor test fixture'
         foreach ($name in @('worldOverhaul.exe','include/WorldOverhaul.Injector.dll','include/System.Runtime.dll',
             'include/test-work/should-not-ship.txt','include/fake.pdb')) { Write-FixtureFile (Join-Path $output $name) }
     } else { Write-FixtureFile (Join-Path $output 'buildingEditor.exe') }
@@ -212,7 +210,7 @@ try {
     }
     Test-Case 'Republishing drops component files from a previous launcher publication' {
         $output = Join-Path $evidenceRoot 'previous-publish'
-        foreach ($name in @('worldOverhaul.exe','WorldOverhaulLoader.dll','bin/workshopManager.dll','configuration.ini','config/core/settings.ini','bin-exp/diagnostics.menu')) {
+        foreach ($name in @('worldOverhaul.exe','WorldOverhaulLoader.dll','bin/workshopManager.dll','include/buildingGraph.dll','configuration.ini','config/core/settings.ini','bin-exp/diagnostics.menu')) {
             Write-FixtureFile (Join-Path $output $name) 'previous publication'
         }
         & $launcher -Configuration Release -BuildRoot (Join-Path $evidenceRoot 'republish-build') -OutputRoot $output -Version '8.9.10' | Out-Null
@@ -221,8 +219,17 @@ try {
     Test-Case 'An explicit Loader enters installer publication while runtime-only deployment preserves the installed Loader' {
         $loader = Join-Path $fixtureRoot 'prebuilt/WorldOverhaulLoader.dll'
         Write-FixtureFile $loader
-        # Use a real native x64 test image from this checkout. Only its version-resource identity is mocked.
-        Copy-Item -LiteralPath (Join-Path $repository 'NativeSupport/buildingGraph/win-x64/buildingGraph.dll') -Destination $loader -Force
+        # A data-only fixture for the header fields read by Read-InstallerLoader.
+        # The test needs neither an installed component nor a working Loader.
+        $header = [byte[]]::new(256)
+        $pe = 128
+        [BitConverter]::GetBytes([uint16]0x5A4D).CopyTo($header, 0)          # MZ
+        [BitConverter]::GetBytes($pe).CopyTo($header, 60)                   # e_lfanew
+        [BitConverter]::GetBytes(0x4550).CopyTo($header, $pe)               # PE signature
+        [BitConverter]::GetBytes([uint16]0x8664).CopyTo($header, $pe + 4)   # AMD64
+        [BitConverter]::GetBytes([uint16]0x2000).CopyTo($header, $pe + 22)  # DLL
+        [BitConverter]::GetBytes([uint16]0x20B).CopyTo($header, $pe + 24)   # PE32+
+        [IO.File]::WriteAllBytes($loader, $header)
         function Get-ItemPropertyValue([string]$LiteralPath,[string]$Name) {
             Assert-Equal $LiteralPath $loader 'Unexpected Loader identity lookup'
             Assert-Equal $Name 'VersionInfo' 'Expected a version-resource lookup'
@@ -233,10 +240,13 @@ try {
         Write-FixtureFile (Join-Path $game 'SOVIET64.exe') 'not executable'
         $installed = Join-Path $game 'WorldOverhaul/WorldOverhaulLoader.dll'
         Write-FixtureFile $installed 'installed Loader'
+        $graph = Join-Path $game 'WorldOverhaul/include/buildingGraph.dll'
+        Write-FixtureFile $graph 'installed Infrastructure graph'
         $output = Join-Path $evidenceRoot 'installer-publication'
         & $launcher -BuildRoot (Join-Path $evidenceRoot 'installer-build') -OutputRoot $output -Configuration Release -Version '8.9.10' -LoaderPath $loader -Deploy -GameRoot $game -LauncherRuntimeOnly | Out-Null
         Assert-Publication $output '8.9.10' $false $loader
         Assert-Equal (Get-Content -LiteralPath $installed -Raw) 'installed Loader' 'Runtime-only deployment replaced the Loader'
+        Assert-Equal (Get-Content -LiteralPath $graph -Raw) 'installed Infrastructure graph' 'Runtime-only deployment changed the Infrastructure graph'
         Write-FixtureFile $loader 'damaged image'
         Assert-Rejected { & $launcher -LoaderPath $loader } 'Windows x64 DLL'
     }

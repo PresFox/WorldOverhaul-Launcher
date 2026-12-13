@@ -75,12 +75,15 @@ if ($CMakeReleaseAssets) {
         '-p:IncludeSourceRevisionInInformationalVersion=false',
         "-p:DefinitionValidatorBuildDir=$native", "-p:NativeViewerBuildDir=$native")
 } else {
-    $buildArguments += @('-p:LauncherSelfTestStage=true', "-p:DefinitionValidatorBuildDir=$(Join-Path $BuildRoot 'native-validator')",
+    $buildArguments += @("-p:DefinitionValidatorBuildDir=$(Join-Path $BuildRoot 'native-validator')",
         "-p:NativeViewerBuildDir=$(Join-Path $BuildRoot 'native-viewer')")
 }
 if ($Configuration -ne 'Debug') { $buildArguments += '-p:Optimize=true' }
 dotnet publish (Join-Path $sourceRoot 'WorldOverhaul.Injector.csproj') -c $Configuration -r win-x64 --self-contained true --artifacts-path (Join-Path $BuildRoot 'dotnet') -o $publishRoot @buildArguments
 if ($LASTEXITCODE -ne 0) { throw 'Injector build failed.' }
+if (Test-Path -LiteralPath (Join-Path $publishRoot 'include/buildingGraph.dll')) {
+    throw 'Launcher publication contains the Infrastructure graph DLL.'
+}
 if ($CMakeReleaseAssets) {
     foreach ($relative in 'worldOverhaul.exe', 'include/WorldOverhaul.Injector.dll') {
         $binary = Get-Item -LiteralPath (Join-Path $publishRoot $relative)
@@ -111,7 +114,6 @@ foreach ($name in $authoredFiles) {
 $marker = [ordered]@{schemaVersion=1;version=$Version} | ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $publishRoot 'launcher-baseline.json'), $marker + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 # Test fixtures are never publication content.
-Get-ChildItem -LiteralPath $publishRoot -Filter 'buildingGraph.dll' -File -Recurse -Force | Remove-Item -Force
 $testWork = [IO.Path]::GetFullPath((Join-Path $publishRoot 'include/test-work'))
 if (!$testWork.StartsWith($publishRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe test cleanup path.' }
 if (Test-Path -LiteralPath $testWork) { Remove-Item -LiteralPath $testWork -Recurse -Force }

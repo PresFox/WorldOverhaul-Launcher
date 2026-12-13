@@ -52,10 +52,9 @@
           Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(SelfContained)' == 'true'">
     <Error Condition="'$(PublishSingleFile)' == 'true'" Text="The injector include layout requires folder publishing." />
     <ItemGroup>
-      <!-- Infrastructure supplies the installed graph. Older editor projects also
-           supply a fixture, usable only in the private self-test directory. -->
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'$(LauncherSelfTestStage)' != 'true' and
-          '%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'buildingGraph.dll'" />
+      <!-- Infrastructure alone supplies the graph, including on developer installations. -->
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+          Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'buildingGraph.dll'" />
       <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.RelativePath)' != '$(AssemblyName).exe'">
         <RelativePath>include/%(ResolvedFileToPublish.RelativePath)</RelativePath>
       </ResolvedFileToPublish>
