@@ -2,8 +2,8 @@
   "schemaVersion": 5,
   "launcherPackage": {
     "workshopId": "3854896036",
-    "version": "0.5.2",
-    "manifestSha256": "5bb502b9b6150d0e18a32ff7be5298420180c0561c70adcf2e8d75cb0fd4df4d"
+    "version": "0.5.3",
+    "manifestSha256": "0bc694967209bb05f3ec00b5d0aedf694a961cfb28232dd41332e37d51c69d6e"
   },
   "backupBackendUrl": "",
   "branches": {
@@ -11,30 +11,30 @@
       "components": {
         "core": {
           "workshopId": "3853949012",
-          "version": "0.8.1",
+          "version": "0.8.2",
           "published": true,
           "dlls": [
             {
               "path": "WorldOverhaulLoader.dll",
-              "version": "0.8.1.0",
-              "sha256": "1623add689d439f69d9c8f87afc9f64c04c474f3b2cf0db332455d475c437dfe"
+              "version": "0.8.2.0",
+              "sha256": "732d19fb9a8970ffc0c23ea56025575e1d908bd97a48c9c159f8f11c42d66ae8"
             },
             {
               "path": "bin/wo_core.dll",
-              "version": "0.8.1.0",
-              "sha256": "ced30d44f0834721d16c465af8dd7bb9eef0a6a9a7e72c91dd64164c3e5b147b"
+              "version": "0.8.2.0",
+              "sha256": "7a542fbfb74e99314154c02616dcb8d0475504f2b0ae65ae17032b574f0fcf5e"
             }
           ]
         },
         "infrastructure": {
           "workshopId": "3853949639",
-          "version": "0.8.1",
+          "version": "0.8.2",
           "published": true,
           "dlls": [
             {
               "path": "bin/wo_infrastructure.dll",
-              "version": "0.8.1.0",
-              "sha256": "427748d8739dde615fa5213ae35f94f871077e13cea575325c9d8323c1110116"
+              "version": "0.8.2.0",
+              "sha256": "a65d8988e449797cdb592b153421f8a1f5454394e0bd8abc764a97500c0c73cf"
             }
           ]
         },
