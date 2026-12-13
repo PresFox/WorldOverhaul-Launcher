@@ -1,3 +1,13 @@
+## gameDev launcher 0.5.3 (13 December 2026)
+
+Installed the 0.5.3 launcher runtime and matching Injector symbols directly
+in `gameDev/WorldOverhaul`. The apphost, Injector and updater report 0.5.3.
+The installed app opened with `--launcher-only` and logged Injector 0.5.3.0.
+After startup, 327 launcher runtime and artwork files matched the Release
+Studio receipt. The 16 protected files checked retained their original hashes,
+including the editor, viewer, Loader, component DLLs and local settings.
+No Workshop preparation, game launch or test suite ran.
+
 ## Edit definitions and Infrastructure placement settings (13 December 2026)
 
 Content editors and creators can open the seven definition groups and Rail
