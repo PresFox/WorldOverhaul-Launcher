@@ -233,7 +233,7 @@ public sealed partial class MainWindow
                     if(busy||savingDefinition)throw new IOException("Wait for the current operation to finish.");
                     if(layoutEditor?.IconCapturePending==true)throw new IOException("Wait for the footpath icon to finish updating.");
                     if(invalid.Count>0){if(compactRoad)roadTabs!.SelectedIndex=settingsTab;else if(lineTabs!=null)lineTabs.SelectedIndex=0;throw new IOException("Correct the invalid fields before saving.");}
-                    if((compactRoad||electricity)&&!ConstructionResourceEdits.HasWorkers(draft.Text)){
+                    if((compactRoad||electricity)&&!ConstructionResourceEdits.HasWorkers(ElectricityConstruction.Recipe(draft))){
                         if(lineTabs!=null)lineTabs.SelectedIndex=1;else roadTabs!.SelectedIndex=costsTab;
                     }
                     savingDefinition=true;editorHost.IsEnabled=false;error.Text="";
@@ -478,7 +478,8 @@ public sealed partial class MainWindow
                 walkingSpeedField.IsVisible=allowed;
             }
             var optionalScalars=draft.OptionalScalars().ToHashSet(StringComparer.Ordinal);
-            if(electricity&&draft.Flag("SUBCATEGORY_")=="SUBCATEGORY_OVERHEAD")optionalScalars.Add("PILLAR_DISTANCE");
+            if(electricity&&draft.Flag("SUBCATEGORY_")=="SUBCATEGORY_OVERHEAD"&&draft.Get("PILLAR_SPACING")==null)optionalScalars.Add("PILLAR_DISTANCE");
+            Action? refreshElectricityCosts=null;
             var refreshRoadDefaults=new List<Action>();
             Action? refreshRailSpeed=null;
             foreach(string key in DefinitionDraft.Scalars.Concat(optionalScalars).Distinct()) {
@@ -530,6 +531,8 @@ public sealed partial class MainWindow
                     if(!DefinitionFieldContract.ValidNumber(key,storedValue)){invalid.Add(key);error.Text="Invalid "+DefinitionDraft.Label(key);return;}
                     invalid.Add(key);Attempt(()=>{draft.Set(key,storedValue);invalid.Remove(key);foreach(var refresh in refreshRoadDefaults)refresh();});
                 };
+                if(electricity&&key is "PILLAR_DISTANCE" or "PILLAR_SPACING")
+                    input.TextChanged+=(_,_)=>refreshElectricityCosts?.Invoke();
                 if(roadSettings)input.LostFocus+=(_,_)=>{foreach(var refresh in refreshRoadDefaults)refresh();};
                 string label=compactRoad?key switch {
                     "MAX_DRIVING_SPEED" when footpath=>"Service vehicle speed (km/h)",
@@ -554,7 +557,7 @@ public sealed partial class MainWindow
                     continue;
                 }
                 if(utility){(UtilityDefinitionSettings.IsPrimary(family,key)?lineFields:advancedFields).Add(field);continue;}
-                if(electricity&&key is "CAPACITY_MW" or "PILLAR_DISTANCE" or "PLACEMENT_CLEARANCE")lineFields.Add(field);
+                if(electricity&&key is "CAPACITY_MW" or "PILLAR_DISTANCE" or "PILLAR_SPACING" or "PLACEMENT_CLEARANCE")lineFields.Add(field);
                 else if(key=="SLEEPER_DISTANCE")modelFields.Add(field);
                 else if(draft.IsBasic(key))basicFields.Add(field);
                 else advancedFields.Add(field);
@@ -590,7 +593,7 @@ public sealed partial class MainWindow
                 string label=prefix=="CATEGORY_"?"Category":"Subcategory";
                 string Display(string flag)=>DefinitionDraft.Label(flag[prefix.Length..]);
                 if(!railEditor) {
-                    Choice(label,options,draft.Flag(prefix),v=>{draft.SetFlag(prefix,v);RefreshReferences();},categoryFields,Display);
+                    Choice(label,options,draft.Flag(prefix),v=>{draft.SetFlag(prefix,v);RefreshReferences();refreshElectricityCosts?.Invoke();},categoryFields,Display);
                     continue;
                 }
                 var combo=new ComboBox {Name=label,HorizontalAlignment=HorizontalAlignment.Stretch};
@@ -649,6 +652,9 @@ public sealed partial class MainWindow
                 int revision=++projectionRevision;
                 validatedSaveText=null;checkedSaveText=null;saveCheckError=null;refreshSaveState?.Invoke();
                 if(draft.IsEmptyNewLayout){ClearProjection();projectedCosts.Children.Add(Text("Add a lane to calculate construction costs.",true));return;}
+                if(electricity&&(invalid.Contains("PILLAR_DISTANCE")||invalid.Contains("PILLAR_SPACING"))) {
+                    ClearProjection();projectedCosts.Children.Add(Text("Enter a positive pillar distance to calculate construction costs.",true));return;
+                }
                 string? projectedText=null;bool parsed=false;
                 try {
                     await Task.Delay(120);if(revision!=projectionRevision||completion.Task.IsCompleted)return;
@@ -662,7 +668,7 @@ public sealed partial class MainWindow
                     decimal projectedModifier=projection.RootElement.GetProperty("costBuildModify").GetDecimal();
                     foreach(var (key,title) in catalogueCosts?new[]{("total","Catalogue construction (total)")}:new[]{("eraAdditions","Era additions"),("total","Total")}) {
                         if(key=="eraAdditions") {
-                            if((utility||railEditor)&&projection.RootElement.GetProperty(key).GetArrayLength()==0)continue;
+                            if(lineEditor&&projection.RootElement.GetProperty(key).GetArrayLength()==0)continue;
                             string explanation=utility||railEditor?"Selected catalogue models can add construction costs to this definition. These costs can change with the selected era.":"Lamps, props, barriers and trees have their own construction costs. These are added to the road's base costs and can change with the selected era.";
                             var info=ConstructionCostPresentation.Info("ComponentConstructionCostsInfo",explanation);
                             var additions=railAdditions??projectedCosts;
@@ -685,7 +691,8 @@ public sealed partial class MainWindow
                     phase.GetProperty("resources").EnumerateArray().GroupBy(resource=>resource.GetProperty("resource").GetString()!,StringComparer.OrdinalIgnoreCase)
                         .ToDictionary(group=>group.Key,group=>group.Sum(resource=>resource.GetProperty("amount").GetDecimal()),StringComparer.OrdinalIgnoreCase)));
                 var artwork=new List<Bitmap>();
-                var table=ConstructionCostPresentation.Totals(projected,gameRoot,era,artwork,modifier,compact:compactRoad||utility||railEditor);
+                var table=ConstructionCostPresentation.Totals(projected,gameRoot,era,artwork,modifier,
+                    compact:compactRoad||utility||railEditor,preciseQuantities:ElectricityConstruction.UsesPylon(draft));
                 if(compactRoad)table.Name="RoadConstructionTotals";
                 costSummaryImages.AddRange(artwork);images.AddRange(artwork);(railTotals??projectedCosts).Children.Add(table);
             }
@@ -701,9 +708,10 @@ public sealed partial class MainWindow
             var percent=new TextBlock {FontSize=18,FontWeight=FontWeight.SemiBold,Name="CostModifierLabel",HorizontalAlignment=HorizontalAlignment.Center};
             var costText=new TextBlock {Name="ConstructionCostPreview",IsVisible=false};cost.Children.Add(costText);
             int costRevision=0;
+            var baseLabel=new TextBlock {FontSize=12,FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center};
             if(!catalogueCosts) {
                 var baseHeader=new Grid {ColumnDefinitions=new("*,Auto"),ColumnSpacing=10};
-                baseHeader.Children.Add(new TextBlock {Text=compactRoad?"All costs per metre":"Base",FontSize=12,FontWeight=FontWeight.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+                baseHeader.Children.Add(baseLabel);
                 var actions=new StackPanel {Orientation=Orientation.Horizontal,Spacing=8};
                 if(!compactRoad&&eraChoice!=null) {
                     actions.Children.Add(new TextBlock {Text="Viewing era",FontSize=12,VerticalAlignment=VerticalAlignment.Center});
@@ -719,26 +727,37 @@ public sealed partial class MainWindow
                             if(railBridge)restored=RailBridgeWidthCosts.RestoreRecipeWidth(restored,openingRecipe);
                             restored=RailConstructionRecipe.Update(opening,restored,draft.ReadRailClass());
                         }
-                        draft.Text=restored;
+                        draft.Text=ElectricityConstruction.UsesPylon(draft)?ElectricityConstruction.WithoutOverride(restored):restored;
                     }
                     slider.Value=(double)(InfrastructureEdit.Modifier(draft.Text)*100);Costs();
                 });
                 ToolTip.SetTip(reset,draft.Layout!=null?"Recalculate the construction costs for the current lane layout and reset the cost modifier to 100%.":
                     railEditor?"Restore the opening costs with the current rail class and electrification.":
+                    ElectricityConstruction.UsesPylon(draft)?"Restore the selected pylon's catalogue recipe and the opening cost modifier.":
                     "Restore the construction recipe and cost modifier from when this editor was opened.");CompactCostAction(reset);actions.Children.Add(reset);
                 var addPhase=AsyncButton("+ Add new phase",async()=>{
-                    try {string? token=await ChooseConstructionPhase(null,gameRoot,editorHost);if(token!=null){draft.Text=ConstructionResourceEdits.AddPhase(draft.Text,token);Costs();}}
+                    try {string? token=await ChooseConstructionPhase(null,gameRoot,editorHost);if(token!=null){EditRecipe(t=>ConstructionResourceEdits.AddPhase(t,token));Costs();}}
                     catch(Exception ex){Attempt(()=>throw new IOException(ex.Message));}
                 });addPhase.Name="AddConstructionPhase";addPhase.Classes.AddRange(["editorAction","constructionAction","saveAction"]);CompactCostAction(addPhase);actions.Children.Add(addPhase);
                 Grid.SetColumn(actions,1);baseHeader.Children.Add(actions);cost.Children.Add(baseHeader);
             }
+            void EditRecipe(Func<string,string> edit)=>ElectricityConstruction.Edit(draft,edit);
             void CompactCostAction(Button button) {button.MinWidth=108;button.Height=26;button.MinHeight=26;button.FontSize=11;button.Padding=new(6,2);}
             void Costs() {
                 RefreshProjection();
                 int rendered=++costRevision;
-                decimal multiplier=(decimal)Math.Round(slider.Value/10)/10;percent.Text=$"{multiplier*100:0}%";costText.Text=InfrastructureEdit.Costs(draft.Text,multiplier);phasePanel.Children.Clear();WrapPanel? resources=null;StackPanel? phaseBody=null;int phaseIndex=-1,resourceIndex=-1;
+                decimal multiplier=(decimal)Math.Round(slider.Value/10)/10;percent.Text=$"{multiplier*100:0}%";phasePanel.Children.Clear();WrapPanel? resources=null;StackPanel? phaseBody=null;int phaseIndex=-1,resourceIndex=-1;
+                bool pylon=ElectricityConstruction.UsesPylon(draft);
+                baseLabel.Text=pylon?"Per pylon":compactRoad?"All costs per metre":"Base";
+                if(pylon&&ElectricityConstruction.Spacing(draft) is {Length:>0} spacing&&
+                    !invalid.Contains("PILLAR_DISTANCE")&&!invalid.Contains("PILLAR_SPACING"))
+                    baseLabel.Text+=$" · {spacing} m between pylons";
+                string recipe;
+                try {recipe=ElectricityConstruction.Recipe(draft,perPylon:true);}
+                catch(Exception ex) when(pylon){costText.Text="";phasePanel.Children.Add(Text(ex.Message,true));return;}
+                costText.Text=InfrastructureEdit.Costs(recipe,multiplier);
                 if(catalogueCosts)return;
-                foreach(var d in InfrastructureDefinitions.Directives(draft.Text)) {
+                foreach(var d in InfrastructureDefinitions.Directives(recipe)) {
                     if(d.Key=="$PHASE") {int selectedPhase=++phaseIndex;string selectedToken=d.Value;resourceIndex=-1;
                         var phaseGrid=new Grid{ColumnDefinitions=new("*,Auto"),ColumnSpacing=8};
                         phaseBody=new StackPanel {Spacing=3};
@@ -746,18 +765,18 @@ public sealed partial class MainWindow
                         resources=new WrapPanel();phaseBody.Children.Add(resources);phaseGrid.Children.Add(phaseBody);
                         var phaseActions=new StackPanel {Orientation=Orientation.Horizontal,Spacing=4,VerticalAlignment=VerticalAlignment.Top};
                         var changePhase=AsyncButton("Change phase",async()=>{
-                            try {string before=draft.Text;string? token=await ChooseConstructionPhase(selectedToken,gameRoot,editorHost);if(token!=null){if(draft.Text!=before)throw new IOException("The definition changed while choosing a phase. Please choose again.");draft.Text=ConstructionResourceEdits.ChangePhase(draft.Text,selectedPhase,token);Costs();}}
+                            try {string before=draft.Text;string? token=await ChooseConstructionPhase(selectedToken,gameRoot,editorHost);if(token!=null){if(draft.Text!=before)throw new IOException("The definition changed while choosing a phase. Please choose again.");EditRecipe(t=>ConstructionResourceEdits.ChangePhase(t,selectedPhase,token));Costs();}}
                             catch(Exception ex){Attempt(()=>throw new IOException(ex.Message));}
                         });changePhase.Name="ChangeConstructionPhase"+selectedPhase;changePhase.Classes.AddRange(["editorAction","constructionAction"]);CompactCostAction(changePhase);phaseActions.Children.Add(changePhase);
-                        var deletePhase=ActionButton("Delete phase",()=>Attempt(()=>{draft.Text=ConstructionResourceEdits.RemovePhase(draft.Text,selectedPhase);Costs();}));
+                        var deletePhase=ActionButton("Delete phase",()=>Attempt(()=>{EditRecipe(t=>ConstructionResourceEdits.RemovePhase(t,selectedPhase));Costs();}));
                         deletePhase.Name="DeleteConstructionPhase"+selectedPhase;deletePhase.Classes.AddRange(["editorAction","constructionAction","dangerAction"]);CompactCostAction(deletePhase);phaseActions.Children.Add(deletePhase);
                         Grid.SetColumn(phaseActions,1);phaseGrid.Children.Add(phaseActions);
                         phasePanel.Children.Add(new Border {Child=phaseGrid,Background=Brush.Parse("#F9F4E7"),BorderBrush=Brush.Parse("#B8AA8D"),BorderThickness=new(1),CornerRadius=new(5),Padding=new(10,7)});
                         var addResource=new Button{Content="+ Add resource",Name="AddPhaseResource"+selectedPhase,Classes={"editorAction","saveAction"},FontSize=11,FontWeight=FontWeight.SemiBold,Height=26,MinHeight=26,Padding=new(6,2),Margin=new(0,1,0,1),VerticalAlignment=VerticalAlignment.Center};
-                        addResource.Click+=async (_,_)=>{try{string before=draft.Text;var choice=await ChooseConstructionResource(before,selectedPhase,gameRoot,editorHost);if(choice is {} added){if(draft.Text!=before)throw new IOException("The definition changed while choosing a resource. Please choose again.");draft.Text=ConstructionResourceEdits.Add(draft.Text,selectedPhase,added.Id,added.Amount);Costs();}}catch(Exception ex){Attempt(()=>throw new IOException(ex.Message));}};
+                        addResource.Click+=async (_,_)=>{try{string before=draft.Text;var choice=await ChooseConstructionResource(ElectricityConstruction.Recipe(draft,perPylon:true),selectedPhase,gameRoot,editorHost);if(choice is {} added){if(draft.Text!=before)throw new IOException("The definition changed while choosing a resource. Please choose again.");EditRecipe(t=>ConstructionResourceEdits.Add(t,selectedPhase,added.Id,added.Amount));Costs();}}catch(Exception ex){Attempt(()=>throw new IOException(ex.Message));}};
                         resources.Children.Add(addResource);
                     }
-                    if(d.Key=="$AMOUNT_BASIS"&&resources!=null&&(!compactRoad||d.Value!="SEGMENT_LENGTH")) {
+                    if(d.Key=="$AMOUNT_BASIS"&&resources!=null&&(!(compactRoad||pylon)||d.Value!="SEGMENT_LENGTH")) {
                         string unit=ConstructionCostPresentation.BasisName(d.Value);
                         phaseBody!.Children.Insert(1,new TextBlock{Text=unit,FontSize=12,Foreground=Brush.Parse("#686854")});
                     }
@@ -772,17 +791,18 @@ public sealed partial class MainWindow
                     ToolTip.SetTip(calculatedAmount,"Amount including the cost modifier.");
                     // Commit edits without rebuilding the pressed action button before
                     // its Click arrives. Older rows cannot write into a rebuilt recipe.
-                    baseAmount.LostFocus+=(_,_)=>{if(rendered==costRevision&&baseAmount.Value is decimal value&&value!=amount)Attempt(()=>{draft.Text=ConstructionBaseEdit.Set(draft.Text,editedPhase,editedResource,value);amount=value;calculatedAmount.Text=(amount*multiplier).ToString("0.###",CultureInfo.InvariantCulture);costText.Text=InfrastructureEdit.Costs(draft.Text,multiplier);RefreshProjection();});};
+                    baseAmount.LostFocus+=(_,_)=>{if(rendered==costRevision&&baseAmount.Value is decimal value&&value!=amount)Attempt(()=>{EditRecipe(t=>ConstructionBaseEdit.Set(t,editedPhase,editedResource,value));amount=value;calculatedAmount.Text=(amount*multiplier).ToString("0.###",CultureInfo.InvariantCulture);costText.Text=InfrastructureEdit.Costs(draft.Text,multiplier);RefreshProjection();});};
                     row.Children.Add(baseAmount);
                     row.Children.Add(calculatedAmount);
                     var remove=new Button {Name="RemovePhaseResource"+editedPhase+"_"+editedResource,Classes={"editorAction","constructionAction","dangerAction","resourceDelete"},VerticalAlignment=VerticalAlignment.Center,
                         Width=24,MinWidth=24,Height=24,MinHeight=24,Padding=new(3),Content=new PathIcon {Width=13,Height=13,Data=StreamGeometry.Parse("M9 3H15V5H20V7H4V5H9Z M6 9H18L17 21H7Z")}};
                     string removeLabel="Remove "+DefinitionDraft.Label(resource)+" from this phase";
                     ToolTip.SetTip(remove,removeLabel);Avalonia.Automation.AutomationProperties.SetName(remove,removeLabel);
-                    remove.Click+=(_,_)=>Attempt(()=>{draft.Text=ConstructionResourceEdits.Remove(draft.Text,editedPhase,editedResource);Costs();});row.Children.Add(remove);
+                    remove.Click+=(_,_)=>Attempt(()=>{EditRecipe(t=>ConstructionResourceEdits.Remove(t,editedPhase,editedResource));Costs();});row.Children.Add(remove);
                     resources.Children.Insert(resources.Children.Count-1,row);
                 }
             }
+            if(electricity)refreshElectricityCosts=Costs;
             if(family=="pipes")Choice("Network kind",["WATER","SEWAGE"],draft.Get("NETWORK_KIND"),v=>{draft.Set("NETWORK_KIND",v);RefreshReferences();Costs();},lineFields);
             foreach(string key in new[]{"FENCE_STYLE","TRANSPORT_FAMILY","PIPE_MEDIUM","AIRPORT_KIND","SURFACE_CLASS"}) {
                 var choices=DefinitionFieldContract.EnumChoices(family,key);

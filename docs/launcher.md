@@ -43,6 +43,16 @@ The native viewer renders a representative run beneath both tabs. Construction
 cost contains the recipe and cost modifier. Aggregate and bulk conveyors take
 their recipes from their catalogue entry for the selected era.
 
+For an overhead electricity line, **Construction cost** starts with the
+selected catalogue pylon's workdays and materials. Edit the amounts for
+one pylon. The totals and the saved definition divide each amount by the
+pillar distance in metres. The cost modifier stays separate. Changing the
+pylon or using **Reset changes** restores catalogue quantities. Editing
+the phase table creates a line-specific override, marked by a
+`# LAUNCHER_PYLON_COST_OVERRIDE` comment with the model and spacing so it
+can be rescaled on the next edit. Underground lines keep their cable and
+trench recipes.
+
 ## Rail and rail bridge definitions
 
 Open **Railways** to edit ground track, tunnels, and elevated Maglev and

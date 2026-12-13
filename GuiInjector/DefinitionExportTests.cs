@@ -94,6 +94,20 @@ internal static class DefinitionExportTests
                         Check(File.Exists(review),"Save produced no review export");
                         Check(File.ReadAllText(file)==item.Definition.Original,"Save changed the source INI");
                         string saved=File.ReadAllText(review),folder=Path.GetDirectoryName(file)!;
+                        if(item.Family=="electricity") {
+                            var draft=new DefinitionDraft(root,item.Family,item.Definition);
+                            string expectedRecipe=draft.Text;
+                            if(ElectricityConstruction.UsesPylon(draft)) {
+                                expected.Remove("PHASES_UNCHANGED");
+                                if(expected.TryGetValue("PILLAR_DISTANCE",out var spacing))draft.Set("PILLAR_DISTANCE",spacing);
+                                expectedRecipe=draft.PreviewText();
+                            }
+                            static IEnumerable<(string,string)> Rows(string text)=>InfrastructureDefinitions.Directives(text)
+                                .Where(row=>row.Key is "$PHASE" or "$COST_RESOURCE" or "$SHOW" or "$AMOUNT_BASIS");
+                            Check(Rows(expectedRecipe).SequenceEqual(Rows(saved)),"Saved electricity recipe differs from expected.");
+                            if(expected.TryGetValue("COST_BUILD_MODIFY",out var modifier))
+                                Check(InfrastructureEdit.Modifier(saved)==decimal.Parse(modifier,Invariant),"Wrong electricity modifier.");
+                        }
                         if(expected.TryGetValue("ICON_SIZE",out var iconSize)) {
                             using var icon=SkiaSharp.SKBitmap.Decode(Path.Combine(folder,InfrastructureEdit.Value(saved,"ICON")!));
                             Check(icon!=null&&icon.Width==int.Parse(iconSize)&&icon.Height==int.Parse(iconSize),"Generated icon dimensions differ from 96 × 96");
@@ -122,6 +136,43 @@ internal static class DefinitionExportTests
             finally {Cleanup();File.WriteAllLines(Path.Combine(output,"cases.tsv"),manifest,new UTF8Encoding(false));File.WriteAllText(Path.Combine(output,"ui-results.json"),JsonSerializer.Serialize(results,new JsonSerializerOptions{WriteIndented=true}));}
         }
         try {
+            if(args.Contains("--electricity-only")) {
+                foreach(var item in sources.Where(s=>s.Family=="electricity")) {
+                    Test(item,"electricity",expected=>{
+                        var draft=new DefinitionDraft(root,item.Family,item.Definition);
+                        bool pylon=ElectricityConstruction.UsesPylon(draft);
+                        if(pylon)SetText("PILLAR_DISTANCE",expected["PILLAR_DISTANCE"]="75");
+                        else expected["PHASES_UNCHANGED"]="1";
+                        Find<TabControl>("ElectricityDefinitionTabs").SelectedIndex=1;Pump();
+                        Find<Slider>("CostModifier").Value=150;Pump();expected["COST_BUILD_MODIFY"]="1.5";
+                        if(!pylon)return;
+                        var resources=InfrastructureDefinitions.Directives(ElectricityConstruction.Recipe(draft,perPylon:true))
+                            .Where(row=>row.Key=="$COST_RESOURCE").Select(row=>row.Value.Split(' ')).ToArray();
+                        decimal first=decimal.Parse(resources[0][1],Invariant);
+                        var amount=Find<NumericUpDown>("BaseCost0_0");
+                        Check(amount.Value==first,"Expected the amount for one pylon.");
+                        amount.Value=22m;amount.RaiseEvent(new RoutedEventArgs(Avalonia.Input.InputElement.LostFocusEvent));Pump();
+                        Click(window,"Reset changes");
+                        Check(Find<NumericUpDown>("BaseCost0_0").Value==first,"Pylon reset failed.");
+                        Find<Slider>("CostModifier").Value=150;Pump();
+                        if(draft.Get("INTERNAL_NAME")=="eletric_low2") {
+                            // Verify the visible 1 m row, including quantities below the ordinary 0.01 display precision.
+                            var totals=Find<StackPanel>("EraConstructionCosts");
+                            var timeout=System.Diagnostics.Stopwatch.StartNew();
+                            while(totals.Children.Count==0&&timeout.Elapsed.TotalSeconds<35){Thread.Sleep(10);Pump();}
+                            var cells=totals.GetVisualDescendants().OfType<TextBlock>().Select(t=>t.Text).ToArray();
+                            foreach(var resource in resources) {
+                                decimal rate=decimal.Parse(resource[1],Invariant)*1.5m/75;
+                                Check(cells.Any(cell=>decimal.TryParse(cell,out var value)&&Math.Abs(value-rate)<0.0000001m),
+                                    "Missing per-metre total for "+resource[0]+". Displayed "+string.Join(" | ",cells));
+                            }
+                        }
+                    });
+                }
+                Check(results.Count>0,"No electricity definitions found.");
+                Console.WriteLine($"Electricity editor exports: {results.Count} cases, {results.Count(r=>!r.Passed)} failures.");
+                return results.Any(r=>!r.Passed)?1:0;
+            }
             if(args.Contains("--read-only-editors")) {
                 var fixtureBefore=Hashes(root);int warnings=0;
                 foreach(var item in sources) {

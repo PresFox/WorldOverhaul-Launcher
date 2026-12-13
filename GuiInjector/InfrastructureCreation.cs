@@ -15,11 +15,11 @@ internal static class InfrastructureCreation
         "foot_tunnels"=>"foot tunnel", "road_tunnels"=>"road tunnel", _=>throw new IOException("Unknown infrastructure family.")
     };
 
-    internal static string ForSave(DefinitionDraft draft)
+    internal static string ForSave(DefinitionDraft draft,string candidate)
     {
-        if(!draft.NewDefinition||draft.Family is "roads" or "road_bridges")return draft.Text;
+        if(!draft.NewDefinition||draft.Family is "roads" or "road_bridges")return candidate;
         var fields=DefinitionDraft.Scalars.ToHashSet(StringComparer.Ordinal);
-        return System.Text.RegularExpressions.Regex.Replace(draft.Text,@"(?m)^[ \t]*\$(?<key>[A-Z_]+)[ \t]*(?:\r?\n|$)",match=> {
+        return System.Text.RegularExpressions.Regex.Replace(candidate,@"(?m)^[ \t]*\$(?<key>[A-Z_]+)[ \t]*(?:\r?\n|$)",match=> {
             string key=match.Groups["key"].Value;
             bool valueField=fields.Contains(key)||DefinitionCatalogueReferences.IsReference(draft.Family,key)||
                 DefinitionDraft.Extension(key)!=null||key.EndsWith("BLUEPRINT_MATERIAL",StringComparison.Ordinal);

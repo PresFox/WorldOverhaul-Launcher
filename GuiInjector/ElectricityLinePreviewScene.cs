@@ -82,7 +82,7 @@ internal static class ElectricityLinePreviewScene
 
         var pylon = appearance.Model("pylon");
         float baseY = CatalogueModelInfo.GroundedPreviewY(pylon.Model) ?? throw new IOException("Pylon model has no geometry.");
-        float spacing = Number("PILLAR_DISTANCE", 25);
+        float spacing = Number(draft.Get("PILLAR_DISTANCE")!=null?"PILLAR_DISTANCE":"PILLAR_SPACING", 25);
         if (spacing <= 0) throw new IOException("Pillar distance must be positive.");
         for (int i = 0; i < 3; i++)
             models.Add(pylon with { Id = "pylon-" + i, Position = new(0, baseY, (i - 1) * spacing) });

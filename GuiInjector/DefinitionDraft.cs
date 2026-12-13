@@ -46,7 +46,7 @@ internal sealed class DefinitionDraft
     internal string? Get(string key) => InfrastructureDefinitions.Directives(Text).FirstOrDefault(d=>d.Key=="$"+key).Value;
     internal string PreviewText(string? text=null)
     {
-        string preview=text??Text;
+        string preview=text??ElectricityConstruction.Recipe(this);
         preview=Layout?.NormalizeLightFacing(preview)??preview;
         if(Layout is { } layout&&(layout.Bridge||layout.IsGroundFootpath))preview=layout.WithCrossingDefaults(preview);
         preview=DefinitionFieldContract.WithBridgeDefaults(this,preview);
@@ -238,7 +238,7 @@ internal sealed class DefinitionDraft
         var prepared=DefinitionSave.Prepare(this);
         return Task.Run(prepared.Commit);
     }
-    internal void ValidateSave()
+    internal string ValidateSave()
     {
         if(NewDefinition&&Family is not ("roads" or "road_bridges")&&string.IsNullOrWhiteSpace(Get("NAME_STR")))
             throw new IOException("Enter a name before saving.");
@@ -259,8 +259,9 @@ internal sealed class DefinitionDraft
             RailBridgeClearance.Calculate(this).WidthError(RailBridgeWidth.Read(this).WidthMetres) is {} widthError)
             throw new IOException(widthError);
         RailBridgeTypeApplication.ValidateSelectedType(this);
+        string candidate=ElectricityConstruction.Recipe(this);
         // Catalogue-owned families have no editable definition recipe.
-        if(Family is not ("conveyors" or "factory_connections")&&Get("INSTANT_CONSTRUCTION")==null&&!ConstructionResourceEdits.HasWorkers(Text))
+        if(Family is not ("conveyors" or "factory_connections")&&Get("INSTANT_CONSTRUCTION")==null&&!ConstructionResourceEdits.HasWorkers(candidate))
             throw new IOException("Add workers with a workday amount greater than zero to at least one construction phase before saving.");
         if(Family=="fences") {
             // The native fence reader supplies these values when a definition omits them.
@@ -274,13 +275,14 @@ internal sealed class DefinitionDraft
             if(Number("MINIMUM_RADIUS",0.1)>initial||initial>Number("MAXIMUM_SELECTABLE_RADIUS",200))
                 throw new IOException("Fence radii must satisfy minimum ≤ initial ≤ maximum.");
         }
+        return candidate;
     }
     internal string SaveReview()
     {
-        ValidateSave();
+        string candidate=ValidateSave();
         string path=Configuration.Within(Root,Path.GetRelativePath(Root,Source.Path));
         if(File.ReadAllText(path)!=Source.Original)throw new IOException("The definition changed outside the editor. Reopen it before saving.");
-        string text=RoadLayoutDraft.WithPoleDefaults(InfrastructureEdit.WithModifier(Text,InfrastructureEdit.Modifier(Text)));
+        string text=RoadLayoutDraft.WithPoleDefaults(InfrastructureEdit.WithModifier(candidate,InfrastructureEdit.Modifier(candidate)));
         text=Layout?.NormalizeLightFacing(text)??text;
         if(Family=="roads"&&Get("PLACEMENT_CLEARANCE")==null)
             text=InfrastructureEdit.Set(text,"PLACEMENT_CLEARANCE",DefinitionFieldContract.RoadClearanceDefault);

@@ -1,3 +1,23 @@
+## Overhead electricity construction costs (13 December 2026)
+
+The line editor takes workdays and materials from the selected pylon and
+divides them by the current pillar distance for the totals and the INI.
+Manual edits apply to one pylon. Underground recipes and the separate
+cost modifier retain their existing meaning. Installed INIs change on Save.
+
+The isolated Release publication and a Debug build on the installed
+`fc1b146` launcher baseline passed self-tests and all 43 headless editor
+exports from gameDev. Run the latter with `--test-definition-exports
+--electricity-only --runtime-root <WorldOverhaul> --output <new directory>`.
+An independent check covered 167 rates on 32 pylons and all 11 cable recipes.
+Native validation and repeat saves passed for five copied lines and a new
+overhead line. The broader refresh check still lacks its
+`road_avenue_country_lights` fixture on both the previous and current build.
+The construction preservation checks passed separately.
+
+Only the Debug launcher DLL and symbols were installed in gameDev and
+verified by hash. No definitions were migrated and the game was not started.
+
 ## Infrastructure owns buildingGraph.dll (13 December 2026)
 
 The tester's only launcher hash mismatch was the exact Stable Infrastructure

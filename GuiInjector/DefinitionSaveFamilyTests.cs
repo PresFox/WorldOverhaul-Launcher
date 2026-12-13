@@ -36,7 +36,8 @@ internal static partial class DefinitionSaveTests
             }
             string result=draft.Save();Check(result==source.Path,"Non-road Save did not replace live INI: "+id);
             var reopened=Open();Check(!reopened.Dirty&&reopened.Get(scalar)==changed&&reopened.Get("COST_BUILD_MODIFY")=="1.2","Saved values/clean reopen: "+id);
-            Check(InfrastructureDefinitions.Directives(original).Where(d=>d.Key=="$COST_RESOURCE").SequenceEqual(InfrastructureDefinitions.Directives(reopened.Text).Where(d=>d.Key=="$COST_RESOURCE")),"Base resource coefficients changed: "+id);
+            string expectedCosts=ElectricityConstruction.UsesPylon(draft)?draft.PreviewText():original;
+            Check(InfrastructureDefinitions.Directives(expectedCosts).Where(d=>d.Key=="$COST_RESOURCE").SequenceEqual(InfrastructureDefinitions.Directives(reopened.Text).Where(d=>d.Key=="$COST_RESOURCE")),"Saved resource coefficients differ from expected: "+id);
             Check(!File.Exists(Path.Combine(folder,"unused.dds"))&&File.ReadAllText(Path.Combine(folder,"notes.txt"))=="keep"&&File.ReadAllText(Path.Combine(folder,"original.bak"))=="keep","Cleanup/notes/backups: "+id);
             Check(File.ReadAllBytes(Path.Combine(folder,reopened.BasicIconName)).SequenceEqual(imported),"Bare icon not saved: "+id);
             Check(File.ReadAllBytes(Path.Combine(folder,reopened.Get("ICON")!)).SequenceEqual(imported),"Imported icon not saved: "+id);

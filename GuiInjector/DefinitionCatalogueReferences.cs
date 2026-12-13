@@ -35,10 +35,11 @@ internal static class DefinitionCatalogueReferences
         var entries=CatalogueFiles.Read(runtimeRoot,catalogue,footpath:family=="footpaths")
             .SelectMany(file=>file.Entries.EnumerateArray().Select(entry=>(Entry:entry,file.EraSupported))).ToArray();
         if(catalogue is "plumbing" or "heating" or "industrial_pipes" or "fences" or "electricity") {
-            // These definitions own their base phases. The native registry composes any era additions.
+            // Pylon recipes are projected at the current spacing by ElectricityConstruction.
+            // The other definitions own their base phases. The native registry composes era additions.
             if(entries.Count(e=>Reference(family,catalogue,e.Entry)==next)!=1)
                 throw new IOException("Missing or ambiguous catalogue entry: "+next);
-            return text;
+            return catalogue=="electricity"?ElectricityConstruction.WithoutOverride(text):text;
         }
         List<RoadPhase> Recipe(string? id) {
             if(string.IsNullOrEmpty(id))return [];

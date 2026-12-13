@@ -76,7 +76,7 @@ internal sealed class DefinitionAssetPreview : DockPanel, IDisposable
                 return;
             }
             if(draft.Family=="electricity") {
-                var key=(era,draft.Get("ELECTRICITY_MODEL"),draft.Get("ELECTRICITY_VARIANT"),draft.Get("PILLAR_DISTANCE"),
+                var key=(era,draft.Get("ELECTRICITY_MODEL"),draft.Get("ELECTRICITY_VARIANT"),ElectricityConstruction.Spacing(draft),
                     draft.Flag("CATEGORY_"),draft.Flag("SUBCATEGORY_"),draft.Get("UNDERGROUND_OFFSET"),draft.Get("SAMPLE_DISTANCE"),draft.Get("PORTAL_TERRAIN_THRESHOLD"));
                 if(lineScene==key&&!reloadModel)return;
                 preview.ShowScene(ElectricityLinePreviewScene.Build(draft,era),preserveView:false);

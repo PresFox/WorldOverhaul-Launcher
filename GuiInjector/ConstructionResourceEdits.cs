@@ -80,14 +80,22 @@ internal static class ConstructionResourceEdits
     // Restore only recipe directives. Scalar settings, unknown extensions and
     // authored comments remain in the current draft, including between phases.
     internal static string RestoreRecipe(string text,string original)
+        =>InfrastructureEdit.WithModifier(ReplacePhases(text,original),InfrastructureEdit.Modifier(original));
+
+    internal static string ReplacePhases(string text,string original)
     {
         var members=new Regex(@"(?m)^[ \t]*\$(?:PHASE|COST_RESOURCE|SHOW|AMOUNT_BASIS|ACTIVE_FROM_YEAR|ACTIVE_BEFORE_YEAR)\b[^\r\n]*(?:\r?\n|$)");
         string nl=text.Contains("\r\n")?"\r\n":"\n";
         var saved=Phases.Matches(original).Cast<Match>().Select(block=>string.Concat(members.Matches(block.Value).Select(line=>line.Value.TrimEnd('\r','\n')+nl))).ToArray();
+        var blocks=Phases.Matches(text);
+        if(blocks.Count==0)return saved.Length==0?text:text+(text.Length>0&&!text.EndsWith('\n')?nl:"")+string.Concat(saved);
+        // Keep any extra phases alongside the existing recipe, before placement settings.
         int index=0;
-        string restored=Phases.Replace(text,block=>(index<saved.Length?saved[index++]:"")+WithoutPhase(block.Value));
-        if(index<saved.Length)restored+=(restored.Length>0&&!restored.EndsWith('\n')?nl:"")+string.Concat(saved.Skip(index));
-        return InfrastructureEdit.WithModifier(restored,InfrastructureEdit.Modifier(original));
+        return Phases.Replace(text,block=>{
+            string replacement=index==blocks.Count-1?string.Concat(saved.Skip(index)):index<saved.Length?saved[index]:"";
+            index++;
+            return replacement+WithoutPhase(block.Value);
+        });
     }
     internal static string Add(string text,int phase,string resource,decimal amount)
     {

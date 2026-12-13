@@ -71,8 +71,8 @@ internal sealed class DefinitionSave
 
     internal static DefinitionSave Prepare(DefinitionDraft draft,InfrastructureDefinition? copySource=null)
     {
-        draft.ValidateSave();
-        string text=RoadLayoutDraft.WithPoleDefaults(InfrastructureEdit.WithModifier(InfrastructureCreation.ForSave(draft),InfrastructureEdit.Modifier(draft.Text)));
+        string candidate=draft.ValidateSave();
+        string text=RoadLayoutDraft.WithPoleDefaults(InfrastructureEdit.WithModifier(InfrastructureCreation.ForSave(draft,candidate),InfrastructureEdit.Modifier(candidate)));
         (string Id,string Path)? firstSaveRoad=null;
         if(draft.NewDefinition&&draft.Family=="roads") {
             firstSaveRoad=RoadCreation.FirstSaveIdentity(draft.Root,draft.Get("NAME_STR")!);

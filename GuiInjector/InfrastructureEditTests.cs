@@ -11,6 +11,7 @@ internal static class InfrastructureEditTests
     private static void Reject(Action action){try{action();}catch(IOException){return;}throw new Exception("Invalid edit accepted");}
     internal static void Run(string folder)
     {
+        ElectricityConstructionTests.Run();
         string added=ConstructionResourceEdits.Add(Sample,0,"rawgravel",.75m);
         Check(added.Contains("$COST_RESOURCE rawgravel 0.75")&&Sample.Contains("$COST_RESOURCE steel 0.5"),"Raw stone addition failed");
         Check(ConstructionResourceEdits.Preserve(added,Sample)==added,"Layout recalculation lost resource addition");

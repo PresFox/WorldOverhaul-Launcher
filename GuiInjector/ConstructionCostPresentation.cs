@@ -251,7 +251,7 @@ internal static class ConstructionCostPresentation
         HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,
         HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
         VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled};
-    internal static Control Totals(IEnumerable<ConstructionCostPhase> source,string gameRoot,string era,ICollection<Bitmap> images,decimal modifier=1,string defaultBasis="SEGMENT_LENGTH",bool compact=false)
+    internal static Control Totals(IEnumerable<ConstructionCostPhase> source,string gameRoot,string era,ICollection<Bitmap> images,decimal modifier=1,string defaultBasis="SEGMENT_LENGTH",bool compact=false,bool preciseQuantities=false)
     {
         var phases=source.Select(p=>p with {Basis=string.IsNullOrWhiteSpace(p.Basis)?defaultBasis:p.Basis.ToUpperInvariant()}).ToArray();
         var result=new StackPanel {Spacing=compact?4:8};
@@ -302,7 +302,8 @@ internal static class ConstructionCostPresentation
                 Cell(new TextBlock {Text=label,FontWeight=FontWeight.SemiBold},row+1,0);decimal rub=0,usd=0;
                 for(int column=0;column<resources.Length;column++) {
                     string resource=resources[column];var amount=totals[resource];decimal quantity=amount.Scaled*quantities[row]+amount.Fixed;
-                    Cell(new TextBlock {Text=Number(quantity),HorizontalAlignment=HorizontalAlignment.Right},row+1,column+1);
+                    string value=preciseQuantities?quantity.ToString(quantity<1?"0.#########":"0.####",CultureInfo.CurrentCulture):Number(quantity);
+                    Cell(new TextBlock {Text=value,HorizontalAlignment=HorizontalAlignment.Right},row+1,column+1);
                     if(rates.TryGetValue(resource,out var rate)){rub+=quantity*rate.Rub;usd+=quantity*rate.Usd;}
                 }
                 foreach(var (amount,column) in new[]{(rub,resources.Length+1),(usd,resources.Length+2)}) {
