@@ -49,6 +49,11 @@ recursively. Runtime `*.state` files, debug symbols and the developer's
 `GuiInjector/distribution/config/launcher/settings.ini`. A successful build
 replaces the previous output so removed assets disappear.
 
+Infrastructure owns `include/buildingGraph.dll` on both branches. Launcher
+publication omits this file even when an older editor project supplies a
+fixture for offline tests. Neither launcher Workshop updates nor the
+MSI should install, repair or remove the branch's copy.
+
 This is a local staging step. It runs no self-tests and performs no deployment,
 signing or upload. The Loader belongs to Core and components build separately.
 MSI assembly has its own [payload contract](../GuiInjector/installer/README.md#launcher-payload)

@@ -91,6 +91,7 @@ function Assert-Publication([string]$Path, [string]$Version, [bool]$Symbols, [st
         Assert-True (Test-Path -LiteralPath (Join-Path $Path $relative) -PathType Leaf) "Missing publication file $relative"
     }
     Assert-True (!(Test-Path -LiteralPath (Join-Path $Path 'include/test-work'))) 'Test fixtures were published'
+    Assert-True (!(Test-Path -LiteralPath (Join-Path $Path 'include/buildingGraph.dll'))) 'Infrastructure graph was published by the launcher'
     Assert-True ((Get-Content -LiteralPath (Join-Path $Path 'config/launcher/settings.ini')) -contains 'language=en') 'Launcher language default is missing'
     Assert-Equal (Test-Path -LiteralPath (Join-Path $Path 'include/fake.pdb')) $Symbols 'Publication symbols policy'
     Assert-Equal ((Get-Content -LiteralPath (Join-Path $Path 'launcher-baseline.json') -Raw | ConvertFrom-Json).version) $Version 'Generated publication version'
@@ -112,6 +113,8 @@ function dotnet {
     Assert-OwnedOutput $artifacts
     Write-FixtureFile (Join-Path $artifacts 'mock-dotnet-output.txt')
     if ($project.EndsWith('WorldOverhaul.Injector.csproj')) {
+        # Older hosted editor projects contributed this file during validation.
+        Write-FixtureFile (Join-Path $output 'include/buildingGraph.dll') 'editor test fixture'
         foreach ($name in @('worldOverhaul.exe','include/WorldOverhaul.Injector.dll','include/System.Runtime.dll',
             'include/test-work/should-not-ship.txt','include/fake.pdb')) { Write-FixtureFile (Join-Path $output $name) }
     } else { Write-FixtureFile (Join-Path $output 'buildingEditor.exe') }

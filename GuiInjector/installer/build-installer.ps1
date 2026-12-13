@@ -29,10 +29,13 @@ if ($parts[0] -gt 255 -or $parts[1] -gt 255 -or $parts[2] -gt 65535) { throw 'MS
 if (!$CertificateThumbprint -and !$AllowUnsigned) { throw 'Provide -CertificateThumbprint and -TimestampUrl for a signed package, or explicitly use -AllowUnsigned for local pre-alpha testing.' }
 if ($CertificateThumbprint -and !$TimestampUrl) { throw 'Signing requires a timestamp URL.' }
 $build = Join-Path $BuildRoot ($Version + '-' + [guid]::NewGuid().ToString('N'))
-$files = @(Get-ChildItem -LiteralPath $Payload -Recurse -File -Force | Sort-Object FullName)
 foreach ($entry in Get-ChildItem -LiteralPath $Payload -Recurse -Force) {
     if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Payload contains a reparse point: $($entry.FullName)" }
 }
+# Older launcher publications inherited the editor's test DLL. Only Infrastructure
+# installs it, so it must never reach staging, signing or the MSI file inventory.
+$files = @(Get-ChildItem -LiteralPath $Payload -Recurse -File -Force |
+    Where-Object { $_.Name -ine 'buildingGraph.dll' } | Sort-Object FullName)
 $topLevelPrograms = @('worldOverhaul.exe', 'worldoverhaul_updater.exe', 'WorldOverhaulLoader.dll')
 $launcherFiles = $topLevelPrograms + @('launcher-baseline.json', 'navigation.ini', 'config/launcher/settings.ini', 'README.txt')
 $launcherLibrariesAndTools = @(
@@ -40,8 +43,7 @@ $launcherLibrariesAndTools = @(
     'include/WorldOverhaul.BuildingEditor.dll',
     'include/WorldOverhaul.CoreValidator.exe',
     'include/WorldOverhaul.DefinitionValidator.exe',
-    'include/WorldOverhaul.NativeViewer.exe',
-    'include/buildingGraph.dll'
+    'include/WorldOverhaul.NativeViewer.exe'
 )
 $required = $launcherFiles + $launcherLibrariesAndTools + @(
     'include/WorldOverhaul.Injector.deps.json',

@@ -89,7 +89,7 @@ installer_files={'worldoverhaul.exe','worldoverhaul_updater.exe','worldoverhaull
 required_include={'worldoverhaul.injector.dll','worldoverhaul.injector.deps.json','worldoverhaul.injector.runtimeconfig.json',
                   'worldoverhaul.buildingeditor.dll','worldoverhaul.nativeviewer.exe','worldoverhaul.corevalidator.exe',
                   'worldoverhaul.definitionvalidator.exe','worldoverhaul.nativesupport.license.txt',
-                  'buildinggraph.dll','sharpgltf.core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll',
+                  'sharpgltf.core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll',
                   'system.private.corelib.dll','avalonia.dll'}
 staged={p.relative_to(payload).as_posix().casefold() for p in payload.rglob('*') if p.is_file()}
 assets={path for path in staged if path.startswith(('config/launcher/', 'vfx/launcher/', 'tutorials/launcher/'))}
@@ -124,7 +124,14 @@ for identifier,component,name,version in rows('SELECT `File`, `Component_`, `Fil
     relative='/'.join(reversed(parts)).casefold()
     assert relative not in files, 'Duplicate MSI target: '+relative
     files[relative]=(identifier,component,version)
-expected=staged | artwork_paths
+
+
+def infrastructure_graph(path):
+    return pathlib.PurePosixPath(path).name == 'buildinggraph.dll'
+
+
+assert not any(map(infrastructure_graph, files)), 'Only Infrastructure may install buildingGraph.dll'
+expected={path for path in staged if not infrastructure_graph(path)} | artwork_paths
 assert files.keys()==expected, f'MSI file paths differ: missing={sorted(expected-files.keys())}, extra={sorted(files.keys()-expected)}'
 loader_id,loader_component,loader_version=files['worldoverhaulloader.dll']
 attrs,key,directory,condition=rows("SELECT `Attributes`, `KeyPath`, `Directory_`, `Condition` FROM `Component` WHERE `Component` = '"+loader_component+"'")[0]

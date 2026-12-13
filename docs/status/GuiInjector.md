@@ -1,3 +1,17 @@
+## Infrastructure owns buildingGraph.dll (13 December 2026)
+
+The tester's only launcher hash mismatch was the exact Stable Infrastructure
+copy of `include/buildingGraph.dll`. Beta supplies a different build too.
+Launcher publication and MSI staging now exclude the file. Any graph fixture
+from an older editor project stays in private self-test staging.
+
+The corrected local 0.5.2 launcher manifest matches all 329 files in the
+tester's list. The legacy manifest also pins its corrected migration.
+All source hashes in the three manifests were checked. The isolated unsigned
+MSI built from the earlier installer input has 339 files. The only inventory
+change was the removed graph DLL. MSI table checks passed and the Linux
+helper names the matching MSI hash. No installation, game launch or upload.
+
 ## Workshop manifest destinations (12 December 2026)
 
 The launcher and component readers now accept `create-dir` and recursive

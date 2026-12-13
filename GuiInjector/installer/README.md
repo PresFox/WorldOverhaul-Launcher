@@ -27,8 +27,10 @@ The default output is `artifacts/Installer/packages`. `-BuildRoot`, `-ToolsRoot`
 | `navigation.ini`, `README.txt` | Launcher navigation and player instructions |
 | `config/launcher/` | Required `settings.ini` and any nested launcher defaults in the release |
 | `vfx/launcher/`, `tutorials/launcher/` | All launcher assets and lessons present in the release, retaining their subfolders |
-| `include/` | Complete Release publication for Windows x64, including launcher DLL and its deps/runtimeconfig, hosted building editor, buildingGraph, SharpGLTF, native viewer, both validators, NativeSupport license and bundled .NET/Avalonia dependencies |
+| `include/` | Windows x64 launcher DLL and its deps/runtimeconfig, hosted building editor, SharpGLTF, native viewer, both validators, NativeSupport license and bundled .NET/Avalonia dependencies |
 | `steam-artwork/` | Five installer-supplied PNGs for Steam library integration |
+
+Infrastructure supplies `include/buildingGraph.dll` for the selected branch. The MSI builder skips any copy left in an older launcher input before staging and signing. The Linux helper uses the same MSI. Launcher Workshop updates must leave this file in place.
 
 The MSI checks the Loader file identity, version resource, x64 machine type and DLL header before signing or building. During preparation, the launcher verifies the selected branch’s Loader against the Core Workshop package. Core, Infrastructure, Diagnostics, Dronecam and component settings are delivered through Workshop. After Workshop preparation the launcher scans `WorldOverhaul/bin` and creates `wo_packages.ini` from the installed components.
 

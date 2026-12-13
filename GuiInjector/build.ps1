@@ -75,7 +75,7 @@ if ($CMakeReleaseAssets) {
         '-p:IncludeSourceRevisionInInformationalVersion=false',
         "-p:DefinitionValidatorBuildDir=$native", "-p:NativeViewerBuildDir=$native")
 } else {
-    $buildArguments += @("-p:DefinitionValidatorBuildDir=$(Join-Path $BuildRoot 'native-validator')",
+    $buildArguments += @('-p:LauncherSelfTestStage=true', "-p:DefinitionValidatorBuildDir=$(Join-Path $BuildRoot 'native-validator')",
         "-p:NativeViewerBuildDir=$(Join-Path $BuildRoot 'native-viewer')")
 }
 if ($Configuration -ne 'Debug') { $buildArguments += '-p:Optimize=true' }
@@ -111,6 +111,7 @@ foreach ($name in $authoredFiles) {
 $marker = [ordered]@{schemaVersion=1;version=$Version} | ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $publishRoot 'launcher-baseline.json'), $marker + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 # Test fixtures are never publication content.
+Get-ChildItem -LiteralPath $publishRoot -Filter 'buildingGraph.dll' -File -Recurse -Force | Remove-Item -Force
 $testWork = [IO.Path]::GetFullPath((Join-Path $publishRoot 'include/test-work'))
 if (!$testWork.StartsWith($publishRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe test cleanup path.' }
 if (Test-Path -LiteralPath $testWork) { Remove-Item -LiteralPath $testWork -Recurse -Force }
