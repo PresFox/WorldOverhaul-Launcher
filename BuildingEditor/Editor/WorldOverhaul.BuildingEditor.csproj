@@ -14,8 +14,6 @@
     <DebugType>embedded</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <Content Include="../../NativeSupport/buildingGraph/win-x64/buildingGraph.dll" Link="buildingGraph.dll"
-             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <PackageReference Include="Avalonia" Version="11.3.21" />
     <PackageReference Include="Avalonia.Headless" Version="11.3.21" />
     <PackageReference Include="SharpGLTF.Core" Version="1.0.7" />

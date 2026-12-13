@@ -13,7 +13,7 @@ namespace WorldOverhaul.BuildingEditor.Ui;
 
 public sealed partial class EditorWindow
 {
-    sealed record GraphLoad(string? Path, BuildingGraphSnapshot? Graph, string? Error, bool HasLegacyFile);
+    sealed record GraphLoad(string? Path, BuildingGraphSnapshot? Graph, string? Error, bool HasLegacyFile, bool FromIni = false);
     sealed record BayChoice(string? Id, string Label)
     {
         public override string ToString() => Label;
@@ -22,6 +22,7 @@ public sealed partial class EditorWindow
     GraphLoad? _buildingGraph;
     const string LegacyRouting = "Legacy routing";
     const string EnhancedRouting = "Enhanced graph";
+    const string IniPreview = "Infrastructure preview";
     const string RoadTools = "WorldOverhaul road tools";
     ComboBox _routingFormat = null!;
     Control _legacyRoutingPanel = null!;
@@ -30,6 +31,8 @@ public sealed partial class EditorWindow
     StackPanel _graphTools = null!;
     StackPanel _graphLayers = null!;
     Control _unassignedLaneKey = null!;
+    Control _laneKey = null!;
+    TextBlock _inspectionHelp = null!;
     TextBlock _redLaneKey = null!, _greenLaneKey = null!;
     BuildingGraphSnapshot? _laneLegendGraph;
     const string BayFlowDescription = "On shared lanes, red leads from entrances to bays and green leads from bays to exits. Both colours appear where incoming and outgoing traffic use the same road.";
@@ -45,7 +48,7 @@ public sealed partial class EditorWindow
     bool _loadingGraph;
     Control _legacyRoadsPanel = null!;
 
-    static GraphLoad ReadBuildingGraph(BuildingLocation location)
+    GraphLoad ReadBuildingGraph(BuildingLocation location)
     {
         string? path = null;
         bool hasLegacyFile;
@@ -58,7 +61,7 @@ public sealed partial class EditorWindow
         try
         {
             path = BuildingGraphSidecar.FindEnhanced(location.IniPath);
-            return new(path, path == null ? null : BuildingGraphReader.Load(path), null, hasLegacyFile);
+            return new(path, path == null ? null : BuildingGraphReader.Load(path, _gameRoot), null, hasLegacyFile, path == null);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
@@ -66,6 +69,23 @@ public sealed partial class EditorWindow
             EditorLog.WriteException("Reading the vehicle graph", ex);
             string file = path == null ? "Vehicle graph" : Path.GetFileName(path);
             return new(path, null, $"{file} — {ex.Message}", hasLegacyFile);
+        }
+    }
+
+    void PreviewDefinition()
+    {
+        if (_session == null) return;
+        var location = _session.Building.Location;
+        bool legacy = _session.LegacyGraphFileName != null;
+        try
+        {
+            // Ask Infrastructure about the current draft. Do not write a game cache or replace a sidecar.
+            var graph = BuildingGraphReader.FromDefinition(_gameRoot, _session.Document.Text.Encode(), location.Name);
+            SetBuildingGraph(new(null, graph, null, legacy, true), IniPreview);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            SetBuildingGraph(new(null, null, ex.Message, legacy, true), IniPreview);
         }
     }
 
@@ -115,6 +135,7 @@ public sealed partial class EditorWindow
         bayActions.Children.Add(_bayDirection);
         Grid.SetColumn(_clearBaySelection, 1);
         bayActions.Children.Add(_clearBaySelection);
+        _inspectionHelp = EditorControls.Caption("");
         _graphTools = new StackPanel
         {
             Spacing = 6,
@@ -124,7 +145,7 @@ public sealed partial class EditorWindow
                 BuildRoutingLegend(),
                 new TextBlock { Text = "Inspect vehicle bays", FontSize = 13, FontWeight = FontWeight.SemiBold,
                     Foreground = EditorTheme.TextStrong, Margin = new Thickness(0, 6, 0, 0) },
-                EditorControls.Caption("Choose a bay below, click a vehicle, or drag a box around several. Hold Shift to add bays or Ctrl to toggle them. Esc cancels a drag. Turn on Show routes to trace arrivals or departures."),
+                _inspectionHelp,
                 _graphBay, bayActions,
             }
         };
@@ -141,6 +162,16 @@ public sealed partial class EditorWindow
             if (_loadingGraph) return;
             CancelLegacyRoutingPlacement();
             _toolState?.CancelTool();
+            if (Equals(_routingFormat.SelectedItem, IniPreview))
+            {
+                PreviewDefinition();
+                return;
+            }
+            if (Equals(_routingFormat.SelectedItem, EnhancedRouting) && _buildingGraph?.Error != null && _session != null)
+            {
+                SetBuildingGraph(ReadBuildingGraph(_session.Building.Location), EnhancedRouting);
+                return;
+            }
             UpdateBuildingGraphView();
         };
         var header = new StackPanel
@@ -171,6 +202,8 @@ public sealed partial class EditorWindow
     void EnsureRoutingFile()
     {
         if (!_modeButtons[WorkspaceMode.Routing].IsEnabled || _session == null) return;
+        if (Equals(_routingFormat.SelectedItem, IniPreview)) { PreviewDefinition(); return; }
+        if (Equals(_routingFormat.SelectedItem, EnhancedRouting) && _buildingGraph?.Graph?.DynamicAccess == true) return;
         try
         {
             bool hadLegacyFile = _session.LegacyGraphFileName != null;
@@ -235,6 +268,7 @@ public sealed partial class EditorWindow
             Swatch(backing, RoutingColors.IncomingLane, inArrow, 23), _redLaneKey,
             Swatch(backing, RoutingColors.OutgoingLane, returnArrow, 23), _greenLaneKey);
         laneKey.Margin = new Thickness(6, 0, 0, 0);
+        _laneKey = laneKey;
         _showLanes = Layer("RoutingShowLanes", "Show lanes",
             Swatch(RoutingColors.Road, RoutingColors.CentreMark, "M0,0 H10 V1.5 H0 Z M15,0 H25 V1.5 H15 Z"),
             BayFlowDescription, laneKey);
@@ -271,11 +305,12 @@ public sealed partial class EditorWindow
         return new(id, $"{kind} {(long)index + 1} · {id}");
     }
 
-    void SetBuildingGraph(GraphLoad? loaded)
+    void SetBuildingGraph(GraphLoad? loaded, string? preferred = null)
     {
         _loadingGraph = true;
         _buildingGraph = loaded;
-        SetRoutingFormats(loaded?.Graph != null && !loaded.HasLegacyFile ? EnhancedRouting : LegacyRouting);
+        SetRoutingFormats(preferred ?? (loaded?.Graph != null && (loaded.Graph.DynamicAccess || !loaded.HasLegacyFile)
+            ? EnhancedRouting : LegacyRouting));
         _selectedBayIds.Clear();
         _graphBay.PlaceholderText = null;
         var choices = new List<BayChoice> { new(null, "All vehicle bays") };
@@ -286,8 +321,18 @@ public sealed partial class EditorWindow
         _loadingGraph = false;
         static string Count(int number, string unit) => $"{number} {unit}{(number == 1 ? "" : "s")}";
         _graphSummary.Text = loaded?.Graph is { } graph
-            ? $"{Path.GetFileName(loaded.Path)}\n{Count(graph.Lanes.Count, "lane segment")} · {Count(graph.Doors.Count, "door")} · {Count(graph.Places.Count, "vehicle bay")}"
+            ? $"{(loaded.FromIni ? "Current building INI" : Path.GetFileName(loaded.Path))}\n{Count(graph.Lanes.Count, "lane segment")} · {Count(graph.Doors.Count, "door")} · {Count(graph.Places.Count, "vehicle bay")}"
             : loaded?.Error ?? "";
+        bool dynamicAccess = loaded?.Graph?.DynamicAccess == true;
+        _laneKey.IsVisible = !dynamicAccess;
+        _inspectionHelp.Text = "Select a bay or drag around several. Shift adds bays and Ctrl toggles them. " +
+            (dynamicAccess ? "Entry and exit points are shown. The game connects each vehicle to the lanes at runtime."
+                           : "Turn on Show routes to trace arrivals or departures.");
+        string routeHelp = dynamicAccess ? "Show bay entry and exit points. Select a bay to inspect one direction."
+                                        : "Access paths to individual bays. Select a bay to trace its arriving or leaving routes.";
+        ToolTip.SetTip(_showRoutes, routeHelp);
+        AutomationProperties.SetHelpText(_showRoutes, routeHelp);
+        ToolTip.SetTip(_graphSummary, loaded?.Graph?.Notes is { Length: > 0 } notes ? notes : null);
         if (loaded?.Graph != null && _session?.Building.MissingMainModel == true)
             _graphSummary.Text += "\nBuilding model unavailable. Showing the graph on the grid.";
         UpdateBuildingGraphView();
@@ -300,7 +345,7 @@ public sealed partial class EditorWindow
         var choices = new List<string> { LegacyRouting };
         if (_editorMode == EditorMode.WorldOverhaul)
         {
-            if (_buildingGraph?.Graph != null || _buildingGraph?.Error != null) choices.Add(EnhancedRouting);
+            if (_buildingGraph != null) choices.Add(_buildingGraph.FromIni ? IniPreview : EnhancedRouting);
             choices.Add(RoadTools);
         }
         _routingFormat.ItemsSource = choices;
@@ -313,11 +358,11 @@ public sealed partial class EditorWindow
     {
         if (_loadingGraph) return;
         var graph = _buildingGraph?.Graph;
-        bool enhanced = Equals(_routingFormat.SelectedItem, EnhancedRouting);
+        bool enhanced = _routingFormat.SelectedItem is EnhancedRouting or IniPreview;
         bool viewing = graph != null && enhanced;
         bool legacy = Equals(_routingFormat.SelectedItem, LegacyRouting);
         _graphTools.IsVisible = viewing;
-        _graphSummary.IsVisible = enhanced || _buildingGraph?.Error != null;
+        _graphSummary.IsVisible = enhanced || _buildingGraph is { Error: not null, FromIni: false };
         _legacyRoutingPanel.IsVisible = legacy && _buildingGraph != null;
         _legacyRoadsPanel.IsVisible = Equals(_routingFormat.SelectedItem, RoadTools);
         bool showGraph = _showGraph.IsChecked == true;
@@ -342,7 +387,9 @@ public sealed partial class EditorWindow
     {
         var aisles = Host.Viewport.ThroughAisles;
         string red = "In", green = "Out", description = BayFlowDescription;
-        if (aisles.Count > 0)
+        if (_buildingGraph?.Graph?.DynamicAccess == true)
+            description = "Arrows show fixed or preferred travel. Dashed lanes allow both directions or follow the connected road.";
+        else if (aisles.Count > 0)
         {
             var directions = aisles.Select(a => (a.FromDoor, a.ToDoor)).Distinct()
                 .OrderBy(d => d.FromDoor).ThenBy(d => d.ToDoor).ToArray();

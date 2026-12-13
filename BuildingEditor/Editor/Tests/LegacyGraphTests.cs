@@ -54,6 +54,14 @@ internal static class LegacyGraphTests
         Check.Equal(source.Doors[0].Source, read.Doors[0].Source, "The XML retains the original road token and line");
         Check.Reject(() => LegacyGraphCodec.Read("<buildingGraph format=\"enhanced\"/>"u8.ToArray()),
             "The legacy reader must reject enhanced XML");
+        var tram = LegacyGraphCodec.FromIni("""
+            $SOVIET_BUILDING_CONNECTION_TRAM_SPECIAL 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18
+            $CONNECTION_ROAD 0 0 0 1 0 1
+            end
+            """u8.ToArray(), "tram");
+        Check.Require(tram.Doors.Count == 2 && tram.Doors[0].Index == 2 && tram.Doors[1].Index == 3 &&
+            tram.Doors[0].Center == new GraphPoint(13, 14, 15),
+            "The two rail slots of a compound tram connection precede exactly one road slot");
 
         var schema = BuildingSchema.Load();
         bool HasError(string lines)

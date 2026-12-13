@@ -26,6 +26,7 @@ internal sealed class BuildingGraphLaneUsage
 
     public BuildingGraphLaneUsage(BuildingGraphSnapshot graph)
     {
+        if (graph.DynamicAccess) return; // No per-vehicle lane links exist until the simulation runs.
         var outgoing = graph.Lanes.ToLookup(lane => lane.From);
         var incoming = graph.Lanes.ToLookup(lane => lane.To);
         var junctionMoves = graph.Nodes.Where(node => node.Moves.Count > 0).ToDictionary(node => node.Id,

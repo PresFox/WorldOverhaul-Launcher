@@ -5,8 +5,8 @@ using WorldOverhaul.BuildingEditor.Roads;
 
 namespace WorldOverhaul.BuildingEditor.Graphs;
 
-/// <summary>Projects the editable legacy records back onto the original INI. The graph library
-/// reads the result again before it can enter the editor's undo history or be written to disk.</summary>
+/// <summary>Reads the editable source records and projects changes back onto the original INI.
+/// The same slot numbering is used for parsing, editing and checking a save.</summary>
 public static class LegacyGraphIni
 {
     const string Tram = "$SOVIET_BUILDING_CONNECTION_TRAM_SPECIAL";
@@ -31,6 +31,14 @@ public static class LegacyGraphIni
         "$CONNECTION_CONVEYOR_INPUT", "$CONNECTION_CONVEYOR_OUTPUT", "$CONNECTION_BULK_INPUT", "$CONNECTION_BULK_OUTPUT",
         "$CONNECTION_CABLEWAY"
     };
+    static readonly HashSet<string> NonIndexConnections = new(StringComparer.Ordinal)
+    {
+        "$CONNECTION_ADVANCED_POINT", "$CONNECTION_RAIL_DEADEND", "$CONNECTION_ROAD_DEAD", "$CONNECTION_RAIL_DEAD",
+        "$CONNECTION_WATER_DEAD", "$CONNECTION_MUDROAD_DEAD", "$CONNECTION_PEDESTRIAN_DEAD", "$CONNECTION_AIRPORT_DEAD",
+        "$CONNECTION_TRAMROAD_DEAD", "$CONNECTION_TRAMTROLLEYS_DEAD", "$CONNECTIONS_ROAD_DEAD_SQUARE",
+        "$CONNECTIONS_PEDESTRIAN_DEAD_SQUARE", "$CONNECTIONS_WATER_DEAD_SQUARE", "$CONNECTIONS_AIRPORT_DEAD_SQUARE",
+        "$CONNECTIONS_DEAD_MAKE_FROM_ROADS", "$CONNECTIONS_DEAD_MAKE_FROM_CONNECTIONS", "$CONNECTIONS_SPACE"
+    };
     static readonly Dictionary<string, (string Use, bool AllowPass)> Doors = new(StringComparer.Ordinal)
     {
         [Road] = ("both", false), [Road + "_BORDER"] = ("both", false),
@@ -44,6 +52,113 @@ public static class LegacyGraphIni
     };
 
     public static uint NextDoorIndex(BuildingDocument document) => (uint)new Source(document).DoorSlots.Count;
+
+    /// <summary>Reads the raw road-vehicle INI records into the editor document model. This deliberately
+    /// does not project them into the lane/geometry graph used by buildingGraph.</summary>
+    internal static LegacyGraphSnapshot ReadRecords(BuildingText text, string building)
+    {
+        var source = new Source(text);
+        var doors = new List<LegacyGraphDoor>();
+        var bayRecords = new List<(int Head, LegacyGraphBay Bay)>();
+        var points = new List<LegacyGraphPoint>();
+        var notes = new List<string>();
+
+        foreach (var slot in source.DoorSlots.Select((value, index) => (value, index)))
+        {
+            var (entry, index) = slot;
+            if (entry.Reserved) continue;
+            var head = source.Words[entry.Head];
+            string token = head.Text;
+            var (use, allowPass) = Doors[token];
+            int operand = entry.Head + 1;
+            if (token == Tram) operand += 12;
+            if (!TryPoint(source.Words, operand, out var center) || !TryPoint(source.Words, operand + 3, out var inner))
+            {
+                notes.Add($"line {head.NativeLine}: {token} has missing or bad operands; skipped");
+                continue;
+            }
+            doors.Add(new((uint)index, use, center, inner, allowPass, SourceLabel(token, head.NativeLine)));
+        }
+
+        ReadBays(source.Stations, "service");
+        ReadBays(source.ParkingSlots, "garage");
+        var bays = bayRecords.OrderBy(record => record.Head).Select(record => record.Bay).ToList();
+
+        void ReadBays(List<Slot> slots, string kind)
+        {
+            for (int index = 0; index < slots.Count; ++index)
+            {
+                var entry = slots[index];
+                if (entry.Reserved) continue;
+                var head = source.Words[entry.Head];
+                if (!TryPoint(source.Words, entry.Head + 1, out var stop) || !TryPoint(source.Words, entry.Head + 4, out var turn))
+                {
+                    notes.Add($"line {head.NativeLine}: {head.Text} has missing or bad operands; skipped");
+                    continue;
+                }
+                string type = head.Text == "$VEHICLE_PARKING_PERSONAL" ? "personal" : kind;
+                bayRecords.Add((entry.Head, new(type, (uint)index, stop, turn, SourceLabel(head.Text, head.NativeLine))));
+            }
+        }
+
+        foreach (int headIndex in source.Points)
+        {
+            var head = source.Words[headIndex];
+            bool pid = head.Text.EndsWith("_PID", StringComparison.Ordinal);
+            string token = pid ? head.Text[..^4] : head.Text;
+            string kind = PointHeads.First(pair => pair.Value == token).Key;
+            int bay = -1, operand = headIndex + 1;
+            if (pid)
+            {
+                if (!TryInt(source.Words, operand, out int id))
+                {
+                    notes.Add($"line {head.NativeLine}: {head.Text} has missing or bad operands; skipped");
+                    continue;
+                }
+                operand++;
+                bay = id;
+            }
+            if (!TryPoint(source.Words, operand, out var position))
+            {
+                notes.Add($"line {head.NativeLine}: {head.Text} has missing or bad operands; skipped");
+                continue;
+            }
+            points.Add(new(kind, bay, position, SourceLabel(head.Text, head.NativeLine)));
+        }
+
+        bool stationNotBlock = source.Rules.Any(i => source.Words[i].Text == NotBlock);
+        bool notFlip = source.Rules.Any(i => source.Words[i].Text == NotFlip);
+        foreach (var word in source.Words)
+            if (word.Text.StartsWith("$CONNECTION", StringComparison.Ordinal) &&
+                word.Text != Tram && !Doors.ContainsKey(word.Text) && !OtherConnections.Contains(word.Text) && !NonIndexConnections.Contains(word.Text))
+                notes.Add($"line {word.NativeLine}: unknown connection word {word.Text} (not counted)");
+        if (source.Stations.Count > 32) notes.Add("more than 32 stations: the game keeps 32");
+        return new LegacyGraphSnapshot(building, stationNotBlock, notFlip, doors, bays, points)
+        { IniReaderNotes = notes.Count == 0 ? null : string.Join("\n", notes) };
+
+        static string SourceLabel(string token, int line) => token.TrimStart('$') + " line " + line.ToString(CultureInfo.InvariantCulture);
+        static bool TryInt(List<Word> words, int first, out int value)
+        {
+            value = 0;
+            if (first >= words.Count || !Number(words[first].Text, out var n) ||
+                n != Math.Truncate(n) || n < 0 || n >= 100) return false;
+            value = (int)n;
+            return true;
+        }
+        static bool TryPoint(List<Word> words, int first, out GraphPoint point)
+        {
+            point = default;
+            if (first < 0 || first + 2 >= words.Count) return false;
+            if (!Number(words[first].Text, out double x) || !Number(words[first + 1].Text, out double y) || !Number(words[first + 2].Text, out double z)) return false;
+            point = new(x, y, z);
+            return true;
+        }
+        static bool Number(string value, out double number)
+        {
+            number = 0;
+            return !value.StartsWith('$') && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && double.IsFinite(number);
+        }
+    }
 
     // The game consumes these fixed numeric operands across whitespace. The general INI editor
     // describes the customary line layout. Accept an alternative only when the complete native
@@ -445,23 +560,25 @@ public static class LegacyGraphIni
         public readonly List<int> Rules = [], Points = [];
         public readonly HashSet<int> OwnsAdvancedPoints = [];
 
-        public Source(BuildingDocument document)
+        public Source(BuildingDocument document) : this(document.Text) { }
+
+        public Source(BuildingText text)
         {
             // Same word-stream rules as buildingGraph, including directives sharing a physical
             // line and full-line '#' comments. Only positions in the original text are recorded.
             bool first = true, comment = false;
             int nativeLine = 1;
-            for (int line = 0; line < document.Text.Lines.Count; line++)
+            for (int line = 0; line < text.Lines.Count; line++)
             {
-                string text = document.Text.Lines[line].Text;
-                for (int i = 0; !comment && i < text.Length;)
+                string lineText = text.Lines[line].Text;
+                for (int i = 0; !comment && i < lineText.Length;)
                 {
-                    if (text[i] is ' ' or '\t' or '\v' or '\f') { i++; continue; }
-                    if (first && text[i] == '#') { comment = true; break; }
+                    if (lineText[i] is ' ' or '\t' or '\v' or '\f') { i++; continue; }
+                    if (first && lineText[i] == '#') { comment = true; break; }
                     int start = i++;
-                    while (i < text.Length && text[i] is not (' ' or '\t' or '\v' or '\f')) i++;
+                    while (i < lineText.Length && lineText[i] is not (' ' or '\t' or '\v' or '\f')) i++;
                     first = false;
-                    var word = new Word(line, nativeLine, start, text[start..i]);
+                    var word = new Word(line, nativeLine, start, lineText[start..i]);
                     int head = Words.Count;
                     Words.Add(word);
                     if (!word.Text.StartsWith('$')) continue;
@@ -479,7 +596,7 @@ public static class LegacyGraphIni
                         Points.Add(head);
                 }
                 // Native std::getline ends on LF. A lone CR is whitespace within that same line.
-                if (document.Text.Lines[line].Ending.EndsWith('\n')) { nativeLine++; first = true; comment = false; }
+                if (text.Lines[line].Ending.EndsWith('\n')) { nativeLine++; first = true; comment = false; }
             }
         }
 
@@ -517,7 +634,7 @@ public static class LegacyGraphIni
             bool pid = Words[head].Text.EndsWith("_PID", StringComparison.Ordinal);
             if (pid) first++;
             if (first + 2 >= Words.Count) return false;
-            if (pid && (!ReadNumber(head + 1, out double index) || index != Math.Truncate(index) || Math.Abs(index) > 1e6)) return false;
+            if (pid && (!ReadNumber(head + 1, out double index) || index != point.Bay)) return false;
             return ReadNumber(first, out double x) && ReadNumber(first + 1, out double y) && ReadNumber(first + 2, out double z)
                 && new GraphPoint(x, y, z) == point.Position;
 

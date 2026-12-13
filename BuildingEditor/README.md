@@ -437,9 +437,16 @@ bays. Shift adds and Ctrl toggles selections. If a route point depends on a bay,
 or remove that point before deleting the bay. Each completed edit can be undone or redone.
 
 **Save** writes the changes to the INI and its companion XML. If the two disagree, choose which
-version to keep before synchronising them. In WorldOverhaul mode choose **Enhanced graph** to inspect a separate
-`*.enhanced.xml` or older `*.graph.xml`. When both formats are present the editor opens the
-legacy records first. The enhanced view uses the following controls.
+version to keep before synchronising them. In WorldOverhaul mode **Enhanced graph** opens the
+file named by `$INFRASTRUCTURE.ENHANCED_GRAPH` or falls back to `*.enhanced.xml` and `*.graph.xml`.
+When there is no enhanced file, **Infrastructure preview** converts the current INI in memory.
+Both hosts use API 3 from the selected game's `WorldOverhaul/include/buildingGraph.dll`.
+Sync Infrastructure if this file is missing or incompatible. The editor can start and edit
+legacy records before sync.
+
+Current graphs show separate door ports, ramps and the entry and exit points of each bay.
+The game connects a vehicle to lanes at runtime. The controls below describe the older
+place-based XML with fixed routes.
 **Show graph** hides or restores the read-only overlay with the same layer choices.
 The four checkboxes control lanes, bay routes, vehicle bays, and entrances and exits independently.
 Clear **Show routes** for a view of the shared roads and parking spots. With **Show lanes** off,

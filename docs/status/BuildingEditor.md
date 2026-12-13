@@ -3,6 +3,27 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## Infrastructure owns buildingGraph.dll (2026-12-13)
+
+The shared editor loads graph API 3 from the selected game's `WorldOverhaul/include` on demand.
+The standalone and hosted publications contain no graph DLL. The former API 1 binary and its
+provenance have been removed from the launcher. Infrastructure reads and checks current XML,
+converts the in-memory INI preview and supplies lane geometry. The editor retains document
+support for older place-based XML and raw legacy records, including paired INI/XML saves.
+
+The scoped Release builds passed the offline launcher and editor self-tests before sync
+(45 editor checks passed, 32 fixture skips). The updater passed 176 checks. All 11 routing
+checks passed with the Stable and Beta payloads and all three routing UI checks passed.
+Compared with the previous editor, the same nine core checks on the two-floor fixture, eleven
+on the DLL-only fixture and fifteen headless UI checks still fail outside routing.
+The scoped build-script suite passed 22 checks. Logs are in
+`_WODEV/build/building-editor/infra-api3-1213`.
+
+Updated just `buildingEditor.exe` and `include/WorldOverhaul.BuildingEditor.dll` in gameDev.
+The installed assembly read the two-floor example with 11 bays and seven lanes. The existing
+Infrastructure DLL retained SHA-256 `867A3DC2629A334AF8A0A7283608BAFB50866B70552B184571F2A05257F78C75`.
+No game launch or release publication.
+
 ## Editing legacy components in the viewer (2026-12-02)
 
 The legacy viewer draws the loaded XML and lets users place road connections, vehicle bays

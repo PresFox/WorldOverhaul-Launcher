@@ -3,122 +3,210 @@ using System.Text;
 
 namespace WorldOverhaul.BuildingEditor.Graphs;
 
-// x64, cdecl. Structures mirror the versioned layout in building_graph.h.
-internal static partial class BuildingGraphNative
+// Infrastructure's API 3 x64 C ABI. The library is deliberately selected from the chosen game
+// installation, never from the application directory or the process DLL search path.
+internal static class BuildingGraphNative
 {
-    const string Library = "buildingGraph";
-    const CallingConvention Call = CallingConvention.Cdecl;
+    const uint ApiVersion = 3;
+    internal static string LibraryPath(string gameRoot) =>
+        Path.GetFullPath(Path.Combine(gameRoot, "WorldOverhaul", "include", "buildingGraph.dll"));
 
-    static BuildingGraphNative()
+    // Keep borrowed pointers and delegates scoped to one read. A subsequent read can
+    // use a different installation, or a component installed since the previous read.
+    internal static T WithLibrary<T>(string gameRoot, Func<Library, T> operation)
     {
-        NativeLibrary.SetDllImportResolver(typeof(BuildingGraphNative).Assembly, (name, _, _) =>
-        {
-            if (name != Library) return IntPtr.Zero;
-            // The standalone exe is at the package root. The launcher's managed entry assembly lives in include/.
-            string path = Path.Combine(AppContext.BaseDirectory, "include", "buildingGraph.dll");
-            if (!File.Exists(path)) path = Path.Combine(AppContext.BaseDirectory, "buildingGraph.dll");
-            return NativeLibrary.Load(path);
-        });
+        if (string.IsNullOrWhiteSpace(gameRoot))
+            throw new IOException("Select a game installation and sync Infrastructure to view building graphs.");
+        string path = LibraryPath(gameRoot);
+        if (!File.Exists(path))
+            throw new FileNotFoundException($"Sync Infrastructure to install buildingGraph.dll in the selected game. Missing file: {path}", path);
+        nint handle;
+        try { handle = NativeLibrary.Load(path); }
+        catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException)
+        { throw new IOException($"Cannot load Infrastructure x64 graph library at {path}. {ex.Message}", ex); }
+        try { return operation(new Library(handle)); }
+        catch (EntryPointNotFoundException ex)
+        { throw new IOException($"Sync Infrastructure to update {path} to graph API 3. {ex.Message}", ex); }
+        finally { NativeLibrary.Free(handle); }
     }
 
-    [StructLayout(LayoutKind.Sequential)] internal struct Header { internal uint Version, Size; }
+    [StructLayout(LayoutKind.Sequential)] internal struct Header { internal uint ApiVersion, StructureSize; }
     internal static unsafe T Initialize<T>() where T : unmanaged
     {
         T value = default;
-        *(Header*)&value = new Header { Version = 1, Size = (uint)sizeof(T) };
+        *(Header*)&value = new Header { ApiVersion = ApiVersion, StructureSize = (uint)sizeof(T) };
         return value;
+    }
+    static void CheckHeader(Header h, int expectedSize)
+    {
+        if (h.ApiVersion != ApiVersion || h.StructureSize < expectedSize)
+            throw new IOException($"The selected buildingGraph.dll returned API {h.ApiVersion}, structure size {h.StructureSize}; expected API 3 and at least {expectedSize} bytes.");
     }
 
     [StructLayout(LayoutKind.Sequential)] internal struct Counts
     {
-        Header header; internal uint Levels, Doors, Places, Nodes, Lanes;
+        internal Header Header;
+        internal nint Building, Source, Generator;
+        internal uint Levels, Groups, Doors, Bays, Nodes, Lanes;
     }
     [StructLayout(LayoutKind.Sequential)] internal struct Level
     {
-        Header header; internal nint Id; internal double Height, Clearance;
+        internal Header Header;
+        internal nint Id;
+        internal double Height, Clearance;
+    }
+    [StructLayout(LayoutKind.Sequential)] internal struct Group
+    {
+        internal Header Header;
+        internal nint Id;
+        internal uint Moving, LeavingFirst;
     }
     [StructLayout(LayoutKind.Sequential)] internal struct Door
     {
-        Header header; internal uint Index, Use; internal GraphPoint Position;
-        internal double DirX, DirZ; internal nint Level; internal int PassWith;
+        internal Header Header;
+        internal nint Id;
+        internal int Connection;
+        internal uint Reserved;
+        internal GraphPoint Position;
+        internal double DirX, DirZ;
+        internal uint Right, Left;
+        internal double LaneOffset, Funnel, FunnelPerMetre, FunnelMax;
+        internal nint Level, Group, Source;
     }
-    [StructLayout(LayoutKind.Sequential)] internal struct Place
+    [StructLayout(LayoutKind.Sequential)] internal struct Bay
     {
-        Header header; internal nint Id, Node; internal uint Arrival, Departure;
-        internal double FacingX, FacingZ; internal GraphPoint Stop, Turn;
-        internal nint Entry, Exit; internal uint EntryCount, ExitCount;
-        internal nint EntryDoors; internal uint EntryDoorCount; uint reserved;
+        internal Header Header;
+        internal nint Id;
+        internal uint Kind, Flip;
+        internal GraphPoint Position;
+        internal double Angle, Length;
+        internal GraphPoint Entry, Exit;
+        internal uint Electric, Reserved;
+        internal nint Group, Source, Follows;
     }
+    [StructLayout(LayoutKind.Sequential)] internal struct Move { internal nint From, To; internal uint FromLane, ToLane; }
     [StructLayout(LayoutKind.Sequential)] internal struct Node
     {
-        Header header; internal nint Id; internal GraphPoint Position; internal nint Level;
-        internal uint Role; internal int DoorIndex; internal nint Place; internal uint Capacity; internal nint Source;
-        internal uint Control, MoveCount; internal nint Moves;
+        internal Header Header;
+        internal nint Id;
+        internal GraphPoint Position;
+        internal nint Level;
+        internal uint Role, MoveCount;
+        internal nint DoorLane, Moves, Source;
     }
-    [StructLayout(LayoutKind.Sequential)] internal struct Move
+    [StructLayout(LayoutKind.Sequential)] internal struct Piece
     {
-        internal nint From, To; uint fromLane, toLane; internal uint Priority; uint reserved;
+        internal uint Kind, Written;
+        internal GraphPoint Start, End;
+        internal double CenterX, CenterZ, Radius, Angle, Heading, Length;
     }
     [StructLayout(LayoutKind.Sequential)] internal struct Lane
     {
-        Header header; internal nint Id, From, To; uint fromNode, toNode; internal nint Points;
-        internal uint PointCount; internal double Width, Speed, Clearance; internal nint Vehicles;
-        internal uint Arrival, Departure; internal double Length;
+        internal Header Header;
+        internal nint Id, From, To;
+        internal uint FromNode, ToNode;
+        internal nint Pieces;
+        internal uint PieceCount, Electric;
+        internal double Speed;
+        internal nint Follows, Group, Source;
+        internal double Length, Width;
+        internal int Direction;
+        internal uint Reserved;
+    }
+    [StructLayout(LayoutKind.Sequential)] internal struct LanePosition
+    {
+        internal Header Header;
+        internal GraphPoint Position;
+        internal double DirX, DirZ, Curvature;
+        internal uint Piece, Reserved;
     }
 
-    internal delegate int ReadRow<T>(nint graph, uint index, ref T destination) where T : unmanaged;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int ReadRow(nint graph, uint index, nint destination);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int ReadXml(byte[] bytes, uint count, out nint graph, byte[] error, uint errorSize);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int ReadDefinitionText(byte[] text, uint count, [MarshalAs(UnmanagedType.LPUTF8Str)] string building, uint flags, out nint graph, byte[] notes, uint notesSize, byte[] error, uint errorSize);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int CheckGraph(nint graph, byte[] report, uint reportSize, byte[] error, uint errorSize);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int CountsCall(nint graph, ref Counts output);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int LanePositionCall(nint graph, uint lane, double distance, ref LanePosition output);
 
-    internal static T WithLibrary<T>(Func<T> operation)
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void FreeGraph(nint graph);
+
+    internal delegate int ReadRow<TRow>(nint graph, uint index, ref TRow output) where TRow : unmanaged;
+
+    internal sealed class Library
     {
-        try { return operation(); }
-        catch (Exception ex) when (ex is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        internal readonly ReadXml ReadGraph;
+        internal readonly ReadDefinitionText ReadDefinition;
+        internal readonly CheckGraph Check;
+        internal readonly FreeGraph Free;
+        internal readonly ReadRow<Level> LevelAt;
+        internal readonly ReadRow<Group> GroupAt;
+        internal readonly ReadRow<Door> DoorAt;
+        internal readonly ReadRow<Bay> BayAt;
+        internal readonly ReadRow<Node> NodeAt;
+        internal readonly ReadRow<Lane> LaneAt;
+        readonly CountsCall counts;
+        readonly LanePositionCall position;
+
+        internal Library(nint handle)
         {
-            throw new IOException("Unable to load the x64 building graph library supplied with the editor. " + ex.Message, ex);
+            // Resolve every required export before making any calls. Older editor DLLs
+            // lack the definition-text, group, bay and lane-position entry points.
+            T Export<T>(string name) where T : Delegate =>
+                Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(handle, name));
+            ReadGraph = Export<ReadXml>("wobg_read_graph_xml");
+            ReadDefinition = Export<ReadDefinitionText>("wobg_read_definition_text");
+            Check = Export<CheckGraph>("wobg_check");
+            Free = Export<FreeGraph>("wobg_free_graph");
+            counts = Export<CountsCall>("wobg_counts");
+            position = Export<LanePositionCall>("wobg_lane_position");
+            LevelAt = BindRow<Level>(Export<ReadRow>("wobg_level_at"));
+            GroupAt = BindRow<Group>(Export<ReadRow>("wobg_group_at"));
+            DoorAt = BindRow<Door>(Export<ReadRow>("wobg_door_at"));
+            BayAt = BindRow<Bay>(Export<ReadRow>("wobg_bay_at"));
+            NodeAt = BindRow<Node>(Export<ReadRow>("wobg_node_at"));
+            LaneAt = BindRow<Lane>(Export<ReadRow>("wobg_lane_at"));
+        }
+
+        static unsafe ReadRow<T> BindRow<T>(ReadRow read) where T : unmanaged =>
+            (nint graph, uint index, ref T row) =>
+            {
+                fixed (T* destination = &row)
+                {
+                    int status = read(graph, index, (nint)destination);
+                    if (status == 0) CheckHeader(*(Header*)destination, sizeof(T));
+                    return status;
+                }
+            };
+
+        internal Counts GetCounts(nint graph)
+        {
+            var result = Initialize<Counts>();
+            Require(counts(graph, ref result));
+            CheckHeader(result.Header, Marshal.SizeOf<Counts>());
+            return result;
+        }
+
+        internal GraphPoint Position(nint graph, uint lane, double distance)
+        {
+            var result = Initialize<LanePosition>();
+            Require(position(graph, lane, distance, ref result));
+            CheckHeader(result.Header, Marshal.SizeOf<LanePosition>());
+            return result.Position;
         }
     }
 
     internal static string Text(nint pointer) => Marshal.PtrToStringUTF8(pointer) ?? "";
-
     internal static string Message(byte[] buffer, int status)
     {
         int length = Array.IndexOf(buffer, (byte)0);
         return length > 0 ? Encoding.UTF8.GetString(buffer, 0, length) : $"Building graph library returned status {status}.";
     }
-
     internal static void Require(int status)
-    {
-        if (status != 0) throw new InvalidDataException($"Invalid building graph record (status {status}).");
-    }
-
-    internal static IReadOnlyList<TResult> Rows<TRow, TResult>(nint graph, uint count, ReadRow<TRow> readRow,
-        Func<TRow, TResult> convert) where TRow : unmanaged
+    { if (status != 0) throw new InvalidDataException($"Invalid building graph record (status {status})."); }
+    internal static IReadOnlyList<TResult> Rows<TRow, TResult>(nint graph, uint count, ReadRow<TRow> readRow, Func<TRow, TResult> convert) where TRow : unmanaged
     {
         var result = new TResult[checked((int)count)];
-        for (uint i = 0; i < count; ++i)
-        {
-            var row = Initialize<TRow>();
-            Require(readRow(graph, i, ref row));
-            result[i] = convert(row);
-        }
+        for (uint i = 0; i < count; ++i) { var row = Initialize<TRow>(); Require(readRow(graph, i, ref row)); result[i] = convert(row); }
         return Array.AsReadOnly(result);
     }
-
-    [DllImport(Library, CallingConvention = Call, ExactSpelling = true)]
-    internal static extern int wobg_read_graph_xml([In] byte[] xml, uint byteCount, out nint graph, [Out] byte[] error, uint errorSize);
-    [DllImport(Library, CallingConvention = Call, ExactSpelling = true)]
-    internal static extern int wobg_check(nint graph, [Out] byte[] report, uint reportSize, [Out] byte[] error, uint errorSize);
-    [DllImport(Library, CallingConvention = Call, ExactSpelling = true)]
-    internal static extern int wobg_counts(nint graph, ref Counts output);
-    [DllImport(Library, CallingConvention = Call, ExactSpelling = true)]
-    internal static extern int wobg_level_at(nint graph, uint index, ref Level output);
-    [DllImport(Library, CallingConvention = Call, ExactSpelling = true)]
-    internal static extern int wobg_door_at(nint graph, uint index, ref Door output);
-    [DllImport(Library, CallingConvention = Call, ExactSpelling = true)]
-    internal static extern int wobg_place_at(nint graph, uint index, ref Place output);
-    [DllImport(Library, CallingConvention = Call, ExactSpelling = true)]
-    internal static extern int wobg_node_at(nint graph, uint index, ref Node output);
-    [DllImport(Library, CallingConvention = Call, ExactSpelling = true)]
-    internal static extern int wobg_lane_at(nint graph, uint index, ref Lane output);
-    [DllImport(Library, CallingConvention = Call, ExactSpelling = true)]
-    internal static extern void wobg_free_graph(nint graph);
 }

@@ -153,6 +153,8 @@ internal static class UiSmokeTests
                 string source = Path.Combine(GameRoot.MediaRoot(gameRoot), "workshop_wip", "9000000043", "sidecar_source");
                 CopyFixture(realBuilding, source, includeXml: false);
                 CheckGraphSidecar(source, gameRoot);
+                if (File.Exists(BuildingGraphNative.LibraryPath(realRoot)))
+                    CheckInfrastructurePreview(source, gameRoot, realRoot);
             });
             Report("ui.routing.bay-inspection", () =>
             {
@@ -284,6 +286,54 @@ internal static class UiSmokeTests
             editor.Close();
             Dispatcher.UIThread.RunJobs();
             TryDeleteTempRoot(fixture);
+        }
+    }
+
+    static void CheckInfrastructurePreview(string building, string gameRoot, string installedRoot)
+    {
+        string library = BuildingGraphNative.LibraryPath(gameRoot);
+        Directory.CreateDirectory(Path.GetDirectoryName(library)!);
+        File.Copy(BuildingGraphNative.LibraryPath(installedRoot), library);
+        string fixture = Path.Combine(Path.GetDirectoryName(building)!, "fixture_garage");
+        CopyFixture(building, fixture, includeXml: false);
+        var location = BuildingStore.LocationOf(fixture, gameRoot);
+        string xml = Path.Combine(fixture, "wo_enhanced_graph.xml");
+        File.WriteAllText(xml, InfrastructureGraphTests.Authored);
+        var ini = File.ReadAllText(location.IniPath);
+        File.WriteAllText(location.IniPath, "$INFRASTRUCTURE.ENHANCED_GRAPH wo_enhanced_graph.xml\n" + ini);
+        var editor = new EditorWindow(new EditorEnvironment(gameRoot), location, startGameRenderer: false);
+        editor.Show();
+        try
+        {
+            WaitUntil(() => editor.BuildingShown.IsCompleted, TimeSpan.FromSeconds(20), "opening Infrastructure graph");
+            var formats = Find<ComboBox>(editor, "RoutingFormat");
+            var view = editor.Host.Viewport;
+            var status = Find<TextBlock>(editor, "VehicleGraphStatus");
+            ClickRoutingButton(editor);
+            Check.Require(formats.SelectedItem as string == "Enhanced graph" &&
+                view.DisplayedOverlay?.Quads.Count > 10 && !view.HasUnassignedRoutingLanes,
+                $"Infrastructure lanes and ramp are visible. {status.Text}");
+            Find<ComboBox>(editor, "RoutingVehicleBay").SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+            Check.Require(view.DisplayedOverlay?.Quads.Count > 10 && File.ReadAllText(xml) == InfrastructureGraphTests.Authored &&
+                !File.Exists(BuildingGraphSidecar.CanonicalLegacyPath(location.IniPath)),
+                "Bay selection retains native lanes and inspection leaves authored files alone");
+
+            var other = BuildingStore.LocationOf(building, gameRoot);
+            File.WriteAllText(other.IniPath, "$TYPE_PARKING\n" + System.Text.Encoding.UTF8.GetString(InfrastructureGraphTests.Definition));
+            Check.Require(editor.OpenLocationAsync(other).GetAwaiter().GetResult(), "Open the INI-only building");
+            WaitUntil(() => editor.Session?.Building.Location == other, TimeSpan.FromSeconds(20), "opening INI preview");
+            editor.SetMode(WorkspaceMode.Routing);
+            formats.SelectedItem = "Infrastructure preview";
+            Dispatcher.UIThread.RunJobs();
+            Check.Require(view.ViewingRoutingGraph && view.DisplayedOverlay?.Handles.Count > 0 &&
+                status.Text?.Contains("1 vehicle bay") == true && editor.Session?.IsDirty == false,
+                $"Infrastructure preview converts a draft without editing it. {status.Text}");
+        }
+        finally
+        {
+            editor.Close();
+            Dispatcher.UIThread.RunJobs();
         }
     }
 

@@ -159,8 +159,8 @@ public sealed partial class BuildingViewport : Grid
         {
             routingGraph = graph;
             routingUsage = graph == null ? null : new BuildingGraphLaneUsage(graph);
-            HasUnassignedRoutingLanes = graph?.Lanes.Any(lane => !routingUsage!.ServesBay(lane.Id)) == true;
-            ThroughAisles = graph == null ? [] : SharedThroughAisles.Build(graph, routingUsage!);
+            HasUnassignedRoutingLanes = graph is { DynamicAccess: false } && graph.Lanes.Any(lane => !routingUsage!.ServesBay(lane.Id));
+            ThroughAisles = graph == null || graph.DynamicAccess ? [] : SharedThroughAisles.Build(graph, routingUsage!);
             routingOverview = graph == null ? null : new BuildingRoutingOverlay(graph, routingUsage!, null, false, throughAisles: ThroughAisles);
             selectedRoutingBays = [];
             lastPickedBay = null;

@@ -68,13 +68,29 @@ internal sealed class BuildingRoutingOverlay
         bool departing, bool lanesVisible, bool routesVisible, IReadOnlyList<SharedThroughAisle>? throughAisles)
     {
         var nodes = graph.Nodes.ToDictionary(n => n.Id, n => Position(n.Position), StringComparer.Ordinal);
-        var route = routesVisible && placeIds.Count > 0
+        if (graph.DynamicAccess && routesVisible)
+        {
+            foreach (var bay in graph.Places)
+            {
+                if (placeIds.Count > 0 && !placeIds.Contains(bay.Id)) continue;
+                if (placeIds.Count == 0 || !departing) AddAccessPoint(bay.Entry[0], DoorColor);
+                if (placeIds.Count == 0 || departing) AddAccessPoint(bay.Exit[0], OutboundColor);
+            }
+            void AddAccessPoint(GraphPoint point, Vector4 color)
+            {
+                var p = Position(point);
+                Include(p);
+                Guides.Handles.Add(new(p + Lift, .25f, color, HandleShape.Square));
+            }
+        }
+        if (graph.DynamicAccess && !lanesVisible) return;
+        var route = !graph.DynamicAccess && routesVisible && placeIds.Count > 0
             ? placeIds.SelectMany(id => departing ? usage.Leaving(id) : usage.Arriving(id)).ToHashSet()
             : null;
         var routeColor = departing ? OutboundColor : DoorColor;
         var outgoingSurfaces = new List<OverlayQuad>();
         var incomingLeftHalves = new List<OverlayQuad>();
-        IReadOnlyList<SharedThroughAisle> aisles = lanesVisible && route == null
+        IReadOnlyList<SharedThroughAisle> aisles = !graph.DynamicAccess && lanesVisible && route == null
             ? throughAisles ?? SharedThroughAisles.Build(graph, usage) : [];
         var represented = aisles.SelectMany(aisle => aisle.LaneIds).ToHashSet();
         // Draw the inspected routes last where two directed lanes occupy the same space.
@@ -91,6 +107,20 @@ internal sealed class BuildingRoutingOverlay
             if (path.Count < 2) continue;
 
             var width = (float)(lane.Width ?? 3);
+            if (graph.DynamicAccess)
+            {
+                // A wide lane can prefer the reverse direction. Narrow lanes with no
+                // 'follows' run from -> to. Both-way and road-dependent lanes have no fixed arrow.
+                AddRibbon(path, width, RoadFill, LaneFlow.None, outgoingSurfaces, incomingLeftHalves);
+                if (lane.Follows.Length > 0 || (lane.Width != null && lane.Direction == 0))
+                    AddRoadMarkings(path);
+                else
+                {
+                    if (lane.Direction < 0) path.Reverse();
+                    AddRouteDirection(path, width, RoadMark);
+                }
+                continue;
+            }
             if (represented.Contains(lane.Id))
             {
                 // Fit includes the original approach to each split/merge even when
@@ -171,6 +201,18 @@ internal sealed class BuildingRoutingOverlay
             Include(p);
             var color = door.Use switch { "in" => DoorColor, "out" => OutboundColor, _ => RoadMark };
             Guides.Handles.Add(new(p + Lift, .60f, color, HandleShape.Diamond));
+            if (!graph.DynamicAccess) continue;
+            var inward = new Vector3((float)door.DirX, 0, (float)door.DirZ);
+            var right = Side(Vector3.Zero, inward) * (float)door.LaneOffset;
+            AddPort(p + right, door.Right);
+            AddPort(p - right, door.Left);
+            void AddPort(Vector3 point, string use)
+            {
+                Include(point);
+                var tint = use switch { "in" => DoorColor, "out" => OutboundColor, _ => RoadMark };
+                Guides.Handles.Add(new(point + Lift, .32f, tint, HandleShape.Square));
+                if (use != "variable") AddArrow(point + Lift, use == "in" ? inward : -inward, 1.6f, tint);
+            }
         }
     }
 

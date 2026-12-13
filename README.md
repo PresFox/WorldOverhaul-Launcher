@@ -30,8 +30,9 @@ The root script derives these paths from the checkout. On this workstation,
 `C:\projects` is a junction to `D:\projects`, so `-ShowPaths` reports the
 physical drive for the build and game directories. `-Configuration` selects
 `Debug`, `RelWithDebInfo` (default), or `Release`. The development install
-preserves game settings, component packages and Leon's installed BuildingEditor,
-buildingGraph and NativeViewer binaries.
+preserves game settings, component packages and the installed editor and viewer.
+Infrastructure alone supplies the selected game's `WorldOverhaul/include/buildingGraph.dll`.
+Both the hosted and standalone Building Editor load it on demand.
 
 ## Launcher release in _WODEV
 

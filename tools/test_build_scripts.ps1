@@ -124,7 +124,7 @@ function cmake {
     if ($arguments -contains '-S') {
         $source = [IO.Path]::GetFullPath((Argument-After $arguments '-S'))
         $build = [IO.Path]::GetFullPath((Argument-After $arguments '-B'))
-        Assert-True ($source -eq (Join-Path $checkout 'InjectorUpdater') -or $source -eq $checkout) 'Foreign CMake source requested'
+        Assert-True ($source -eq (Join-Path $checkout 'InjectorUpdater') -or $source -eq (Join-Path $checkout 'NativeViewer')) 'Foreign CMake source requested'
         Assert-OwnedOutput $build
         $launcherMockState.ConfiguredBuilds[$build] = $source
         Write-FixtureFile (Join-Path $build 'CMakeCache.txt') ('CMAKE_HOME_DIRECTORY:INTERNAL=' + $source)
@@ -133,6 +133,12 @@ function cmake {
         $configuration = Argument-After $arguments '--config'
         Assert-True $launcherMockState.ConfiguredBuilds.ContainsKey($build) 'Building a directory not configured in this test'
         $target = Argument-After $arguments '--target'
+        if ($launcherMockState.ConfiguredBuilds[$build] -eq (Join-Path $checkout 'NativeViewer')) {
+            Assert-Equal $target 'WorldOverhaulNativeViewer' 'The editor may only build the viewer helper'
+            Write-FixtureFile (Join-Path $build "$configuration/WorldOverhaul.NativeViewer.exe")
+            $global:LASTEXITCODE = 0
+            return
+        }
         Assert-Equal $target 'worldoverhaul_updater' 'Only local updater compilation is expected in publication tests'
         Write-FixtureFile (Join-Path $build "$configuration/worldoverhaul_updater.exe")
         if ($arguments -contains 'updater_test_parent') { Write-FixtureFile (Join-Path $build "$configuration/updater_test_parent.exe") }
@@ -302,6 +308,17 @@ try {
     }
     $fakeGame = Join-Path $fixtureRoot 'integration-game'
     Write-FixtureFile (Join-Path $fakeGame 'SOVIET64.exe') 'not executable'
+    Test-Case 'Building editor deployment leaves the installed Infrastructure graph unchanged' {
+        $build = Join-Path $evidenceRoot 'editor-build'
+        $output = Join-Path $evidenceRoot 'editor-output'
+        $destination = Join-Path $fakeGame 'WorldOverhaul'
+        $infrastructureGraph = Join-Path $destination 'include/buildingGraph.dll'
+        Write-FixtureFile $infrastructureGraph 'Owned by Infrastructure'
+        $graphHash = (Get-FileHash -LiteralPath $infrastructureGraph).Hash
+        & $building -Configuration Release -BuildRoot $build -OutputRoot $output -GameRoot $fakeGame -SkipChecks -Deploy | Out-Null
+        Assert-Equal (Get-FileHash -LiteralPath $infrastructureGraph).Hash $graphHash 'Editor replaced the Infrastructure graph'
+        Assert-Equal @(Get-ChildItem -LiteralPath $output -Recurse -File -Filter 'buildingGraph.dll').Count 0 'Editor bundled the Infrastructure graph'
+    }
     Write-FixtureFile (Join-Path $fakeGame 'WorldOverhaul/configuration.ini') "[package.example]`nbinary=bin/WorldOverhaul.dll`n"
     Test-Case 'Launcher deployment leaves legacy settings for first-run migration' {
         $runtime = Join-Path $fakeGame 'WorldOverhaul'
@@ -347,7 +364,8 @@ try {
         foreach ($entry in @($launcherMockState.Trace | Where-Object { $_.command -eq 'cmake' })) {
             Assert-True (!(@($entry.arguments | Where-Object { $_ -match '^(WorldOverhaulReleaseLatest|WorldOverhaulLoader|WorkshopManager|WorldOverhaul)$' }).Count)) 'A mod compilation target was requested'
             if ($entry.arguments -contains '-S') {
-                Assert-Equal ([IO.Path]::GetFullPath((Argument-After $entry.arguments '-S'))) (Join-Path $checkout 'InjectorUpdater') 'Unexpected CMake source tree'
+                $tree = [IO.Path]::GetFullPath((Argument-After $entry.arguments '-S'))
+                Assert-True ($tree -eq (Join-Path $checkout 'NativeViewer') -or $tree -eq (Join-Path $checkout 'InjectorUpdater')) 'Unexpected CMake source tree'
             }
         }
         Assert-Equal (Default-Hashes) $defaultsBefore 'Authored defaults changed across regression suite'

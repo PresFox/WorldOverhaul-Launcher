@@ -2,6 +2,7 @@ using System.Numerics;
 using Avalonia;
 using WorldOverhaul.BuildingEditor.Formats;
 using WorldOverhaul.BuildingEditor.Formats.Convert;
+using WorldOverhaul.BuildingEditor.Graphs;
 using WorldOverhaul.BuildingEditor.Viewport;
 
 namespace WorldOverhaul.BuildingEditor.Tests;
@@ -71,6 +72,14 @@ public static class BuildingEditorTests
             ("routing.directional-road-surfaces", BuildingRoutingOverlayTests.DirectionalSurfaces),
             ("routing.paired-through-aisles", BuildingRoutingOverlayTests.PairedThroughAisles),
             ("routing.shared-roads-and-spot-access", BuildingGraphLaneUsageTests.SharedRoadsAndSpotAccess),
+            ("routing.enhanced-discovery", BuildingGraphSidecarTests.Discovery),
+            ("routing.before-sync", InfrastructureGraphTests.MissingLibrary),
+            ("routing.infrastructure", () =>
+            {
+                if (string.IsNullOrWhiteSpace(gameRoot) || !File.Exists(BuildingGraphNative.LibraryPath(gameRoot)))
+                    throw new SkipCheckException("Infrastructure is not installed.");
+                InfrastructureGraphTests.NativeApi3(gameRoot);
+            }),
             ("routing.legacy-format-and-numbering", LegacyGraphTests.FormatAndNumbering),
             ("routing.legacy-ini-edits", LegacyGraphTests.IniEdits),
             ("routing.legacy-delete-and-renumber", LegacyGraphTests.DeleteAndRenumber),

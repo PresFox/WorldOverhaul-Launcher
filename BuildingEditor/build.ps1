@@ -16,6 +16,18 @@ $BuildRoot = Resolve-LauncherOutputPath $BuildRoot
 $target = Resolve-LauncherOutputPath $OutputRoot
 if ($Run -or $Deploy -or $GameRoot) { $GameRoot = Resolve-LauncherGameRoot $GameRoot }
 $exe = Join-Path $target 'buildingEditor.exe'
+# Retire only the former editor binary in our own reusable publication directory.
+# A custom output or an installed Infrastructure binary must never be cleaned up here.
+if ($target -eq [IO.Path]::GetFullPath((Join-Path $BuildRoot "publish/$Configuration"))) {
+    foreach ($directory in $target, (Join-Path $target 'include')) {
+        $stale = Join-Path (Resolve-LauncherOutputPath $directory) 'buildingGraph.dll'
+        if ((Test-Path -LiteralPath $stale -PathType Leaf) -and
+            !((Get-Item -LiteralPath $stale -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+            (Get-FileHash -LiteralPath $stale -Algorithm SHA256).Hash -eq 'DF5ABC6CD5C338D2B6DDEA588C858F90A9BA25C6B118FFC2E4F55203445E4847') {
+            Remove-Item -LiteralPath $stale
+        }
+    }
+}
 $nativeBuild = Resolve-LauncherOutputPath (Join-Path $BuildRoot 'native-viewer')
 cmake -S (Join-Path $launcherRoot 'NativeViewer') -B $nativeBuild -A x64 -DBUILD_TESTING=OFF
 if ($LASTEXITCODE -ne 0) { throw 'Native viewer configuration failed.' }
@@ -29,8 +41,11 @@ $helperDirectory = Join-Path $target 'include'
 New-Item -ItemType Directory -Force -Path $helperDirectory | Out-Null
 $helper = Join-Path $helperDirectory 'WorldOverhaul.NativeViewer.exe'
 Copy-Item -LiteralPath (Join-Path $nativeBuild "$Configuration/WorldOverhaul.NativeViewer.exe") -Destination $helper -Force
-$graphLibrary = Join-Path $helperDirectory 'buildingGraph.dll'
-Move-Item -LiteralPath (Join-Path $target 'buildingGraph.dll') -Destination $graphLibrary -Force
+foreach ($graph in 'buildingGraph.dll', 'include/buildingGraph.dll') {
+    if (Test-Path -LiteralPath (Join-Path $target $graph)) {
+        throw 'Use an empty editor output directory. Only Infrastructure may supply buildingGraph.dll.'
+    }
+}
 foreach ($stray in 'buildingEditor.pdb', 'buildingEditor.dll', 'WorldOverhaul.BuildingEditor.dll', 'WorldOverhaul.BuildingEditor.pdb') {
     if (Test-Path -LiteralPath (Join-Path $target $stray)) { throw "Publish left $stray beside the exe; the bundle must be a single file." }
 }
@@ -58,7 +73,6 @@ if ($Deploy) {
     $installedHelperDirectory = Resolve-LauncherOutputPath (Join-Path $destination 'include')
     New-Item -ItemType Directory -Path $installedHelperDirectory -Force | Out-Null
     Copy-Item -LiteralPath $helper -Destination (Join-Path $installedHelperDirectory 'WorldOverhaul.NativeViewer.exe') -Force
-    Copy-Item -LiteralPath $graphLibrary -Destination (Join-Path $installedHelperDirectory 'buildingGraph.dll') -Force
     $exe = Join-Path $destination 'buildingEditor.exe'
 }
 if ($Run) { Start-Process -FilePath $exe -ArgumentList $gameArguments }

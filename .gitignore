@@ -3,7 +3,6 @@
 /artifacts/
 *.exe
 *.dll
-!/NativeSupport/buildingGraph/win-x64/buildingGraph.dll
 *.lib
 *.exp
 *.pdb

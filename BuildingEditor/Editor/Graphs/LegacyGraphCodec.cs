@@ -1,36 +1,99 @@
-using System.Runtime.InteropServices;
+using System.Globalization;
 using System.Text;
 using System.Xml;
-using static WorldOverhaul.BuildingEditor.Graphs.BuildingGraphNative;
+using System.Xml.Linq;
+using WorldOverhaul.BuildingEditor.Document;
 
 namespace WorldOverhaul.BuildingEditor.Graphs;
 
-/// <summary>Reads the game's vehicle records and serializes the editable legacy format using buildingGraph.</summary>
+/// <summary>Reads and writes the editor's raw legacy routing records. Graph conversion and geometry
+/// belong to buildingGraph; this codec only persists the authored INI records and their sidecar.</summary>
 public static class LegacyGraphCodec
 {
-    static readonly string[] Uses = ["both", "in", "out"];
-    static readonly string[] BayKinds = ["service", "garage", "personal"];
-    static readonly string[] PointKinds = ["advanced", "stationEntry", "stationDetour", "parkingDetour"];
-
     public static LegacyGraphSnapshot Load(string path) => Read(File.ReadAllBytes(path));
 
-    public static LegacyGraphSnapshot Read(byte[] xml) => WithLibrary(() => ReadXml(xml));
-
-    static LegacyGraphSnapshot ReadXml(byte[] xml)
+    public static LegacyGraphSnapshot Read(byte[] xml)
     {
-        byte[] error = new byte[4096];
-        int status = wobg_read_legacy_xml(xml, (uint)xml.Length, out nint graph, error, (uint)error.Length);
-        Check(status, error);
+        ArgumentNullException.ThrowIfNull(xml);
         try
         {
-            // The C API exposes all records, but the building name is available only in the file header.
-            using var stream = new MemoryStream(xml);
-            using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
-            reader.MoveToContent();
-            return Snapshot(graph, reader.GetAttribute("building")!);
+            using var stream = new MemoryStream(xml, writable: false);
+            using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            var root = XDocument.Load(reader, LoadOptions.SetLineInfo).Root ?? throw new InvalidDataException("The legacy graph has no root element.");
+            RequireName(root, "buildingGraph");
+            Attributes(root, ["format", "building"], ["generator"]);
+            if (Required(root, "format") != "legacy") throw Error(root, "The root format must be 'legacy'.");
+            string building = Required(root, "building");
+            var doors = new List<LegacyGraphDoor>();
+            var bays = new List<LegacyGraphBay>();
+            var points = new List<LegacyGraphPoint>();
+            bool stationNotBlock = false, notFlip = false;
+            var sections = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var section in root.Elements())
+            {
+                if (!sections.Add(section.Name.LocalName)) throw Error(section, "<" + section.Name.LocalName + "> is given more than once.");
+                switch (section.Name.LocalName)
+                {
+                    case "rules":
+                        Attributes(section, ["stationNotBlock", "notFlip"], []);
+                        Empty(section);
+                        stationNotBlock = YesNo(section, "stationNotBlock");
+                        notFlip = YesNo(section, "notFlip");
+                        break;
+                    case "doors":
+                        Attributes(section, [], []);
+                        foreach (var item in section.Elements())
+                        {
+                            RequireName(item, "door");
+                            Attributes(item, ["index", "use", "allowPass", "x", "y", "z", "innerX", "innerY", "innerZ"], ["src"]);
+                            Empty(item);
+                            string use = Required(item, "use");
+                            if (use is not ("both" or "in" or "out")) throw Error(item, "door use must be both, in or out.");
+                            doors.Add(new(UInt(item, "index"), use, Point(item, "x", "y", "z"),
+                                Point(item, "innerX", "innerY", "innerZ"), YesNo(item, "allowPass"), Optional(item, "src")));
+                        }
+                        break;
+                    case "bays":
+                        Attributes(section, [], []);
+                        foreach (var item in section.Elements())
+                        {
+                            RequireName(item, "bay");
+                            Attributes(item, ["kind", "index"], ["src"]);
+                            string kind = Required(item, "kind");
+                            if (kind is not ("service" or "garage" or "personal")) throw Error(item, "bay kind must be service, garage or personal.");
+                            var children = item.Elements().ToArray();
+                            if (children.Length != 2 || children[0].Name.LocalName != "stop" || children[1].Name.LocalName != "turn")
+                                throw Error(item, "<bay> needs one <stop> followed by one <turn>.");
+                            var stop = children[0]; var turn = children[1];
+                            Attributes(stop, ["x", "y", "z"], []); Empty(stop);
+                            Attributes(turn, ["x", "y", "z"], []); Empty(turn);
+                            bays.Add(new(kind, UInt(item, "index"), Point(stop, "x", "y", "z"), Point(turn, "x", "y", "z"), Optional(item, "src")));
+                        }
+                        break;
+                    case "points":
+                        Attributes(section, [], []);
+                        foreach (var item in section.Elements())
+                        {
+                            RequireName(item, "point");
+                            Attributes(item, ["kind", "bay", "x", "y", "z"], ["src"]); Empty(item);
+                            string kind = Required(item, "kind");
+                            if (kind is not ("advanced" or "stationEntry" or "stationDetour" or "parkingDetour"))
+                                throw Error(item, "Unknown legacy route point kind '" + kind + "'.");
+                            string bayText = Required(item, "bay");
+                            int bay = bayText == "all" ? -1 : Int(item, "bay");
+                            if (bay < -1) throw Error(item, "A legacy route point bay must be 'all' or a non-negative index.");
+                            points.Add(new(kind, bay, Point(item, "x", "y", "z"), Optional(item, "src")));
+                        }
+                        break;
+                    default: throw Error(section, "Unknown legacy graph element <" + section.Name.LocalName + ">.");
+                }
+            }
+            var result = new LegacyGraphSnapshot(building, stationNotBlock, notFlip, doors, bays, points);
+            Validate(result);
+            return result;
         }
         catch (XmlException ex) { throw new InvalidDataException(ex.Message, ex); }
-        finally { wobg_free_legacy(graph); }
+        catch (FormatException ex) { throw new InvalidDataException("Invalid legacy graph number or attribute: " + ex.Message, ex); }
     }
 
     public static LegacyGraphSnapshot FromIni(string path)
@@ -42,123 +105,134 @@ public static class LegacyGraphCodec
         return FromIni(File.ReadAllBytes(fullPath), building);
     }
 
-    public static LegacyGraphSnapshot FromIni(byte[] ini, string building) => WithLibrary(() => WithScratchFile((file, nativeFile) =>
+    public static LegacyGraphSnapshot FromIni(byte[] ini, string building) =>
+        LegacyGraphIni.ReadRecords(BuildingText.Decode(ini), building);
+
+    public static byte[] Write(LegacyGraphSnapshot value)
     {
-        File.WriteAllBytes(file, ini);
-        byte[] notes = new byte[8192], error = new byte[4096];
-        int status = wobg_read_definition_ini(nativeFile, out nint graph, notes, (uint)notes.Length, error, (uint)error.Length);
-        Check(status, error);
-        try
+        ArgumentNullException.ThrowIfNull(value);
+        Validate(value);
+        using var stream = new MemoryStream();
+        var settings = new XmlWriterSettings { Encoding = new UTF8Encoding(false), Indent = true, IndentChars = "  ", NewLineChars = "\r\n", NewLineHandling = NewLineHandling.Replace, OmitXmlDeclaration = false };
+        using (var writer = XmlWriter.Create(stream, settings))
         {
-            var snapshot = Snapshot(graph, building);
-            if (notes[0] == 0) return snapshot;
-            string message = Message(notes, 0).TrimEnd();
-            EditorLog.Write($"Legacy road routing in {building}: {message}");
-            return snapshot with { IniReaderNotes = message };
-        }
-        finally { wobg_free_legacy(graph); }
-    }));
-
-    static LegacyGraphSnapshot Snapshot(nint graph, string building)
-    {
-        var counts = Initialize<LegacyCounts>();
-        var rules = Initialize<LegacyRules>();
-        Require(wobg_legacy_counts(graph, ref counts));
-        Require(wobg_legacy_rules(graph, ref rules));
-        return new(building, rules.StationNotBlock != 0, rules.NotFlip != 0,
-            Rows<LegacyDoor, LegacyGraphDoor>(graph, counts.Doors, wobg_legacy_door_at, r =>
-                new(r.Index, Uses[r.Use], r.Center, r.Inner, r.AllowPass != 0, Text(r.Source))),
-            Rows<LegacyBay, LegacyGraphBay>(graph, counts.Bays, wobg_legacy_bay_at, r =>
-                new(BayKinds[r.Kind], r.Index, r.Stop, r.Turn, Text(r.Source))),
-            Rows<LegacyPoint, LegacyGraphPoint>(graph, counts.Points, wobg_legacy_point_at, r =>
-                new(PointKinds[r.Kind], r.Bay, r.Position, Text(r.Source))));
-    }
-
-    public static byte[] Write(LegacyGraphSnapshot value) => WithLibrary(() => WriteXml(value));
-
-    static byte[] WriteXml(LegacyGraphSnapshot value)
-    {
-        Require(wobg_legacy_create(XmlConvert.VerifyXmlChars(value.Building), out nint graph));
-        try
-        {
-            var rules = Initialize<LegacyRules>();
-            rules.StationNotBlock = Convert.ToByte(value.StationNotBlock);
-            rules.NotFlip = Convert.ToByte(value.NotFlip);
-            Require(wobg_legacy_set_rules(graph, rules));
+            writer.WriteStartDocument();
+            writer.WriteStartElement("buildingGraph");
+            writer.WriteAttributeString("format", "legacy");
+            writer.WriteAttributeString("building", value.Building);
+            writer.WriteStartElement("rules");
+            writer.WriteAttributeString("stationNotBlock", YesNo(value.StationNotBlock));
+            writer.WriteAttributeString("notFlip", YesNo(value.NotFlip));
+            writer.WriteEndElement();
+            writer.WriteStartElement("doors");
             foreach (var door in value.Doors)
             {
-                var row = Initialize<LegacyDoor>();
-                row.Index = door.Index;
-                row.Use = Code(Uses, door.Use, "door use");
-                row.Center = door.Center;
-                row.Inner = door.Inner;
-                row.AllowPass = Convert.ToByte(door.AllowPass);
-                WithSource(door.Source, ptr => { row.Source = ptr; return wobg_legacy_add_door(graph, row); });
+                writer.WriteStartElement("door");
+                writer.WriteAttributeString("index", door.Index.ToString(CultureInfo.InvariantCulture));
+                writer.WriteAttributeString("use", door.Use);
+                writer.WriteAttributeString("allowPass", YesNo(door.AllowPass));
+                WritePoint(writer, "x", "y", "z", door.Center);
+                WritePoint(writer, "innerX", "innerY", "innerZ", door.Inner);
+                AttributeIf(writer, "src", door.Source);
+                writer.WriteEndElement();
             }
+            writer.WriteEndElement();
+            writer.WriteStartElement("bays");
             foreach (var bay in value.Bays)
             {
-                var row = Initialize<LegacyBay>();
-                row.Index = bay.Index;
-                row.Kind = Code(BayKinds, bay.Kind, "bay kind");
-                row.Stop = bay.Stop;
-                row.Turn = bay.Turn;
-                WithSource(bay.Source, ptr => { row.Source = ptr; return wobg_legacy_add_bay(graph, row); });
+                writer.WriteStartElement("bay");
+                writer.WriteAttributeString("kind", bay.Kind);
+                writer.WriteAttributeString("index", bay.Index.ToString(CultureInfo.InvariantCulture));
+                AttributeIf(writer, "src", bay.Source);
+                WritePointElement(writer, "stop", bay.Stop);
+                WritePointElement(writer, "turn", bay.Turn);
+                writer.WriteEndElement();
             }
+            writer.WriteEndElement();
+            writer.WriteStartElement("points");
             foreach (var point in value.Points)
             {
-                var row = Initialize<LegacyPoint>();
-                row.Kind = Code(PointKinds, point.Kind, "point kind");
-                row.Bay = point.Bay;
-                row.Position = point.Position;
-                WithSource(point.Source, ptr => { row.Source = ptr; return wobg_legacy_add_point(graph, row); });
+                writer.WriteStartElement("point");
+                writer.WriteAttributeString("kind", point.Kind);
+                writer.WriteAttributeString("bay", point.Bay < 0 ? "all" : point.Bay.ToString(CultureInfo.InvariantCulture));
+                WritePoint(writer, "x", "y", "z", point.Position);
+                AttributeIf(writer, "src", point.Source);
+                writer.WriteEndElement();
             }
-            return WithScratchFile((file, nativeFile) =>
-            {
-                byte[] error = new byte[4096];
-                Check(wobg_write_legacy(graph, nativeFile, error, (uint)error.Length), error);
-                var xml = File.ReadAllBytes(file);
-                // The construction API permits duplicate IDs. Validate the actual serialized result before publishing.
-                Check(wobg_read_legacy_xml(xml, (uint)xml.Length, out nint verified, error, (uint)error.Length), error);
-                wobg_free_legacy(verified);
-                return xml;
-            });
+            writer.WriteEndElement();
+            writer.WriteEndElement();
+            writer.WriteEndDocument();
         }
-        finally { wobg_free_legacy(graph); }
+        return stream.ToArray();
     }
 
-    static uint Code(string[] choices, string value, string field)
+    static void WritePointElement(XmlWriter writer, string name, GraphPoint value)
     {
-        int index = Array.IndexOf(choices, value);
-        return index >= 0 ? (uint)index : throw new InvalidDataException($"Unknown {field} '{value}'.");
+        writer.WriteStartElement(name);
+        WritePoint(writer, "x", "y", "z", value);
+        writer.WriteEndElement();
     }
 
-    static void WithSource(string source, Func<nint, int> add)
+    static void WritePoint(XmlWriter writer, string x, string y, string z, GraphPoint value)
     {
-        nint pointer = Marshal.StringToCoTaskMemUTF8(XmlConvert.VerifyXmlChars(source));
-        try { Require(add(pointer)); }
-        finally { Marshal.FreeCoTaskMem(pointer); }
+        writer.WriteAttributeString(x, Number(value.X));
+        writer.WriteAttributeString(y, Number(value.Y));
+        writer.WriteAttributeString(z, Number(value.Z));
     }
 
-    static void Check(int status, byte[] error)
+    static string Number(double value) => double.IsFinite(value) ? value.ToString("R", CultureInfo.InvariantCulture)
+        : throw new InvalidDataException("A legacy coordinate must be finite.");
+    static void Validate(LegacyGraphSnapshot graph)
     {
-        if (status != 0) throw new InvalidDataException(Message(error, status));
-    }
-
-    // INI reading and XML writing are file-based in the native API. Keep user paths on the .NET
-    // side and use an existing, exclusively named file so concurrent documents can never collide.
-    static T WithScratchFile<T>(Func<string, string, T> operation)
-    {
-        string file = Path.GetTempFileName();
-        try
+        if (string.IsNullOrWhiteSpace(graph.Building)) throw new InvalidDataException("The legacy graph needs a building name.");
+        var doorIndexes = new HashSet<uint>();
+        foreach (var door in graph.Doors)
         {
-            if (file.All(char.IsAscii) && file.Length < 260) return operation(file, file);
-            var path = new StringBuilder(32768);
-            uint size = GetShortPathNameW(file, path, (uint)path.Capacity);
-            return operation(file, size > 0 && size < path.Capacity ? path.ToString() : file);
+            if (!doorIndexes.Add(door.Index)) throw new InvalidDataException("Duplicate legacy door index " + door.Index + ".");
+            if (door.Use is not ("both" or "in" or "out")) throw new InvalidDataException("Unknown legacy door use '" + door.Use + "'.");
+            if (door.AllowPass && door.Use != "both") throw new InvalidDataException("Allow-pass doors must allow both directions.");
+            _ = Number(door.Center.X); _ = Number(door.Center.Y); _ = Number(door.Center.Z);
+            _ = Number(door.Inner.X); _ = Number(door.Inner.Y); _ = Number(door.Inner.Z);
         }
-        finally { File.Delete(file); }
+        var bayIndexes = new HashSet<(bool Service, uint Index)>();
+        foreach (var bay in graph.Bays)
+        {
+            if (bay.Kind is not ("service" or "garage" or "personal")) throw new InvalidDataException("Unknown legacy bay kind '" + bay.Kind + "'.");
+            if (!bayIndexes.Add((bay.Kind == "service", bay.Index))) throw new InvalidDataException("Duplicate legacy bay index " + bay.Index + ".");
+            _ = Number(bay.Stop.X); _ = Number(bay.Stop.Y); _ = Number(bay.Stop.Z);
+            _ = Number(bay.Turn.X); _ = Number(bay.Turn.Y); _ = Number(bay.Turn.Z);
+        }
+        foreach (var point in graph.Points)
+        {
+            if (point.Kind is not ("advanced" or "stationEntry" or "stationDetour" or "parkingDetour")) throw new InvalidDataException("Unknown legacy route point kind '" + point.Kind + "'.");
+            if (point.Bay < -1 || point.Bay >= 100) throw new InvalidDataException("A legacy route point must refer to all bays or a bay index from 0 to 99.");
+            _ = Number(point.Position.X); _ = Number(point.Position.Y); _ = Number(point.Position.Z);
+        }
     }
-
-    [DllImport("kernel32", ExactSpelling = true, CharSet = CharSet.Unicode)]
-    static extern uint GetShortPathNameW(string longPath, StringBuilder shortPath, uint capacity);
+    static void AttributeIf(XmlWriter writer, string name, string value) { if (!string.IsNullOrEmpty(value)) writer.WriteAttributeString(name, value); }
+    static string YesNo(bool value) => value ? "yes" : "no";
+    static bool YesNo(XElement item, string name) => Required(item, name) switch
+    {
+        "yes" => true, "no" => false, _ => throw Error(item, name + " must be yes or no.")
+    };
+    static GraphPoint Point(XElement item, string x, string y, string z) => new(Real(item, x), Real(item, y), Real(item, z));
+    static uint UInt(XElement item, string name) => uint.TryParse(Required(item, name), NumberStyles.None, CultureInfo.InvariantCulture, out uint value)
+        ? value : throw Error(item, name + " must be an unsigned integer.");
+    static int Int(XElement item, string name) => int.TryParse(Required(item, name), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int value)
+        ? value : throw Error(item, name + " must be an integer.");
+    static double Real(XElement item, string name) => double.TryParse(Required(item, name), NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && double.IsFinite(value)
+        ? value : throw Error(item, name + " must be a finite number.");
+    static string Required(XElement item, string name) => (string?)item.Attribute(name) ?? throw Error(item, "Missing '" + name + "'.");
+    static string Optional(XElement item, string name) => (string?)item.Attribute(name) ?? "";
+    static void RequireName(XElement item, string name) { if (item.Name != name) throw Error(item, "Expected <" + name + ">."); }
+    static void Empty(XElement item) { if (item.Elements().Any() || item.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value))) throw Error(item, "<" + item.Name.LocalName + "> must be empty."); }
+    static void Attributes(XElement item, string[] required, string[] optional)
+    {
+        var allowed = required.Concat(optional).ToHashSet(StringComparer.Ordinal);
+        foreach (var attribute in item.Attributes())
+            if (!attribute.IsNamespaceDeclaration && !allowed.Contains(attribute.Name.LocalName)) throw Error(item, "Unknown attribute '" + attribute.Name.LocalName + "'.");
+        foreach (string name in required) if (item.Attribute(name) == null) throw Error(item, "Missing '" + name + "'.");
+    }
+    static InvalidDataException Error(XObject item, string message) => new((item as IXmlLineInfo)?.HasLineInfo() == true
+        ? "line " + ((IXmlLineInfo)item).LineNumber.ToString(CultureInfo.InvariantCulture) + ": " + message : message);
 }

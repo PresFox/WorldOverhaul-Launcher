@@ -6,9 +6,9 @@ Start the editor with `gameDev/WorldOverhaul/buildingEditor.exe`. The launcher c
 
 | Source | What the editor can do |
 | --- | --- |
-| Building INI | Read road connections, service and parking bays, ordered waypoints and vehicle rules. Opening the building checks for companion files. An explicit click on **Routing** creates a missing legacy XML from the saved definition. |
+| Building INI | Read road connections, service and parking bays, ordered waypoints and vehicle rules. In **Legacy routing**, clicking **Routing** creates a missing legacy XML from the saved definition. In WorldOverhaul mode, **Infrastructure preview** converts the current draft in memory when the building has no enhanced file. |
 | Legacy XML | Show the authored records directly on the building. In a writable building, place a connection, bay or waypoint, move its endpoints, change a waypoint's type, order or bay assignment, and remove components. A waypoint can apply to all eligible bays. This format has no lane or junction record. |
-| Enhanced XML | Inspect authored lanes, junctions, elevations, entrances and per-bay routes. Select a bay to trace its arriving and leaving routes. Enhanced graphs and older format-1 graphs open in the read-only inspection view. |
+| Enhanced XML | Inspect Infrastructure lanes, ramps, door ports and bay entry and exit points. The game connects each vehicle to the lanes at runtime. Earlier graphs with fixed place nodes still show their per-bay routes. Both views are read-only. |
 
 New legacy files are called `wo_legacy_graph.xml` and sit beside the INI. An existing matching `<building>.legacy.xml` stays in use under its original name. In a shared stock directory the fixed-name file's building identity determines ownership. If another building owns the name, the editor reports the collision. A stock INI can remain read-only while its folder permits first-time XML creation.
 
@@ -16,7 +16,9 @@ On a writable building, edits accumulate in the document's undo history. **Save*
 
 ## Format and dependency boundaries
 
-The editor uses the x64 `buildingGraph.dll` shipped with the launcher. Its provenance identifies the source hashes, compiler, binary hash, supported formats and required exports. Preserve the supported legacy and enhanced readers when changing this dependency. The editor does not automatically convert native buildings to enhanced graphs. The original **WorldOverhaul road tools** panel has its own INI road and graph tokens. [Graph DLL provenance](../NativeSupport/buildingGraph/provenance.json) · [Road tool token format](../BuildingEditor/VEHICLE_GRAPH_FORMAT.md)
+Infrastructure installs the x64 `WorldOverhaul/include/buildingGraph.dll` for the selected game. Both hosts load it on demand for current XML, INI conversion, checks and lane sampling (API 3). The launcher and editor never build, publish or replace this library. If it is missing or incompatible, sync Infrastructure and select the graph again. The rest of the editor works before sync.
+
+`$INFRASTRUCTURE.ENHANCED_GRAPH` names a file beside the building INI. It takes precedence over older filename conventions. Current graphs use format 1 with bays. Older place-based XML and raw `format="legacy"` records predate that API. The editor reads those documents directly to preserve older content and editable source indices. It leaves Infrastructure’s cache alone. The **WorldOverhaul road tools** panel has separate INI tokens. [API binding](../BuildingEditor/Editor/Graphs/BuildingGraphNative.cs) · [Road tool token format](../BuildingEditor/VEHICLE_GRAPH_FORMAT.md)
 
 ## Development direction
 

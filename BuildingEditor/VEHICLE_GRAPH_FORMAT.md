@@ -1,8 +1,8 @@
 # WorldOverhaul road tools and their custom INI directives
 
 The **WorldOverhaul road tools** choice in Routing uses the directives described here.
-For **Legacy routing** and **Enhanced graph**, see the shared
-[buildingGraph format specification](../../src_experimental/building-graph/buildingGraph/GRAPH_FORMAT.md).
+For **Legacy routing**, **Enhanced graph** and **Infrastructure preview**, see
+[Building Editor routing](../docs/building-editor.md#what-routing-opens).
 
 > Moved here from the retired web tool (`tools\nmf_viewer\VEHICLE_GRAPH_FORMAT.md`) in phase 6.
 > "The viewer" below is this editor, and the behaviour it describes is implemented in
