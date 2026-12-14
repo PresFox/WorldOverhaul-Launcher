@@ -1,0 +1,46 @@
+# NativeViewer quick guide for asset reviews
+
+Run PowerShell from your own writable review folder. The viewer uses the installed
+C3D engine without starting the game. Run this setup once per batch, then choose
+the command for your asset. Replace the sample paths with your own.
+
+```powershell
+$game = 'D:\projects\_WODEV\gameDev'
+$viewer = "$game\WorldOverhaul\include\WorldOverhaul.NativeViewer.exe"
+$media = "$game\media_soviet"
+$out = Join-Path $PWD ("sheets-" + (Get-Date -Format 'yyyyMMdd-HHmmssfff'))
+```
+
+```powershell
+# Packaged vehicle with script.ini beside the NMF
+$wagon = "$media\trains\russian_vagon_covered"
+& $viewer --model "$wagon\main.nmf" "$wagon\material.mtl" --out "$out\wagon.png" | Write-Output
+
+# Loose vehicle export without script.ini
+& $viewer --model '.\main.nmf' '.\material.mtl' --model-shader vehicle --out "$out\export.png" | Write-Output
+
+# Building or prop
+& $viewer --model "$media\buildings\firestation.nmf" "$media\buildings\firestation.mtl" --out "$out\building.png" | Write-Output
+
+# Road surface
+& $viewer --road "$media\paths\road1_nolines.mtl" --out "$out\road.png" | Write-Output
+```
+
+**Check the result.** The viewer prints the completed PNG path and writes a matching
+JSON file. A model sheet has ten day views and one night view. A road sheet has
+three angles at dawn, day, dusk and night. A failed command returns exit code 1.
+
+**Check vehicle lettering.** A sibling `script.ini` with `$TYPE VEHICLETYPE_*`
+selects the game's vehicle shader and X mirror automatically. For a loose vehicle,
+keep `--model-shader vehicle` and leave the mesh and textures as authored.
+Verify `modelShaderProfile` is `vehicle` and `mirrorX` is `true` in the JSON.
+Buildings and props normally show `generic` and `false`.
+
+- Keep the NMF and MTL next to each other on the command line. Inserting
+  `--material` opens the interactive viewer.
+- `--out` and `--output` are equivalent. Use a fresh filename for each capture.
+  The viewer creates missing folders and protects existing PNG and JSON files.
+- The shared `c3d-viewer.html` beside the executable is the engine log.
+  Copy it into your review folder before the next run if you need it.
+
+[Full capture options and JSON fields](../NativeViewer/README.md#generate-a-road-or-model-sheet)

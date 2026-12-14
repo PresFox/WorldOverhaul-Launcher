@@ -1,5 +1,7 @@
 # Native C3D viewer
 
+[Quick guide for agents generating model and road sheets](native-viewer-sheets.md)
+
 The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer.exe`. The Windows x64 helper loads the selected game's `C3DDLL64.dll` and media. It can supply a live editor view or run a capture from the command line. Leon maintains the viewer and its Building Editor integration. [Viewer commands and examples](../NativeViewer/README.md)
 
 ## What the viewer owns
