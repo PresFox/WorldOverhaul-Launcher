@@ -1,5 +1,15 @@
 # NativeViewer status
 
+## Three-column model sheets (14 December 2026)
+
+The installed viewer generates 2000 × 2370 model sheets with three texture
+thumbnails, eleven views and the luminance table. Full material and lighting
+data remain in the JSON. Road sheets retain their fourth column. Both sheet
+smoke tests passed. The installed ER200 capture matched the previous eleven
+camera and lighting configurations. The RelWithDebInfo executable in
+`gameDev/WorldOverhaul/include` has SHA-256
+`9842924E1999C86890EE44C26C4A2059F59C8C7829A233F0AF33C8F28573B4B2`.
+
 ## Vehicle orientation, sheet paths and engine log (14 December 2026)
 
 Standalone models, `loadModel` and model sheets recognise a sibling `script.ini`
@@ -16,8 +26,6 @@ sheets. Models also accept a folder. Each engine start refreshes one
 so simultaneous viewers cannot append to each other's logs. Cross-volume
 builds and filesystems without hard links publish on exit.
 
-The RelWithDebInfo viewer is installed in `gameDev/WorldOverhaul/include`
-(SHA-256 `513A1AC14F590D63B98CF475BFAA872B1220C4121569B757BEBF0F2F1BC4626C`).
 Vehicle fixtures, installed catalogue checks, model and road sheet smoke
 tests and an overlapping viewer check passed. The installed viewer generated
 eleven-view sheets of the covered wagon and ER200 motor car. At identical

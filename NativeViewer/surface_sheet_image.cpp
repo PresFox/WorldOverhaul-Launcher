@@ -432,42 +432,16 @@ void SurfaceSheetImage::add_details(const updater::Json& material, const updater
     const Font title_font(21,FW_SEMIBOLD);
     const LONG cell_height=static_cast<LONG>(s.height+caption);
     if (s.model_sheet) {
-        const auto details=model_sheet_details(material,frames);
-        constexpr LONG material_y=header;
-        constexpr LONG row_gap=gutter;
-        const LONG row_step=cell_height+row_gap;
-        const LONG paired_height=2*cell_height+row_gap;
-        // Put every camera's HDR sample beside the last two renders, including
-        // the Night side sample. The right-hand panels use a named sample per phase.
-        const LONG spare_x=static_cast<LONG>(margin+2*(s.width+gutter));
-        const LONG spare_y=material_y+4*row_step;
+        // The last tile holds all eleven HDR samples. Full diagnostics stay in JSON.
+        const LONG spare_x=static_cast<LONG>(margin+(columns-1)*(s.width+gutter));
+        const LONG spare_y=header+render_rows*(cell_height+gutter);
         const LONG spare_width=static_cast<LONG>(s.width);
-        const auto luminance=layout_detail(s.canvas,fonts,details.luminance,
+        const auto luminance=layout_detail(s.canvas,fonts,model_sheet_luminance(frames),
             cell_height,spare_width-2*detail_padding,false);
         if (luminance.lanes!=1) throw std::length_error("Model sheet luminance must fit the last tile");
         draw_detail(s.canvas,{spare_x,spare_y,spare_x+spare_width,spare_y+cell_height},
             luminance,fonts,title_font,L"Luminance (measured / adapted)");
 
-        constexpr LONG lane_width=300;
-        const auto binding=layout_detail(s.canvas,fonts,details.material,cell_height,lane_width,false);
-        const auto daylight=layout_detail(s.canvas,fonts,details.lighting[0],paired_height,lane_width,false);
-        const auto nightlight=layout_detail(s.canvas,fonts,details.lighting[1],paired_height,lane_width,false);
-        const LONG lanes=static_cast<LONG>(std::max({binding.lanes,daylight.lanes,nightlight.lanes}));
-        const LONG panel_width=2*detail_padding+lanes*(lane_width+detail_lane_gap)-detail_lane_gap;
-        const unsigned old_width=s.sheet_width;
-        const LONG left=static_cast<LONG>(old_width-margin+gutter);
-        const auto new_width=static_cast<unsigned>(left+panel_width+margin);
-        s.canvas.extend_width(old_width,new_width,s.sheet_height);
-        s.sheet_width=new_width;
-        fill(s.canvas.dc,{static_cast<LONG>(old_width),0,static_cast<LONG>(new_width),header},RGB(0,0,0));
-        const LONG day_y=material_y+row_step;
-        const LONG night_y=material_y+3*row_step;
-        draw_detail(s.canvas,{left,material_y,left+panel_width,material_y+cell_height},
-            binding,fonts,title_font,L"Bound material");
-        draw_detail(s.canvas,{left,day_y,left+panel_width,day_y+paired_height},
-            daylight,fonts,title_font,details.lighting_titles[0]);
-        draw_detail(s.canvas,{left,night_y,left+panel_width,night_y+paired_height},
-            nightlight,fonts,title_font,details.lighting_titles[1]);
         GdiFlush();
         s.details_added=true;
         return;

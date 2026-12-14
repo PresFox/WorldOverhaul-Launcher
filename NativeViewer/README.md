@@ -132,7 +132,11 @@ an empty slot reads `Unassigned`. Road sheets show the native fallback textures
 for omitted specular and normal slots. Both commands support native
 texture paths and paths relative to the MTL.
 
-The top-right panel shows the submaterial used for the render. It reports the
+Model sheets are 2000 × 2370 pixels with three columns. The final tile lists
+measured and adapted luminance for all eleven views. The matching JSON retains
+the full material and lighting data.
+
+On road sheets the top-right panel shows the submaterial used for the render. It reports the
 values read from C3D, the bound textures and their GPU formats, sizes and mip
 counts. The sheet shows filenames, and the JSON keeps their paths. Unused slot
 numbers are grouped into ranges. Each lighting row shows

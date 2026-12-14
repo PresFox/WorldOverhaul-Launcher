@@ -1,5 +1,6 @@
 """Verify model-sheet framing, source paths, and distinct authored submaterials."""
 import argparse
+from itertools import groupby
 import json
 import math
 import os
@@ -28,8 +29,12 @@ DAY_RIGHT, ROOF_45, ROOF_90, NIGHT_RIGHT = 2, 8, 9, 10
 def photos(sheet):
     with Image.open(sheet) as image:
         x, y = tile_origin(4, 2)
-        assert image.format == "PNG" and image.width >= x + 640 and image.height == y + 400 + 42 + 24, (
+        assert image.format == "PNG" and image.size == (x + 640 + 24, y + 400 + 42 + 24), (
             image.format, image.size)
+        # The final cell holds all eleven HDR samples and the two phase labels.
+        table = image.crop((x, y + 40, x + 640, y + 442)).convert("L")
+        _, ink_rows = table.point(lambda value: 255 if value >= 135 else 0).getprojection()
+        assert sum(1 for present, _ in groupby(ink_rows) if present) >= len(POSES) + 2, "Missing luminance rows"
         tiles = []
         for index in range(len(POSES)):
             row, column = divmod(index, COLUMNS)
