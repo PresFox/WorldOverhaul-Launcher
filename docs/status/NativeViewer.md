@@ -1,5 +1,29 @@
 # NativeViewer status
 
+## Core world lights (14 December 2026)
+
+NativeViewer uses the selected installation's compiled Core effects for
+buildings, terrain, trees, roads and vehicles. The viewer's old road shader
+copy and its build step are gone. Without compatible Core effects the viewer
+can render a scene without world lights. [Inputs and limits](../../NativeViewer/README.md#world-lights)
+
+Saved building lamps and explicit point, spot and rectangular lights use
+Core's grid and depth atlas format. Buildings and foliage block light.
+The preview updates depth on scene changes, with a limit of 32,768 caster
+draws per rebuild. Vehicles receive light in the main pass. Road lamp decals
+remain separate. Terrain blocking and water lighting are pending Core support.
+
+The RelWithDebInfo viewer installed in `gameDev/WorldOverhaul/include` has
+SHA-256 `8EF6FEAA8A982BD1E8F1CBBB4AFF23180654CE0ADDA0CBD28EB815E30AC2ACE9`.
+All three new native tests passed. The optional installed-effects test found
+all seven Core effects and checked stale, missing and malformed inputs on
+disposable copies. The installed viewer passed the model and road sheet
+suites and the hidden tree lifecycle test with 42 types. The lighting suite
+verified day/night gating, underground mode, resize, mirrored buildings and
+foliage blocking in the editor frame stream. All 17 files in Core's shader
+cache retained their hashes. Standalone C3D 1.2.0.9 only. The game was not
+launched. Evidence is under `build/launcher/native-wl-a87be58/named-ini`.
+
 ## Three-column model sheets (14 December 2026)
 
 The installed viewer generates 2000 × 2370 model sheets with three texture

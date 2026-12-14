@@ -1,0 +1,46 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace native_viewer {
+
+enum class WorldLightShape { Spot, Rect, Point };
+
+struct WorldLight {
+    WorldLightShape shape{WorldLightShape::Point};
+    std::array<float, 3> position{}, direction{0, 0, 1}, up{0, 1, 0}, color{1, 1, 1};
+    float strength{1}, range{}, cone_angle{}, horizontal_angle{}, vertical_angle{};
+    bool always{};
+    bool operator==(const WorldLight&) const = default;
+};
+
+struct WorldLightFace {
+    std::array<float, 16> view_projection; // C3D row-vector layout
+    unsigned x, y, edge;
+};
+
+inline constexpr unsigned world_light_atlas_size = 4096;
+inline constexpr unsigned world_light_grid_cells = 128;
+inline constexpr unsigned world_light_grid_width = world_light_grid_cells * 2;
+inline constexpr unsigned world_light_grid_slots_per_cell = 8;
+inline constexpr unsigned world_light_row_texels = 10;
+inline constexpr unsigned world_light_row_floats = world_light_row_texels * 4;
+inline constexpr unsigned world_light_max_rows = 1024;
+
+struct WorldLightLayout {
+    std::vector<WorldLightFace> faces; // Table order, with point faces in +X, -X, +Y, -Y, +Z, -Z order.
+    std::vector<float> rows;           // WLLightTex: RGBA32_FLOAT, ten texels per light.
+    std::vector<std::uint16_t> grid;   // WLGridTex: RGBA16_UINT, two texels per cell.
+    std::array<float, 4> grid_params; // WL_Grid: origin X/Z, reciprocal cell size, grid cells.
+    unsigned count{};
+    bool has_always{};
+};
+
+// Positions and axes are authored in world space. Validation throws std::invalid_argument.
+void validate_world_light(const WorldLight& light);
+[[nodiscard]] WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, float focus_x, float focus_z);
+
+} // namespace native_viewer

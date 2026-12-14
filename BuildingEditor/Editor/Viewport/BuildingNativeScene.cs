@@ -72,8 +72,13 @@ internal sealed class BuildingNativeScene : IDisposable
             generated.Add(stagedModel);
             File.WriteAllBytes(stagedModel, NmfWriter.Write(model));
         }
+        // Staging separates the NMF from the saved model-space lamp definitions.
         return [new NativeViewerModelInstance("building", stagedModel, assets.Material, default,
-            TransientModel: true)];
+            TransientModel: true) {
+            BuildingDefinition = undergroundScene == null && File.Exists(building.IniPath)
+                && string.Equals(Path.GetExtension(building.IniPath), ".ini", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFullPath(building.IniPath) : null
+        }];
     }
 
     // Called after C3D acknowledges a replacement. The committed file remains available for

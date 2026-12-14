@@ -1,5 +1,6 @@
 #pragma once
 #include "shader_profile.h"
+#include "world_light_layout.h"
 #include "terrain_preset.h"
 #include "fog_policy.h"
 #include <cstdint>
@@ -73,6 +74,8 @@ struct ModelInstanceState {
     SceneVector axis_scale{1,1,1};
     // Editor snapshots replace their geometry on every cut or transform.
     bool transient_model{};
+    // The building editor stages meshes in a private folder, away from their INI.
+    std::string building_definition;
 };
 struct PickResult {
     std::string kind{"empty"}, id;
@@ -143,6 +146,8 @@ public:
     ModelShaderProfile model_shader_profile() const noexcept;
     void clear_model();
     void replace_model_instances(const std::vector<ModelInstanceState>& instances);
+    void replace_world_lights(std::vector<WorldLight> lights);
+    updater::Json world_light_status() const;
     std::vector<ModelInstanceState> model_instances() const;
     void clear_model_instances();
     void set_season(SceneSeason season);

@@ -36,6 +36,13 @@ keep `--model-shader vehicle` and leave the mesh and textures as authored.
 Verify `modelShaderProfile` is `vehicle` and `mirrorX` is `true` in the JSON.
 Buildings and props normally show `generic` and `false`.
 
+**Preview world lights.** A generic model reads saved `$WORLDLIGHT.LAMP`
+blocks from a sibling `building.ini`. For a test setup, add
+`--world-lights ".\lights.json"` to either sheet command. The file replaces
+the authored lights. Check `frames[].worldLights` in the output JSON for
+the active Core effects and whether the lamps lit that frame.
+[Example light file and requirements](../NativeViewer/README.md#world-lights)
+
 - Keep the NMF and MTL next to each other on the command line. Inserting
   `--material` opens the interactive viewer.
 - `--out` and `--output` are equivalent. Use a fresh filename for each capture.

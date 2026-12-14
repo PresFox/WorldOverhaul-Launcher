@@ -10,6 +10,7 @@ struct ID3D11Resource;
 
 namespace native_viewer {
 struct GraphicsSettings;
+class WorldLightRenderer;
 
 // One native device per helper process. Scenes borrow the engine and must be
 // destroyed before shutdown; the launcher never owns C3D objects across IPC.
@@ -30,6 +31,7 @@ public:
     HMODULE module() const noexcept;
     const GraphicsSettings& graphics_settings() const noexcept;
     void* create_shader(const char* relative_name);
+    WorldLightRenderer& world_lights() const;
     template<class Fn> Fn resolve(const char* decorated_name) const {
         const auto fn = GetProcAddress(module(), decorated_name);
         if (!fn) throw std::runtime_error(std::string("Missing C3D export: ") + decorated_name);

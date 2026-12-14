@@ -62,7 +62,10 @@ public sealed record NativeViewerModelInstance(string Id, string Model, string M
     NativeViewerVector Position, NativeViewerVector Rotation = default, bool MirrorX = false,
     NativeViewerModelShaderProfile ShaderProfile = NativeViewerModelShaderProfile.Generic,
     NativeViewerSeasonalMaterials? SeasonalMaterials = null, float Scale = 1, int MeshPart = -1,
-    NativeViewerVector? AxisScale = null, bool TransientModel = false);
+    NativeViewerVector? AxisScale = null, bool TransientModel = false)
+{
+    public string? BuildingDefinition { get; init; }
+}
 /// <summary>Native surface vertex with an explicit normal and tangent for rail and wire geometry.</summary>
 public readonly record struct NativeViewerSurfaceVertex(float X, float Y, float Z, float U, float V,
     float TangentX = 1, float TangentZ = 0, float NormalX = 0, float NormalY = 1, float NormalZ = 0, float TangentY = 0, float Alpha = 1);
@@ -417,6 +420,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
     static object ModelInstance(NativeViewerModelInstance instance) => new {
         id = instance.Id, model = Path.GetFullPath(instance.Model), material = Path.GetFullPath(instance.Material),
         position = Vector(instance.Position), rotation = Vector(instance.Rotation), mirrorX = instance.MirrorX, transientModel = instance.TransientModel,
+        buildingDefinition = instance.BuildingDefinition,
         shaderProfile = ModelShaderToken(instance.ShaderProfile), scale = instance.Scale,
         meshPart = instance.MeshPart, axisScale = Vector(instance.AxisScale ?? new NativeViewerVector(1, 1, 1)),
         seasonalMaterials = instance.SeasonalMaterials is { } seasonal ? new {

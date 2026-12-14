@@ -1,0 +1,203 @@
+#include "world_light_renderer.h"
+#include "world_light_trees.h"
+#include "engine_host.h"
+#include "../InjectorUpdater/src/json.h"
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+
+namespace native_viewer {
+namespace {
+using Microsoft::WRL::ComPtr;
+using SetVector=void(*)(void*,const char*,const float*);
+using SetResource=void(*)(void*,const char*,const void*);
+using GetHandle=const char*(*)(void*,const char*);
+struct Receiver {
+    std::string name;
+    void* effect;
+    const char *state, *grid, *rows, *cells, *atlas;
+    bool vehicle;
+};
+bool holds(const char* variable) {
+    if(!variable)return false;
+    const auto table=*reinterpret_cast<void* const* const*>(variable);
+    return table && table[3] && reinterpret_cast<bool(*)(const void*)>(table[3])(variable);
+}
+struct Texture {
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11ShaderResourceView> view;
+    void create(ID3D11Device* device,UINT width,UINT height,DXGI_FORMAT format,bool target=false) {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width=width;desc.Height=height;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+        desc.Format=format;
+        desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|(target?D3D11_BIND_RENDER_TARGET:0);
+        if(FAILED(device->CreateTexture2D(&desc,nullptr,&texture)) ||
+           FAILED(device->CreateShaderResourceView(texture.Get(),nullptr,&view)))
+            throw std::runtime_error("Cannot allocate world light texture");
+    }
+};
+struct Buffers {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    Texture rows, cells, atlas;
+    ComPtr<ID3D11RenderTargetView> clear_target;
+    std::unique_ptr<WorldLightDepth> depth;
+    explicit Buffers(ID3D11Resource* frame) {
+        frame->GetDevice(&device);
+        device->GetImmediateContext(&context);
+        rows.create(device.Get(),world_light_row_texels,world_light_max_rows,DXGI_FORMAT_R32G32B32A32_FLOAT);
+        cells.create(device.Get(),world_light_grid_width,world_light_grid_cells,DXGI_FORMAT_R16G16B16A16_UINT);
+        atlas.create(device.Get(),world_light_atlas_size,world_light_atlas_size,DXGI_FORMAT_R32_FLOAT,true);
+        if(FAILED(device->CreateRenderTargetView(atlas.texture.Get(),nullptr,&clear_target)))
+            throw std::runtime_error("Cannot clear world light atlas");
+    }
+};
+constexpr float off[4]{};
+}
+
+struct WorldLightRenderer::Impl {
+    EngineHost& host;
+    std::vector<Receiver> receivers;
+    void* building{};
+    void* trees{};
+    void* forest{};
+    SceneSeason season{};
+    unsigned tree_count{};
+    SetVector vector{};
+    SetResource resource{};
+    std::unique_ptr<Buffers> gpu;
+    std::vector<WorldLight> lights;
+    std::vector<WorldLightCaster> casters;
+    std::array<float,4> grid{},state{};
+    std::string error;
+    bool dirty{}, always{}, active{}, armed{};
+    unsigned published{};
+    float focus_x{},focus_z{};
+    explicit Impl(EngineHost& h):host(h){}
+
+    void bind(const Receiver& r, Buffers* b) const {
+        resource(r.effect,r.rows,b?b->rows.view.Get():nullptr);
+        resource(r.effect,r.cells,b?b->cells.view.Get():nullptr);
+        resource(r.effect,r.atlas,b?b->atlas.view.Get():nullptr);
+        if(b)vector(r.effect,r.grid,grid.data());
+    }
+    void rebuild(ID3D11Resource* frame) {
+        published=0;
+        tree_count=0;
+        error.clear();
+        if(lights.empty()) {
+            for(const auto& r:receivers)bind(r,nullptr);
+            gpu.reset();
+            return;
+        }
+        if(!building)throw std::runtime_error("Compatible Core world light shaders are unavailable");
+        if(!frame)throw std::runtime_error("World lights require a native frame texture");
+        const auto layout=build_world_light_layout(lights,focus_x,focus_z);
+        if(!layout.count)return;
+        if(!gpu)gpu=std::make_unique<Buffers>(frame);
+        const auto ctx=gpu->context.Get();
+        constexpr float far_depth[]{1.e9f,1.e9f,1.e9f,1.e9f};
+        ctx->ClearRenderTargetView(gpu->clear_target.Get(),far_depth);
+        // Only a compatible composed tree effect authorizes reading this
+        // version of the native forest. Keep tree pointers local to the draw.
+        std::vector<WorldLightCaster> combined;
+        if(trees && forest){
+            combined=read_world_light_trees(forest,season);
+            tree_count=static_cast<unsigned>(combined.size());
+            combined.insert(combined.end(),casters.begin(),casters.end());
+        }
+        if(!casters.empty() || tree_count){
+            if(!gpu->depth){
+                auto depth=std::make_unique<WorldLightDepth>();
+                depth->initialize(host,gpu->device.Get());
+                gpu->depth=std::move(depth);
+            }
+            gpu->depth->draw(ctx,gpu->atlas.texture.Get(),building,trees,layout,tree_count?combined:casters);
+        }
+        // Publish only after every admitted face was completed on this device.
+        const D3D11_BOX box{0,0,0,world_light_row_texels,layout.count,1};
+        ctx->UpdateSubresource(gpu->rows.texture.Get(),0,&box,layout.rows.data(),world_light_row_floats*sizeof(float),0);
+        ctx->UpdateSubresource(gpu->cells.texture.Get(),0,nullptr,layout.grid.data(),
+            world_light_grid_width*4*sizeof(std::uint16_t),0);
+        grid=layout.grid_params;
+        for(const auto& r:receivers)bind(r,gpu.get());
+        always=layout.has_always;
+        published=layout.count;
+    }
+};
+
+WorldLightRenderer::WorldLightRenderer(EngineHost& host):impl_(std::make_unique<Impl>(host)){}
+WorldLightRenderer::~WorldLightRenderer(){
+    end();
+    for(const auto& r:impl_->receivers)impl_->bind(r,nullptr);
+}
+bool WorldLightRenderer::attach(const std::string& name,void* effect) {
+    auto& s=*impl_;
+    for(const auto& r:s.receivers)if(r.effect==effect)return true;
+    auto get=reinterpret_cast<GetHandle>(GetProcAddress(s.host.module(),"?GetHandle@C3DAPI_D3D11_SHADERS@@UEAAPEBDPEBD@Z"));
+    s.vector=reinterpret_cast<SetVector>(GetProcAddress(s.host.module(),"?SetVector@C3DAPI_D3D11_SHADERS@@UEAAXPEBDPEBVC3DVECTOR4@@@Z"));
+    s.resource=reinterpret_cast<SetResource>(GetProcAddress(s.host.module(),"?SetResource@C3DAPI_D3D11_SHADERS@@QEAAXPEBDPEBX@Z"));
+    if(!get||!s.vector||!s.resource)return false;
+    Receiver r{name,effect,get(effect,"WL_State"),get(effect,"WL_Grid"),get(effect,"WLLightTex"),
+        get(effect,"WLGridTex"),get(effect,"WLAtlasTex"),name=="default_perpixel2.ini"};
+    for(const auto handle:{r.state,r.grid,r.rows,r.cells,r.atlas})if(!holds(handle))return false;
+    if(name=="default_perpixel.ini")s.building=effect;
+    if(name=="default_trees.ini")s.trees=effect;
+    s.vector(effect,r.state,off);
+    if(s.published)s.bind(r,s.gpu.get());
+    s.receivers.push_back(r);
+    return true;
+}
+void WorldLightRenderer::set_forest(void* native,SceneSeason season){
+    auto& s=*impl_;
+    s.forest=native;s.season=season;s.dirty=true;s.tree_count=0;s.published=0;s.armed=false;
+}
+void WorldLightRenderer::detach_forest(void* native){
+    if(impl_->forest==native)set_forest(nullptr,{});
+}
+void WorldLightRenderer::replace(std::vector<WorldLight> lights,std::vector<WorldLightCaster> casters){
+    auto& s=*impl_;
+    s.lights=std::move(lights);s.casters=std::move(casters);
+    s.dirty=true;s.published=0;s.tree_count=0;s.armed=false;s.error.clear();
+}
+void WorldLightRenderer::begin(ID3D11Resource* frame,float x,float z,float darkness,bool enabled){
+    auto& s=*impl_;
+    s.armed=false;
+    if(!enabled)return;
+    // Keep the grid stable during small camera movements and sheet poses.
+    if(s.dirty || (!s.lights.empty() && (std::abs(x-s.focus_x)>512.f || std::abs(z-s.focus_z)>512.f))){
+        s.dirty=false;s.focus_x=x;s.focus_z=z;
+        try {s.rebuild(frame);}
+        catch(const std::exception& e){s.error=e.what();std::cerr<<"World lights disabled: "<<s.error<<'\n';}
+    }
+    if(!s.published || (!s.always && darkness<=0))return;
+    s.state={1.f,std::clamp(darkness,0.f,1.f),1.f/world_light_atlas_size,0.f};
+    s.active=s.armed=true;
+    for(const auto& r:s.receivers)if(!r.vehicle)s.vector(r.effect,r.state,s.state.data());
+}
+void WorldLightRenderer::vehicle(bool enable){
+    auto& s=*impl_;
+    if(s.active)for(const auto& r:s.receivers)if(r.vehicle)s.vector(r.effect,r.state,enable?s.state.data():off);
+}
+void WorldLightRenderer::end(){
+    auto& s=*impl_;
+    if(s.active)for(const auto& r:s.receivers)s.vector(r.effect,r.state,off);
+    s.active=false;
+}
+updater::Json WorldLightRenderer::status()const{
+    using updater::Json;
+    const auto& s=*impl_;
+    auto result=Json::Object(), effects=Json::Array();
+    for(const auto& r:s.receivers)effects.push(Json::String(r.name));
+    result.set("effects",std::move(effects));
+    result.set("requested",Json::Integer(static_cast<int>(s.lights.size())));
+    result.set("published",Json::Integer(s.published));
+    result.set("buildings",Json::Integer(static_cast<int>(s.casters.size())));
+    result.set("trees",Json::Integer(s.tree_count));
+    result.set("armed",Json::Bool(s.armed));
+    result.set("error",Json::String(s.error));
+    return result;
+}
+}

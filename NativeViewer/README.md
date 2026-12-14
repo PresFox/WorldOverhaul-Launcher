@@ -335,8 +335,8 @@ Rendering puts biased road strips before generic/sleeper meshes and
 infrastructure/vehicle structures, then metal rail profiles/wires, non-biased
 deck/ballast surfaces, then fading flat ribbons. Layers of the same pass retain
 submission order. Native noise, shadow maps and winter terrain-mask resources
-are bound for the techniques which use them. The viewer bundles Infrastructure's
-`world_overhaul_road.ini` as a compiled effect. Its dry `Bump` and `BumpBias`
+are bound for the techniques which use them. The viewer loads Core's staged
+Infrastructure road effect from the selected game. Its dry `Bump` and `BumpBias`
 passes sample the diffuse, specular and tangent-space normal maps from material
 slots 0, 1 and 2. Editor previews and road sheets use the effect regardless of
 Core's enhanced scenery setting.
@@ -348,6 +348,61 @@ a caller-owned assembly. The other collections remain available for composition.
 Managed `NativeViewerClient` exposes typed profiles, vertices, instances and
 replacement/clear methods. This provides rendering support; complete railway
 and bridge definition-to-geometry builders are separate from these commands.
+
+## World lights
+
+The viewer reads the selected installation's compiled effects in
+`WorldOverhaul/cache/core/shaders` at engine startup. That includes the road
+effect Core prepares for Infrastructure. After a Core shader refresh, restart
+the viewer to pick up the new effects. The viewer never writes to that cache.
+It checks the C3D 1.2.0.9 and stock effect fingerprints, generated text,
+compiled files and lighting variables. Unsupported or incomplete installations
+can still preview assets with stock effects. For roads the fallback uses the
+installed Infrastructure source when available. These fallbacks have no
+world lights. The viewer ships no copies of the lighting or road shaders.
+
+Generic models with a sibling `building.ini` read saved `$WORLDLIGHT.LAMP`
+blocks through `$WORLDLIGHT.LAMP_ADD`. The Building Editor sends the original
+INI path as `buildingDefinition` on its staged model instance, including
+named files under `buildings_types`. Lights follow the model's transform.
+Buildings and seasonal tree meshes block light, using the material's alpha
+cutout. Vehicle draws receive light only in the main pass.
+Existing road lamp glows and projected decals keep their own settings.
+
+For a controlled preview, pass `--world-lights <file.json>` on a model or road
+sheet, or on a regular viewer command. IPC accepts the same payload with
+`command` set to `replaceWorldLights`. An explicit list replaces the authored
+lights for the session. An empty list turns them off. An invalid replacement
+leaves the previous list in place.
+
+```json
+{
+  "lights": [
+    {
+      "shape": "point", "mode": "night",
+      "position": { "x": 4, "y": 13, "z": 0 },
+      "color": { "r": 1, "g": 0.65, "b": 0.32 },
+      "strength": 3, "range": 12
+    }
+  ]
+}
+```
+
+Coordinates are world metres. Flat preview ground is at Y = 10. Colour is
+linear RGB from 0 to 1, strength is 0 to 100 and range is above 0 up to 200 m.
+`night` follows the viewer clock's darkness. `always` also lights daytime
+frames and `off` skips the lamp. A `spot` requires a `direction` XYZ vector
+and `coneAngle`. A `rect` requires `direction`, a nonparallel `up` vector,
+`horizontalAngle` and `verticalAngle`. Angles are full angles in degrees
+between 0 and 180, exclusive.
+
+Inspect `worldLights` in `getState` or each captured frame's JSON. It reports
+the requested and published counts, whether lighting was armed in the last
+draw, the effects in use, caster counts and any error. The preview rebuilds
+lamp depth maps when the scene changes. Atlas capacity and the eight-light
+limit per grid cell can affect dense scenes. Underground previews disable
+world lights. Terrain receives light. Terrain occlusion and water lighting
+are outside this version.
 
 ## Water and terrain presets
 

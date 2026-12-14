@@ -5,6 +5,8 @@
 #include "capture_weather.h"
 #include "terrain_border.h"
 #include "engine_host.h"
+#include "world_light_renderer.h"
+#include "world_light_source.h"
 #include "enhanced_visuals.h"
 #include "graphics_settings.h"
 #include "time_of_day.h"
@@ -145,6 +147,55 @@ struct TerrainScene::Impl {
     struct ModelResource { void* mesh{}; ModelBounds bounds{}; std::string model, material; void* base_material{}; bool mirror_baked{}; };
     struct ModelInstance { ModelInstanceState state; ModelResource resource; std::array<void*,3> seasonal_materials{}; ModelBounds bounds{}; };
     std::vector<ModelInstance> instances;
+    void* model_material{};
+    std::optional<std::vector<WorldLight>> explicit_lights;
+    bool lamps_dirty{true};
+    std::string lit_prefix;
+
+    static std::array<float,16> instance_matrix(const ModelInstance& instance) {
+        const auto& p=instance.state;
+        const bool mirrored=p.mirror_x&&!instance.resource.mirror_baked;
+        const auto scale=mul(p.axis_scale,p.scale);
+        const auto x=rotate({mirrored?-scale.x:scale.x,0,0},p.rotation),y=rotate({0,scale.y,0},p.rotation),z=rotate({0,0,scale.z},p.rotation);
+        return {x.x,x.y,x.z,0,y.x,y.y,y.z,0,z.x,z.y,z.z,0,p.position.x,p.position.y,p.position.z,1};
+    }
+    void update_lamps(std::string_view prefix) {
+        if(!lamps_dirty && prefix==lit_prefix)return;
+        auto lights=explicit_lights.value_or(std::vector<WorldLight>{});
+        std::vector<WorldLightCaster> casters;
+        std::map<std::filesystem::path,std::vector<WorldLight>> definitions;
+        const auto place=[&](const std::string& path, const ModelBounds& local, WorldLightCaster caster,const std::string& definition={}){
+            const auto ini=definition.empty()?std::filesystem::u8path(path).parent_path()/"building.ini":std::filesystem::u8path(definition);
+            std::error_code ec;
+            if(!std::filesystem::is_regular_file(ini,ec))return; // A generic prop isn't a building.
+            if(!explicit_lights){
+                auto [it,inserted]=definitions.try_emplace(ini);
+                if(inserted)it->second=read_building_lights(ini);
+                append_placed_lights(lights,it->second,caster.matrix);
+            }
+            // Transform the NMF bounds with the same basis as the visible node.
+            const auto& a=local.minimum;
+            const auto& b=local.maximum;
+            const auto& m=caster.matrix;
+            for(unsigned i=0;i<3;++i){
+                caster.center[i]=m[12+i]+.5f*((a.x+b.x)*m[i]+(a.y+b.y)*m[4+i]+(a.z+b.z)*m[8+i]);
+                caster.extent[i]=.5f*((b.x-a.x)*std::abs(m[i])+(b.y-a.y)*std::abs(m[4+i])+(b.z-a.z)*std::abs(m[8+i]));
+            }
+            casters.push_back(caster);
+        };
+        if(model && model_profile==ModelShaderProfile::Generic && prefix.empty())
+            place(model_file,*bounds,{model,model_material,{1,0,0,0,0,1,0,0,0,0,1,0,0,preview_ground_elevation,0,1}});
+        for(const auto& instance:instances){
+            const auto& p=instance.state;
+            if(p.shader_profile!=ModelShaderProfile::Generic || !p.id.starts_with(prefix))continue;
+            const auto material=instance.seasonal_materials[static_cast<std::size_t>(season)];
+            place(instance.resource.model,instance.bounds,{instance.resource.mesh,material?material:instance.resource.base_material,
+                instance_matrix(instance),p.mirror_x&&!instance.resource.mirror_baked,p.mesh_part},p.building_definition);
+        }
+        host->world_lights().replace(std::move(lights),std::move(casters));
+        lit_prefix=prefix;
+        lamps_dirty=false;
+    }
     TerrainBorder border;
     ModelResource border_stripe, border_emblem;
     // C3D owns managed meshes until EngineHost shutdown; reuse them across preview replacements.
@@ -393,6 +444,13 @@ struct TerrainScene::Impl {
             auto parameter=virtual_call<const char*(*)(void*,const char*)>(effect,0x50)(effect,"EMISSIVE_Window");
             fn<void(*)(void*,const char*,const float*)>("?ShaderSetVector@C3D_MIDDLEPOINT@@QEAAXPEBDPEBVC3DVECTOR4@@@Z")(host->middlepoint(),parameter,emission.data());
         }
+        // The vehicle reflection pass shares BumpEnviro with the main pass.
+        // Keep this receiver off outside the actual vehicle draw.
+        struct VehicleLightScope {
+            WorldLightRenderer* lights;
+            ~VehicleLightScope(){if(lights)lights->vehicle(false);}
+        } scope{vehicle&&!caster&&!reflection?&host->world_lights():nullptr};
+        if(scope.lights)scope.lights->vehicle(true);
         const auto passes=virtual_call<unsigned(*)(void*)>(effect,0x30)(effect);
         for(unsigned p=0;p<passes;p++){
             virtual_call<void(*)(void*,unsigned,int)>(effect,0x40)(effect,p,-1);
@@ -426,11 +484,9 @@ struct TerrainScene::Impl {
             fn<Ctor>("??0C3D_NODE@@QEAA@XZ")(transformed);
             const auto& p=instance.state;
             const bool node_mirrored=p.mirror_x&&!instance.resource.mirror_baked;
-            const auto scale=mul(p.axis_scale,p.scale);
-            const auto x=rotate({node_mirrored?-scale.x:scale.x,0,0},p.rotation),y=rotate({0,scale.y,0},p.rotation),z=rotate({0,0,scale.z},p.rotation);
-            alignas(16) const float matrix[]{x.x,x.y,x.z,0,y.x,y.y,y.z,0,z.x,z.y,z.z,0,p.position.x,p.position.y,p.position.z,1};
+            alignas(16) const auto matrix=instance_matrix(instance);
             const Vec3 zero{};
-            fn<void(*)(void*,const float*,bool,bool,bool,const Vec3*)>("?CreateFromMatrix@C3D_NODE@@QEAAXVC3DMATRIX@@_N11VC3DVECTOR3@@@Z")(transformed,matrix,true,true,true,&zero);
+            fn<void(*)(void*,const float*,bool,bool,bool,const Vec3*)>("?CreateFromMatrix@C3D_NODE@@QEAAXVC3DMATRIX@@_N11VC3DVECTOR3@@@Z")(transformed,matrix.data(),true,true,true,&zero);
             // The C3D material is mesh-wide, not node-owned. Bind for every draw
             // so shared mesh instances can use independent material sets safely.
             const auto seasonal=instance.seasonal_materials[static_cast<std::size_t>(season)];
@@ -990,6 +1046,11 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         s.shadows.end();
         s.update_camera();
     }
+    s.update_lamps(instance_prefix);
+    auto& lamps=s.host->world_lights();
+    struct EndLighting { WorldLightRenderer& lamps; ~EndLighting(){lamps.end();} } end_lighting{lamps};
+    lamps.begin(frame_device_resource(),s.position.x,s.position.z,s.clock.darkness,
+        !s.underground_enabled&&(!footpath_icon||include_photo_lights));
     s.fn<void(*)(void*,void*,void*)>("?BeginNormal@C3D_POSTEFFECT@@QEAAXPEAVC3D_TIMER@@PEAVC3D_LIGHTING@@@Z")(s.post,s.timer,s.lighting);
     if(s.environment.sky){
     s.shader(s.sky_shader,s.transitioning()?"BasicTransition":"Basic");
@@ -1082,6 +1143,7 @@ updater::Json TerrainScene::capture_lighting() const {
     const auto& target=s.endpoint_files[static_cast<size_t>(s.clock.destination)];
     auto result=record(s.lighting,true,*s.rendered_preview_fog,s.loaded_weather,target,s.clock.factor);
     result.set("darkness",Json::Number(s.clock.darkness));
+    result.set("worldLights",s.host->world_lights().status());
     auto fade=capture_weather_fade(*s.host);
     if (!fade.is_null()) result.set("fade",std::move(fade));
     auto post=capture_post_effect(*s.host,s.post);
@@ -1224,6 +1286,7 @@ void TerrainScene::load_model(const std::string& model_path,const std::string& m
     auto& s=*impl_;s.prepare_profile(profile);
     const auto resource=s.load_resource(model_path,material_path,profile==ModelShaderProfile::Vehicle);
     s.model=resource.mesh;s.bounds=resource.bounds;s.model_file=resource.model;s.material_file=resource.material;s.model_profile=profile;
+    s.model_material=resource.base_material;s.lamps_dirty=true;
 }
 ModelShaderProfile TerrainScene::model_shader_profile()const noexcept{return impl_->model_profile;}
 ModelBounds TerrainScene::place_material_preview_model(const std::filesystem::path& path,void* material,ModelShaderProfile profile){
@@ -1247,6 +1310,7 @@ ModelBounds TerrainScene::place_material_preview_model(const std::filesystem::pa
     const auto position=instance.state.position;
     const ModelBounds world{add(bounds.minimum,position),add(bounds.maximum,position)};
     s.instances.assign(1,instance);
+    s.lamps_dirty=true;
     return world;
 }
 void TerrainScene::replace_model_instances(const std::vector<ModelInstanceState>& instances){
@@ -1291,6 +1355,15 @@ void TerrainScene::replace_model_instances(const std::vector<ModelInstanceState>
         candidate.push_back({p,resource,variants,s.selected_bounds(resource,p.mesh_part)});
     }
     s.instances.swap(candidate);
+    s.lamps_dirty=true;
+}
+void TerrainScene::replace_world_lights(std::vector<WorldLight> lights){
+    impl_->explicit_lights=std::move(lights);
+    impl_->lamps_dirty=true;
+}
+updater::Json TerrainScene::world_light_status()const{
+    if(impl_->lamps_dirty)impl_->update_lamps({});
+    return impl_->host->world_lights().status();
 }
 std::vector<ModelInstanceState> TerrainScene::model_instances()const{
     std::vector<ModelInstanceState> result;result.reserve(impl_->instances.size());
@@ -1302,7 +1375,7 @@ void TerrainScene::set_flat_ground(bool enabled){
     // disabling this legacy flag must not erase a selected river or coastline.
     if(enabled)set_terrain_preset(TerrainPreset::Flat);
 }
-void TerrainScene::clear_model_instances(){impl_->instances.clear();}
+void TerrainScene::clear_model_instances(){impl_->instances.clear();impl_->lamps_dirty=true;}
 void TerrainScene::set_season(SceneSeason season){
     if(season!=SceneSeason::Grow&&season!=SceneSeason::Harvest&&season!=SceneSeason::Winter)
         throw std::invalid_argument("Invalid scene season");
@@ -1317,6 +1390,7 @@ void TerrainScene::set_season(SceneSeason season){
             throw;
         }
     }
+    if(s.season!=season)s.lamps_dirty=true;
     s.season=season;
 }
 SceneSeason TerrainScene::season()const noexcept{return impl_->season;}
@@ -1343,7 +1417,7 @@ std::optional<SceneVector> TerrainScene::model_instance_forward(std::string_view
     if(instance==impl_->instances.end())return std::nullopt;
     return rotate({0,0,1},instance->state.rotation);
 }
-void TerrainScene::clear_model(){impl_->model=nullptr;impl_->bounds.reset();impl_->model_file.clear();impl_->material_file.clear();impl_->model_profile=ModelShaderProfile::Generic;}
+void TerrainScene::clear_model(){impl_->model=nullptr;impl_->model_material=nullptr;impl_->lamps_dirty=true;impl_->bounds.reset();impl_->model_file.clear();impl_->material_file.clear();impl_->model_profile=ModelShaderProfile::Generic;}
 std::optional<ModelBounds> TerrainScene::model_bounds()const{
     auto bounds=impl_->bounds;
     if(bounds){bounds->minimum.y+=preview_ground_elevation;bounds->maximum.y+=preview_ground_elevation;}
@@ -1474,6 +1548,7 @@ void TerrainScene::shutdown() noexcept {
     s.terrain_masks.clear();
     s.materials.clear();
     s.model=nullptr;s.endpoint_count=0;s.endpoint_files={};s.loaded_weather.clear();
+    s.model_material=nullptr;s.lamps_dirty=true;
     s.model_shader=s.infrastructure_shader=s.debug_shader=s.model_noise=s.winter_snow=s.vehicle_glass=nullptr;
     s.rendered_preview_fog.reset();
     s.host=nullptr;s.post_created=s.sky_created=s.terrain_created=s.terrain_initialized=s.lighting_created=false;

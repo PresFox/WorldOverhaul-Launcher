@@ -1,6 +1,5 @@
 #include "road_layer.h"
 #include "capture_material.h"
-#include "road_shader.h"
 #include "native_shadow.h"
 #include "engine_host.h"
 #include "enhanced_visuals.h"
@@ -292,7 +291,7 @@ SheetMaterial RoadLayer::load_sheet_material(const std::filesystem::path& materi
 void RoadLayer::initialize(EngineHost& host){
     auto& s=*impl_;if(s.host)throw std::runtime_error("Road layer already initialized");s.host=&host;
     try{
-        s.shader=load_road_shader(host,s.staging_directory);
+        s.shader=host.create_shader("world_overhaul_road.ini");
         s.format=s.fn<void*(*)(void*,const char*)>("?CreateManagedVertexFormat@C3D_MIDDLEPOINT@@QEAAPEAVC3DAPI_VERTFORMAT@@PEBD@Z")(host.middlepoint(),("ViewerRoad"+std::to_string(++serial)).c_str());
         if(!s.format)throw std::runtime_error("Cannot allocate road vertex format");
         s.fn<void(*)(void*,short,short)>("?CreateStart@C3DAPI_VERTFORMAT@@QEAAXFF@Z")(s.format,1,5);

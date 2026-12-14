@@ -270,6 +270,43 @@ Json environment_json(const native_viewer::EnvironmentState& value){
     result.set("weather",Json::String(value.weather));result.set("shadows",Json::Bool(value.shadows));return result;
 }
 native_viewer::SceneVector vector_value(const Json& j){return {number(j,"x"),number(j,"y"),number(j,"z")};}
+std::vector<native_viewer::WorldLight> world_lights_value(const Json& request){
+    using namespace native_viewer;
+    const auto& values=request.at("lights");
+    if(!values.is_array() || values.items().size()>world_light_max_rows)
+        throw std::invalid_argument("lights must be an array of at most 1024 world lights");
+    const auto xyz=[](const Json& value){
+        const auto v=vector_value(value);
+        return std::array<float,3>{v.x,v.y,v.z};
+    };
+    std::vector<WorldLight> lights;
+    for(const auto& item:values.items()){
+        WorldLight light;
+        const auto shape=item.string_at("shape");
+        if(shape=="spot"){
+            light.shape=WorldLightShape::Spot;
+            light.cone_angle=number(item,"coneAngle");
+        }else if(shape=="rect"){
+            light.shape=WorldLightShape::Rect;
+            light.horizontal_angle=number(item,"horizontalAngle");
+            light.vertical_angle=number(item,"verticalAngle");
+            light.up=xyz(item.at("up"));
+        }else if(shape!="point")throw std::invalid_argument("World light shape must be point, spot or rect");
+        if(shape!="point")light.direction=xyz(item.at("direction"));
+        light.position=xyz(item.at("position"));
+        const auto& color=item.at("color");
+        light.color={number(color,"r"),number(color,"g"),number(color,"b")};
+        light.range=number(item,"range");
+        light.strength=number(item,"strength");
+        const auto mode=item.find("mode")?item.string_at("mode"):"night";
+        if(mode!="always" && mode!="night" && mode!="off")
+            throw std::invalid_argument("World light mode must be always, night or off");
+        light.always=mode=="always";
+        validate_world_light(light);
+        if(mode!="off")lights.push_back(light);
+    }
+    return lights;
+}
 std::string existing_asset(const Json& j,const char* name){
     const auto value=j.string_at(name);const auto path=std::filesystem::u8path(value);
     if(value.empty()||!path.is_absolute()||!std::filesystem::is_regular_file(path))
@@ -284,6 +321,11 @@ native_viewer::ModelInstanceState model_instance_value(const Json& j){
     if(auto v=j.find("rotation"))p.rotation=vector_value(*v);
     if(auto v=j.find("mirrorX"))p.mirror_x=v->as_bool();
     if(auto v=j.find("transientModel"))p.transient_model=v->as_bool();
+    if(auto v=j.find("buildingDefinition");v&&!v->is_null()){
+        p.building_definition=existing_asset(j,"buildingDefinition");
+        if(_wcsicmp(std::filesystem::u8path(p.building_definition).extension().c_str(),L".ini")!=0)
+            throw std::invalid_argument("buildingDefinition must point to a building INI");
+    }
     if(j.find("scale"))p.scale=number(j,"scale");
     if(auto v=j.find("meshPart")){if(!v->is_integer()||v->as_int64()< -1||v->as_int64()>65535)throw std::invalid_argument("Invalid mesh part");p.mesh_part=static_cast<int>(v->as_int64());}
     if(auto v=j.find("axisScale");v&&!v->is_null())p.axis_scale=vector_value(*v);
@@ -466,13 +508,13 @@ constexpr auto sheet_usage =
     "Use --road <material.mtl> --name <comparison> for road comparison shots, "
     "or --road <material.mtl> [--out <sheet.png>] or --model <file.nmf> <file.mtl> "
     "[--model-shader vehicle|generic] [--out <sheet.png or folder>] [--game-root <directory>]. "
-    "--output is an alias for --out. "
+    "--output is an alias for --out. Both sheets accept --world-lights <file.json>. "
     "Road sheets accept --road-heading <degrees>, --no-divider for adjoining lanes, and --no-lights to omit streetlights.";
 }
 
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     int argc=0;LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);
-    std::filesystem::path diagnostic_path;
+    std::filesystem::path diagnostic_path,world_lights_file;
     std::filesystem::path root,startup,model,material,road,road_source,rail,rail_source,bridge,bridge_source,content_root,tree_catalogue_path;
     std::wstring road_era=L"default";float road_length=native_viewer::default_road_length_meters;
     std::wstring rail_era=L"default";float rail_length=200;std::string rail_form="auto";
@@ -529,10 +571,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         for(int i=1;i<argc;++i){
             const std::wstring arg=argv[i];
             if(arg==L"--cube")throw std::invalid_argument("Use --model <file.nmf> <file.mtl> for model sheets.");
-            if(sheet_mode && arg!=L"--road" && arg!=L"--model" && arg!=L"--model-shader" && !is_sheet_output(arg) && arg!=L"--name" && arg!=L"--road-heading" && arg!=L"--no-divider" && arg!=L"--no-lights" && arg!=L"--game-root" && arg!=L"--hidden")
+            if(sheet_mode && arg!=L"--road" && arg!=L"--model" && arg!=L"--model-shader" && !is_sheet_output(arg) && arg!=L"--name" && arg!=L"--road-heading" && arg!=L"--no-divider" && arg!=L"--no-lights" && arg!=L"--game-root" && arg!=L"--hidden" && arg!=L"--world-lights")
                 throw std::invalid_argument(sheet_usage);
             if(arg==L"--stdio")continue;
             if(arg==L"--game-root" && has_operand(i+1))root=argv[++i];
+            else if(arg==L"--world-lights"){
+                if(!world_lights_file.empty()||!has_operand(i+1))throw std::invalid_argument("Pass one JSON file after --world-lights");
+                world_lights_file=std::filesystem::absolute(argv[++i]);
+            }
             else if(sheet_mode && (arg==L"--road" || arg==L"--model")){
                 if(!sheet_material.empty())
                     throw std::invalid_argument("Choose one surface sheet: --road <file.mtl> or --model <file.nmf> <file.mtl>.");
@@ -694,6 +740,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(initial_phase)scene.set_phase(*initial_phase);
         else scene.set_time_of_day(initial_time.value_or(initial_night?0.f:12.f));
         engine.initialize(window.value,root,width,height);scene.initialize(engine);scene.set_underground(initial_underground);
+        if(!world_lights_file.empty()){
+            if(std::filesystem::file_size(world_lights_file)>1024*1024)throw std::runtime_error("World lights exceed 1 MiB");
+            std::ifstream input(world_lights_file,std::ios::binary);
+            if(!input)throw std::runtime_error("Cannot open world lights");
+            const std::string text(std::istreambuf_iterator<char>{input},{});
+            scene.replace_world_lights(world_lights_value(Json::Parse(text)));
+        }
         std::unique_ptr<native_viewer::PreparedTreeCatalogue> tree_catalogue;
         std::unique_ptr<native_viewer::ForestLayer> forest;
         std::vector<native_viewer::TreeInstanceState> tree_instances;
@@ -1632,6 +1685,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 const auto command=request.string_at("command");
                 if(command=="ping")response.set("protocol",Json::Integer(1));
                 else if(command=="getState"){
+                    response.set("worldLights",scene.world_light_status());
                     response.set("roadSurfacePreview",surface_preview_active()?surface_preview_layout:Json::Null());
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                     response.set("inputSuspended",Json::Bool(input_suspended));
@@ -2090,6 +2144,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                 }
+                else if(command=="replaceWorldLights"){
+                    scene.replace_world_lights(world_lights_value(request));
+                }
                 else if(command=="replaceModelInstances"){
                     const auto& values=request.at("instances");if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("instances must be an array of at most 4096 models");
                     std::vector<native_viewer::ModelInstanceState> candidate;candidate.reserve(values.items().size());
@@ -2295,6 +2352,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             ready.set("hwnd",Json::String(std::to_string(reinterpret_cast<std::uintptr_t>(window.value))));
             auto capabilities=Json::Array();for(auto name:{"ping","getState","setCamera","moveCamera","resetView","setEnvironment","resize","setInput","shutdown","setCameraMode","loadModel","clearModel","replaceModelInstances","clearModelInstances","replaceSurfaceLayers","clearSurfaceLayers","setTerrainPreset","setWater","setUnderground","setDaylight","setTime","setSeason","setPreviewFog","setInteractive","setVisible","renderFrame","addPrimitive","updatePrimitive","removePrimitive","addBillboard","updateBillboard","removeBillboard","loadRoad","setRoadEra","clearRoad","loadRail","setRailClassPreview","focusRailClassSection","setRailEra","clearRail","loadBridge","setBridgeEra","clearBridge","replaceAssetScene","focusAssetModel","setFactoryConnectionPreview","refreshTrees","listTreeTypes","replaceTrees","clearTrees"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setPhase"));
+            capabilities.push(Json::String("replaceWorldLights"));
             capabilities.push(Json::String("setEditorCamera"));
             capabilities.push(Json::String("setFrameStream"));
             capabilities.push(Json::String("digTerrain"));

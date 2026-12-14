@@ -89,33 +89,9 @@ add_executable(WorldOverhaulNativeViewer WIN32 main.cpp frame_stream.cpp footpat
 target_sources(WorldOverhaulNativeViewer PRIVATE ${ENHANCED_VISUALS_SOURCES} terrain_border.cpp road_comparison.cpp surface_sheet_capture.cpp surface_sheet_model.cpp surface_sheet_image.cpp surface_sheet_texture.cpp capture_png.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE capture_metadata.cpp capture_light.cpp capture_weather.cpp capture_material.cpp sheet_detail_facts.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE comparison_identity.cpp comparison_light.cpp comparison_material.cpp)
-# fxc is a Windows SDK build tool. Embed its output so installed viewers need only the effect bytes.
-if(CMAKE_HOST_WIN32)
-  cmake_host_system_information(RESULT windows_kits_root QUERY WINDOWS_REGISTRY
-    "HKLM/SOFTWARE/Microsoft/Windows Kits/Installed Roots" VALUE KitsRoot10 VIEW BOTH)
-  if(windows_kits_root)
-    file(TO_CMAKE_PATH "${windows_kits_root}" windows_kits_root)
-    file(GLOB windows_sdk_bins LIST_DIRECTORIES true "${windows_kits_root}/bin/10.*")
-    list(SORT windows_sdk_bins COMPARE NATURAL ORDER DESCENDING)
-  endif()
-endif()
-find_program(NATIVE_VIEWER_FXC NAMES fxc.exe
-  HINTS ENV WindowsSdkVerBinPath
-        "${windows_kits_root}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}" ${windows_sdk_bins}
-  PATH_SUFFIXES x64
-  DOC "Windows SDK shader compiler for NativeViewer effects" REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-set(road_effect_source "${CMAKE_CURRENT_SOURCE_DIR}/assets/world_overhaul_road.ini")
-set(road_effect_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
-set(road_effect_header "${road_effect_dir}/viewer_road_effect.h")
-add_custom_command(OUTPUT "${road_effect_header}"
-  COMMAND "${CMAKE_COMMAND}" -E make_directory "${road_effect_dir}"
-  COMMAND "${NATIVE_VIEWER_FXC}" /nologo /T fx_5_0 /Fh "${road_effect_header}" /Vn viewer_road_effect "${road_effect_source}"
-  MAIN_DEPENDENCY "${road_effect_source}"
-  DEPENDS "${NATIVE_VIEWER_FXC}"
-  COMMENT "Compiling WorldOverhaul road effect"
-  VERBATIM)
-target_sources(WorldOverhaulNativeViewer PRIVATE road_shader.cpp "${road_effect_header}")
-target_include_directories(WorldOverhaulNativeViewer PRIVATE "${road_effect_dir}")
+# Receiver effects come from the selected installation's Core shader cache.
+target_sources(WorldOverhaulNativeViewer PRIVATE core_effects.cpp
+  world_light_layout.cpp world_light_source.cpp world_light_depth.cpp world_light_trees.cpp world_light_renderer.cpp)
 target_include_directories(WorldOverhaulNativeViewer PRIVATE ${TREE_CATALOGUE_ROOT} ../InjectorUpdater/src ${ROAD_PREVIEW_ROOT})
 set_target_properties(WorldOverhaulNativeViewer PROPERTIES
   OUTPUT_NAME "WorldOverhaul.NativeViewer"
@@ -124,10 +100,26 @@ set_target_properties(WorldOverhaulNativeViewer PROPERTIES
 target_compile_definitions(WorldOverhaulNativeViewer PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(WorldOverhaulNativeViewer PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/utf-8;/Gy>")
 target_link_options(WorldOverhaulNativeViewer PRIVATE /OPT:REF)
-target_link_libraries(WorldOverhaulNativeViewer PRIVATE user32 shell32 ole32 gdi32 d3dcompiler windowscodecs shlwapi native_viewer_crossing_geometry launcher_content)
+target_link_libraries(WorldOverhaulNativeViewer PRIVATE user32 shell32 ole32 gdi32 d3dcompiler bcrypt windowscodecs shlwapi native_viewer_crossing_geometry launcher_content)
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(native_viewer_core_effects_tests tests/core_effects_test.cpp core_effects.cpp)
+  target_include_directories(native_viewer_core_effects_tests PRIVATE .)
+  target_compile_features(native_viewer_core_effects_tests PRIVATE cxx_std_20)
+  target_compile_definitions(native_viewer_core_effects_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_libraries(native_viewer_core_effects_tests PRIVATE bcrypt d3dcompiler)
+  add_test(NAME native_viewer_core_effects COMMAND native_viewer_core_effects_tests)
+  foreach(test IN ITEMS layout source)
+    set(target native_viewer_world_light_${test}_tests)
+    add_executable(${target} tests/world_light_${test}_test.cpp world_light_layout.cpp)
+    if(test STREQUAL "source")
+      target_sources(${target} PRIVATE world_light_source.cpp)
+    endif()
+    target_include_directories(${target} PRIVATE .)
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    add_test(NAME native_viewer_world_light_${test} COMMAND ${target})
+  endforeach()
   add_executable(native_viewer_graphics_settings_tests tests/graphics_settings_test.cpp)
   target_include_directories(native_viewer_graphics_settings_tests PRIVATE .)
   target_compile_features(native_viewer_graphics_settings_tests PRIVATE cxx_std_20)

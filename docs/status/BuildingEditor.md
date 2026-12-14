@@ -3,6 +3,18 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## Building lamp previews (2026-12-14)
+
+The editor supplies the saved building INI path alongside its temporary
+above-ground model so NativeViewer can find local world lights. This includes
+named native definitions and custom `building.ini` files. Unsaved INI edits
+are outside this preview path. The standalone EXE and hosted editor DLL were
+built from an isolated snapshot and installed in `gameDev/WorldOverhaul`.
+The offline self-test passed 45 checks with 32 fixture skips. The viewer
+frame stream produced identical captures for a staged model with an explicit
+definition, a sibling INI and the equivalent world coordinates. No interactive
+editor session or game launch was used for this check.
+
 ## Infrastructure owns buildingGraph.dll (2026-12-13)
 
 The shared editor loads graph API 3 from the selected game's `WorldOverhaul/include` on demand.

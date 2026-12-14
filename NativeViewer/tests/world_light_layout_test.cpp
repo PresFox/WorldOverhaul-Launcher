@@ -1,0 +1,231 @@
+#include "world_light_layout.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+
+using namespace native_viewer;
+using Vec3 = std::array<float, 3>;
+
+void check(bool condition, const char* message) {
+    if (!condition) throw std::runtime_error(message);
+}
+
+bool near(float actual, float expected) {
+    return std::abs(actual - expected) < 0.00005f;
+}
+
+std::span<const std::uint16_t> cell(const WorldLightLayout& layout, unsigned x, unsigned z) {
+    return std::span(layout.grid).subspan((z * world_light_grid_cells + x) * world_light_grid_slots_per_cell,
+        world_light_grid_slots_per_cell);
+}
+
+std::array<float, 4> project(const WorldLightFace& face, const Vec3& point) {
+    std::array<float, 4> clip{};
+    const auto& m = face.view_projection;
+    for (unsigned index = 0; index < clip.size(); ++index)
+        clip[index] = point[0] * m[index] + point[1] * m[4 + index] + point[2] * m[8 + index] + m[12 + index];
+    return clip;
+}
+
+WorldLight make_light(WorldLightShape shape, float range) {
+    WorldLight light{};
+    light.shape = shape;
+    light.range = range;
+    light.cone_angle = 90;
+    light.horizontal_angle = 90;
+    light.vertical_angle = 60;
+    return light;
+}
+
+void expect_rejected(const WorldLight& light) {
+    try {
+        validate_world_light(light);
+    } catch (const std::invalid_argument&) {
+        return;
+    }
+    throw std::runtime_error("invalid light passed validation");
+}
+
+void test_validation() {
+    auto light = make_light(WorldLightShape::Point, 200);
+    light.strength = 100;
+    light.direction = light.up = {0, 0, 0};
+    validate_world_light(light);
+    light.up[0] = std::numeric_limits<float>::quiet_NaN();
+    expect_rejected(light);
+    light.up[0] = 0;
+    light.range = 0;
+    expect_rejected(light);
+    light.range = 201;
+    expect_rejected(light);
+    light.range = 10;
+    light.color[0] = 1.01f;
+    expect_rejected(light);
+    light.color[0] = 1;
+    light.strength = -1;
+    expect_rejected(light);
+    light.strength = 0;
+    light.shape = static_cast<WorldLightShape>(3);
+    expect_rejected(light);
+    light.shape = WorldLightShape::Spot;
+    expect_rejected(light);
+    light.direction = {0, 5, 0};
+    validate_world_light(light);
+    light.cone_angle = 180;
+    expect_rejected(light);
+    light.shape = WorldLightShape::Rect;
+    expect_rejected(light);
+    light.up = {0.0005f, -1, 0};
+    expect_rejected(light);
+    light.up = {0.002f, -1, 0};
+    validate_world_light(light);
+    light.vertical_angle = 0;
+    expect_rejected(light);
+}
+
+void test_rows_and_projection() {
+    auto spot = make_light(WorldLightShape::Spot, 20);
+    spot.direction = {0, 20, 0};
+    spot.up = {0, 0, 0};
+    spot.position = {2, 1, 4};
+    spot.color = {0.1f, 0.3f, 0.5f};
+    spot.strength = 4;
+    spot.always = true;
+    auto rect = make_light(WorldLightShape::Rect, 20);
+    rect.position = {3, 5, 7};
+    rect.direction = {0, 0, 9};
+    rect.up = {20, 0, 0};
+    auto point = make_light(WorldLightShape::Point, 0.05f);
+    point.position = {1, 2, 3};
+    const std::array lights{spot, rect, point};
+    const auto layout = build_world_light_layout(lights, 0, 0);
+    check(layout.count == 3 && layout.faces.size() == 8 && layout.has_always, "incorrect shape or mode counts");
+    check(layout.rows.size() == 3 * world_light_row_floats, "incorrect table stride");
+    const auto row = std::span(layout.rows).first(world_light_row_floats);
+    const std::array spot_position_and_color{2.0f, 1.0f, 4.0f, 20.0f, 0.4f, 1.2f, 2.0f, 0.0f};
+    check(std::ranges::equal(row.first(8), spot_position_and_color), "incorrect spot position or scaled linear color");
+    check(row[8] == 0 && row[9] == 1 && row[10] == 0, "spot direction was not normalized");
+    check(row[12] == -1 && row[13] == 0 && row[14] == 0, "spot vertical look-at did not use world Z");
+    check(row[16] == 0 && row[17] == 0 && row[18] == 1 && row[19] == 0.1f, "incorrect spot up or near plane");
+    check(near(row[20], 1) && near(row[21], 1) && near(row[22], 0.7071068f) && near(row[23], 0.809017f),
+        "incorrect spot half angles or inner falloff");
+    check(row[24] == 512 && row[25] == 1 && row[26] == 1 && row[27] == 0, "incorrect spot tile, face count or mode");
+    const float guard = 510.0f / 512.0f;
+    const auto spot_clip = project(layout.faces[0], {0, 3, 4});
+    check(near(spot_clip[3], 2) && near(spot_clip[0] / spot_clip[3], guard) && near(spot_clip[1], 0),
+        "spot row-vector projection disagrees with guard band");
+
+    const auto rect_row = std::span(layout.rows).subspan(world_light_row_floats, world_light_row_floats);
+    check(rect_row[7] == 1 && rect_row[26] == 0, "incorrect rect shape or mode");
+    check(near(rect_row[20], 1) && near(rect_row[21], 0.5773503f) && rect_row[22] == -1 && rect_row[23] == -1,
+        "incorrect rect beam angles");
+    const auto rect_clip = project(layout.faces[1], {3 + 2 * rect_row[21], 3, 9});
+    check(near(rect_clip[3], 2) && near(rect_clip[0] / rect_clip[3], guard) &&
+        near(rect_clip[1] / rect_clip[3], guard), "rect up or separate horizontal and vertical scales were lost");
+    const auto rect_far = project(layout.faces[1], {3, 5, 27});
+    check(near(rect_far[2] / rect_far[3], 1), "rect far plane disagrees with its range");
+
+    constexpr std::array<Vec3, 6> axes{
+        Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}
+    };
+    const auto point_row = std::span(layout.rows).last(world_light_row_floats);
+    check(point_row[7] == 2 && point_row[24] == 32 && point_row[25] == 6 &&
+        near(point_row[11], 30.0f / 32.0f), "incorrect point shape, guard band, or tile");
+    for (unsigned face = 0; face < axes.size(); ++face) {
+        Vec3 target = point.position;
+        for (unsigned axis = 0; axis < target.size(); ++axis) target[axis] += 0.2f * axes[face][axis];
+        const auto& tile = layout.faces[face + 2];
+        const auto clip = project(tile, target);
+        check(near(clip[0], 0) && near(clip[1], 0) && near(clip[3], 0.2f) && near(clip[2] / clip[3], 1),
+            "incorrect point face axis, order, linear depth or fallback far plane");
+        check(point_row[28 + 2 * face] == static_cast<float>(tile.x) &&
+            point_row[29 + 2 * face] == static_cast<float>(tile.y),
+            "point face origin disagrees with the atlas table");
+    }
+}
+
+void test_grid() {
+    constexpr unsigned center = world_light_grid_cells / 2;
+    const auto empty = build_world_light_layout({}, -0.5f, 32);
+    check(empty.count == 0 && empty.faces.empty() && empty.rows.empty() && !empty.has_always,
+        "empty layout contains lamps");
+    check(empty.grid_params == std::array{-1040.0f, -992.0f, 0.0625f, 128.0f}, "incorrect snapped grid origin");
+    check(empty.grid.size() == world_light_grid_width * world_light_grid_cells * 4 &&
+        std::ranges::all_of(empty.grid, [](auto index) { return index == 0; }), "incorrect empty grid texture");
+
+    auto light = make_light(WorldLightShape::Spot, 10);
+    light.position = {8, 500, 8};
+    std::vector<WorldLight> lights(10, light);
+    lights[8].strength = 2;
+    light.position[0] = 1300;
+    lights.push_back(light);
+    const auto layout = build_world_light_layout(lights, 0, 0);
+    const std::array<std::uint16_t, 8> ordered{9, 1, 2, 3, 4, 5, 6, 7};
+    check(layout.count == 10, "out-of-grid light claimed a table row");
+    check(std::ranges::equal(cell(layout, center, center), ordered), "incorrect ranked or tied cell overflow");
+    check(std::ranges::equal(cell(layout, center + 1, center), ordered) &&
+        std::ranges::equal(cell(layout, center, center + 1), ordered), "range circle missed a grid side");
+    check(cell(layout, center + 1, center + 1).front() == 0, "range circle filled a diagonal corner");
+
+    light.position = {8, -500, 8};
+    light.range = 8;
+    auto tangent = build_world_light_layout(std::array{light}, 0, 0);
+    check(cell(tangent, center, center)[0] == 1 && cell(tangent, center, center)[1] == 0 &&
+        cell(tangent, center + 1, center)[0] == 0, "grid slots lost their terminator or included exact tangency");
+}
+
+void test_atlas_limits() {
+    const auto spot = make_light(WorldLightShape::Spot, 20);
+    std::array<WorldLight, 4> lod{spot, spot, spot, spot};
+    lod[0].position[0] = 149;
+    lod[1].position[0] = 150;
+    lod[2].position[0] = 400;
+    lod[3].position[0] = 800;
+    const auto sized = build_world_light_layout(lod, 0, 0);
+    check(sized.faces.size() == 4 && sized.faces[0].edge == 512 && sized.faces[1].edge == 256 &&
+        sized.faces[2].edge == 128 && sized.faces[3].edge == 64, "incorrect focus distance LOD");
+
+    // 256 large point-face tiles fit in the atlas. A 43rd point cannot fit all six faces.
+    // Its four leftover tiles must remain available to the following single-face lights.
+    std::vector<WorldLight> lights(43, make_light(WorldLightShape::Point, 10));
+    lights.back().always = true;
+    lights.insert(lights.end(), 4, make_light(WorldLightShape::Spot, 2.5f));
+    const auto full = build_world_light_layout(lights, 0, 0);
+    check(full.count == 46 && full.faces.size() == 256 && !full.has_always, "atlas published a partial point light");
+    constexpr unsigned tiles_per_row = world_light_atlas_size / 256;
+    std::array<bool, tiles_per_row * tiles_per_row> seen{};
+    for (const auto& face : full.faces) {
+        check(face.edge == 256 && face.x % 256 == 0 && face.y % 256 == 0 &&
+            face.x < world_light_atlas_size && face.y < world_light_atlas_size, "invalid large atlas tile");
+        const unsigned tile = (face.y / 256) * tiles_per_row + face.x / 256;
+        check(!seen[tile], "atlas tiles overlap");
+        seen[tile] = true;
+    }
+
+    lights.assign(world_light_max_rows + 1, make_light(WorldLightShape::Spot, 0.2f));
+    lights.front().position[0] = 100;
+    lights.front().always = true;
+    const auto limited = build_world_light_layout(lights, 0, 0);
+    check(limited.count == world_light_max_rows && !limited.has_always, "row cap did not retain the nearest lights");
+}
+
+} // namespace
+
+int main() {
+    try {
+        test_validation();
+        test_rows_and_projection();
+        test_grid();
+        test_atlas_limits();
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}

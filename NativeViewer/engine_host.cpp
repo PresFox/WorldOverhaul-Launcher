@@ -1,4 +1,6 @@
 #include "engine_host.h"
+#include "core_effects.h"
+#include "world_light_renderer.h"
 #include "capture_png.h"
 #include "frame_stream.h"
 #include "graphics_settings.h"
@@ -29,6 +31,8 @@ std::string native_path(const std::filesystem::path& path) {
 struct EngineHost::Impl {
     HMODULE dll{};
     GraphicsSettings graphics;
+    CoreEffects effects;
+    std::unique_ptr<WorldLightRenderer> lamps;
     // x64 C3D_MIDDLEPOINT copy ctor 18001B140 ends at +0x69EB8 (8 bytes).
     // Default ctor 1800AFE30 initializes this exact layout. No x86 offsets used.
     alignas(16) std::array<std::byte, 0x69EC0> middlepoint{};
@@ -52,6 +56,7 @@ EngineHost::~EngineHost() { shutdown(); }
 void* EngineHost::middlepoint() const noexcept { return impl_->middlepoint.data(); }
 HMODULE EngineHost::module() const noexcept { return impl_->dll; }
 const GraphicsSettings& EngineHost::graphics_settings() const noexcept { return impl_->graphics; }
+WorldLightRenderer& EngineHost::world_lights() const { return *impl_->lamps; }
 
 void EngineHost::initialize(HWND window, const std::filesystem::path& game_root,
                             std::uint32_t width, std::uint32_t height) {
@@ -84,6 +89,8 @@ void EngineHost::initialize(HWND window, const std::filesystem::path& game_root,
         resolve<void(*)(const char*)>("?C3DPath_SetPathPrefix@@YAXPEBD@Z")("media_soviet/");
         resolve<void(*)(const char*)>("?C3DPath_SetShaderPathPrefix@@YAXPEBD@Z")("media_soviet/shaders_d3d11/");
         impl_->graphics = GraphicsSettings::load(root / L"media_soviet");
+        impl_->effects.initialize(root,impl_->private_log.parent_path());
+        impl_->lamps=std::make_unique<WorldLightRenderer>(*this);
         resolve<void(*)(bool)>("?Optimization_EnableLowMTLTextures@@YAX_N@Z")(impl_->graphics.save_vram_textures != 0);
         resolve<void*(*)(void*)>("??0C3D_MIDDLEPOINT@@QEAA@XZ")(middlepoint());
         impl_->device = resolve<void*(*)(void*,int)>(
@@ -129,17 +136,37 @@ void EngineHost::capture_frame(const std::filesystem::path& filename, ID3D11Reso
     save_capture_png(factory.Get(), bitmap.Get(), filename);
 }
 void* EngineHost::create_shader(const char* relative_name) {
-    auto* shader = resolve<void*(*)(void*,const char*)>(
-        "?CreateManagedShaders@C3D_MIDDLEPOINT@@QEAAPEAVC3DAPI_SHADERS@@PEBD@Z")(middlepoint(),relative_name);
-    if (!shader) throw std::runtime_error(std::string("Could not create shader: ") + relative_name);
-    const int result = resolve<int(*)(void*,const char*)>(
-        "?CreateShaders@C3DAPI_D3D11_SHADERS@@UEAAHPEBD@Z")(shader,relative_name);
-    // Native CreateShaders returns 3 when this managed shader was already loaded.
-    if (result != 0 && result != 3) throw std::runtime_error(std::string("Could not load native shader: ") + relative_name);
-    return shader;
+    const auto load = [&](const std::string& path) -> void* {
+        auto* shader = resolve<void*(*)(void*,const char*)>(
+            "?CreateManagedShaders@C3D_MIDDLEPOINT@@QEAAPEAVC3DAPI_SHADERS@@PEBD@Z")(middlepoint(),path.c_str());
+        if (!shader) return nullptr;
+        const int result = resolve<int(*)(void*,const char*)>(
+            "?CreateShaders@C3DAPI_D3D11_SHADERS@@UEAAHPEBD@Z")(shader,path.c_str());
+        return result==0 || result==3 ? shader : nullptr; // 3 means already loaded.
+    };
+    auto& effects=impl_->effects;
+    if (effects.lit(relative_name)) {
+        const auto path=effects.resolve(relative_name);
+        // Hold the existing binary open while C3D reads it. Never compile into Core's cache.
+        const auto binary=std::filesystem::path("media_soviet/shaders_d3d11")/(path+"x");
+        const HANDLE guard=CreateFileW(binary.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        if (guard!=INVALID_HANDLE_VALUE) {
+            struct Close { HANDLE h; ~Close(){CloseHandle(h);} } close{guard};
+            if (effects.lit(relative_name)) {
+                if (auto* shader=load(path); shader && impl_->lamps->attach(relative_name,shader)) return shader;
+            }
+        }
+        std::cerr << "Core lighting unavailable for " << relative_name << ", using an unlit effect\n";
+    }
+    const auto fallback=effects.fallback(relative_name);
+    if (auto* shader=load(fallback)) return shader;
+    if (std::string_view(relative_name)=="world_overhaul_road.ini" && fallback!="default_road.ini")
+        if (auto* shader=load("default_road.ini")) return shader;
+    throw std::runtime_error(std::string("Could not load native shader: ") + relative_name);
 }
 void EngineHost::shutdown() noexcept {
     if (!impl_ || !impl_->dll) return;
+    impl_->lamps.reset();
     // ModelViewer's native cleanup order: mesh, shaders, textures, vertex formats,
     // materials, fonts. Scene resources must already have been destroyed.
     constexpr unsigned order[] = {3,0,1,2,4,5};

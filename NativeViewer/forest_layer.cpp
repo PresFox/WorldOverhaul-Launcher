@@ -1,5 +1,6 @@
 #include "forest_layer.h"
 #include "engine_host.h"
+#include "world_light_renderer.h"
 #include "graphics_settings.h"
 #include "native_shadow.h"
 #include <algorithm>
@@ -76,6 +77,7 @@ struct ForestLayer::Impl {
     }
     void destroy_native() noexcept {
         if(!host) return;
+        host->world_lights().detach_forest(forest.data());
         try {
             if(forest_initialized) fn<void(*)(void*)>("?Destroy@C3D_FOREST@@QEAAXXZ")(forest.data());
             forest_initialized=false;
@@ -126,6 +128,7 @@ struct ForestLayer::Impl {
         const int result=fn<int(*)(void*,char*,char*,bool,bool)>("?Import@C3D_FOREST@@QEAAHPEAD0_N1@Z")(forest.data(),instances.data(),types.data(),true,false);
         if(result!=0) throw std::runtime_error("Native C3D_FOREST::Import rejected prepared tree files");
         states=items;
+        if(!states.empty())host->world_lights().set_forest(forest.data(),season);
     }
 };
 
@@ -134,6 +137,8 @@ ForestLayer::~ForestLayer(){shutdown();}
 void ForestLayer::set_season(SceneSeason season){
     if(season!=SceneSeason::Grow&&season!=SceneSeason::Harvest&&season!=SceneSeason::Winter)
         throw std::invalid_argument("Invalid forest season");
+    if(impl_->season!=season && impl_->host && !impl_->states.empty())
+        impl_->host->world_lights().set_forest(impl_->forest.data(),season);
     impl_->season=season;
 }
 void ForestLayer::initialize(EngineHost& host,TerrainScene& scene,const PreparedTreeCatalogue& prepared) {

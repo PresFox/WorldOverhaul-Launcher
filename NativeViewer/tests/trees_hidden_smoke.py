@@ -77,9 +77,13 @@ def main():
         assert not visible(hwnd), "--hidden created a visible native viewer window"
         print("hidden hwnd verified", flush=True)
         state = command("getState")
-        assert state["hidden"] and state["treeTypeCount"] == 41 and state["treeCount"] == 0, state
+        catalogue = root / "WorldOverhaul/vfx/core/trees/trees.json"
+        expected = json.loads(catalogue.read_text(encoding="utf-8-sig"))["trees"]
+        assert state["hidden"] and state["treeTypeCount"] == len(expected) and state["treeCount"] == 0, state
         types = command("listTreeTypes")["types"]
-        assert len(types) == 41 and types[0]["id"] > 0, types[:2]
+        assert len(types) == len(expected) >= 2 and types[0]["id"] > 0, types[:2]
+        assert {(item["id"], item["type"]) for item in types} == {
+            (item["id"], item["internal_name"]) for item in expected}
         first_type = types[0]["type"]
         trees = [
             {"id": "smoke-a", "type": first_type, "position": {"x": 0, "y": 0, "z": 0}},
@@ -117,7 +121,7 @@ def main():
         command("shutdown")
         process.wait(timeout=30)
         assert process.returncode == 0, process.returncode
-        print("PASS: hidden startup, 41 catalogue types, replace/reject/clear/re-add, resize restore, explicit frame, hide, shutdown")
+        print(f"PASS: hidden startup, {len(types)} catalogue types, replace/reject/clear/re-add, resize restore, explicit frame, hide, shutdown")
     finally:
         if process.poll() is None:
             process.kill()
