@@ -52,13 +52,13 @@
         },
         "dronecam": {
           "workshopId": "3852857806",
-          "version": "0.5.1",
+          "version": "0.5.2",
           "published": true,
           "dlls": [
             {
               "path": "bin/wo_dronecam.dll",
-              "version": "0.5.1.0",
-              "sha256": "0286e7ef15f9f9f9759257e12c229e1d21c468e1cef1fd4d5e9a09a3d7c9a4c7"
+              "version": "0.5.2.0",
+              "sha256": "cbe9070484a7036548e4f48e081e26071560a6534f57518b7bf74fbf1183c596"
             }
           ]
         }
