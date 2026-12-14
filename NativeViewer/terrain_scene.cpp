@@ -1049,7 +1049,8 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
     s.update_lamps(instance_prefix);
     auto& lamps=s.host->world_lights();
     struct EndLighting { WorldLightRenderer& lamps; ~EndLighting(){lamps.end();} } end_lighting{lamps};
-    lamps.begin(frame_device_resource(),s.position.x,s.position.z,s.clock.darkness,
+    lamps.begin(frame_device_resource(),s.environment.terrain?static_cast<void*>(s.terrain):nullptr,
+        s.position.x,s.position.z,s.clock.darkness,
         !s.underground_enabled&&(!footpath_icon||include_photo_lights));
     s.fn<void(*)(void*,void*,void*)>("?BeginNormal@C3D_POSTEFFECT@@QEAAXPEAVC3D_TIMER@@PEAVC3D_LIGHTING@@@Z")(s.post,s.timer,s.lighting);
     if(s.environment.sky){
@@ -1519,6 +1520,7 @@ void TerrainScene::shutdown() noexcept {
     s.capture_adapted_multiplier=1.f;
     s.rendered_capture_bloom={};
     if(!s.host)return;
+    s.host->world_lights().detach_terrain();
     s.ocean_haze.shutdown();
     s.guide_depth.Reset();
     s.guide_context.Reset();

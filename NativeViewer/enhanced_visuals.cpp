@@ -1,48 +1,13 @@
 #include "enhanced_visuals.h"
 #include "enhanced_weather.h"
+#include "core_settings.h"
 #include <windows.h>
-#include <fstream>
-#include <optional>
 #include <vector>
 
 namespace native_viewer {
 namespace fs = std::filesystem;
 namespace {
-std::string_view trim(std::string_view input) {
-    const auto first = input.find_first_not_of(" \t\r");
-    if (first == input.npos) return {};
-    return input.substr(first, input.find_last_not_of(" \t\r") - first + 1);
-}
-
-bool equal_ascii(std::string_view input, std::string_view lowercase) {
-    if (input.size() != lowercase.size()) return false;
-    for (size_t i = 0; i < input.size(); ++i) {
-        char c = input[i];
-        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        if (c != lowercase[i]) return false;
-    }
-    return true;
-}
-
-bool read_setting(const fs::path& file) {
-    std::ifstream input(file);
-    std::optional<bool> setting;
-    std::string line;
-    bool first = true;
-    while (std::getline(input, line)) {
-        std::string_view row = line;
-        if (first && row.starts_with("\xEF\xBB\xBF")) row.remove_prefix(3);
-        first = false;
-        const auto equals = row.find('=');
-        if (equals == row.npos || !equal_ascii(trim(row.substr(0, equals)), "enhancedvisuals")) continue;
-        if (setting.has_value()) return false; // Core rejects duplicate settings.
-        auto value = trim(row.substr(equals + 1));
-        if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
-            value = value.substr(1, value.size() - 2);
-        setting = value == "1" || equal_ascii(value, "true");
-    }
-    return setting.value_or(false);
-}
+using core_settings::equal_ascii;
 
 std::string path_text(const fs::path& path) {
     const auto utf8 = path.generic_u8string();
@@ -51,7 +16,8 @@ std::string path_text(const fs::path& path) {
 
 std::vector<std::string> installed_files(const fs::path& mod) {
     std::vector<std::string> paths;
-    if (!read_setting(mod / "config/core/settings.ini")) return paths;
+    const auto setting = core_settings::read(mod, "enhancedvisuals");
+    if (!setting || (*setting != "1" && !equal_ascii(*setting, "true"))) return paths;
     const auto root = mod / "vfx/core/enhanced";
     // Match Core's one-directory-deep inventory. The shared table decides
     // which names are redirects, winter variants, or sky aliases.

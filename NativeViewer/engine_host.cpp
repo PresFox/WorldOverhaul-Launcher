@@ -90,7 +90,7 @@ void EngineHost::initialize(HWND window, const std::filesystem::path& game_root,
         resolve<void(*)(const char*)>("?C3DPath_SetShaderPathPrefix@@YAXPEBD@Z")("media_soviet/shaders_d3d11/");
         impl_->graphics = GraphicsSettings::load(root / L"media_soviet");
         impl_->effects.initialize(root,impl_->private_log.parent_path());
-        impl_->lamps=std::make_unique<WorldLightRenderer>(*this);
+        impl_->lamps=std::make_unique<WorldLightRenderer>(*this, root / "WorldOverhaul");
         resolve<void(*)(bool)>("?Optimization_EnableLowMTLTextures@@YAX_N@Z")(impl_->graphics.save_vram_textures != 0);
         resolve<void*(*)(void*)>("??0C3D_MIDDLEPOINT@@QEAA@XZ")(middlepoint());
         impl_->device = resolve<void*(*)(void*,int)>(

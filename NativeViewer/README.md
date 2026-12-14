@@ -369,6 +369,21 @@ Buildings and seasonal tree meshes block light, using the material's alpha
 cutout. Vehicle draws receive light only in the main pass.
 Existing road lamp glows and projected decals keep their own settings.
 
+With current Core effects, hills block world lights. The viewer samples the
+live C3D heightmap, so cutting into a hill changes which surfaces a lamp can
+reach. At startup it reads two settings from `WorldOverhaul/config/core/settings.ini`.
+
+| Key | Values |
+|---|---|
+| `worldLightTerrainBlock` | `1` enables blocking (default), `0` disables it, `2` shows blocked rays in red and clear rays in green. |
+| `worldLightTerrainTaps` | Maximum height samples per ray. Defaults to 8, clamped to 2–16. |
+
+Core's `wo_default_water.ini` adds lamp glints to the river and ocean surface
+in the main pass, including weather transitions. Core controls the glint
+colour, falloff and wave response. Reflection and refraction passes stay
+unlit. Older caches retain stock water and skip blocking on effects that
+lack the height inputs.
+
 For a controlled preview, pass `--world-lights <file.json>` on a model or road
 sheet, or on a regular viewer command. IPC accepts the same payload with
 `command` set to `replaceWorldLights`. An explicit list replaces the authored
@@ -401,8 +416,10 @@ the requested and published counts, whether lighting was armed in the last
 draw, the effects in use, caster counts and any error. The preview rebuilds
 lamp depth maps when the scene changes. Atlas capacity and the eight-light
 limit per grid cell can affect dense scenes. Underground previews disable
-world lights. Terrain receives light. Terrain occlusion and water lighting
-are outside this version.
+world lights. `terrainMode` reports the last draw's active blocking mode,
+or zero when no compatible receiver has a live heightmap. `terrainTaps`
+reports the configured sample limit. Look for `default_water.ini` in
+`effects` to check whether Core's water effect loaded.
 
 ## Water and terrain presets
 

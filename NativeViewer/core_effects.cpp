@@ -36,6 +36,7 @@ constexpr StockEffect stock_effects[] = {
     {"default_terrain.ini", "1314b510ee1cfb44dafadfe0490c34a53232f65517b50ab94cdeb5b167c8534b", {}},
     {"default_terrain_old.ini", "cc314cbae6746ed4b7c2a82d8273c257e55a76061d792c42c96d046791966f8e",
      "46fc511f20af0fecab4a10eb50a17bf6d86f0ae2cc03953d71bf2d75307a2752"},
+    {"default_water.ini", "25ae4105e4de01b30c2b4d6eb9b2e2129ff6cf4858184787185d51e97bd084c4", {}},
 };
 
 std::string read_file(const fs::path& file) {

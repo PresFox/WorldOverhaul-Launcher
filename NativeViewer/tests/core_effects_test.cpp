@@ -14,6 +14,8 @@ using namespace std::chrono_literals;
 
 constexpr std::string_view road = "world_overhaul_road.ini";
 constexpr std::string_view stock_road = "default_road.ini";
+constexpr std::string_view water = "default_water.ini";
+constexpr auto staged_water = "WorldOverhaul/cache/core/shaders/core/wo_default_water.ini";
 constexpr std::string_view stock_effects[] = {
     "default_perpixel.ini", "default_perpixel2.ini", "default_trees.ini",
     "default_grass.ini", "default_terrain.ini", "default_terrain_old.ini"
@@ -56,6 +58,7 @@ void test_fallback(const fs::path& root) {
     for (const auto name : stock_effects)
         check(!effects.lit(name) && effects.resolve(name) == name, "Missing cache should leave stock effects unchanged");
     check(effects.resolve("default_sky.ini") == "default_sky.ini", "Unrelated effect name changed");
+    check(!effects.lit(water) && effects.resolve(water) == water, "Missing water effect did not select stock water");
     check(!effects.lit(road) && effects.resolve(road) == stock_road, "Absent Infrastructure source should select the stock road");
     check(!fs::exists(root / "WorldOverhaul/cache/core") && fs::is_empty(staging), "Missing cache was written to");
 
@@ -82,6 +85,20 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
     check(effects.lit(road) && effects.resolve(road) == std::string("../../") + staged_road,
           "Core's staged Infrastructure road was not selected");
     check(fs::is_empty(staging), "Selecting a staged Core effect created a private copy");
+    if (fs::exists(game / staged_water)) {
+        check(effects.lit(water) && effects.resolve(water) == std::string("../../") + staged_water,
+              "Core's staged water was not selected");
+        for (const auto file : {"C3DDLL64.dll", "media_soviet/shaders_d3d11/default_water.inix",
+                               "WorldOverhaul/cache/core/world_light/wo_default_water.ini", staged_water,
+                               "WorldOverhaul/cache/core/shaders/core/wo_default_water.inix"}) copy(game, root, file);
+        effects.initialize(root, staging);
+        check(effects.lit(water), "The disposable Core water pair was not accepted");
+        write(root / "WorldOverhaul/cache/core/world_light/wo_default_water.ini", "mismatched composition");
+        effects.initialize(root, staging);
+        check(!effects.lit(water) && effects.resolve(water) == water, "Mismatched Core water was accepted");
+    } else {
+        check(!effects.lit(water) && effects.resolve(water) == water, "Legacy cache did not keep stock water");
+    }
 
     // Copy only the files needed to test bytecode invalidation. The production
     // selector can validate the copies without loading the game DLL.

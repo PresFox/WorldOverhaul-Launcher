@@ -1,4 +1,5 @@
 #include "world_light_renderer.h"
+#include "world_light_height.h"
 #include "world_light_trees.h"
 #include "engine_host.h"
 #include "../InjectorUpdater/src/json.h"
@@ -19,6 +20,7 @@ struct Receiver {
     void* effect;
     const char *state, *grid, *rows, *cells, *atlas;
     bool vehicle;
+    const char *height{}, *height2{}, *height3{}, *height_tex{};
 };
 bool holds(const char* variable) {
     if(!variable)return false;
@@ -59,6 +61,9 @@ constexpr float off[4]{};
 
 struct WorldLightRenderer::Impl {
     EngineHost& host;
+    const WorldLightHeightSettings settings;
+    WorldLightHeight ground;
+    int terrain_mode{};
     std::vector<Receiver> receivers;
     void* building{};
     void* trees{};
@@ -75,7 +80,26 @@ struct WorldLightRenderer::Impl {
     bool dirty{}, always{}, active{}, armed{};
     unsigned published{};
     float focus_x{},focus_z{};
-    explicit Impl(EngineHost& h):host(h){}
+    Impl(EngineHost& h,const std::filesystem::path& mod):host(h),settings(mod){}
+
+    void set_state(const Receiver& r,bool enable) const {
+        auto values=state;
+        // A mix of old and new Core effects is valid. Only receivers with a
+        // complete height binding may sample the live map.
+        if(r.height_tex)values[3]=static_cast<float>(terrain_mode);
+        vector(r.effect,r.state,enable?values.data():off);
+    }
+
+    void begin_receiver(const Receiver& r) const {
+        if(terrain_mode && r.height_tex){
+            const auto& c=ground.constants();
+            vector(r.effect,r.height,c.height.data());
+            vector(r.effect,r.height2,c.height2.data());
+            vector(r.effect,r.height3,c.height3.data());
+            resource(r.effect,r.height_tex,ground.view());
+        }
+        if(!r.vehicle)set_state(r,true);
+    }
 
     void bind(const Receiver& r, Buffers* b) const {
         resource(r.effect,r.rows,b?b->rows.view.Get():nullptr);
@@ -89,6 +113,7 @@ struct WorldLightRenderer::Impl {
         error.clear();
         if(lights.empty()) {
             for(const auto& r:receivers)bind(r,nullptr);
+            ground.reset();
             gpu.reset();
             return;
         }
@@ -128,7 +153,8 @@ struct WorldLightRenderer::Impl {
     }
 };
 
-WorldLightRenderer::WorldLightRenderer(EngineHost& host):impl_(std::make_unique<Impl>(host)){}
+WorldLightRenderer::WorldLightRenderer(EngineHost& host,const std::filesystem::path& mod)
+    :impl_(std::make_unique<Impl>(host,mod)){}
 WorldLightRenderer::~WorldLightRenderer(){
     end();
     for(const auto& r:impl_->receivers)impl_->bind(r,nullptr);
@@ -143,16 +169,26 @@ bool WorldLightRenderer::attach(const std::string& name,void* effect) {
     Receiver r{name,effect,get(effect,"WL_State"),get(effect,"WL_Grid"),get(effect,"WLLightTex"),
         get(effect,"WLGridTex"),get(effect,"WLAtlasTex"),name=="default_perpixel2.ini"};
     for(const auto handle:{r.state,r.grid,r.rows,r.cells,r.atlas})if(!holds(handle))return false;
+    r.height=get(effect,"WL_Height");
+    r.height2=get(effect,"WL_Height2");
+    r.height3=get(effect,"WL_Height3");
+    if(holds(r.height)&&holds(r.height2)&&holds(r.height3)){
+        const auto tex=get(effect,"WLHeightTex");
+        if(holds(tex))r.height_tex=tex;
+    }
     if(name=="default_perpixel.ini")s.building=effect;
     if(name=="default_trees.ini")s.trees=effect;
     s.vector(effect,r.state,off);
     if(s.published)s.bind(r,s.gpu.get());
+    // Effects can be created lazily after begin(), including the vehicle effect.
+    if(s.active)s.begin_receiver(r);
     s.receivers.push_back(r);
     return true;
 }
 void WorldLightRenderer::set_forest(void* native,SceneSeason season){
     auto& s=*impl_;
     s.forest=native;s.season=season;s.dirty=true;s.tree_count=0;s.published=0;s.armed=false;
+    if(!s.active)s.terrain_mode=0;
 }
 void WorldLightRenderer::detach_forest(void* native){
     if(impl_->forest==native)set_forest(nullptr,{});
@@ -161,10 +197,17 @@ void WorldLightRenderer::replace(std::vector<WorldLight> lights,std::vector<Worl
     auto& s=*impl_;
     s.lights=std::move(lights);s.casters=std::move(casters);
     s.dirty=true;s.published=0;s.tree_count=0;s.armed=false;s.error.clear();
+    if(!s.active)s.terrain_mode=0;
 }
-void WorldLightRenderer::begin(ID3D11Resource* frame,float x,float z,float darkness,bool enabled){
+void WorldLightRenderer::detach_terrain(){
+    end();
+    impl_->ground.reset();
+    impl_->terrain_mode=0;
+}
+void WorldLightRenderer::begin(ID3D11Resource* frame,void* terrain,float x,float z,float darkness,bool enabled){
     auto& s=*impl_;
     s.armed=false;
+    s.terrain_mode=0;
     if(!enabled)return;
     // Keep the grid stable during small camera movements and sheet poses.
     if(s.dirty || (!s.lights.empty() && (std::abs(x-s.focus_x)>512.f || std::abs(z-s.focus_z)>512.f))){
@@ -173,17 +216,25 @@ void WorldLightRenderer::begin(ID3D11Resource* frame,float x,float z,float darkn
         catch(const std::exception& e){s.error=e.what();std::cerr<<"World lights disabled: "<<s.error<<'\n';}
     }
     if(!s.published || (!s.always && darkness<=0))return;
+    // The terrain brush can edit or replace the height texture without any
+    // changes to the light grid or the building and tree depth atlas.
+    if(s.settings.mode && std::ranges::any_of(s.receivers,&Receiver::height_tex) &&
+       s.ground.update(s.host,terrain,s.gpu->device.Get(),s.settings.taps))
+        s.terrain_mode=s.settings.mode;
     s.state={1.f,std::clamp(darkness,0.f,1.f),1.f/world_light_atlas_size,0.f};
     s.active=s.armed=true;
-    for(const auto& r:s.receivers)if(!r.vehicle)s.vector(r.effect,r.state,s.state.data());
+    for(const auto& r:s.receivers)s.begin_receiver(r);
 }
 void WorldLightRenderer::vehicle(bool enable){
     auto& s=*impl_;
-    if(s.active)for(const auto& r:s.receivers)if(r.vehicle)s.vector(r.effect,r.state,enable?s.state.data():off);
+    if(s.active)for(const auto& r:s.receivers)if(r.vehicle)s.set_state(r,enable);
 }
 void WorldLightRenderer::end(){
     auto& s=*impl_;
-    if(s.active)for(const auto& r:s.receivers)s.vector(r.effect,r.state,off);
+    if(s.active)for(const auto& r:s.receivers){
+        s.vector(r.effect,r.state,off);
+        if(s.terrain_mode && r.height_tex)s.resource(r.effect,r.height_tex,nullptr);
+    }
     s.active=false;
 }
 updater::Json WorldLightRenderer::status()const{
@@ -197,6 +248,8 @@ updater::Json WorldLightRenderer::status()const{
     result.set("buildings",Json::Integer(static_cast<int>(s.casters.size())));
     result.set("trees",Json::Integer(s.tree_count));
     result.set("armed",Json::Bool(s.armed));
+    result.set("terrainMode",Json::Integer(s.terrain_mode));
+    result.set("terrainTaps",Json::Integer(s.settings.taps));
     result.set("error",Json::String(s.error));
     return result;
 }
