@@ -18,7 +18,7 @@ void example(const fs::path& media,const std::string& directory,int start,int en
     const auto path=media/directory;mesh(path/"main.nmf");material(path/"material.mtl");
     write(path/"script.ini","# comment\n$TYPE VEHICLETYPE_ROAD\n$RESOURCE_TRANSPORT_TYPE RESOURCE_TRANSPORT_OPEN\n$AVAILABLE "+std::to_string(start)+" "+std::to_string(end)+"\n"+extra+"\nend\n");
 }
-void settings(const fs::path& runtime,const std::string& text="old=BEFORE_1930\nmid=1930_1979\nlate=FROM_1980\n") {write(runtime/"config/core/settings.ini",text);}
+void settings(const fs::path& runtime,const std::string& text="old=BEFORE_1930\nmid=1930_1979\nlate=FROM_1980\nhideDLC=\n") {write(runtime/"config/core/settings.ini",text);}
 void require(bool success,const std::string& message) {if(!success)throw std::runtime_error(message);}
 }
 int main(int argc,char** argv) {
@@ -26,6 +26,20 @@ int main(int argc,char** argv) {
     struct Cleanup {fs::path path;~Cleanup(){std::error_code ec;fs::remove_all(path,ec);}} cleanup{temporary};
     try {
         const auto media=temporary/"media_soviet",runtime=temporary/"WorldOverhaul";write(media/"textures/a.dds","texture");settings(runtime);
+        const auto vehicle_model=media/"trains/wagon/main.nmf";mesh(vehicle_model);
+        write(vehicle_model.parent_path()/"script.ini","// native wagon declaration\n$TYPE VEHICLETYPE_RAIL_VAGON\n");
+        const auto road_model=media/"vehicles/truck/main.nmf";mesh(road_model);
+        write(road_model.parent_path()/"script.ini","$TYPE VEHICLETYPE_ROAD // native road vehicle\n");
+        const auto generic_model=media/"buildings/house/main.nmf";mesh(generic_model);
+        write(generic_model.parent_path()/"script.ini","$TYPE BUILDINGTYPE_RESIDENTIAL\n");
+        const auto invalid_model=media/"vehicles/invalid/main.nmf";mesh(invalid_model);
+        write(invalid_model.parent_path()/"script.ini","$TYPE VEHICLETYPE_ROAD\n$TYPE BUILDINGTYPE_RESIDENTIAL\n");
+        const auto loose_model=media/"loose/model.nmf";mesh(loose_model);
+        require(is_vehicle_model(vehicle_model),"rail wagon script is detected as vehicle");
+        require(is_vehicle_model(road_model),"road vehicle script is detected as vehicle");
+        require(!is_vehicle_model(generic_model),"building script remains generic");
+        require(!is_vehicle_model(invalid_model),"duplicate type script remains generic");
+        require(!is_vehicle_model(loose_model),"model without sibling script remains generic");
         example(media,"vehicles/open_early",1929,1988);
         example(media,"vehicles/open_mid",1930,2001);
         example(media,"vehicles/open_midlast",1979,1999);

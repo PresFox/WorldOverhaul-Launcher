@@ -38,10 +38,16 @@ struct EngineHost::Impl {
     VoidMethod display{};
     unsigned initialized_managers{};
     bool device_ready{}, log_ready{}, com_ready{};
+    std::filesystem::path private_log, published_log;
+    bool live_log{};
     std::filesystem::path previous_directory;
     bool directory_changed{};
 };
-EngineHost::EngineHost() : impl_(std::make_unique<Impl>()) {}
+EngineHost::EngineHost(const std::filesystem::path& private_directory, const std::filesystem::path& log_path)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->private_log = private_directory / "engine.log";
+    impl_->published_log = log_path;
+}
 EngineHost::~EngineHost() { shutdown(); }
 void* EngineHost::middlepoint() const noexcept { return impl_->middlepoint.data(); }
 HMODULE EngineHost::module() const noexcept { return impl_->dll; }
@@ -67,12 +73,14 @@ void EngineHost::initialize(HWND window, const std::filesystem::path& game_root,
         const HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) throw std::runtime_error("COM initialization failed");
         impl_->com_ready = SUCCEEDED(hr);
-        wchar_t executable[32768]{};
-        if (!GetModuleFileNameW(nullptr, executable, 32768)) throw std::runtime_error("Cannot locate viewer executable");
-        const auto log = native_path(std::filesystem::path(executable).parent_path() /
-            ("c3d-viewer-" + std::to_string(GetCurrentProcessId()) + ".html"));
+        const auto log = native_path(impl_->private_log);
         resolve<void(*)(int,const char*)>("?C3DLog_Start@@YAXW4C3DLOG_FORMAT@@PEBD@Z")(1, log.c_str());
         impl_->log_ready = true;
+        // C3D reopens its path for each write. Publish a link to this session's
+        // file so an older viewer cannot append to the new viewer's HTML.
+        const auto link = impl_->private_log.parent_path() / "engine.link";
+        impl_->live_log = CreateHardLinkW(link.c_str(), impl_->private_log.c_str(), nullptr) &&
+            MoveFileExW(link.c_str(), impl_->published_log.c_str(), MOVEFILE_REPLACE_EXISTING);
         resolve<void(*)(const char*)>("?C3DPath_SetPathPrefix@@YAXPEBD@Z")("media_soviet/");
         resolve<void(*)(const char*)>("?C3DPath_SetShaderPathPrefix@@YAXPEBD@Z")("media_soviet/shaders_d3d11/");
         impl_->graphics = GraphicsSettings::load(root / L"media_soviet");
@@ -156,6 +164,10 @@ void EngineHost::shutdown() noexcept {
     if (impl_->log_ready) {
         if (auto fn = GetProcAddress(impl_->dll,"?C3DLog_End@@YAXXZ")) reinterpret_cast<void(*)()>(fn)();
         impl_->log_ready = false;
+        // Cross-volume builds and filesystems without hard links publish on close.
+        if (!impl_->live_log && !MoveFileExW(impl_->private_log.c_str(), impl_->published_log.c_str(),
+                                            MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))
+            std::cerr << "Could not publish c3d-viewer.html (Windows error " << GetLastError() << ")\n";
     }
     FreeLibrary(impl_->dll);
     impl_->dll = nullptr;

@@ -1,5 +1,29 @@
 # NativeViewer status
 
+## Vehicle orientation, sheet paths and engine log (14 December 2026)
+
+Standalone models, `loadModel` and model sheets recognise a sibling `script.ini`
+with `$TYPE VEHICLETYPE_*`. They select the vehicle shader and ask the native
+mesh loader to mirror X once. Buildings keep the generic orientation. For
+loose exports, specify `--model-shader vehicle` or `shaderProfile` on
+`loadModel`. Explicit assembly instances keep their own mirror settings.
+Model sheet JSON records `modelShaderProfile` and `mirrorX`. The vehicle
+catalogue reads the four era keys independently of an empty Core `hideDLC` list.
+
+`--out` and `--output` select the same PNG path for model and unnamed road
+sheets. Models also accept a folder. Each engine start refreshes one
+`c3d-viewer.html` beside the executable, using the existing private cache
+so simultaneous viewers cannot append to each other's logs. Cross-volume
+builds and filesystems without hard links publish on exit.
+
+The RelWithDebInfo viewer is installed in `gameDev/WorldOverhaul/include`
+(SHA-256 `513A1AC14F590D63B98CF475BFAA872B1220C4121569B757BEBF0F2F1BC4626C`).
+Vehicle fixtures, installed catalogue checks, model and road sheet smoke
+tests and an overlapping viewer check passed. The installed viewer generated
+eleven-view sheets of the covered wagon and ER200 motor car. At identical
+cameras both standalone side captures matched explicit mirrored vehicle
+instances pixel for pixel. Verified with the installed engine outside the game.
+
 ## Basic rail class editor (12 December 2026)
 
 Infrastructure and Create content open the same editor for existing rail classes.

@@ -15,6 +15,7 @@
 #include "road_preview.h"
 #include "factory_connection_preview.h"
 #include "rail_preview.h"
+#include "vehicle_preview.h"
 #include "bridge_preview.h"
 #include "bridge_asset_preview.h"
 #include "shader_profile.h"
@@ -447,17 +448,25 @@ std::filesystem::path surface_sheet_destination(const std::filesystem::path& req
         path/=model.stem().wstring()+L"_sheet.png";
     }
     if(_wcsicmp(path.extension().c_str(),L".png")!=0)
-        throw std::invalid_argument(model.empty() ? "--output requires a PNG filename" :
-            "--output requires a PNG filename or a folder (use a trailing slash for a new folder with a dot in its name)");
+        throw std::invalid_argument(model.empty() ? "--out or --output requires a PNG filename" :
+            "--out or --output requires a PNG filename or a folder (use a trailing slash for a new folder with a dot in its name)");
     if(std::filesystem::exists(path))throw std::invalid_argument("The output file already exists. Choose a new PNG filename.");
     std::filesystem::create_directories(path.parent_path());
     return path.lexically_normal();
 }
 
+native_viewer::ModelShaderProfile preview_profile(const std::filesystem::path& model,
+                                                std::optional<native_viewer::ModelShaderProfile> requested) {
+    if(requested)return *requested;
+    return native_viewer::is_vehicle_model(model) ? native_viewer::ModelShaderProfile::Vehicle :
+                                                  native_viewer::ModelShaderProfile::Generic;
+}
+
 constexpr auto sheet_usage =
     "Use --road <material.mtl> --name <comparison> for road comparison shots, "
-    "or --road <material.mtl> [--output <sheet.png>] or --model <file.nmf> <file.mtl> "
-    "[--output <sheet.png or folder>] [--game-root <directory>]. "
+    "or --road <material.mtl> [--out <sheet.png>] or --model <file.nmf> <file.mtl> "
+    "[--model-shader vehicle|generic] [--out <sheet.png or folder>] [--game-root <directory>]. "
+    "--output is an alias for --out. "
     "Road sheets accept --road-heading <degrees>, --no-divider for adjoining lanes, and --no-lights to omit streetlights.";
 }
 
@@ -470,7 +479,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     std::wstring bridge_era=L"default";float bridge_length=200,bridge_height=6,bridge_display_height=6;
     bool road_junction_scene=false;
     std::string initial_mode="Free";
-    auto initial_model_shader=native_viewer::ModelShaderProfile::Generic;
+    std::optional<native_viewer::ModelShaderProfile> initial_model_shader;
     auto initial_terrain=native_viewer::TerrainPreset::Flat;
     std::optional<native_viewer::WaterState> initial_water;
     std::optional<float> initial_time;
@@ -498,6 +507,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         const auto has_operand=[&](int i) {
             return i<argc && argv[i][0] && !std::wstring_view(argv[i]).starts_with(L"--");
         };
+        const auto is_sheet_output=[](std::wstring_view arg) {
+            return arg==L"--out" || arg==L"--output";
+        };
         // Recognize automation before parsing so malformed API arguments never show a modal dialog.
         for(int i=1;i<argc;++i){
             const std::wstring_view arg=argv[i];
@@ -509,7 +521,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             // The adjacent two-path form is a sheet. The explicit --material
             // option stays on the ordinary model/API path.
             const bool positional_model = arg==L"--model" && has_operand(i+1) && has_operand(i+2);
-            if(arg==L"--surface-sheet" || arg==L"--cube" || arg==L"--output" || arg==L"--name" || arg==L"--road-heading" || arg==L"--no-divider" || arg==L"--no-lights" || road_mtl || positional_model)
+            if(arg==L"--surface-sheet" || arg==L"--cube" || is_sheet_output(arg) || arg==L"--name" || arg==L"--road-heading" || arg==L"--no-divider" || arg==L"--no-lights" || road_mtl || positional_model)
                 sheet_mode=automatic=hidden=true;
         }
         if(sheet_mode && stdio_mode)throw std::invalid_argument("A material sheet is a standalone command and cannot use --stdio");
@@ -517,7 +529,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         for(int i=1;i<argc;++i){
             const std::wstring arg=argv[i];
             if(arg==L"--cube")throw std::invalid_argument("Use --model <file.nmf> <file.mtl> for model sheets.");
-            if(sheet_mode && arg!=L"--road" && arg!=L"--model" && arg!=L"--output" && arg!=L"--name" && arg!=L"--road-heading" && arg!=L"--no-divider" && arg!=L"--no-lights" && arg!=L"--game-root" && arg!=L"--hidden")
+            if(sheet_mode && arg!=L"--road" && arg!=L"--model" && arg!=L"--model-shader" && !is_sheet_output(arg) && arg!=L"--name" && arg!=L"--road-heading" && arg!=L"--no-divider" && arg!=L"--no-lights" && arg!=L"--game-root" && arg!=L"--hidden")
                 throw std::invalid_argument(sheet_usage);
             if(arg==L"--stdio")continue;
             if(arg==L"--game-root" && has_operand(i+1))root=argv[++i];
@@ -533,8 +545,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 sheet_material=std::filesystem::absolute(argv[++i]);
             }
-            else if(sheet_mode && arg==L"--output"){
-                if(!sheet_output.empty() || !has_operand(i+1))throw std::invalid_argument("Pass one output path after --output");
+            else if(sheet_mode && is_sheet_output(arg)){
+                if(!sheet_output.empty() || !has_operand(i+1))throw std::invalid_argument("Pass one output path using --out or --output.");
                 sheet_output=std::filesystem::absolute(argv[++i]);
             }
             else if(sheet_mode && arg==L"--name"){
@@ -551,7 +563,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             else if(sheet_mode && arg==L"--no-lights")road_sheet_options.include_streetlights=false;
             else if(arg==L"--model" && has_operand(i+1))model=std::filesystem::absolute(argv[++i]);
             else if(arg==L"--material" && has_operand(i+1))material=std::filesystem::absolute(argv[++i]);
-            else if(arg==L"--model-shader" && i+1<argc){const std::wstring value=argv[++i];initial_model_shader=native_viewer::parse_model_shader_profile(std::string(value.begin(),value.end()));}
+            else if(arg==L"--model-shader"){
+                if(initial_model_shader || !has_operand(i+1))throw std::invalid_argument("Pass one profile after --model-shader.");
+                const std::wstring value=argv[++i];
+                initial_model_shader=native_viewer::parse_model_shader_profile(std::string(value.begin(),value.end()));
+            }
             else if(arg==L"--terrain" && i+1<argc){const std::wstring value=argv[++i];initial_terrain=native_viewer::parse_terrain_preset(std::string(value.begin(),value.end()));}
             else if(arg==L"--water"){if(!initial_water)initial_water=native_viewer::WaterState{};initial_water->enabled=true;}
             else if(arg==L"--no-water"){if(!initial_water)initial_water=native_viewer::WaterState{};initial_water->enabled=false;}
@@ -602,6 +618,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(sheet_mode){
             const bool model_sheet=!sheet_model.empty();
             const bool road_sheet=!model_sheet && _wcsicmp(sheet_material.extension().c_str(),L".mtl")==0;
+            if(initial_model_shader && (!model_sheet || (*initial_model_shader!=native_viewer::ModelShaderProfile::Vehicle &&
+                                                         *initial_model_shader!=native_viewer::ModelShaderProfile::Generic)))
+                throw std::invalid_argument("Only model sheets accept --model-shader, with vehicle or generic.");
             if(!road_sheet_options.include_streetlights && !road_sheet)
                 throw std::invalid_argument("--no-lights requires --road <material.mtl>");
             if(!road_sheet_options.include_divider && !road_sheet)
@@ -615,7 +634,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 !std::filesystem::is_regular_file(sheet_model)))
                 throw std::invalid_argument("A model sheet requires an existing .nmf file.");
             if(comparison_name && (model_sheet || !sheet_output.empty()))
-                throw std::invalid_argument("--name requires a road material and writes viewer_sheet.png automatically. Omit --output.");
+                throw std::invalid_argument("--name requires a road material and writes viewer_sheet.png automatically. Omit --out and --output.");
             if(!comparison_name)sheet_output=surface_sheet_destination(sheet_output,sheet_model);
             if(!root.empty())root=std::filesystem::absolute(root);
             width=comparison_name?2560:640;
@@ -666,7 +685,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(!window.value)throw std::runtime_error("Cannot create viewer window.");
         native_viewer::TerrainCache terrain_cache(root);
         const native_viewer::EnhancedVisuals visuals(root,terrain_cache.directory());
-        native_viewer::EngineHost engine;
+        native_viewer::EngineHost engine(terrain_cache.directory(),executable_directory/"c3d-viewer.html");
         native_viewer::TerrainScene scene(terrain_cache.directory(),visuals);
         if(sheet_mode)scene.set_season(native_viewer::SceneSeason::Grow);
         scene.set_terrain_path(terrain_cache.path_for(initial_terrain,visuals));
@@ -890,7 +909,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             auto fitted=controller;fitted.set_model_bounds(low,high,float(width)/height,true);
             if(initial_top)fitted.set_top_view();reset_camera=fitted.camera();
         }};
-        if(!model.empty()){if(material.empty())throw std::runtime_error("--model requires --material");const auto mp=model.u8string(),mt=material.u8string();scene.load_model(std::string(mp.begin(),mp.end()),std::string(mt.begin(),mt.end()),initial_model_shader);frame_model();}
+        if(!model.empty()){
+            if(material.empty())throw std::runtime_error("--model requires --material");
+            const auto mp=model.u8string(),mt=material.u8string();
+            scene.load_model(std::string(mp.begin(),mp.end()),std::string(mt.begin(),mt.end()),preview_profile(model,initial_model_shader));
+            frame_model();
+        }
         else if(!material.empty())throw std::runtime_error("--material requires --model");
         if(initial_top&&initial_terrain!=native_viewer::TerrainPreset::Bridge){controller.set_top_view();scene.set_camera(controller.camera());}
         const auto clear_road=[&](){
@@ -1335,13 +1359,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             {
                 const auto runtime=content_root.empty()?root/L"WorldOverhaul":content_root;
                 const bool model_sheet=!sheet_model.empty();
+                const auto profile=model_sheet?preview_profile(sheet_model,initial_model_shader):native_viewer::ModelShaderProfile::Generic;
                 const auto title=model_sheet?sheet_model.filename().wstring()+L"  \u00b7  "+sheet_material.filename().wstring():
                     sheet_material.filename().wstring()+L"  \u00b7  Road";
                 const auto prepared=roads->load_sheet_material(sheet_material,model_sheet);
                 native_viewer::SurfaceSheetImage sheet(width,height,scene.frame_device_resource(),title,prepared.settings,comparison.has_value(),model_sheet);
                 Json frames;
                 if(model_sheet)
-                    frames=native_viewer::capture_surface_sheet_model(sheet_model,prepared.native,engine,scene,draw_scene,sheet);
+                    frames=native_viewer::capture_surface_sheet_model(sheet_model,prepared.native,profile,engine,scene,draw_scene,sheet);
                 else
                     frames=native_viewer::capture_surface_sheet_road(sheet_material,prepared,runtime,
                         root/L"media_soviet",engine,scene,*roads,billboards,draw_scene,sheet,
@@ -1351,7 +1376,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 sheet.add_details(prepared.material_data,frames);
                 const auto output=comparison?comparison->staging_directory()/sheet_output.filename():sheet_output;
                 if(comparison)comparison->write_reports(prepared.material_data,frames,runtime,width,height);
-                native_viewer::save_sheet_with_metadata(output,prepared.material_data,std::move(frames),[&]{sheet.save(output);},sheet_model);
+                native_viewer::save_sheet_with_metadata(output,prepared.material_data,std::move(frames),[&]{sheet.save(output);},sheet_model,profile);
                 if(comparison)comparison->publish();
             }
             release_renderer();
@@ -1899,7 +1924,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     if(asset_preview_revision==road_scene_revision)++road_scene_revision;
                 }
                 else if(command=="loadModel"){
-                    const auto profile=request.find("shaderProfile")?native_viewer::parse_model_shader_profile(request.string_at("shaderProfile")):native_viewer::ModelShaderProfile::Generic;
+                    const auto profile=request.find("shaderProfile")?native_viewer::parse_model_shader_profile(request.string_at("shaderProfile")):
+                        preview_profile(std::filesystem::u8path(request.string_at("model")),std::nullopt);
                     scene.load_model(request.string_at("model"),request.string_at("material"),profile);
                     if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;
                     if(!request.find("preserveView")||!request.at("preserveView").as_bool())frame_model();

@@ -12,6 +12,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace native_viewer {
 namespace {
@@ -193,7 +194,9 @@ Era eras(const fs::path& runtime) {
         line=trim(line);if(line.empty()||line[0]=='#')continue;
         const auto equal=line.find('=');if(equal==std::string::npos||equal==0)throw std::runtime_error("Core settings requires key=value");
         auto key=lower(trim(line.substr(0,equal))),value=trim(line.substr(equal+1));
-        if(key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.")!=std::string::npos||value.empty())throw std::runtime_error("invalid Core setting");
+        // Other Core options, such as an empty hideDLC list, have their own syntax.
+        if(key!="eraon"&&key!="old"&&key!="mid"&&key!="late")continue;
+        if(value.empty())throw std::runtime_error("empty Core era setting");
         if(value.starts_with('"')){if(value.size()<2||!value.ends_with('"'))throw std::runtime_error("unterminated Core quote");value=value.substr(1,value.size()-2);}
         if(value.find('"')!=std::string::npos||!values.emplace(key,value).second)throw std::runtime_error("duplicate or malformed Core setting");
     }
@@ -206,6 +209,24 @@ Era eras(const fs::path& runtime) {
     return result;
 }
 std::uint64_t mixed(std::uint64_t x) {x+=0x9e3779b97f4a7c15ULL;x=(x^(x>>30))*0xbf58476d1ce4e5b9ULL;x=(x^(x>>27))*0x94d049bb133111ebULL;return x^(x>>31);}
+}
+
+bool is_vehicle_model(const std::filesystem::path& model) {
+    const auto file=model.parent_path()/"script.ini";
+    std::error_code error;
+    if(!std::filesystem::is_regular_file(file,error))return false;
+    try {
+        const auto definition=rows(file);
+        std::optional<std::string> type;
+        for(const auto& row:definition)if(row[0]=="$TYPE") {
+            if(type||row.size()!=2)return false;
+            type=upper(row[1]);
+        }
+        constexpr std::string_view prefix="VEHICLETYPE_";
+        return type&&type->starts_with(prefix)&&type->size()>prefix.size();
+    } catch(const std::runtime_error&) {
+        return false;
+    }
 }
 
 std::optional<VehiclePreviewAssembly> load_eps_p30_preview(const std::filesystem::path& head, const std::filesystem::path& media_root) {

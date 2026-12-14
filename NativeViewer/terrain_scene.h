@@ -139,7 +139,7 @@ public:
                     ModelShaderProfile profile = ModelShaderProfile::Generic);
     // Single capture session. The caller owns the one-submaterial C3D material
     // until clear_model_instances(); the returned bounds are in world space.
-    ModelBounds place_material_preview_model(const std::filesystem::path& model, void* material);
+    ModelBounds place_material_preview_model(const std::filesystem::path& model, void* material, ModelShaderProfile profile);
     ModelShaderProfile model_shader_profile() const noexcept;
     void clear_model();
     void replace_model_instances(const std::vector<ModelInstanceState>& instances);

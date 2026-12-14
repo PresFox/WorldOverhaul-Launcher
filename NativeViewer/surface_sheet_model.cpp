@@ -66,11 +66,11 @@ CameraState camera_for(const ModelView& view, const ModelBounds& bounds, float a
 }
 }
 
-updater::Json capture_surface_sheet_model(const std::filesystem::path& model, void* material,
+updater::Json capture_surface_sheet_model(const std::filesystem::path& model, void* material, ModelShaderProfile profile,
     EngineHost& engine, TerrainScene& scene, const std::function<void(float)>& draw_scene,
     SurfaceSheetImage& sheet) {
     validate_preview_nmf(model);
-    const ModelBounds bounds=scene.place_material_preview_model(model,material);
+    const ModelBounds bounds=scene.place_material_preview_model(model,material,profile);
     auto frames=updater::Json::Array();
     struct Clear { TerrainScene& scene; ~Clear(){scene.clear_model_instances();} } clear{scene};
     unsigned cell=0;

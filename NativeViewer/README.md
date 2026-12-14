@@ -33,9 +33,11 @@ $mtl = '.\media_soviet\paths\road1_nolines.mtl'
 & $viewer --road $mtl --name asphalt | Write-Output
 & $viewer --road $mtl | Write-Output
 & $viewer --road $mtl --no-divider --name asphalt_undivided | Write-Output
-& $viewer --road $mtl --no-lights --output .\asphalt_without_lamps.png | Write-Output
+& $viewer --road $mtl --no-lights --out .\asphalt_without_lamps.png | Write-Output
 $building = '.\media_soviet\buildings'
-& $viewer --model "$building\firestation.nmf" "$building\firestation.mtl" --output ".\previews\Fire station.png" | Write-Output
+& $viewer --model "$building\firestation.nmf" "$building\firestation.mtl" --out ".\previews\Fire station.png" | Write-Output
+$wagon = '.\media_soviet\trains\russian_vagon_covered'
+& $viewer --model "$wagon\main.nmf" "$wagon\material.mtl" --out ".\previews\Wagon.png" | Write-Output
 ```
 
 For a named road comparison, the viewer saves twelve 2560 × 1600 lossless PNGs in
@@ -62,14 +64,27 @@ night. Each pose fits the model's bounds. The viewer applies the named
 submaterials in the supplied MTL. To open the interactive viewer, use
 `--model <file.nmf> --material <file.mtl>`.
 
+For a model with a `script.ini` beside the NMF declaring `$TYPE VEHICLETYPE_*`,
+the viewer uses the native vehicle shader and mirrors X once during mesh load,
+as the game does. The vehicle's own origin sits at ground level. For a loose
+vehicle export, add `--model-shader vehicle` to the sheet or frame command.
+Use `--model-shader generic` to force the building convention. Model sheet
+JSON records the selected `modelShaderProfile` and `mirrorX`.
+
 Model sheets and unnamed road sheets write one PNG and a matching JSON file.
-Pass `--output "D:\previews\asphalt.png"` to choose a new PNG filename,
-or use the default unique file in `%TEMP%\WorldOverhaul\surface-previews`.
-For a model, `--output ".\previews"` writes `<model-name>_sheet.png` in that
+Pass `--out "D:\previews\asphalt.png"` to choose a new PNG filename.
+`--output` works the same way. Use either spelling once, or omit both for a
+unique file in `%TEMP%\WorldOverhaul\surface-previews`. Named road comparisons
+use their own output folder and cannot combine `--name` with either spelling.
+For a model, `--out ".\previews"` writes `<model-name>_sheet.png` in that
 folder. The viewer creates missing parent directories. Choose a new filename for each
 capture. Relative paths are resolved from the calling directory. The installed viewer finds
 the game automatically. For a separate build, pass `--game-root <game directory>`.
 On failure the command writes the reason to standard error and exits with code 1.
+The output option controls the PNG and JSON. Each engine start refreshes
+`c3d-viewer.html` beside the executable. Overlapping viewers keep their log
+entries separate. If the cache and executable are on different volumes or
+hard links are unavailable, the viewer updates the log on exit.
 
 For a single frame, open the JSON with the same filename stem as the PNG.
 For a sheet, its JSON contains the loaded `material` and one record per
@@ -264,8 +279,11 @@ controls the scene without exposing native C3D pointers to the parent process.
 The helper selects the installed compiled effects; it does not reimplement their
 shaders. `--model-shader generic|infrastructure|sleeper|vehicle` selects the standalone
 model profile. `loadModel` accepts the same optional `shaderProfile` field.
-Generic remains the default (`default_perpixel`); infrastructure, sleeper and vehicle use
-`default_perpixel2`, including the native shadow and winter variants.
+Both commands detect a vehicle from its sibling `script.ini` when the profile
+is omitted. Otherwise the default is generic (`default_perpixel`). Infrastructure,
+sleeper and vehicle use `default_perpixel2`, including the native shadow and
+winter variants. For assemblies each instance still specifies its own
+`shaderProfile` and `mirrorX`.
 
 Hosts can submit complete assemblies through the existing command channel:
 
@@ -474,7 +492,7 @@ Orbit: A/D circles the model bounds centre, W/S adjusts elevation (0�70 degree
 
 Escape closes. `--frames 120` runs a bounded smoke test and suppresses failure
 dialogs. Native diagnostics are written beside the executable. Initialization
-errors also go to `native-viewer-error.log` in the working directory.
+errors also go to `native-viewer-error.log` beside the executable.
 
 ### Hidden C3D frame capture
 

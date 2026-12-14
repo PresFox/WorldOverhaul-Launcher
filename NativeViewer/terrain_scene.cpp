@@ -1221,22 +1221,28 @@ ModelBounds TerrainScene::Impl::selected_bounds(const ModelResource& resource,in
     return selected;
 }
 void TerrainScene::load_model(const std::string& model_path,const std::string& material_path,ModelShaderProfile profile){
-    auto& s=*impl_;s.prepare_profile(profile);const auto resource=s.load_resource(model_path,material_path);
+    auto& s=*impl_;s.prepare_profile(profile);
+    const auto resource=s.load_resource(model_path,material_path,profile==ModelShaderProfile::Vehicle);
     s.model=resource.mesh;s.bounds=resource.bounds;s.model_file=resource.model;s.material_file=resource.material;s.model_profile=profile;
 }
 ModelShaderProfile TerrainScene::model_shader_profile()const noexcept{return impl_->model_profile;}
-ModelBounds TerrainScene::place_material_preview_model(const std::filesystem::path& path,void* material){
+ModelBounds TerrainScene::place_material_preview_model(const std::filesystem::path& path,void* material,ModelShaderProfile profile){
     auto& s=*impl_;
     if(!s.host||!material||!std::filesystem::is_regular_file(path))
         throw std::invalid_argument("Material preview requires an initialized scene, native material and NMF");
     Impl::ModelInstance instance{};
-    instance.resource=s.load_bound_mesh(std::filesystem::absolute(path),material);
+    s.prepare_profile(profile);
+    instance.state.shader_profile=profile;
+    instance.state.mirror_x=profile==ModelShaderProfile::Vehicle;
+    instance.resource=s.load_bound_mesh(std::filesystem::absolute(path),material,instance.state.mirror_x);
     instance.bounds=instance.resource.bounds;
     const auto& bounds=instance.bounds;
-    // Keep the authored material groups and pivot while centering the whole mesh on the ground.
+    // Vehicles use the authored wheel datum and the native mirrored mesh bounds.
+    // Other previews centre the mesh and rest its lowest point on the terrain.
     instance.state.id="material-preview";
     instance.state.model=instance.resource.model;
-    instance.state.position={-(bounds.minimum.x+bounds.maximum.x)*.5f,
+    if(profile==ModelShaderProfile::Vehicle)instance.state.position={0,preview_ground_elevation,0};
+    else instance.state.position={-(bounds.minimum.x+bounds.maximum.x)*.5f,
         terrain_height(0,0)-bounds.minimum.y,-(bounds.minimum.z+bounds.maximum.z)*.5f};
     const auto position=instance.state.position;
     const ModelBounds world{add(bounds.minimum,position),add(bounds.maximum,position)};

@@ -1,5 +1,6 @@
 """Verify model-sheet framing, source paths, and distinct authored submaterials."""
 import argparse
+import json
 import math
 import os
 from pathlib import Path
@@ -59,6 +60,7 @@ def capture(viewer, model, mtl, name, work, root, env, *, submaterials, relative
     manifest = read_metadata(path)
     assert manifest["schemaVersion"] == 1 and manifest["image"] == path.name, manifest
     assert Path(manifest["model"]).is_absolute() and Path(manifest["model"]).resolve() == model, manifest
+    assert manifest["modelShaderProfile"] == "generic" and manifest["mirrorX"] is False
     verify_material(manifest["material"], mtl, submaterials, required_slots=(0,))
     frames = manifest["frames"]
     verify_poses(frames)
@@ -111,6 +113,8 @@ def verify_failures(viewer, model, mtl, work, root, env):
         "ambiguous-mode": ["--model", model, mtl, "--road", mtl],
         "sheet-with-stdio": ["--model", model, mtl, "--stdio"],
         "retired-cube-mode": ["--cube", mtl],
+        "road-with-vehicle-profile": ["--road", mtl, "--model-shader", "vehicle"],
+        "invalid-sheet-profile": ["--model", model, mtl, "--model-shader", "sleeper"],
     }
     for label, args in cases.items():
         target = work / (label + ".png")
@@ -148,6 +152,35 @@ def verify_legacy_frame(viewer, model, mtl, work, root, env):
         assert image.format == "PNG" and image.size == (640, 400), image.size
 
 
+def verify_vehicle(viewer, work, root, env):
+    wagon = root / "media_soviet/trains/russian_vagon_covered"
+    model, mtl = wagon / "main.nmf", wagon / "material.mtl"
+    loose = work / "loose wagon.nmf"
+    shutil.copyfile(model, loose)
+    for label, source, options in (("auto", model, []), ("forced", loose, ["--model-shader", "vehicle"])):
+        sheet = invoke(viewer, ["--model", source, mtl, *options, "--out", label + ".png", "--game-root", root], work, env)
+        metadata = read_metadata(sheet)
+        assert metadata["modelShaderProfile"] == "vehicle" and metadata["mirrorX"] is True
+        assert len(metadata["frames"]) == len(POSES)
+    assert difference(photos(work / "auto.png")[DAY_RIGHT], photos(work / "forced.png")[DAY_RIGHT]) < 1
+
+    # Compare the same camera with the existing explicit vehicle instance path.
+    camera = dict(id=2, command="setCamera", x=17.3227, y=22.2108, z=.0169, yaw=-math.pi/2, pitch=-math.pi/6)
+    vehicle = dict(id="wagon", model=str(model), material=str(mtl), shaderProfile="vehicle", mirrorX=True,
+                   position=dict(x=0, y=10, z=0), rotation=dict(x=0, y=0, z=0))
+    instance = dict(id=1, command="replaceModelInstances", instances=[vehicle])
+    for label, commands, options in (("reference", [instance, camera], []),
+                                     ("standalone", [camera], ["--model", model, "--material", mtl])):
+        startup = work / (label + ".jsonl")
+        startup.write_text("".join(json.dumps(command) + "\n" for command in commands), encoding="utf-8")
+        subprocess.run([viewer, "--game-root", root, "--hidden", "--frames", "12", "--width", "1600", "--height", "900",
+                        "--lighting", "day", "--camera-mode", "Free", "--startup", startup, *options,
+                        "--capture-frame", work / (label + ".png")], cwd=work, env=env, check=True,
+                       timeout=120, creationflags=subprocess.CREATE_NO_WINDOW)
+    with Image.open(work / "reference.png") as reference, Image.open(work / "standalone.png") as standalone:
+        assert difference(reference.convert("RGB"), standalone.convert("RGB")) < .1, "Vehicle orientation mismatch"
+
+
 def run(viewer, root, output):
     output.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="surface-model-", dir=output))
@@ -172,9 +205,17 @@ def run(viewer, root, output):
                                     submaterials=2, relative=True)
     swapped, _ = capture(viewer, model, second, "swapped slots.png", work, root, env, submaterials=2)
     lamp_sheet, lamp_frames = capture(viewer, lamp, lamp_override, "lamp.png", work, root, env, submaterials=1)
+    # Isolate the executable so the recurring log check cannot affect another viewer.
+    isolated = work / viewer.name
+    shutil.copyfile(viewer, isolated)
+    log = work / "c3d-viewer.html"
+    log.write_bytes(b"previous run")
     folder = work / "new output folder"
-    chosen = invoke(viewer, ["--model", lamp, lamp_override, "--output", folder, "--game-root", root], work, env)
+    chosen = invoke(isolated, ["--out", folder, "--model", lamp, lamp_override, "--game-root", root], work, env)
     assert chosen == folder / (lamp.stem + "_sheet.png") and chosen.with_suffix(".json").is_file()
+    contents = log.read_bytes()
+    assert b"previous run" not in contents and contents.count(b"</html>") == 1
+    assert list(work.glob("c3d-viewer*.html")) == [log]
     before = chosen.read_bytes()
     invoke(viewer, ["--model", lamp, lamp_override, "--output", folder, "--game-root", root], work, env, success=False)
     assert chosen.read_bytes() == before
@@ -205,8 +246,9 @@ def run(viewer, root, output):
 
     verify_failures(viewer, model, first, work, root, env)
     verify_legacy_frame(viewer, lamp, lamp_mtl, work, root, env)
+    verify_vehicle(viewer, work, root, env)
     assert all(asset.read_bytes() == contents for asset, contents in original.items())
-    print(f"PASS model-sheet paths, framing, two submaterials, rejected inputs and legacy frame capture. {work}")
+    print(f"PASS model sheets, output paths, engine log, vehicle orientation, rejected inputs and frame capture. {work}")
 
 
 if __name__ == "__main__":

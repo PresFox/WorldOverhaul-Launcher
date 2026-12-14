@@ -7,6 +7,10 @@
 #include <vector>
 
 namespace native_viewer {
+// True when the model's sibling script.ini declares a VEHICLETYPE_* $TYPE.
+// Missing or invalid scripts are treated as generic models.
+bool is_vehicle_model(const std::filesystem::path& model);
+
 enum class VehiclePreviewKind { Truck, Tram, Trolley };
 struct VehiclePreviewLight {
     float x{}, y{}, z{};

@@ -348,7 +348,7 @@ def run(viewer, root, output):
     timber = next(surfaces.glob("corduroy_log_lane*/corduroy_log_lane.mtl")).resolve(strict=True)
 
     target = work / "native asphalt.png"
-    first = invoke(viewer, ["--road", asphalt, "--output", target.name, "--game-root", root], work, env)
+    first = invoke(viewer, ["--road", asphalt, "--out", target.name, "--game-root", root], work, env)
     assert first == target, (first, target)
     second = invoke(viewer, ["--road", timber, "--game-root", root], work, env)
     assert second != first
@@ -366,9 +366,15 @@ def run(viewer, root, output):
                          for row in range(ROWS) for angle in range(COLUMNS))
     assert material_delta > 3, f"Both MTLs rendered the same surface ({material_delta:.2f})"
 
+    # Reject conflicting flags before loading the engine or starting a named comparison.
+    for options in (["--out"], ["--out", "a.png", "--output", "b.png"], ["--name", "test", "--out", "a.png"]):
+        reason = invoke(viewer, ["--road", asphalt, "--game-root", work, *options], work, env, success=False)
+        assert "--out " in reason, reason
+        assert not (work / "a.png").exists() and not (work / "b.png").exists()
+
     protected = work / "existing.png"
     protected.write_bytes(b"pre-existing output")
-    invoke(viewer, ["--road", asphalt, "--output", protected, "--game-root", root], work, env, success=False)
+    invoke(viewer, ["--road", asphalt, "--out", protected, "--game-root", root], work, env, success=False)
     assert protected.read_bytes() == b"pre-existing output" and not protected.with_suffix(".json").exists()
     sidecar_only = work / "occupied-sidecar.png"
     sidecar_only.with_suffix(".json").write_text("unrelated metadata", encoding="utf-8")

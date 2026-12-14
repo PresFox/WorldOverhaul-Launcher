@@ -15,7 +15,7 @@ struct GraphicsSettings;
 // destroyed before shutdown; the launcher never owns C3D objects across IPC.
 class EngineHost {
 public:
-    EngineHost();
+    EngineHost(const std::filesystem::path& private_directory, const std::filesystem::path& log_path);
     ~EngineHost();
     EngineHost(const EngineHost&) = delete;
     EngineHost& operator=(const EngineHost&) = delete;
