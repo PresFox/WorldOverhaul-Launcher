@@ -1,3 +1,24 @@
+## Direct Wine updater creation (15 December 2026)
+
+The tester's Wine 11 logs from the earlier `start.exe` build show the
+updater completing the first verification, signalling readiness and starting
+a second verification after the launcher exited. The supplied log ends
+before the first copy. It does not establish why the update stopped.
+
+The new build launches the installed updater directly with `CreateProcessW`.
+It requests detachment, a new process group and job breakaway (`0x01000208`).
+Only Win32 error 5 on creation retries once with `0x00000208`. The launcher
+logs job membership and watches the returned handle until the existing
+ready check finishes. Native Windows keeps shell execution. The game and
+updater share the Win32 declarations and retain separate launch flags.
+
+Isolated managed builds of main and the 0.5.2 tester DLL compiled with
+zero warnings and errors. The tester build ID is
+`be6874dc-c131-4b36-89aa-2be281157b73`. Its 42 assembly references match
+the original. The ZIP contains only the verified DLL. Regression cases
+compiled but were not run. No deployment, publication, Wine run or game
+launch. Whether the updater completes after launcher exit remains open.
+
 ## Wine launcher update handoff (15 December 2026)
 
 The launcher now passes the verified Windows command to Wine's system

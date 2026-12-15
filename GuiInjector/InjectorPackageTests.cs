@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -278,11 +279,34 @@ internal static class InjectorPackageTests
             ReadyFile = @"S:\Steam Games\WorldOverhaul\cache\gui_injector\update.ready"
         };
         var direct = InjectorHandoff.CommandLine(wineRequest);
-        var wine = WineUpdaterHandoff.CommandLine(direct);
-        Check(!wine.UseShellExecute && wine.FileName == Path.Combine(Environment.SystemDirectory,"start.exe")
-            && wine.WorkingDirectory == wineRequest.InstallRoot
-            && wine.Arguments == "\"" + wineRequest.UpdaterPath + "\" " + direct.Arguments,
-            "Wine must pass the verified Windows updater path and arguments directly to start.exe.");
+        var wine = WineUpdaterHandoff.CommandLine(direct).ToString();
+        Check(direct.WorkingDirectory == wineRequest.InstallRoot
+            && wine == "\"" + wineRequest.UpdaterPath + "\" " + direct.Arguments,
+            "Wine must start the verified updater directly with its complete argument list.");
+        var attempts = new List<uint>();
+        WineUpdaterHandoff.CreateWithJobFallback(flags => { attempts.Add(flags); return default; });
+        Check(attempts.SequenceEqual(new uint[] { 0x01000208 }),"Successful Wine creation must launch only once.");
+        attempts.Clear();
+        WineUpdaterHandoff.CreateWithJobFallback(flags => {
+            attempts.Add(flags);
+            if (attempts.Count == 1) throw new Win32Exception(5);
+            return default;
+        });
+        Check(attempts.SequenceEqual(new uint[] { 0x01000208,0x00000208 }),"Access denied must retry without job breakaway.");
+        foreach (int code in new[] { 2,5 })
+        {
+            attempts.Clear();
+            try
+            {
+                WineUpdaterHandoff.CreateWithJobFallback(flags => { attempts.Add(flags); throw new Win32Exception(code); });
+                throw new Exception("Wine creation failure was ignored.");
+            }
+            catch (Win32Exception ex) when (ex.NativeErrorCode == code) { }
+            Check(attempts.Count == (code == 5 ? 2 : 1),"Wine must retry only access denied and only once.");
+        }
+        Check(WineUpdaterHandoff.CommandLine(new ProcessStartInfo(wineRequest.UpdaterPath)).ToString()
+            == "\"" + wineRequest.UpdaterPath + "\"","Wine updater path must be quoted even without arguments.");
+        Reject(() => WineUpdaterHandoff.CommandLine(new ProcessStartInfo(wineRequest.UpdaterPath + "\"")),"quoted updater path");
         Check(InjectorHandoff.ReadyFile(root) != InjectorHandoff.ReadyFile(root) && InjectorHandoff.ReadyFile(root).EndsWith(".ready"),"Ready handshake path is not unique per attempt.");
         // The ready file is the updater's full 11-field document: every member is
         // required, the payload identity must match this attempt, the parent must
@@ -352,16 +376,6 @@ internal static class InjectorPackageTests
         Check(!exited.Ready && exited.ExitCode == 7,"Early updater exit was treated as ready.");
         var early = await InjectorHandoff.WaitForReady(request,() => readyDoc,() => (true,0),TimeSpan.Zero,CancellationToken.None,liveUpdater);
         Check(!early.Ready,"An early direct updater exit must still block restart.");
-        int wineReads = 0;
-        var submitted = await InjectorHandoff.WaitForReady(request,() => ++wineReads == 2 ? readyDoc : null,
-            () => (true,0),TimeSpan.FromSeconds(5),CancellationToken.None,liveUpdater,viaWineStart:true);
-        Check(submitted.Ready && wineReads == 2,"Wine start.exe exited successfully but the launcher did not wait for readiness.");
-        var failed = await InjectorHandoff.WaitForReady(request,() => readyDoc,() => (true,3),TimeSpan.Zero,
-            CancellationToken.None,liveUpdater,viaWineStart:true);
-        Check(!failed.Ready && failed.ExitCode == 3 && failed.Detail.Contains("start.exe"),"Wine start.exe failure was not reported.");
-        var noUpdater = await InjectorHandoff.WaitForReady(request,() => readyDoc,() => (true,0),TimeSpan.Zero,
-            CancellationToken.None,_ => null,viaWineStart:true);
-        Check(!noUpdater.Ready,"Successful Wine submission without a live updater must not allow restart.");
         var clock = Stopwatch.StartNew();
         var timeout = await InjectorHandoff.WaitForReady(request,() => null,() => (false,null),TimeSpan.FromMilliseconds(300),CancellationToken.None);
         Check(!timeout.Ready && timeout.ExitCode is null && clock.Elapsed >= TimeSpan.FromMilliseconds(200),"Handshake timeout did not keep the launcher open.");

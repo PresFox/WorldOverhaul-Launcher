@@ -107,17 +107,22 @@ internal static class InjectorHandoff
         read ??= Read;
         token.ThrowIfCancellationRequested();
         ProcessStartInfo command = CommandLine(request);
-        bool viaWineStart = WineUpdaterHandoff.Available;
-        Process? process;
+        bool wine = WineUpdaterHandoff.Available;
         try {
-            if (viaWineStart)
+            if (wine)
             {
-                command = WineUpdaterHandoff.CommandLine(command);
-                SessionLog.Current?.Write($"Launcher updater Wine handoff via start.exe: {request.UpdaterPath}; ready={request.ReadyFile}");
+                using var updater = WineUpdaterHandoff.LaunchDetached(command);
+                return await WaitForReady(request,() => read(request.ReadyFile),
+                    () => UpdaterState(updater),timeout ?? Timeout,token);
             }
-            process = Process.Start(command);
-            if (viaWineStart && process is null)
-                return new(false,null,"Wine could not open start.exe to launch the updater. The launcher stays open.");
+            using var process = Process.Start(command);
+            return await WaitForReady(request,() => read(request.ReadyFile),
+                () => process is { HasExited: true } running ? (true,(int?)running.ExitCode) : (false,null),timeout ?? Timeout,token);
+        }
+        catch (Win32Exception ex) when (wine)
+        {
+            SessionLog.Current?.WriteException("ERROR Wine updater handoff failed",ex);
+            return new(false,null,$"Wine updater handoff failed (Win32 error {ex.NativeErrorCode}): {ex.Message}");
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
@@ -129,39 +134,33 @@ internal static class InjectorHandoff
             SessionLog.Current?.WriteException("ERROR Launcher updater could not be started",ex);
             return new(false,null,"The updater could not be started: " + ex.Message);
         }
-        try
-        {
-            return await WaitForReady(request,() => read(request.ReadyFile),
-                () => process is { HasExited: true } running ? (true,(int?)running.ExitCode) : (false,null),timeout ?? Timeout,token,
-                viaWineStart: viaWineStart);
-        }
-        finally { process?.Dispose(); }
+    }
+
+    private static (bool Exited,int? ExitCode) UpdaterState(SafeProcessHandle updater)
+    {
+        uint wait = WaitForSingleObject(updater,0);
+        if(wait == WaitTimeout) return (false,null);
+        if(wait != 0 || !GetExitCodeProcess(updater,out uint code))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        return (true,unchecked((int)code));
     }
 
     // The launcher closes only after the updater proves it preflighted the exact
     // Workshop payload this launcher verified and is waiting for this process to exit. Any
     // premature updater exit, timeout or cancellation keeps the launcher open.
-    internal static async Task<HandoffResult> WaitForReady(HandoffRequest request,Func<string?> read,Func<(bool Exited,int? ExitCode)> state,TimeSpan limit,CancellationToken token,Func<int,string?>? processIdentity = null,bool viaWineStart = false)
+    internal static async Task<HandoffResult> WaitForReady(HandoffRequest request,Func<string?> read,Func<(bool Exited,int? ExitCode)> state,TimeSpan limit,CancellationToken token,Func<int,string?>? processIdentity = null)
     {
         processIdentity ??= LiveIdentity;
         var started = Stopwatch.StartNew();
-        bool submitted = false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            // Wine's start.exe exits as soon as it submits the updater. Only
-            // the ready document identifies the actual updater in that case.
-            if(!submitted && state() is (true, var exitCode))
+            // Both paths start the updater directly. Even a clean exit before
+            // the handshake means it cannot be waiting for this launcher.
+            if(state() is (true, var exitCode))
             {
-                if(!viaWineStart)
-                {
-                    SessionLog.Current?.Write($"ERROR Launcher updater exited without a live handshake: exitCode={exitCode}");
-                    return new(false,exitCode,"The updater exited before it was confirmed ready; the installation was not changed. See Diagnostics.");
-                }
-                SessionLog.Current?.Write($"Launcher updater Wine start.exe exited: exitCode={exitCode}");
-                if(exitCode != 0)
-                    return new(false,exitCode,$"Wine start.exe could not launch the updater (exit code {exitCode}). The launcher stays open.");
-                submitted = true;
+                SessionLog.Current?.Write($"ERROR Launcher updater exited without a live handshake: exitCode={exitCode}");
+                return new(false,exitCode,$"The updater exited before it was ready (exit code {exitCode}). Check logs/updater/updater.log.");
             }
             string? content = read();
             if(content != null && IsReady(content,request,processIdentity))
@@ -172,9 +171,7 @@ internal static class InjectorHandoff
             if(started.Elapsed >= limit)
             {
                 SessionLog.Current?.Write($"ERROR Launcher updater did not signal readiness within {limit.TotalSeconds:F0}s.");
-                if(viaWineStart)
-                    return new(false,null,"Wine update timed out waiting for the updater. The launcher stays open. Check logs/gui_injector.log and logs/updater/updater.log.");
-                return new(false,null,"The updater did not signal readiness in time; the launcher stays open. See Diagnostics.");
+                return new(false,null,"The updater did not signal readiness in time. The launcher stays open. Check logs/gui_injector.log and logs/updater/updater.log.");
             }
             await Task.Delay(250,token);
         }
@@ -285,6 +282,9 @@ internal static class InjectorHandoff
 
     [DllImport("kernel32",SetLastError = true)]
     private static extern uint WaitForSingleObject(SafeProcessHandle handle,uint milliseconds);
+
+    [DllImport("kernel32",SetLastError = true)]
+    private static extern bool GetExitCodeProcess(SafeProcessHandle process,out uint exitCode);
 
     // The updater stamps readyUtc with FormatSystemTimeUtc, an ISO-8601 UTC
     // timestamp with milliseconds ("2026-09-27T21:57:00.123Z").
