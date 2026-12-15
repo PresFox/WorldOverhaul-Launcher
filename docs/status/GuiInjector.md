@@ -1,3 +1,20 @@
+## Wine launcher update handoff (15 December 2026)
+
+The launcher now passes the verified Windows command to Wine's system
+`start.exe` directly. This replaces the Python and systemd handoff described
+on 11 October. A launch error stops the attempt. Exit code zero from
+`start.exe` still requires a valid ready file from the live updater.
+Native Windows keeps its direct launch.
+
+The current managed source and an isolated 0.5.2 tester build compiled
+with zero warnings and errors. The tester's logged module ID matched
+the archived 0.5.2 DLL. The replacement keeps all 42 assembly references
+and its 0.5.2.0 assembly version. The single-file ZIP contains only
+`include/WorldOverhaul.Injector.dll`. The published 0.5.3 package will
+replace it on update. No test suite, Wine session, deployment, game launch
+or Workshop publication ran. The full update and restart under Wine remain
+unverified.
+
 ## gameDev launcher 0.5.3 (13 December 2026)
 
 Installed the 0.5.3 launcher runtime and matching Injector symbols directly

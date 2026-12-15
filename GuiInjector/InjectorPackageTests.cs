@@ -271,6 +271,18 @@ internal static class InjectorPackageTests
             && start.Arguments.Contains("--version 0.1.9") && start.Arguments.Contains("--ready-file \"" + request.ReadyFile + "\""),"Updater command line changed.");
         Reject(() => InjectorHandoff.CommandLine(request with { InstallRoot = "" }),"empty handoff argument");
         Reject(() => InjectorHandoff.CommandLine(request with { Branch = "stable\"" }),"quoted handoff argument");
+        var wineRequest = request with {
+            UpdaterPath = @"S:\Steam Games\WorldOverhaul\worldoverhaul_updater.exe",
+            InstallRoot = @"S:\Steam Games\WorldOverhaul",
+            PackageFolder = @"S:\Steam Games\Workshop & Mods\3854896036",
+            ReadyFile = @"S:\Steam Games\WorldOverhaul\cache\gui_injector\update.ready"
+        };
+        var direct = InjectorHandoff.CommandLine(wineRequest);
+        var wine = WineUpdaterHandoff.CommandLine(direct);
+        Check(!wine.UseShellExecute && wine.FileName == Path.Combine(Environment.SystemDirectory,"start.exe")
+            && wine.WorkingDirectory == wineRequest.InstallRoot
+            && wine.Arguments == "\"" + wineRequest.UpdaterPath + "\" " + direct.Arguments,
+            "Wine must pass the verified Windows updater path and arguments directly to start.exe.");
         Check(InjectorHandoff.ReadyFile(root) != InjectorHandoff.ReadyFile(root) && InjectorHandoff.ReadyFile(root).EndsWith(".ready"),"Ready handshake path is not unique per attempt.");
         // The ready file is the updater's full 11-field document: every member is
         // required, the payload identity must match this attempt, the parent must
@@ -338,6 +350,18 @@ internal static class InjectorPackageTests
         Check(ready.Ready && polls == 2,"Handshake readiness not detected.");
         var exited = await InjectorHandoff.WaitForReady(request,() => null,() => (true,7),TimeSpan.FromSeconds(5),CancellationToken.None);
         Check(!exited.Ready && exited.ExitCode == 7,"Early updater exit was treated as ready.");
+        var early = await InjectorHandoff.WaitForReady(request,() => readyDoc,() => (true,0),TimeSpan.Zero,CancellationToken.None,liveUpdater);
+        Check(!early.Ready,"An early direct updater exit must still block restart.");
+        int wineReads = 0;
+        var submitted = await InjectorHandoff.WaitForReady(request,() => ++wineReads == 2 ? readyDoc : null,
+            () => (true,0),TimeSpan.FromSeconds(5),CancellationToken.None,liveUpdater,viaWineStart:true);
+        Check(submitted.Ready && wineReads == 2,"Wine start.exe exited successfully but the launcher did not wait for readiness.");
+        var failed = await InjectorHandoff.WaitForReady(request,() => readyDoc,() => (true,3),TimeSpan.Zero,
+            CancellationToken.None,liveUpdater,viaWineStart:true);
+        Check(!failed.Ready && failed.ExitCode == 3 && failed.Detail.Contains("start.exe"),"Wine start.exe failure was not reported.");
+        var noUpdater = await InjectorHandoff.WaitForReady(request,() => readyDoc,() => (true,0),TimeSpan.Zero,
+            CancellationToken.None,_ => null,viaWineStart:true);
+        Check(!noUpdater.Ready,"Successful Wine submission without a live updater must not allow restart.");
         var clock = Stopwatch.StartNew();
         var timeout = await InjectorHandoff.WaitForReady(request,() => null,() => (false,null),TimeSpan.FromMilliseconds(300),CancellationToken.None);
         Check(!timeout.Ready && timeout.ExitCode is null && clock.Elapsed >= TimeSpan.FromMilliseconds(200),"Handshake timeout did not keep the launcher open.");

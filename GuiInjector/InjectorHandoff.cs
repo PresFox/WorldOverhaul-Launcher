@@ -83,13 +83,6 @@ internal static class InjectorHandoff
             "--ready-file",Quote(request.ReadyFile) })
     };
 
-    internal static string[] Arguments(HandoffRequest request) => new[] {
-        "--package",request.PackageFolder,"--install-root",request.InstallRoot,
-        "--parent-pid",request.ParentPid.ToString(CultureInfo.InvariantCulture),
-        "--parent-start-ticks",request.ParentStartTicks.ToString(CultureInfo.InvariantCulture),
-        "--manifest-sha256",request.ManifestSha256,"--branch",request.Branch,"--version",request.Version,
-        "--ready-file",request.ReadyFile };
-
     // The unquoted identity arguments are passed verbatim, so they must never
     // carry separators or quotes that could reshape the updater command line.
     private static string Bare(string value)
@@ -99,7 +92,7 @@ internal static class InjectorHandoff
         return value;
     }
 
-    private static string Quote(string value)
+    internal static string Quote(string value)
     {
         if(value.Length == 0 || value.Contains('"') || value.Any(c => c is '\r' or '\n' or '\0'))
             throw new InvalidDataException("Handoff arguments cannot be empty or contain quotes or line breaks: " + value);
@@ -112,12 +105,19 @@ internal static class InjectorHandoff
     internal static async Task<HandoffResult> RunAsync(HandoffRequest request,CancellationToken token,TimeSpan? timeout = null,Func<string,string?>? read = null)
     {
         read ??= Read;
+        token.ThrowIfCancellationRequested();
         ProcessStartInfo command = CommandLine(request);
+        bool viaWineStart = WineUpdaterHandoff.Available;
         Process? process;
         try {
-            if (WineUpdaterHandoff.Available)
-                return await WineUpdaterHandoff.RunAsync(request,token,timeout ?? Timeout,read);
+            if (viaWineStart)
+            {
+                command = WineUpdaterHandoff.CommandLine(command);
+                SessionLog.Current?.Write($"Launcher updater Wine handoff via start.exe: {request.UpdaterPath}; ready={request.ReadyFile}");
+            }
             process = Process.Start(command);
+            if (viaWineStart && process is null)
+                return new(false,null,"Wine could not open start.exe to launch the updater. The launcher stays open.");
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
@@ -132,29 +132,36 @@ internal static class InjectorHandoff
         try
         {
             return await WaitForReady(request,() => read(request.ReadyFile),
-                () => process is { HasExited: true } running ? (true,(int?)running.ExitCode) : (false,null),timeout ?? Timeout,token);
+                () => process is { HasExited: true } running ? (true,(int?)running.ExitCode) : (false,null),timeout ?? Timeout,token,
+                viaWineStart: viaWineStart);
         }
         finally { process?.Dispose(); }
     }
 
     // The launcher closes only after the updater proves it preflighted the exact
     // Workshop payload this launcher verified and is waiting for this process to exit. Any
-    // exit, timeout or cancellation keeps the launcher open.
-    internal static async Task<HandoffResult> WaitForReady(HandoffRequest request,Func<string?> read,Func<(bool Exited,int? ExitCode)> state,TimeSpan limit,CancellationToken token,Func<int,string?>? processIdentity = null)
+    // premature updater exit, timeout or cancellation keeps the launcher open.
+    internal static async Task<HandoffResult> WaitForReady(HandoffRequest request,Func<string?> read,Func<(bool Exited,int? ExitCode)> state,TimeSpan limit,CancellationToken token,Func<int,string?>? processIdentity = null,bool viaWineStart = false)
     {
         processIdentity ??= LiveIdentity;
         var started = Stopwatch.StartNew();
+        bool submitted = false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            // The updater waits for this launcher to exit before it mutates
-            // anything, so a stopped process can never be ready for this instance:
-            // an exit here is always a failure, never a handshake.
-            var (stopped,exitCode) = state();
-            if(stopped)
+            // Wine's start.exe exits as soon as it submits the updater. Only
+            // the ready document identifies the actual updater in that case.
+            if(!submitted && state() is (true, var exitCode))
             {
-                SessionLog.Current?.Write($"ERROR Launcher updater exited without a live handshake: exitCode={exitCode}");
-                return new(false,exitCode,"The updater exited before it was confirmed ready; the installation was not changed. See Diagnostics.");
+                if(!viaWineStart)
+                {
+                    SessionLog.Current?.Write($"ERROR Launcher updater exited without a live handshake: exitCode={exitCode}");
+                    return new(false,exitCode,"The updater exited before it was confirmed ready; the installation was not changed. See Diagnostics.");
+                }
+                SessionLog.Current?.Write($"Launcher updater Wine start.exe exited: exitCode={exitCode}");
+                if(exitCode != 0)
+                    return new(false,exitCode,$"Wine start.exe could not launch the updater (exit code {exitCode}). The launcher stays open.");
+                submitted = true;
             }
             string? content = read();
             if(content != null && IsReady(content,request,processIdentity))
@@ -165,6 +172,8 @@ internal static class InjectorHandoff
             if(started.Elapsed >= limit)
             {
                 SessionLog.Current?.Write($"ERROR Launcher updater did not signal readiness within {limit.TotalSeconds:F0}s.");
+                if(viaWineStart)
+                    return new(false,null,"Wine update timed out waiting for the updater. The launcher stays open. Check logs/gui_injector.log and logs/updater/updater.log.");
                 return new(false,null,"The updater did not signal readiness in time; the launcher stays open. See Diagnostics.");
             }
             await Task.Delay(250,token);
