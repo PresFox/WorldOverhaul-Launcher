@@ -6,6 +6,9 @@
 #include "surface_sheet_image.h"
 #include "surface_sheet_model.h"
 #include "terrain_scene.h"
+#include "preview_effects.h"
+#include "preview_sound_profile.h"
+#include "preview_running_gear.h"
 #include "terrain_cache.h"
 #include "enhanced_visuals.h"
 #include "camera_controller.h"
@@ -50,6 +53,28 @@
 
 namespace {
 using updater::Json;
+
+Json playback_state(const native_viewer::PreviewTime& t){
+    auto j=Json::Object();
+    j.set("controlled",Json::Bool(t.controlled));
+    j.set("playing",Json::Bool(t.playing));
+    j.set("realtime",Json::Bool(t.realtime));
+    j.set("fps",Json::Integer(t.fps));
+    j.set("frame",Json::Integer(t.frame));
+    j.set("seconds",Json::Number(t.seconds()));
+    return j;
+}
+
+Json sound_profile_state(const native_viewer::PreviewSoundProfile& profile){
+    auto info=Json::Object(),events=Json::Object(),tuning=Json::Object(),warnings=Json::Array();
+    for(const auto& [key,value]:profile.events)events.set(key,Json::String(value));
+    for(const auto& [key,value]:profile.parameters)tuning.set(key,Json::Number(value));
+    for(const auto& message:profile.diagnostics)warnings.push(Json::String(message));
+    info.set("events",std::move(events));
+    info.set("parameters",std::move(tuning));
+    info.set("diagnostics",std::move(warnings));
+    return info;
+}
 
 // Report the files selected by the native catalogue and era resolver. Group
 // repeated instances here so a single sleeper model is sent only once.
@@ -956,12 +981,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             }
             scene.replace_primitives(primitives);road_edit_marker_ids=std::move(marker_ids);
         };
-        const auto frame_model=[&](){if(auto bounds=scene.model_bounds()){
+        const auto frame_bounds=[&](const std::optional<native_viewer::ModelBounds>& bounds){if(bounds){
             const float low[]{bounds->minimum.x,bounds->minimum.y,bounds->minimum.z},high[]{bounds->maximum.x,bounds->maximum.y,bounds->maximum.z};
             controller.set_model_bounds(low,high,float(width)/height,!explicit_camera);if(initial_top&&!explicit_camera)controller.set_top_view();scene.set_camera(controller.camera());
             auto fitted=controller;fitted.set_model_bounds(low,high,float(width)/height,true);
             if(initial_top)fitted.set_top_view();reset_camera=fitted.camera();
         }};
+        const auto frame_model=[&](){frame_bounds(scene.model_bounds());};
         if(!model.empty()){
             if(material.empty())throw std::runtime_error("--model requires --material");
             const auto mp=model.u8string(),mt=material.u8string();
@@ -1684,7 +1710,95 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 id=candidate;response.set("id",id);response.set("ok",Json::Bool(true));
                 const auto command=request.string_at("command");
                 if(command=="ping")response.set("protocol",Json::Integer(1));
+                else if(command=="setPlaybackClock"||command=="play"||command=="pause"||
+                        command=="seek"||command=="step"||command=="resetPlaybackClock"){
+                    auto& clock=scene.playback();
+                    if(command=="setPlaybackClock")
+                        clock.configure(request.at("fps").as_int64(),request.find("frame")?request.at("frame").as_int64():0);
+                    else if(command=="play")clock.play(!request.find("realtime")||request.at("realtime").as_bool());
+                    else if(command=="pause")clock.pause();
+                    else if(command=="seek")clock.seek(request.at("frame").as_int64());
+                    else if(command=="step")clock.step(request.find("frames")?request.at("frames").as_int64():1);
+                    else {clock.reset();scene.effects().clear();scene.clear_running_gear();}
+                    if(!clock.state().playing||!clock.state().realtime)scene.effects().pause();
+                    response.set("playback",playback_state(clock.state()));
+                }
+                else if(command=="setRunningGear"){
+                    if(request.find("enabled")&&!request.at("enabled").as_bool())scene.clear_running_gear();
+                    else{
+                        std::vector<native_viewer::PreviewBogieYaw> bogies;
+                        if(const auto* values=request.find("bogies")){
+                            if(!values->is_array()||values->items().size()>512)
+                                throw std::invalid_argument("Invalid bogie list");
+                            for(const auto& item:values->items()){
+                                const auto index=item.at("index").as_int64();
+                                if(index<0||index>=512)throw std::invalid_argument("Invalid bogie index");
+                                bogies.push_back({int(index),number(item,"yaw")});
+                            }
+                        }
+                        scene.set_running_gear(number(request,"speedKmh"),bogies);
+                        if(!scene.playback().state().controlled)scene.playback().configure(30);
+                    }
+                    response.set("runningGear",scene.running_gear_status());
+                }
+                else if(command=="getVehicleSounds"){
+                    response.set("profile",sound_profile_state(native_viewer::read_preview_sound_profile(
+                        std::filesystem::u8path(request.string_at("vehicleScript")),root/L"media_soviet")));
+                }
+                else if(command=="loadAnimatedModel"||command=="setParticlePreview"||
+                        command=="setSoundPreview"||command=="clearPreviewEffects"){
+                    using namespace native_viewer;
+                    auto& effects=scene.effects();
+                    const auto position=request.find("position")?vector_value(request.at("position")):
+                        SceneVector{0,preview_site_elevation(scene.terrain_preset()),0};
+                    if(command=="loadAnimatedModel"){
+                        const auto rotation=request.find("rotation")?vector_value(request.at("rotation")):SceneVector{};
+                        const bool preserve=request.find("preserveView")&&request.at("preserveView").as_bool();
+                        const auto bounds=effects.load({request.string_at("model"),request.string_at("material"),
+                            request.string_at("animation"),position,rotation});
+                        if(!preserve)frame_bounds(bounds);
+                    }else if(command=="setParticlePreview"){
+                        std::vector<PreviewEmitter> emitters;
+                        const auto add=[&](const Json& item){
+                            emitters.push_back({item.string_at("effect"),
+                                item.find("position")?vector_value(item.at("position")):position,
+                                item.find("duration")?number(item,"duration"):0.f});
+                        };
+                        if(const auto* values=request.find("emitters")){
+                            if(!values->is_array()||values->items().size()>16||request.find("effect"))
+                                throw std::invalid_argument("Provide one effect or up to 16 emitters");
+                            for(const auto& item:values->items())add(item);
+                        }else if(!request.string_at("effect").empty())add(request);
+                        effects.particles(std::move(emitters));
+                    }else if(command=="setSoundPreview"){
+                        std::string event;
+                        bool loop=true;
+                        if(request.find("vehicleScript")){
+                            if(request.find("event"))throw std::invalid_argument("Choose one sound event or a vehicle script");
+                            const auto profile=read_preview_sound_profile(
+                                std::filesystem::u8path(request.string_at("vehicleScript")),root/L"media_soviet");
+                            const auto role=request.find("role")?request.string_at("role"):"sound_engine";
+                            const auto selected=profile.events.find(role);
+                            if(selected==profile.events.end()||selected->second.empty())
+                                throw std::invalid_argument("Vehicle has no sound for "+role+
+                                    (profile.diagnostics.empty()?"":" ("+profile.diagnostics.front()+")"));
+                            event=selected->second;
+                            loop=role!="sound_horn"&&role!="sound_engine_start"&&role!="sound_engine_stop"&&
+                                 role!="sound_engine_geardown"&&role!="sound_engine_gearup";
+                            response.set("profile",sound_profile_state(profile));
+                        }else event=request.string_at("event");
+                        if(request.find("loop"))loop=request.at("loop").as_bool();
+                        const float pitch=request.find("pitch")?number(request,"pitch"):1.f;
+                        effects.sound({event,position,request.find("volume")?number(request,"volume"):0.f,loop,pitch});
+                    }else effects.clear();
+                    auto& clock=scene.playback();
+                    if(command!="clearPreviewEffects"&&!clock.state().controlled)clock.configure(30);
+                    response.set("effects",effects.status(clock.state()));
+                }
                 else if(command=="getState"){
+                    response.set("playback",playback_state(scene.playback().state()));
+                    response.set("effects",scene.effects().status(scene.playback().state()));
+                    response.set("runningGear",scene.running_gear_status());
                     response.set("worldLights",scene.world_light_status());
                     response.set("roadSurfacePreview",surface_preview_active()?surface_preview_layout:Json::Null());
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
@@ -2200,7 +2314,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     scene.set_season(season);if(forest)forest->set_season(season);selected_season=season;
                 }
                 else if(command=="setInteractive"){interactive=request.at("enabled").as_bool();reset_input();if(!interactive)clear_hover();}
-                else if(command=="setVisible"){hidden=!request.at("visible").as_bool();if(hidden){reset_input();clear_hover();}ShowWindow(window.value,hidden?SW_HIDE:SW_SHOW);}
+                else if(command=="setVisible"){hidden=!request.at("visible").as_bool();if(hidden){scene.effects().pause();reset_input();clear_hover();}ShowWindow(window.value,hidden?SW_HIDE:SW_SHOW);}
                 else if(command=="setFrameStream"){
                     const std::string name=request.string_at("name");
                     if(name.empty())frame_stream.reset();
@@ -2223,6 +2337,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     const bool capture_metadata=include_lighting && include_lighting->as_bool();
                     draw_scene(0.f);
                     const auto sequence=frame_stream->publish(candidate.as_int64());
+                    response.set("playback",playback_state(scene.preview_time()));
+                    response.set("effects",scene.effects().status(scene.preview_time()));
                     if(capture_metadata)response.set("captureMetadata",native_viewer::capture_frame_metadata(scene));
                     engine.end_frame();
                     ++rendered_frames;
@@ -2359,6 +2475,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("resetTerrainEdits"));
             capabilities.push(Json::String("setBridgeAssetPreview"));
             capabilities.push(Json::String("captureEditorFrame"));
+            for(auto name:{"setPlaybackClock","play","pause","seek","step","resetPlaybackClock",
+                           "loadAnimatedModel","setParticlePreview","getVehicleSounds","setSoundPreview","clearPreviewEffects","setRunningGear"})
+                capabilities.push(Json::String(name));
             capabilities.push(Json::String("captureFootpathIcon"));
             capabilities.push(Json::String("setRoadSurfacePreview"));
             capabilities.push(Json::String("captureRoadSurfacePreview"));

@@ -1,0 +1,107 @@
+#include "preview_effects.h"
+#include "engine_host.h"
+#include "preview_nmf_validation.h"
+#include "../InjectorUpdater/src/json.h"
+
+namespace native_viewer {
+namespace {
+void require_preview_engine(const EngineHost& host) {
+    // The animation binding table and sound/particle object sizes are verified
+    // for this engine only. Leave all older viewer functions available.
+    const auto* base=reinterpret_cast<const std::byte*>(host.module());
+    const auto* dos=reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS64*>(base+dos->e_lfanew);
+    if(nt->FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64 || nt->OptionalHeader.SizeOfImage!=0x1f3000 ||
+       nt->FileHeader.TimeDateStamp!=0x6b05a4a4)
+        throw std::runtime_error("Preview effects require C3D 1.2.0.9");
+}
+}
+
+void PreviewEffects::attach(EngineHost& host, MeshLoader loader) {
+    host_=&host;
+    loader_=std::move(loader);
+    if(!clip_.animation.empty())load(clip_);
+    if(!emitters_.empty())particles(emitters_);
+    if(!sound_.event.empty())sound(sound_);
+}
+void PreviewEffects::detach() noexcept {
+    audio_.stop();
+    particles_.reset();
+    animation_.reset();
+    loader_={};
+    host_=nullptr;
+}
+ModelBounds PreviewEffects::load(PreviewClip clip) {
+    require_preview_engine(*host_);
+    validate_preview_nmf(std::filesystem::u8path(clip.model));
+    const auto path=std::filesystem::u8path(clip.animation);
+    animation_=std::make_unique<NativePreviewAnimation>(*host_,loader_(clip),path,clip.position,clip.rotation);
+    clip_=std::move(clip);
+    return animation_->bounds();
+}
+void PreviewEffects::particles(std::vector<PreviewEmitter> emitters) {
+    if(emitters.empty()){
+        if(particles_)particles_->clear();
+    }else{
+        require_preview_engine(*host_);
+        if(!particles_)particles_=std::make_unique<NativePreviewParticles>(*host_);
+        particles_->set_emitters(emitters);
+    }
+    emitters_=std::move(emitters);
+}
+void PreviewEffects::sound(PreviewSound value) {
+    if(value.event.empty())audio_.clear();
+    else {
+        require_preview_engine(*host_);
+        try { audio_.set_loop(*host_,value.event,value.position,value.volume,value.loop,value.pitch); }
+        catch(...) { if(audio_.status().event.empty())sound_={}; throw; }
+    }
+    sound_=std::move(value);
+}
+void PreviewEffects::clear() noexcept {
+    audio_.clear();
+    sound_={};
+    if(particles_)particles_->clear();
+    emitters_.clear();
+    animation_.reset();
+    clip_={};
+}
+updater::Json PreviewEffects::status(const PreviewTime& time) const {
+    using updater::Json;
+    auto result=Json::Object();
+    if(animation_){
+        auto clip=Json::Object();
+        clip.set("path",Json::String(clip_.animation));
+        clip.set("frameCount",Json::Integer(animation_->frame_count()));
+        clip.set("sourceFps",Json::Integer(animation_->source_fps()));
+        clip.set("frame",Json::Number(animation_->frame(time)));
+        result.set("animation",std::move(clip));
+    }
+    if(!emitters_.empty()){
+        auto list=Json::Array();
+        for(const auto& item:emitters_)list.push(Json::String(item.effect));
+        result.set("emitters",std::move(list));
+        result.set("particleTicks",Json::Integer(particles_->simulated_ticks()));
+    }
+    const auto state=audio_.status();
+    auto sound=Json::Object();
+    sound.set("event",Json::String(state.event));
+    sound.set("playing",Json::Bool(state.playing));
+    sound.set("queued",Json::Bool(state.queued));
+    sound.set("muted",Json::Bool(state.muted));
+    sound.set("loop",Json::Bool(sound_.loop));
+    sound.set("pitch",Json::Number(sound_.pitch));
+    result.set("sound",std::move(sound));
+    return result;
+}
+void PreviewEffects::update(const PreviewTime& time, CameraState camera, void* native_camera) {
+    if(particles_)particles_->update(time,native_camera);
+    audio_.tick(camera,time);
+}
+void PreviewEffects::draw_model(void* shader, const PreviewTime& time) const {
+    if(animation_)animation_->draw(shader,time);
+}
+void PreviewEffects::draw_particles() const {
+    if(particles_)particles_->draw();
+}
+}

@@ -1,0 +1,7 @@
+{"id":1,"command":"setPlaybackClock","fps":30}
+{"id":2,"command":"loadModel","model":"media_soviet/dlc3/vehicles/br80/main.nmf","material":"media_soviet/dlc3/vehicles/br80/material.mtl","shaderProfile":"vehicle"}
+{"id":3,"command":"loadAnimatedModel","model":"media_soviet/dlc3/vehicles/br80/wheels.nmf","material":"media_soviet/dlc3/vehicles/br80/material.mtl","animation":"media_soviet/dlc3/vehicles/br80/wheels.naf","preserveView":true}
+{"id":4,"command":"setParticlePreview","emitters":[{"effect":"trainsteam_black","position":{"x":0.04,"y":13.7,"z":2.34}},{"effect":"trainsteam_white","position":{"x":1.25,"y":10.707,"z":2.3}},{"effect":"trainsteam_white","position":{"x":-1.25,"y":10.707,"z":2.3}}]}
+{"id":5,"command":"setSoundPreview","vehicleScript":"media_soviet/dlc3/vehicles/br80/script.ini","role":"sound_engine","position":{"x":0,"y":11.5,"z":0},"volume":0}
+{"id":6,"command":"setEditorCamera","x":11,"y":13,"z":4,"yaw":-1.91957,"pitch":0}
+{"id":7,"command":"play"}

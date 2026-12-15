@@ -1,0 +1,45 @@
+#pragma once
+#include "native_preview_animation.h"
+#include "native_preview_audio.h"
+#include "native_preview_particles.h"
+
+namespace native_viewer {
+struct PreviewClip {
+    std::string model, material, animation;
+    SceneVector position, rotation;
+};
+struct PreviewSound {
+    std::string event;
+    SceneVector position;
+    float volume{};
+    bool loop{true};
+    float pitch{1};
+};
+
+// Keep editor selections across device recreation. Release all borrowed C3D
+// objects before the engine DLL unloads, including on an unsuccessful resize.
+class PreviewEffects {
+public:
+    using MeshLoader = std::function<void*(const PreviewClip&)>;
+    void attach(EngineHost& host, MeshLoader loader);
+    void detach() noexcept;
+    ModelBounds load(PreviewClip clip);
+    void particles(std::vector<PreviewEmitter> emitters);
+    void sound(PreviewSound value);
+    void pause() noexcept { audio_.pause(); }
+    void clear() noexcept;
+    updater::Json status(const PreviewTime& time) const;
+    void update(const PreviewTime& time, CameraState camera, void* native_camera);
+    void draw_model(void* shader, const PreviewTime& time) const;
+    void draw_particles() const;
+private:
+    EngineHost* host_{};
+    MeshLoader loader_;
+    PreviewClip clip_;
+    PreviewSound sound_;
+    std::vector<PreviewEmitter> emitters_;
+    std::unique_ptr<NativePreviewAnimation> animation_;
+    std::unique_ptr<NativePreviewParticles> particles_;
+    NativePreviewAudio audio_;
+};
+}

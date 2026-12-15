@@ -1,5 +1,6 @@
 #pragma once
 #include "shader_profile.h"
+#include "preview_clock.h"
 #include "world_light_layout.h"
 #include "terrain_preset.h"
 #include "fog_policy.h"
@@ -22,6 +23,8 @@ inline constexpr float viewer_vertical_fov_radians=0.7853981633974483f;
 // Keep the preview above the native terrain shader's 0..2m shoreline band.
 inline constexpr float preview_ground_elevation=10.0f;
 class EngineHost;
+class PreviewEffects;
+struct PreviewBogieYaw;
 class EnhancedVisuals;
 class NativeShadow;
 enum class GamePhase;
@@ -111,6 +114,12 @@ public:
     void set_underground(bool enabled);
     bool underground() const noexcept;
     void* native_camera() const noexcept;
+    PreviewClock& playback() noexcept;
+    PreviewEffects& effects() noexcept;
+    const PreviewTime& preview_time() const noexcept;
+    void set_running_gear(float speed_kmh, std::span<const PreviewBogieYaw> bogies);
+    void clear_running_gear() noexcept;
+    updater::Json running_gear_status() const;
     void* native_terrain() const noexcept;
     void* native_quadtree() const noexcept;
     void* native_lighting() const noexcept;

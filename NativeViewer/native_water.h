@@ -30,7 +30,7 @@ public:
     bool uses_refraction() const noexcept;
 
     // Call after updating the active camera, before shadows/BeginNormal.
-    // delta is C3D_TIMER::Power(1,false,false), not accumulated elapsed time.
+    // Delta is in C3D_TIMER::Power units, negative when scrubbing backwards.
     // Callbacks select native reflection/refraction shader techniques and use
     // RenderingSetNodeReflection; do not replace the active regular camera.
     // The supplied reflected camera is for terrain/object visibility tests.

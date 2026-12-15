@@ -12,6 +12,9 @@
 #include "time_of_day.h"
 #include "native_shadow.h"
 #include "native_water.h"
+#include "native_timer.h"
+#include "preview_effects.h"
+#include "preview_running_gear.h"
 #include "native_ocean_haze.h"
 #include "native_texture_staging.h"
 #include <d3d11.h>
@@ -102,6 +105,23 @@ struct TerrainScene::Impl {
     Storage<0x268> post;
     Storage<0x3c8> camera;
     Storage<0x30> timer;
+    PreviewClock playback;
+    PreviewEffects effects;
+    struct Gear {
+        std::vector<std::string> names;
+        std::vector<PreviewRunningGearPart> parts;
+        std::vector<PreviewBogieYaw> yaws;
+        std::vector<PreviewRunningGearPose> poses;
+        float speed{};
+        double last_seconds{-1};
+        void sample(double seconds) {
+            if(parts.empty() || seconds==last_seconds)return;
+            poses=preview_running_gear_pose(parts,{true,speed,seconds,yaws});
+            last_seconds=seconds;
+        }
+    } gear;
+    PreviewTime preview_time;
+    double water_seconds{};
     bool frame_timer_started{};
     Storage<0xc0> node;
     void* terrain_shader{};
@@ -475,7 +495,13 @@ struct TerrainScene::Impl {
             fn<Ctor>("??0C3D_NODE@@QEAA@XZ")(placed);
             const Vec3 model_position{0,preview_ground_elevation,0},zero{},one{1,1,1};
             fn<void(*)(void*,const Vec3*,const Vec3*,const Vec3*)>("?CreateFromPositionRotationScale@C3D_NODE@@QEAAXVC3DVECTOR3@@00@Z")(placed,&model_position,&zero,&one);
-            draw_mesh(model,placed,model_profile,caster,false,reflection);
+            if(gear.poses.empty())draw_mesh(model,placed,model_profile,caster,false,reflection);
+            else for(const auto& part:gear.poses){
+                alignas(16) auto matrix=part.local_matrix;
+                matrix[13]+=preview_ground_elevation;
+                fn<void(*)(void*,const float*,bool,bool,bool,const Vec3*)>("?CreateFromMatrix@C3D_NODE@@QEAAXVC3DMATRIX@@_N11VC3DVECTOR3@@@Z")(placed,matrix.data(),true,true,true,&zero);
+                draw_mesh(model,placed,model_profile,caster,false,reflection,part.index);
+            }
         }
         for(const auto& instance:instances){
             if(!selected(instance.state.shader_profile)||!instance.state.id.starts_with(instance_prefix))continue;
@@ -724,6 +750,8 @@ void TerrainScene::initialize(EngineHost& host){
     s.fn<Ctor>("??0C3D_CAMERA@@QEAA@XZ")(s.camera);
     s.fn<Ctor>("??0C3D_TIMER@@QEAA@XZ")(s.timer);
     s.frame_timer_started=false;
+    s.water_seconds=0;
+    s.preview_time={};
     s.fn<Ctor>("??0C3D_NODE@@QEAA@XZ")(s.node);
     const Vec3 zero{},one{1,1,1};
     s.fn<void(*)(void*,const Vec3*,const Vec3*,const Vec3*)>("?CreateFromPositionRotationScale@C3D_NODE@@QEAAXVC3DVECTOR3@@00@Z")(s.node,&zero,&zero,&one);
@@ -812,9 +840,16 @@ void TerrainScene::initialize(EngineHost& host){
     s.fn<PostFlag>("?SetSSAOHighQuality@C3D_POSTEFFECT@@QEAAX_N@Z")(s.post,ambient_occlusion && graphics.ssao == 2);
     s.update_camera();
     s.shadows.initialize(host,graphics.shadow_detail);
-    if(!s.model_file.empty())load_model(s.model_file,s.material_file,s.model_profile);
+    if(!s.model_file.empty()){
+        auto prior=std::move(s.gear);
+        load_model(s.model_file,s.material_file,s.model_profile);
+        if(!prior.parts.empty())set_running_gear(prior.speed,prior.yaws);
+    }
     if(!s.instances.empty()){std::vector<ModelInstanceState> states;for(const auto& instance:s.instances)states.push_back(instance.state);replace_model_instances(states);}
     if(s.underground_enabled)s.ensure_underground();
+    s.effects.attach(host,[&s](const PreviewClip& clip){
+        return s.load_resource(clip.model,clip.material).mesh;
+    });
 }
 void TerrainScene::move_camera(float forward,float right,float up,float yaw_delta,float pitch_delta){
     auto& s=*impl_;s.yaw+=yaw_delta;s.pitch=std::clamp(s.pitch+pitch_delta,-1.5f,1.5f);
@@ -959,6 +994,55 @@ bool TerrainScene::underground()const noexcept{return impl_->underground_enabled
 void* TerrainScene::native_terrain()const noexcept{return impl_->host?static_cast<void*>(impl_->terrain):nullptr;}
 void* TerrainScene::native_quadtree()const noexcept{return impl_->host?impl_->quadtree:nullptr;}
 void* TerrainScene::native_camera()const noexcept{return impl_->host?static_cast<void*>(impl_->camera):nullptr;}
+PreviewClock& TerrainScene::playback() noexcept{return impl_->playback;}
+PreviewEffects& TerrainScene::effects() noexcept{return impl_->effects;}
+const PreviewTime& TerrainScene::preview_time() const noexcept{return impl_->preview_time;}
+void TerrainScene::set_running_gear(float speed_kmh,std::span<const PreviewBogieYaw> bogies){
+    auto& s=*impl_;
+    if(!s.model||s.model_profile!=ModelShaderProfile::Vehicle)
+        throw std::invalid_argument("Load a vehicle model before previewing running gear");
+    unsigned count{};
+    std::memcpy(&count,static_cast<const std::byte*>(s.model)+0x44,sizeof(count));
+    if(!count||count>512)throw std::invalid_argument("Invalid vehicle part count for running gear");
+    Impl::Gear gear;
+    gear.speed=speed_kmh;
+    gear.yaws.assign(bogies.begin(),bogies.end());
+    gear.names.reserve(count);
+    for(unsigned i=0;i<count;++i){
+        alignas(16) std::array<std::byte,0xf8> header{};
+        s.fn<void*(*)(void*,void*,int)>("?GetNodeHeader@C3D_MESH@@QEAA?AUC3DMESH_NODE_HEADER@@H@Z")(s.model,header.data(),i);
+        unsigned type{};
+        std::memcpy(&type,header.data(),sizeof(type));
+        if(type!=0)continue;
+        const char* name=reinterpret_cast<const char*>(header.data()+8);
+        gear.names.emplace_back(name,std::find(name,name+64,'\0'));
+        ModelBounds bounds;
+        std::memcpy(&bounds,header.data()+0xcc,sizeof(bounds));
+        gear.parts.push_back({int(i),gear.names.back(),bounds});
+    }
+    if(!std::ranges::any_of(gear.parts,[](const auto& p){
+        return p.name.starts_with("tire")||preview_running_gear_detail::chassis(p.name);
+    }))throw std::invalid_argument("This model has no rigid tire or numbered chassis nodes");
+    gear.sample(s.playback.state().seconds());
+    s.gear=std::move(gear);
+}
+void TerrainScene::clear_running_gear() noexcept{impl_->gear={};}
+updater::Json TerrainScene::running_gear_status() const {
+    using updater::Json;
+    const auto& gear=impl_->gear;
+    if(gear.parts.empty())return Json::Null();
+    auto result=Json::Object(),parts=Json::Array();
+    result.set("speedKmh",Json::Number(gear.speed));
+    for(const auto& p:gear.parts){
+        if(!p.name.starts_with("tire")&&!preview_running_gear_detail::chassis(p.name))continue;
+        auto item=Json::Object();
+        item.set("index",Json::Integer(p.index));
+        item.set("name",Json::String(std::string(p.name)));
+        parts.push(std::move(item));
+    }
+    result.set("parts",std::move(parts));
+    return result;
+}
 void* TerrainScene::native_lighting()const noexcept {auto& s=*impl_;return s.host?(s.underground_enabled?static_cast<void*>(s.underground_lighting):static_cast<void*>(s.lighting)):nullptr;}
 ID3D11Resource* TerrainScene::frame_device_resource() const {
     auto& s = *impl_;
@@ -1006,13 +1090,23 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         restore_fog.density=density_get(s.lighting);restore_fog.power=power_get(s.lighting);
         density_set(s.lighting,fog.density);power_set(s.lighting,fog.power);
     }
-    // HDR adaptation reads the last completed frame interval from this timer.
-    // Measuring between renders includes presentation and the wait for the next frame.
-    if(s.frame_timer_started)s.fn<Void>("?Stop@C3D_TIMER@@QEAAXXZ")(s.timer);
-    s.fn<Void>("?Start@C3D_TIMER@@QEAAXXZ")(s.timer);
-    s.frame_timer_started=true;
+    const bool was_controlled=s.preview_time.controlled;
+    s.preview_time=s.playback.sample();
+    s.gear.sample(s.preview_time.seconds());
+    if(s.preview_time.controlled){
+        s.frame_timer_started=false;
+        // A seek must not pass minutes of time to a single HDR adaptation step.
+        set_native_interval(*s.host,s.timer,std::min(s.preview_time.elapsed(),.25));
+    }else{
+        if(was_controlled)set_native_interval(*s.host,s.timer,1./30.);
+        // Existing editor and sheet captures include presentation and wait time.
+        if(s.frame_timer_started)s.fn<Void>("?Stop@C3D_TIMER@@QEAAXXZ")(s.timer);
+        s.fn<Void>("?Start@C3D_TIMER@@QEAAXXZ")(s.timer);
+        s.frame_timer_started=true;
+    }
     s.bind_lighting(s.lighting);
     s.update_camera();
+    if(!footpath_icon)s.effects.update(s.preview_time,camera(),s.camera);
     const auto sun = sun_direction();
     if(s.environment.terrain) {
         s.fn<void(*)(void*,void*,float,float,bool)>("?GenerateEndNodesVisibleList@C3D_QUADTREE@@QEAAXPEAVC3D_CAMERA@@MM_N@Z")(
@@ -1020,7 +1114,12 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
     }
     const bool render_water=s.water_state.enabled&&!s.underground_enabled;
     if(render_water) {
-        const float water_delta=s.fn<float(*)(void*,float,bool,bool)>("?Power@C3D_TIMER@@QEAAMM_N0@Z")(s.timer,1.f,false,false);
+        float water_delta=s.fn<float(*)(void*,float,bool,bool)>("?Power@C3D_TIMER@@QEAAMM_N0@Z")(s.timer,1.f,false,false);
+        if(s.preview_time.controlled){
+            // CreateProjector integrates its signed phase delta in 30 Hz units.
+            water_delta=static_cast<float>(30.*(s.preview_time.seconds()-s.water_seconds));
+            s.water_seconds=s.preview_time.seconds();
+        }else s.water_seconds+=water_delta/30.;
         s.native_water.render_prepasses(s.terrain,s.camera,water_delta,[&](void* reflected_camera){
             // CopyReflectionToRegularCamera fills only projection/frustum, not
             // its position/direction. Keep the regular visibility list and let
@@ -1077,6 +1176,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         // so it cannot cover vehicle wheels or pedestrian feet afterward.
         s.draw_model(false,false,false,footpath_icon,instance_prefix);
         s.draw_model(false,true,false,footpath_icon,instance_prefix);
+        if(!footpath_icon)s.effects.draw_model(s.model_shader,s.preview_time);
         if(!footpath_icon)s.draw_primitives(true);
         if(draw_content)draw_content();
     };
@@ -1104,6 +1204,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
             depth.height=s.height;
         }
         draw_particles(depth);
+        if(!footpath_icon)s.effects.draw_particles();
     }
     s.fn<Void>("?HeatParticlesCheckPoint@C3D_POSTEFFECT@@QEAAXXZ")(s.post);
     s.fn<void(*)(void*,bool)>("?EndNormal@C3D_POSTEFFECT@@QEAAX_N@Z")(s.post,false);
@@ -1286,6 +1387,7 @@ ModelBounds TerrainScene::Impl::selected_bounds(const ModelResource& resource,in
 void TerrainScene::load_model(const std::string& model_path,const std::string& material_path,ModelShaderProfile profile){
     auto& s=*impl_;s.prepare_profile(profile);
     const auto resource=s.load_resource(model_path,material_path,profile==ModelShaderProfile::Vehicle);
+    clear_running_gear();
     s.model=resource.mesh;s.bounds=resource.bounds;s.model_file=resource.model;s.material_file=resource.material;s.model_profile=profile;
     s.model_material=resource.base_material;s.lamps_dirty=true;
 }
@@ -1418,7 +1520,7 @@ std::optional<SceneVector> TerrainScene::model_instance_forward(std::string_view
     if(instance==impl_->instances.end())return std::nullopt;
     return rotate({0,0,1},instance->state.rotation);
 }
-void TerrainScene::clear_model(){impl_->model=nullptr;impl_->model_material=nullptr;impl_->lamps_dirty=true;impl_->bounds.reset();impl_->model_file.clear();impl_->material_file.clear();impl_->model_profile=ModelShaderProfile::Generic;}
+void TerrainScene::clear_model(){clear_running_gear();impl_->model=nullptr;impl_->model_material=nullptr;impl_->lamps_dirty=true;impl_->bounds.reset();impl_->model_file.clear();impl_->material_file.clear();impl_->model_profile=ModelShaderProfile::Generic;}
 std::optional<ModelBounds> TerrainScene::model_bounds()const{
     auto bounds=impl_->bounds;
     if(bounds){bounds->minimum.y+=preview_ground_elevation;bounds->maximum.y+=preview_ground_elevation;}
@@ -1489,8 +1591,21 @@ PickResult TerrainScene::pick(float x,float y){
     if(const auto hit=s.terrain_hit(s.position,end))accept(*hit,"terrain","");
     if(s.model){alignas(16) float identity[16]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};int face{};
         const Vec3 offset{0,preview_ground_elevation,0},start_local=sub(s.position,offset),end_local=sub(end,offset);
-        if(s.fn<bool(*)(void*,const float*,const float*,const Vec3*,const Vec3*,int,int,bool,bool,int*)>("?CollisionDetail@C3D_MESH@@QEAA_NVC3DMATRIX@@0VC3DVECTOR3@@1HH_N2PEAH@Z")(s.model,identity,identity,&start_local,&end_local,-1,0,false,false,&face)){
-            Vec3 hit{};s.fn<void*(*)(void*,void*)>("?GetCollisionPoint@C3D_MESH@@QEAA?AVC3DVECTOR3@@XZ")(s.model,&hit);accept(add(hit,offset),"model","model");}}
+        const auto test=[&](int index,const float* m){
+            const auto local=[m](Vec3 p){
+                p=sub(p,{m[12],m[13],m[14]});
+                return Vec3{dot(p,{m[0],m[1],m[2]}),dot(p,{m[4],m[5],m[6]}),dot(p,{m[8],m[9],m[10]})};
+            };
+            const auto a=local(start_local),b=local(end_local);
+            if(s.fn<bool(*)(void*,const float*,const float*,const Vec3*,const Vec3*,int,int,bool,bool,int*)>("?CollisionDetail@C3D_MESH@@QEAA_NVC3DMATRIX@@0VC3DVECTOR3@@1HH_N2PEAH@Z")(s.model,identity,identity,&a,&b,index,0,false,false,&face)){
+                Vec3 p{};s.fn<void*(*)(void*,void*)>("?GetCollisionPoint@C3D_MESH@@QEAA?AVC3DVECTOR3@@XZ")(s.model,&p);
+                accept(add(offset,{p.x*m[0]+p.y*m[4]+p.z*m[8]+m[12],p.x*m[1]+p.y*m[5]+p.z*m[9]+m[13],
+                    p.x*m[2]+p.y*m[6]+p.z*m[10]+m[14]}),"model","model");
+            }
+        };
+        if(s.gear.poses.empty())test(-1,identity);
+        else for(const auto& pose:s.gear.poses)test(pose.index,pose.local_matrix.data());
+    }
     for(const auto& instance:s.instances){
         const auto& p=instance.state;
         const auto scale=mul(p.axis_scale,p.scale);
@@ -1520,6 +1635,7 @@ void TerrainScene::shutdown() noexcept {
     s.capture_adapted_multiplier=1.f;
     s.rendered_capture_bloom={};
     if(!s.host)return;
+    s.effects.detach();
     s.host->world_lights().detach_terrain();
     s.ocean_haze.shutdown();
     s.guide_depth.Reset();

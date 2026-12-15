@@ -144,7 +144,7 @@ void NativeWater::initialize(EngineHost& host,const std::string& folder,std::uin
 void NativeWater::render_prepasses(void* terrain,void* camera,float delta,
         const std::function<void(void*)>& draw_reflection,const std::function<void()>& draw_refraction) {
     auto& s=*impl_;
-    if(!s.initialized||!terrain||!camera||!std::isfinite(delta)||delta<0)
+    if(!s.initialized||!terrain||!camera||!std::isfinite(delta))
         throw std::invalid_argument("Native water prepasses require initialized terrain, camera and valid time delta");
     if(s.active_end)throw std::runtime_error("Native water prepasses cannot be nested");
     const auto mp=s.host->middlepoint();

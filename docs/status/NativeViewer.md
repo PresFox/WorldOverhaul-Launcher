@@ -1,5 +1,22 @@
 # NativeViewer status
 
+## Building and vehicle preview playback (15 December 2026)
+
+Added an opt-in frame clock, C3D NMF/NAF playback, native particle emitters,
+and live camera-relative C3D sound. Vehicle profiles resolve in script order.
+The viewer can exercise individual rigid wheel and bogie nodes, with explicit
+bogie yaw. The vehicle stays in place. [Commands, limits and sample](../native-viewer-playback.md)
+
+RelWithDebInfo built. Clock, time-of-day, running-gear and sound-profile CTests
+passed. The hidden viewer ran against a separate C3D 1.2.0.9 installation
+with gameDev media and the Core shader fixture. Checked a turbine pose and
+rewind, diesel smoke expiry, a muted loop beyond the WAV duration, a one-shot
+ending, BR 80 moving rods with all three emitters and a queued engine sound,
+device recreation, and rigid wheel roll and bogie yaw on the 163.
+Terrain lamp occlusion and water glint checks passed. No in-game test or
+speaker verification. The game was running so the candidate stayed under
+`build/native-viewer/RelWithDebInfo`. No launcher or editor UI changes.
+
 ## Core world lights (14 December 2026)
 
 NativeViewer uses the selected installation's compiled Core effects for
