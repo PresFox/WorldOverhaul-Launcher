@@ -221,6 +221,20 @@ float NativePreviewAnimation::frame(const PreviewTime& time) const noexcept {
     return static_cast<float>(std::min(sample, static_cast<double>(frame_count_ - 1)));
 }
 
+std::optional<std::array<float,16>> NativePreviewAnimation::bone_matrix(
+    const std::string& bone, const PreviewTime& time) const {
+    // The exported C++ method returns a matrix by value on x64. C3D leaves
+    // the hidden return buffer untouched when the draw palette lacks a name.
+    using Sample = float* (*)(void*, float*, const char*, int, float, int, int, int, float, bool);
+    const auto sample=host_.resolve<Sample>(
+        "?GetBoneMatrixForAnimation@C3D_MESH@@QEAA?AVC3DMATRIX@@PEADHMHHHM_N@Z");
+    alignas(16) std::array<float,16> matrix;
+    matrix.fill(std::numeric_limits<float>::quiet_NaN());
+    sample(mesh_,matrix.data(),bone.c_str(),0,frame(time),0,-1,0,0.f,false);
+    for(const auto value:matrix)if(!std::isfinite(value))return std::nullopt;
+    return matrix;
+}
+
 void NativePreviewAnimation::draw(void* shader, const PreviewTime& time) const {
     if (!shader) throw std::invalid_argument("Animation requires the C3D model shader");
     using Void = void (*)(void*);

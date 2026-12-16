@@ -24,6 +24,10 @@ public:
     void attach(EngineHost& host, MeshLoader loader);
     void detach() noexcept;
     ModelBounds load(PreviewClip clip);
+    int animation_fps() const { return animation_ ? animation_->source_fps() : 0; }
+    std::optional<std::array<float,16>> bone_matrix(const std::string& bone,const PreviewTime& time) const {
+        return animation_?animation_->bone_matrix(bone,time):std::nullopt;
+    }
     void move_animation(SceneVector position, SceneVector rotation, double source_frame);
     void particles(std::vector<PreviewEmitter> emitters);
     void sound(PreviewSound value);

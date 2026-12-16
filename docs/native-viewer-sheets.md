@@ -12,7 +12,11 @@ $out = Join-Path $PWD ("sheets-" + (Get-Date -Format 'yyyyMMdd-HHmmssfff'))
 ```
 
 ```powershell
-# Packaged vehicle with script.ini beside the NMF
+# Whole trainset and a truck at 75% fill
+& $viewer --vehicle "$media\cwc\vehicles\ej460_head\script.ini" --out "$out\train.png" | Write-Output
+& $viewer --vehicle "$media\vehicles\gravel_gz53\script.ini" --cargo gravel --fill 0.75 --out "$out\truck.png" | Write-Output
+
+# Just the body and its material
 $wagon = "$media\trains\russian_vagon_covered"
 & $viewer --model "$wagon\main.nmf" "$wagon\material.mtl" --out "$out\wagon.png" | Write-Output
 
@@ -29,6 +33,12 @@ $wagon = "$media\trains\russian_vagon_covered"
 **Check the result.** The viewer prints the completed PNG path and writes a matching
 JSON file. A model sheet has ten day views and one night view. A road sheet has
 three angles at dawn, day, dusk and night. A failed command returns exit code 1.
+
+**Inspect a vehicle script.** Pass `--vehicle <script.ini>` or `--model <script.ini>`.
+With `--out`, the sheet frames the assembled vehicle at frame zero. The JSON
+includes `vehicleMotion.bodies` with member paths, orientations, animation roles,
+cargo slots and attached loads. The material swatches describe the lead vehicle.
+Omit `--out` for [interactive playback](native-viewer-playback.md#open-a-vehicle-script).
 
 **Check vehicle lettering.** A sibling `script.ini` with `$TYPE VEHICLETYPE_*`
 selects the game's vehicle shader and X mirror automatically. For a loose vehicle,

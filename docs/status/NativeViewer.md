@@ -1,5 +1,38 @@
 # NativeViewer status
 
+## Vehicle scripts (16 December 2026)
+
+[Vehicle script commands](../native-viewer-playback.md#open-a-vehicle-script)
+load the assembled vehicle for interactive use, model sheets and route
+playback. `getVehicleScript` reads one definition without replacing the
+scene. Trainsets resolve authored members once, including reversed copies
+and tenders with a shared origin. Resource loads can follow a trailer or
+the active animation bone. Only the lead clip and one sound voice play.
+Carried-vehicle slots expose their bounds only.
+
+RelWithDebInfo, nine focused CTests and the stock reader fixtures passed.
+The isolated C3D viewer parsed 1,342 stock and expansion scripts and loaded
+all 70 trainsets in that inventory. Seven vehicle scripts reference missing
+sound profiles. Those warnings are retained. Materials must still resolve
+their textures. For example, the big KmZ waste truck references a missing
+`vehicles/garbage_big_lz100/specgarbage.dds`. For the DLC 3 tunnelling train,
+the second wagon's missing local `extra.dds` resolves to the first wagon
+through a linked folder with an identical submaterial, slot and filename.
+
+Hidden tests covered truck and rail motion, a reversed tail, a steam tender,
+an articulated trolleybus, empty/half/full gravel, the SKD 706 waste
+container during loading and rewind, BR 80 steam, audio queueing with the
+volume at zero, playback, resize and invalid replacements.
+Evidence is under `build/launcher/vehicle-script` in `vehicle-script-31pobpl7`,
+`motion-x_pdj44z`, `playback-ktxl99aw` and `scan-de9i88z9`.
+
+Installed the verified executable in `gameDev/WorldOverhaul/include`
+(SHA-256 `EB209E6F18696A36027ADF25E3210FEE3F106F300160ADC3D294A71C64900995`).
+It includes the earlier fixture and motion work. Checked BR 80 frame advance
+there and captured 11-view sheets for the five-car Workshop ER200, EJ460,
+tunnelling train, loaded GZ53 and the original single-body command in
+`installed-czsbokle`. No in-game run or speaker check. No asset edits.
+
 ## Fixture lighting (16 December 2026)
 
 NativeViewer draws named fixture parts and whole meshes, moves their lamps

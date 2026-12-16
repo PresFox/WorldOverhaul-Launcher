@@ -161,7 +161,7 @@ void save_capture_with_metadata(const fs::path& image, const Json& metadata, con
 }
 
 void save_sheet_with_metadata(const fs::path& sheet, const Json& material, Json frames,
-                              const std::function<void()>& save_images, const fs::path& model, ModelShaderProfile profile) {
+                              const std::function<void()>& save_images, const fs::path& model, ModelShaderProfile profile, Json vehicle) {
     for (const auto& frame : frames.items()) {
         // Only named comparisons have separate full-resolution images. These
         // sidecars are still inside the comparison's private staging directory.
@@ -179,6 +179,7 @@ void save_sheet_with_metadata(const fs::path& sheet, const Json& material, Json 
         metadata.set("modelShaderProfile", Json::String(shader_profile_name(profile)));
         metadata.set("mirrorX", Json::Bool(profile==ModelShaderProfile::Vehicle));
     }
+    if(!vehicle.is_null())metadata.set("vehicleMotion",std::move(vehicle));
     metadata.set("material", material);
     metadata.set("frames", std::move(frames));
     save_capture_with_metadata(sheet, metadata, save_images);

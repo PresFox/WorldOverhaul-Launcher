@@ -17,6 +17,7 @@
 #include "native_timer.h"
 #include "preview_effects.h"
 #include "vehicle_motion.h"
+#include "vehicle_trainset.h"
 #include "preview_running_gear.h"
 #include "native_ocean_haze.h"
 #include "native_texture_staging.h"
@@ -30,6 +31,7 @@
 #include <filesystem>
 #include <limits>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <map>
 #include <mutex>
@@ -1102,7 +1104,7 @@ void TerrainScene::sync_vehicle_motion(){
 }
 void TerrainScene::set_vehicle_sound(const std::string& role,std::optional<float> volume){
     auto& s=*impl_;
-    if(!s.motion)throw std::invalid_argument("Select a moving vehicle before changing its sound");
+    if(!s.motion)throw std::invalid_argument("Load a vehicle script before changing its sound");
     s.motion->select_sound(role,volume);
     s.effects.sound({});
     sync_vehicle_motion();
@@ -1406,10 +1408,11 @@ void* TerrainScene::Impl::load_material(const std::string& material_path){
     while(std::getline(input,line)){
         std::istringstream row(line);std::string token;row>>token;
         if(token=="$TEXTURE"||token=="$TEXTURE_MTL"||token=="$TEXTURE_NOMIP"||token=="$TEXTURE_NOMIP_MTL"||token=="$TEXTURECUBE"){
-            int slot{};std::string texture_name;if(!(row>>slot>>texture_name))throw std::invalid_argument("Invalid material texture directive");
+            int slot{};std::string texture_name;if(!(row>>slot>>std::quoted(texture_name,'"','\0')))throw std::invalid_argument("Invalid material texture directive");
             auto texture_file=fs::u8path(texture_name);if(!texture_file.is_absolute()){auto local=material.parent_path()/texture_file;texture_file=fs::is_regular_file(local)?local:fs::current_path()/"media_soviet"/texture_file;}
             texture_file=visuals.texture_path(texture_file);
-            if(!fs::is_regular_file(texture_file))throw std::invalid_argument("Material texture missing: "+texture_name);
+            if(!fs::is_regular_file(texture_file))texture_file=vehicle_pack_texture(material,fs::u8path(texture_name));
+            if(texture_file.empty())throw std::invalid_argument("Material texture missing: "+texture_name);
             if(token=="$TEXTURE_MTL")token="$TEXTURE";if(token=="$TEXTURE_NOMIP_MTL")token="$TEXTURE_NOMIP";
             const auto resolved_texture=material_texture_path(texture_file,cache,s.material_copies,s.staged_textures,native_asset_path);
             rewritten<<token<<" "<<slot<<" "<<resolved_texture<<"\n";
@@ -1508,7 +1511,9 @@ void TerrainScene::load_model(const std::string& model_path,const std::string& m
     s.model=resource.mesh;s.bounds=resource.bounds;s.model_file=resource.model;s.material_file=resource.material;s.model_profile=profile;
     s.model_material=resource.base_material;s.lamps_dirty=true;
 }
-ModelShaderProfile TerrainScene::model_shader_profile()const noexcept{return impl_->model_profile;}
+ModelShaderProfile TerrainScene::model_shader_profile()const noexcept{
+    return impl_->motion&&impl_->motion->in_place()?ModelShaderProfile::Vehicle:impl_->model_profile;
+}
 ModelBounds TerrainScene::place_material_preview_model(const std::filesystem::path& path,void* material,ModelShaderProfile profile){
     auto& s=*impl_;
     if(!s.host||!material||!std::filesystem::is_regular_file(path))
@@ -1712,12 +1717,17 @@ std::optional<SceneVector> TerrainScene::model_instance_forward(std::string_view
 }
 void TerrainScene::clear_model(){clear_running_gear();impl_->model=nullptr;impl_->model_material=nullptr;impl_->lamps_dirty=true;impl_->bounds.reset();impl_->model_file.clear();impl_->material_file.clear();impl_->model_profile=ModelShaderProfile::Generic;}
 std::optional<ModelBounds> TerrainScene::model_bounds()const{
+    if(impl_->motion&&impl_->motion->in_place())return impl_->motion->bounds();
     auto bounds=impl_->bounds;
     if(bounds){bounds->minimum.y+=preview_ground_elevation;bounds->maximum.y+=preview_ground_elevation;}
     return bounds;
 }
-std::string TerrainScene::model_path()const{return impl_->model_file;}
-std::string TerrainScene::material_path()const{return impl_->material_file;}
+std::string TerrainScene::model_path()const{
+    return impl_->motion&&impl_->motion->in_place()?impl_->motion->bodies().front().model:impl_->model_file;
+}
+std::string TerrainScene::material_path()const{
+    return impl_->motion&&impl_->motion->in_place()?impl_->motion->bodies().front().material:impl_->material_file;
+}
 SceneVector TerrainScene::terrain_normal(float x,float z)const{
  auto& s=*impl_;if(!s.host||!s.environment.terrain)return {0,1,0};Vec3 p{x,0,z},normal{0,1,0};
  s.fn<Vec3*(*)(void*,Vec3*,const Vec3*)>("?CollisionNormalOverPoint@C3D_TERRAIN@@QEAA?AVC3DVECTOR3@@V2@@Z")(s.terrain,&normal,&p);

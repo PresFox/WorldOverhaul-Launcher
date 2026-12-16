@@ -70,7 +70,9 @@ updater::Json capture_surface_sheet_model(const std::filesystem::path& model, vo
     EngineHost& engine, TerrainScene& scene, const std::function<void(float)>& draw_scene,
     SurfaceSheetImage& sheet) {
     validate_preview_nmf(model);
-    const ModelBounds bounds=scene.place_material_preview_model(model,material,profile);
+    // Script sheets already have a complete vehicle assembly in the scene.
+    const ModelBounds bounds=scene.has_vehicle_motion()?scene.model_bounds().value()
+                                                       :scene.place_material_preview_model(model,material,profile);
     auto frames=updater::Json::Array();
     struct Clear { TerrainScene& scene; ~Clear(){scene.clear_model_instances();} } clear{scene};
     unsigned cell=0;

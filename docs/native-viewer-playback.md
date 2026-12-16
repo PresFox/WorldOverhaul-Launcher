@@ -5,6 +5,60 @@ The helper loads C3D and media from the selected installation. It runs in its
 own process. No game session, mod loader or separate renderer is required.
 The animation, particle and sound bindings currently require C3D 1.2.0.9.
 
+## Open a vehicle script
+
+Pass the path to the definition. The viewer finds `main.nmf` and `material.mtl`
+beside it. A standalone window plays in place. Wheels and movement emitters
+stay still until you specify a positive speed. Add `--out <sheet.png>` to
+photograph the complete assembly at frame zero.
+
+```powershell
+$game = 'D:\projects\_WODEV\gameDev'
+$viewer = "$game\WorldOverhaul\include\WorldOverhaul.NativeViewer.exe"
+$media = "$game\media_soviet"
+& $viewer --vehicle "$media\dlc3\vehicles\br80\script.ini" --speed-kmh 30
+& $viewer --vehicle "$media\vehicles\garbage_big_skd_706mts\script.ini" --animation loading --cargo waste
+& $viewer --vehicle "$media\cwc\vehicles\ej460_head\script.ini" --out .\ej460.png
+```
+
+With `--stdio`, `getVehicleScript` reads one definition and its sound profiles
+without changing the scene. The reply contains `definition` and `profile`.
+Inspect `definition.animations`, `particles`, `jointParticles`, `trainset`,
+`joint`, `cargoSlots`, `allowedResources` and `diagnostics`. Use `profile.events`
+for the available sound roles. A numeric name is a game text ID.
+
+```jsonl
+{"id":1,"command":"getVehicleScript","vehicleScript":"media_soviet/vehicles/gravel_gz53/script.ini"}
+{"id":2,"command":"loadVehicle","vehicleScript":"media_soviet/vehicles/gravel_gz53/script.ini","cargo":"gravel","fill":0.75,"speedKmh":30,"volume":0}
+{"id":3,"command":"play"}
+```
+
+`loadVehicle` and `loadModel` with `vehicleScript` start paused and frame the
+assembled model unless `preserveView` is true. The response includes `profile`,
+`vehicleMotion`, `effects` and `playback`. An explicit NMF and MTL pair still
+selects a single mesh. Use `clearModel` to release the assembly.
+
+- `animationRole` (`--animation`) selects one lead clip. Choices depend on the
+  script and can include `movement`, `working`, `landingGear`, `loading`,
+  `unloading` and `unloading2`. Movement uses the authored distance rate.
+  Other clips loop at their NAF frame rate. A working or refuse clip supplies
+  the whole vehicle, while wheels and landing gear draw alongside the body.
+  In place, movement takes priority, followed by landing gear or the loading
+  clip for a bone-bound load. Otherwise the rigid vehicle is shown.
+- `speedKmh` (`--speed-kmh`) defaults to zero in place. `soundRole`
+  (`--sound-role`) selects one event from the lead profile. Playback
+  uses the same effects and clock as a moving vehicle.
+- Omit `cargo` for an empty vehicle. With a resource name such as `gravel`,
+  `boards` or `waste`, `fill` runs from 0 to 1 and defaults to 1. The viewer
+  reads the mesh and MTL under `media_soviet/resources` and interpolates
+  each slot's position and scale. The author can preview resource slots on
+  a body, a trailer or a named bone of the active lead clip. Explicit
+  `$RESOURCE_ALLOW_ONLY` lists filter the load. This preview does not
+  simulate the game's full transport rules. Carried-vehicle slots expose
+  their bounds for inspection. They do not spawn a second vehicle.
+- The script reader covers these preview directives. It does not simulate
+  assignments, vehicle AI, special crane mechanisms or aircraft flight.
+
 ## Move a truck or train
 
 From the launcher repo, run either example in PowerShell. These use the
@@ -34,7 +88,11 @@ separate routes. The two tracks of a paired rail preview have separate IDs.
   frame zero at the selected clock rate. A new selection replaces it.
   `clearVehicleMotion` restores the stationary scene and ordinary clock.
   Replacing the network, clearing effects or resetting playback also ends the run.
-- Use `wagons` for up to 31 trailing wagon script paths. Each body uses its
+- By default the viewer appends each `$TRAINSET` and `$TRAINSET_REVERSE`
+  member in file order once. A reversed copy of the head is a valid tail.
+  The viewer resolves stock names, CWC and DLC prefixes, physical Workshop
+  item folders and package-relative references. Use `wagons` to replace this
+  list with up to 31 wagon script paths, or `[]` for the head alone. Each body uses its
   sibling `main.nmf` and `material.mtl`. Longitudinal mesh bounds and signed
   train corrections set the coupler spacing. Optional `gap` adds metres per pair.
   All cars must fit on the route. Each samples its own position and heading.
@@ -48,7 +106,9 @@ separate routes. The two tracks of a paired rail preview have separate IDs.
 - Rigid tires roll by distance. Numbered bogies follow the track tangent.
   The lead vehicle's `$MOVEMENT_ANIM` uses its authored rate per distance.
   `$PARTICLE_MOVEMENT` emits in world space at the moving outlet until stopped.
-  Joint emitters for articulated road trailers are skipped with a diagnostic.
+  Emitters on other cars and `$PARTICLE_MOVEMENT_JOINT` outlets follow
+  their own bodies. A preview supports up to 16 emitters. Trailer placement
+  uses the authored overlap and follows the preview route independently.
 - `soundRole` defaults to `auto`, which uses the engine or a rolling
   fallback, switching to the authored brake event when available. Specify a
   profile role such as `sound_underlay_rail` or `sound_horn` to audition it
@@ -197,3 +257,8 @@ The combined test uses the BR 80. The audio checks stay muted.
 Run `python -B NativeViewer/tests/vehicle_motion_smoke.py <viewer.exe> <game-root> <WorldOverhaul-folder> <output-directory>`
 for moving traffic. This test needs the asphalt road, concrete railway, KmZ,
 BR 80 and Box066 assets. It writes frame images and JSON to a fresh directory.
+
+Run `python -B NativeViewer/tests/vehicle_script_smoke.py --viewer <viewer.exe> --game-root <game-root> --output <output-directory>`
+for script inspection, reversed trainsets, a steam tender, an articulated bus,
+resource fill, a moving container, animation seeking and rejected replacements.
+This test needs CWC and DLC 3 media.

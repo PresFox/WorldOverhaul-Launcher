@@ -8,6 +8,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace native_viewer {
 namespace {
@@ -16,6 +17,7 @@ namespace fs = std::filesystem;
 constexpr std::size_t max_script_bytes = 512 * 1024;
 constexpr std::size_t max_particles = 16;
 constexpr std::size_t max_diagnostics = 80;
+constexpr std::size_t max_definition_references = 256;
 
 void upper_ascii(std::string& value) {
     for (char& ch : value)
@@ -26,7 +28,9 @@ void strip_comment(std::string& line) {
     bool quoted = false;
     for (std::size_t i = 0; i + 1 < line.size(); ++i) {
         if (line[i] == '"') quoted = !quoted;
-        if (!quoted && line[i] == '/' && line[i + 1] == '/') {
+        // Stock asset paths can contain a doubled separator within a word.
+        if (!quoted && line[i] == '/' && line[i + 1] == '/'
+            && (i == 0 || std::string_view(" \t\r\"").find(line[i - 1]) != std::string_view::npos)) {
             line.resize(i);
             return;
         }
@@ -54,6 +58,21 @@ std::string operand(std::istream& row) {
     return value;
 }
 
+std::string name_string(std::istream& row) {
+    row >> std::ws;
+    if (row.peek() == '=') {
+        row.get();
+        row >> std::ws;
+    }
+    if (row.peek() == '"') return operand(row);
+    std::string value;
+    std::getline(row, value);
+    const auto last = value.find_last_not_of(" \t\r");
+    if (last == std::string::npos) throw std::runtime_error("missing name");
+    value.resize(last + 1);
+    return value;
+}
+
 float number(std::istream& row) {
     auto text = operand(row);
     std::replace(text.begin(), text.end(), ',', '.');
@@ -65,24 +84,47 @@ float number(std::istream& row) {
     return value;
 }
 
+VehicleMotionParticle read_particle(std::istream& row,bool joint) {
+    VehicleMotionParticle source;
+    source.effect=operand(row);
+    source.joint=joint;
+    // The game reads three successive floats. Three shipped steam engines
+    // have adjacent decimals such as "1.55.74 4.4" for their right outlet.
+    std::string text;
+    std::getline(row,text);
+    std::replace(text.begin(),text.end(),',','.');
+    std::istringstream coordinates(text);
+    if(!(coordinates>>source.x>>source.y>>source.z)||!std::isfinite(source.x)||
+       !std::isfinite(source.y)||!std::isfinite(source.z))
+        throw std::runtime_error("expected three finite particle coordinates");
+    return source;
+}
+
 bool safe_relative(const fs::path& path) {
     return !path.empty() && !path.has_root_path()
         && std::ranges::none_of(path, [](const fs::path& part) { return part == ".."; });
 }
 
 bool vehicle_family(const fs::path& part) {
-    return part == "vehicles" || part == "trains";
+    const auto spelling = part.generic_u8string();
+    std::string name(spelling.begin(), spelling.end());
+    upper_ascii(name);
+    return name == "VEHICLES" || name == "TRAINS" || name == "AIRPLANES"
+        || name == "HELICOPTERS" || name == "SHIPS" || name == "CABINS" || name == "CONTAINERS";
 }
 
 fs::path stock_family(const fs::path& relative) {
     if (!safe_relative(relative)) return {};
     auto component = relative.begin();
     if (vehicle_family(*component)) return *component;
-    const auto pack = component->generic_u8string();
-    const bool expansion = pack.size() == 4 && (pack.starts_with(u8"dlc") || pack.starts_with(u8"elc"))
-        && pack[3] >= u8'0' && pack[3] <= u8'9';
-    const auto root = *component++;
-    if ((expansion || root == "cwc") && component != relative.end() && vehicle_family(*component))
+    const auto spelling = component->generic_u8string();
+    std::string pack(spelling.begin(), spelling.end());
+    upper_ascii(pack);
+    const bool expansion = pack.size() == 4 && (pack.starts_with("DLC") || pack.starts_with("ELC"))
+        && pack[3] >= '0' && pack[3] <= '9';
+    const auto root = *component;
+    ++component;
+    if ((expansion || pack == "CWC") && component != relative.end() && vehicle_family(*component))
         return root / *component;
     return {};
 }
@@ -97,7 +139,8 @@ fs::path regular_asset(const fs::path& root, const fs::path& relative) {
     return fs::is_regular_file(canonical, error) && !error ? path : fs::path{};
 }
 
-VehicleMotionAnimation movement_animation(std::istream& row, const fs::path& package, const fs::path& media) {
+std::pair<fs::path, fs::path> mesh_location(
+    std::istream& row, const fs::path& package, const fs::path& media) {
     auto reference = operand(row);
     std::replace(reference.begin(), reference.end(), '\\', '/');
     const fs::path mesh(std::u8string(reference.begin(), reference.end()));
@@ -105,33 +148,61 @@ VehicleMotionAnimation movement_animation(std::istream& row, const fs::path& pac
     upper_ascii(extension);
     if (!safe_relative(mesh) || reference.find(':') != std::string::npos || extension != ".NMF")
         throw std::runtime_error("expected a relative .nmf path");
-    VehicleMotionAnimation animation;
-    row >> std::ws;
-    if (!row.eof()) animation.rate = number(row);
-    if (animation.rate < 0) throw std::runtime_error("negative movement rate");
-
     fs::path root = package;
-    fs::path relative = mesh;
-    if (const auto family = stock_family(mesh);
+    auto relative = mesh.lexically_normal();
+    if (const auto family = stock_family(relative);
         !family.empty() && !stock_family(package.lexically_relative(media)).empty()) {
-        const auto asset = media / mesh;
+        const auto asset = media / relative;
         // The package and the shipped vehicle families can be directory junctions.
         root = media / family;
         if (safe_relative(asset.lexically_relative(package))) root = package;
         relative = asset.lexically_relative(root);
     }
+    return {root, relative};
+}
+
+std::string animation_role(std::string_view token) {
+    if (token == "$MOVEMENT_ANIM") return "movement";
+    if (token == "$WORKING_ANIM") return "working";
+    if (token == "$LANDING_GEAR_ANIM") return "landingGear";
+    if (token == "$GARBAGE_LOADING_ANIM") return "loading";
+    if (token == "$GARBAGE_UNLOADING_ANIM") return "unloading";
+    if (token == "$GARBAGE_UNLOADING_ANIM2") return "unloading2";
+    return {};
+}
+
+VehicleMotionAnimation read_animation(
+    std::istream& row, std::string_view role, const fs::path& package, const fs::path& media) {
+    auto [root, relative] = mesh_location(row, package, media);
+    VehicleMotionAnimation animation;
+    if (role == "movement") {
+        row >> std::ws;
+        if (!row.eof()) animation.rate = number(row);
+        if (animation.rate < 0) throw std::runtime_error("negative movement rate");
+    } else if (role == "working") {
+        animation.offset_forward = number(row);
+        animation.offset_backward = number(row);
+    }
     animation.mesh_path = regular_asset(root, relative);
     animation.clip_path = regular_asset(root, relative.replace_extension(".naf"));
     if (animation.mesh_path.empty() || animation.clip_path.empty())
-        throw std::runtime_error("missing or escaped movement mesh or same-basename .naf");
+        throw std::runtime_error("missing or escaped animation mesh or same-basename .naf");
     return animation;
 }
 
-VehicleMotionKind vehicle_kind(std::string name) {
-    upper_ascii(name);
+VehicleJoint read_joint(std::istream& row, const fs::path& package, const fs::path& media) {
+    const auto [root, relative] = mesh_location(row, package, media);
+    VehicleJoint joint{regular_asset(root, relative), number(row), number(row)};
+    if (joint.mesh_path.empty()) throw std::runtime_error("missing or escaped joint mesh");
+    return joint;
+}
+
+VehicleMotionKind vehicle_kind(std::string_view name) {
     if (name == "VEHICLETYPE_ROAD") return VehicleMotionKind::Road;
     if (name == "VEHICLETYPE_RAIL_LOCOMOTIVE") return VehicleMotionKind::RailLocomotive;
     if (name == "VEHICLETYPE_RAIL_VAGON") return VehicleMotionKind::RailWagon;
+    if (name.starts_with("VEHICLETYPE_") && name.size() > std::string_view("VEHICLETYPE_").size())
+        return VehicleMotionKind::Other;
     return VehicleMotionKind::Unsupported;
 }
 
@@ -165,7 +236,32 @@ VehicleMotionScript read_vehicle_motion_script(const fs::path& vehicle_script, c
 
             try {
                 if (token == "$TYPE") {
-                    result.kind = vehicle_kind(operand(row));
+                    result.type = operand(row);
+                    upper_ascii(result.type);
+                    result.kind = vehicle_kind(result.type);
+                } else if (token == "$NAME") {
+                    if (row >> std::ws && !row.eof()) result.name = operand(row);
+                } else if (token == "$NAME_STR") {
+                    result.name = name_string(row);
+                } else if (token == "$RESOURCE_TRANSPORT_TYPE") {
+                    result.transport = operand(row);
+                    upper_ascii(result.transport);
+                } else if (token == "$RESOURCE_CAPACITY") {
+                    if (row >> std::ws && !row.eof()) {
+                        const auto value = number(row);
+                        if (value < 0) throw std::runtime_error("negative resource capacity");
+                        result.capacity = value;
+                    }
+                } else if (token == "$RESOURCE_ALLOW_ONLY") {
+                    if (result.allowed_resources.size() >= max_definition_references)
+                        throw std::runtime_error("too many resource filters for the preview");
+                    result.allowed_resources.push_back(operand(row));
+                } else if (token == "$TRAINSET" || token == "$TRAINSET_REVERSE") {
+                    if (result.members.size() >= max_definition_references)
+                        throw std::runtime_error("too many trainset members for the preview");
+                    result.members.push_back({operand(row), token == "$TRAINSET_REVERSE"});
+                } else if (token == "$JOINT") {
+                    result.joint = read_joint(row, package, media);
                 } else if (token == "$TRAINGROUP_LOCOMOTIVE_STEAM") {
                     result.steam = true;
                 } else if (token == "$MOVEMENT_SPEED") {
@@ -175,11 +271,7 @@ VehicleMotionScript read_vehicle_motion_script(const fs::path& vehicle_script, c
                 } else if (token == "$PARTICLE_MOVEMENT" || token == "$PARTICLE_MOVEMENT_JOINT") {
                     if (result.particles.size() >= max_particles)
                         throw std::runtime_error("too many movement emitters for the preview");
-                    result.particles.push_back({
-                        operand(row), number(row), number(row), number(row), token == "$PARTICLE_MOVEMENT_JOINT"
-                    });
-                } else if (token == "$MOVEMENT_ANIM") {
-                    result.animation = movement_animation(row, package, media);
+                    result.particles.push_back(read_particle(row,token=="$PARTICLE_MOVEMENT_JOINT"));
                 } else if (token == "$TRAIN_BBOX_FORWARD_CORRECTION") {
                     result.train.forward_bbox_correction = number(row);
                 } else if (token == "$TRAIN_BBOX_BACKWARD_CORRECTION") {
@@ -188,6 +280,9 @@ VehicleMotionScript read_vehicle_motion_script(const fs::path& vehicle_script, c
                     result.train.forward_axis_distance = number(row);
                 } else if (token == "$TRAIN_BACKWARD_AXIS_DISTANCE") {
                     result.train.backward_axis_distance = number(row);
+                } else if (auto role = animation_role(token); !role.empty()) {
+                    auto animation = read_animation(row, role, package, media);
+                    result.animations.insert_or_assign(std::move(role), std::move(animation));
                 }
             } catch (const std::runtime_error& error) {
                 diagnostic(result, script, line_number, token + " " + error.what());
@@ -195,13 +290,16 @@ VehicleMotionScript read_vehicle_motion_script(const fs::path& vehicle_script, c
         }
 
         if (result.kind == VehicleMotionKind::Unsupported) {
-            diagnostic(result, script, 0, "missing or unsupported road/rail $TYPE");
+            diagnostic(result, script, 0, "missing or invalid vehicle $TYPE");
             return result;
         }
+        if (const auto movement = result.animations.find("movement"); movement != result.animations.end())
+            result.animation = movement->second;
         result.mesh_path = regular_asset(package, "main.nmf");
         result.material_path = regular_asset(package, "material.mtl");
         if (result.mesh_path.empty()) diagnostic(result, script, 0, "missing or escaped main.nmf");
         if (result.material_path.empty()) diagnostic(result, script, 0, "missing or escaped material.mtl");
+        result.cargo = read_vehicle_cargo(script, result.diagnostics);
     } catch (const std::runtime_error& error) {
         diagnostic(result, vehicle_script, 0, error.what());
     }

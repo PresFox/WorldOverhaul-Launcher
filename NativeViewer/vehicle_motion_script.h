@@ -1,13 +1,16 @@
 #pragma once
 
+#include "vehicle_cargo.h"
+
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace native_viewer {
 
-enum class VehicleMotionKind { Unsupported, Road, RailLocomotive, RailWagon };
+enum class VehicleMotionKind { Unsupported, Road, RailLocomotive, RailWagon, Other };
 
 struct VehicleMotionParticle {
     std::string effect;
@@ -20,6 +23,8 @@ struct VehicleMotionAnimation {
     std::filesystem::path mesh_path, clip_path;
     // Authored movement rate. Native frame advance is seconds * speed / 100 * rate.
     float rate{30};
+    // Work-pose position adds heading * (offset_forward - offset_backward).
+    float offset_forward{}, offset_backward{};
 };
 
 struct VehicleMotionTrainOffsets {
@@ -29,14 +34,34 @@ struct VehicleMotionTrainOffsets {
     std::optional<float> forward_axis_distance, backward_axis_distance;
 };
 
+struct VehicleTrainMember {
+    std::string reference;
+    bool reverse{};
+};
+
+struct VehicleJoint {
+    std::filesystem::path mesh_path;
+    // The second authored value is the signed guide offset.
+    float offset{}, guide_offset{};
+};
+
 struct VehicleMotionScript {
     VehicleMotionKind kind{VehicleMotionKind::Unsupported};
+    // Name is the authored display text or numeric localization ID.
+    std::string type, name, transport;
+    float capacity{};
     bool steam{};
     std::filesystem::path mesh_path, material_path;
     std::optional<float> speed_kmh;
     std::vector<VehicleMotionParticle> particles;
+    // Retained for callers that only play the movement overlay.
     std::optional<VehicleMotionAnimation> animation;
+    std::map<std::string, VehicleMotionAnimation> animations;
     VehicleMotionTrainOffsets train;
+    std::vector<std::string> allowed_resources;
+    std::vector<VehicleTrainMember> members;
+    std::optional<VehicleJoint> joint;
+    std::vector<VehicleCargoSlot> cargo;
     std::vector<std::string> diagnostics;
 };
 

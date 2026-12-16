@@ -89,7 +89,7 @@ add_executable(WorldOverhaulNativeViewer WIN32 main.cpp frame_stream.cpp footpat
 target_sources(WorldOverhaulNativeViewer PRIVATE ${ENHANCED_VISUALS_SOURCES} terrain_border.cpp road_comparison.cpp surface_sheet_capture.cpp surface_sheet_model.cpp surface_sheet_image.cpp surface_sheet_texture.cpp capture_png.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE preview_effects.cpp native_preview_animation.cpp
   native_preview_particles.cpp native_preview_audio.cpp preview_sound_profile.cpp
-  vehicle_motion.cpp vehicle_motion_script.cpp)
+  vehicle_motion.cpp vehicle_motion_script.cpp vehicle_cargo.cpp vehicle_trainset.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE capture_metadata.cpp capture_light.cpp capture_weather.cpp capture_material.cpp sheet_detail_facts.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE comparison_identity.cpp comparison_light.cpp comparison_material.cpp)
 # Receiver effects come from the selected installation's Core shader cache.
@@ -159,8 +159,10 @@ if(BUILD_TESTING)
   add_test(NAME native_viewer_time COMMAND native_viewer_time_tests)
   add_executable(native_viewer_playback_tests tests/preview_clock_test.cpp)
   add_executable(native_viewer_motion_path_tests tests/vehicle_motion_path_test.cpp)
-  add_executable(native_viewer_motion_script_tests tests/vehicle_motion_script_test.cpp vehicle_motion_script.cpp)
-  foreach(part IN ITEMS path script)
+  add_executable(native_viewer_motion_script_tests tests/vehicle_motion_script_test.cpp vehicle_motion_script.cpp vehicle_cargo.cpp)
+  add_executable(native_viewer_motion_cargo_tests tests/vehicle_cargo_test.cpp vehicle_cargo.cpp)
+  add_executable(native_viewer_motion_trainset_tests tests/vehicle_trainset_test.cpp vehicle_trainset.cpp)
+  foreach(part IN ITEMS path script cargo trainset)
     target_include_directories(native_viewer_motion_${part}_tests PRIVATE .)
     target_compile_features(native_viewer_motion_${part}_tests PRIVATE cxx_std_20)
     target_compile_options(native_viewer_motion_${part}_tests PRIVATE /UNDEBUG /utf-8)

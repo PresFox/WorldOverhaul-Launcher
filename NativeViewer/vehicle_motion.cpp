@@ -1,10 +1,13 @@
 #include "vehicle_motion.h"
+#include "vehicle_script_status.h"
+#include "vehicle_trainset.h"
 #include "road_preview.h"
 #include "preview_effects.h"
 #include "preview_nmf_validation.h"
 #include "preview_sound_curves.h"
 #include "../InjectorUpdater/src/json.h"
 #include <numbers>
+#include <limits>
 
 namespace native_viewer {
 namespace {
@@ -54,15 +57,29 @@ Matrix compose(const Matrix& local,const Matrix& parent) {
         for(unsigned k=0;k<4;++k)world[4*row+col]+=local[4*row+k]*parent[4*k+col];
     return world;
 }
-VehicleMotionPose body_pose(const VehicleMotionPath& path,double seconds,double behind,
-                            float front,float back) {
-    auto pose=path.sample(seconds,behind);
-    if(front+back>.01f){
+VehicleMotionPose body_pose(const VehicleMotionPath* route,const VehicleMotionSettings& settings,
+                            const MotionPlacement& placement,double seconds) {
+    VehicleMotionPose pose;
+    const auto front=placement.axis_front,back=placement.axis_back;
+    if(route)pose=route->sample(seconds,placement.behind);
+    else {
+        const double centre=(settings.rear_allowance-settings.front_allowance)/2;
+        pose.position={0,preview_ground_elevation,float(centre-placement.behind)};
+        pose.speed_kmh=settings.speed_kmh;
+        if(pose.speed_kmh>0)pose.phase=VehicleMotionPhase::Cruising;
+    }
+    if(route&&front+back>.01f){
+        const auto& path=*route;
         const auto a=path.point_at(pose.distance-back),b=path.point_at(pose.distance+front);
         const float dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
         if(std::hypot(dx,dz)>.001f)
             pose.rotation={-std::atan2(dy,std::hypot(dx,dz)),std::atan2(dx,dz),0};
     }
+    if(placement.reversed){
+        pose.rotation.x=-pose.rotation.x;
+        pose.rotation.y+=std::numbers::pi_v<float>;
+    }
+    if(placement.origin_offset)pose.position=place(frame(pose),{0,0,placement.origin_offset});
     return pose;
 }
 }
@@ -82,18 +99,21 @@ updater::Json motion_route_list(std::span<const PreviewRoute> routes) {
 }
 
 VehicleMotion::VehicleMotion(const Json& request,const std::filesystem::path& media,
-                             std::span<const PreviewRoute> routes,bool rail_scene) {
+                             std::span<const PreviewRoute> routes,bool rail_scene,bool in_place) {
     const auto flag=[&](const char* key,bool fallback){
         const auto* field=request.find(key);return field?field->as_bool():fallback;
     };
-    const auto script=std::filesystem::u8path(request.string_at("vehicleScript"));
-    lead_=read_vehicle_motion_script(script,media);
-    diagnostics_=lead_.diagnostics;
-    rail_=lead_.kind==VehicleMotionKind::RailLocomotive;
-    if(!rail_&&lead_.kind!=VehicleMotionKind::Road)
-        throw std::invalid_argument(diagnostics_.empty()?"Select a locomotive or a road vehicle":diagnostics_.front());
+    const auto script=std::filesystem::absolute(std::filesystem::u8path(request.string_at("vehicleScript")));
+    add_body(script,media,0,false);
+    rail_=lead().kind==VehicleMotionKind::RailLocomotive||lead().kind==VehicleMotionKind::RailWagon;
+    if(!in_place&&lead().kind!=VehicleMotionKind::RailLocomotive&&lead().kind!=VehicleMotionKind::Road)
+        throw std::invalid_argument("Select a locomotive or a road vehicle for motion");
     std::vector<Vec> points;
-    if(const auto* values=request.find("path")){
+    if(in_place){
+        if(request.has("path")||request.has("route"))
+            throw std::invalid_argument("Use setVehicleMotion to follow a path or route");
+        route_="inPlace";
+    }else if(const auto* values=request.find("path")){
         if(request.find("route")||!values->is_array()||values->items().size()>4096)
             throw std::invalid_argument("Provide a route ID or up to 4096 world-space path points");
         for(const auto& value:values->items()){
@@ -112,29 +132,51 @@ VehicleMotion::VehicleMotion(const Json& request,const std::filesystem::path& me
     }
     const double gap=numeric(request,"gap",0);
     if(gap<0||gap>25)throw std::invalid_argument("Coupler gap must be between 0 and 25 metres");
-    add_body(lead_,0);
     if(const auto* cars=request.find("wagons")){
         if(!rail_||!cars->is_array()||cars->items().size()>31)
             throw std::invalid_argument("A train can have up to 31 trailing wagon scripts");
-        for(const auto& item:cars->items()){
-            const auto wagon=read_vehicle_motion_script(std::filesystem::u8path(item.as_string()),media);
-            if(wagon.kind!=VehicleMotionKind::RailWagon)
-                throw std::invalid_argument("Expected a rail wagon in wagons: "+item.as_string());
-            add_body(wagon,gap);
-        }
+        for(const auto& item:cars->items())
+            add_body(std::filesystem::u8path(item.as_string()),media,gap,false,true);
+    }else if(!lead().members.empty()){
+        // Some definitions explicitly place the lead itself as the reversed tail.
+        // Resolve just this list, even if a member is itself a trainset head.
+        if(!rail_||lead().members.size()>31)throw std::invalid_argument("Invalid trainset type or length");
+        for(const auto& member:lead().members)
+            add_body(resolve_train_member(script,media,member.reference),media,gap,member.reverse);
     }
     settings_.front_allowance=bodies_.front().front;
     settings_.rear_allowance=bodies_.back().behind+bodies_.back().rear;
-    settings_.speed_kmh=numeric(request,"speedKmh",lead_.speed_kmh.value_or(40));
-    if(settings_.speed_kmh<=0||settings_.speed_kmh>1500)
+    settings_.speed_kmh=numeric(request,"speedKmh",in_place?0:lead().speed_kmh.value_or(40));
+    if(settings_.speed_kmh<0||(!in_place&&settings_.speed_kmh==0)||settings_.speed_kmh>1500)
         throw std::invalid_argument("Vehicle motion speed must be positive and at most 1500 km/h");
     settings_.acceleration_mps2=numeric(request,"acceleration",0);
     settings_.braking_mps2=numeric(request,"braking",0);
     settings_.reverse=flag("reverse",false);
     settings_.repeat=flag("repeat",false);
-    path_=std::make_shared<VehicleMotionPath>(points,settings_);
+    if(!in_place){
+        for(const auto& body:bodies_)if(body.behind<0||body.behind>settings_.rear_allowance)
+            throw std::invalid_argument("Vehicle attachment falls outside the motion path allowances");
+        path_=std::make_shared<VehicleMotionPath>(points,settings_);
+    }
+    if(request.has("cargo")){
+        cargo_=request.string_at("cargo");
+        const auto fill=numeric(request,"fill",1);
+        if(fill<0||fill>1)throw std::invalid_argument("Cargo fill must be from 0 to 1");
+        fill_=float(fill);
+        add_cargo(media);
+    }else if(request.has("fill"))throw std::invalid_argument("Specify a cargo resource with fill");
     particles_=flag("particles",true);
-    animation_=flag("animation",true)&&lead_.animation.has_value();
+    if(flag("animation",true)){
+        if(request.has("animationRole")){
+            animation_role_=request.string_at("animationRole");
+            if(!lead().animations.contains(animation_role_))
+                throw std::invalid_argument("No vehicle animation for "+animation_role_);
+        }else if(lead().animations.contains("movement"))animation_role_="movement";
+        else if(in_place&&lead().animations.contains("landingGear"))animation_role_="landingGear";
+        else if(in_place&&!cargo_.empty()&&lead().animations.contains("loading")&&
+                std::ranges::any_of(lead().cargo,[](const auto& slot){return !slot.bone.empty();}))
+            animation_role_="loading";
+    }
     profile_=read_preview_sound_profile(script,media);
     diagnostics_.insert(diagnostics_.end(),profile_.diagnostics.begin(),profile_.diagnostics.end());
     const auto role=request.find("soundRole")?request.string_at("soundRole"):"auto";
@@ -166,14 +208,14 @@ void VehicleMotion::select_sound(const std::string& role,std::optional<float> vo
     pitch_=1;gain_=0;
 }
 
-void VehicleMotion::add_body(const VehicleMotionScript& script,double gap) {
-    if(script.mesh_path.empty()||script.material_path.empty())
-        throw std::invalid_argument("Vehicle requires main.nmf and material.mtl next to its script");
-    auto parts=read_preview_nmf_parts(script.mesh_path);
+namespace {
+MotionBody mesh_body(const std::filesystem::path& model,const std::filesystem::path& material){
+    auto parts=read_preview_nmf_parts(model);
     if(parts.empty()||parts.size()>512)throw std::invalid_argument("Invalid vehicle mesh part count");
     MotionBody body;
-    body.model=utf8(script.mesh_path);body.material=utf8(script.material_path);
+    body.model=utf8(model);body.material=utf8(material);
     body.names.reserve(parts.size());
+    body.front=body.rear=-std::numeric_limits<double>::infinity();
     for(auto& part:parts){
         body.names.push_back(std::move(part.name));
         const ModelBounds bounds{{-part.maximum.x,part.minimum.y,part.minimum.z},
@@ -184,39 +226,136 @@ void VehicleMotion::add_body(const VehicleMotionScript& script,double gap) {
         const auto& name=body.names.back();
         body.articulated|=name.starts_with("tire")||preview_running_gear_detail::chassis(name);
     }
+    return body;
+}
+}
+
+void VehicleMotion::add_body(const std::filesystem::path& file,const std::filesystem::path& media,
+                             double gap,bool reversed,bool manual) {
+    auto parsed=std::make_unique<VehicleMotionScript>(read_vehicle_motion_script(file,media));
+    const auto& script=*parsed;
+    if(script.kind==VehicleMotionKind::Unsupported||script.mesh_path.empty()||script.material_path.empty())
+        throw std::invalid_argument(script.diagnostics.empty()?"Invalid vehicle definition":script.diagnostics.front());
+    if(!bodies_.empty()&&script.kind!=VehicleMotionKind::RailWagon&&
+       (manual||script.kind!=VehicleMotionKind::RailLocomotive))
+        throw std::invalid_argument("Invalid rail member: "+utf8(file));
+    diagnostics_.insert(diagnostics_.end(),script.diagnostics.begin(),script.diagnostics.end());
+    auto body=mesh_body(script.mesh_path,script.material_path);
+    body.source=utf8(std::filesystem::absolute(file));
+    body.definition=std::move(parsed);
+    body.reversed=reversed;
+    const auto rear=body.rear;
     body.front+=script.train.forward_bbox_correction.value_or(0);
     body.rear-=script.train.backward_bbox_correction.value_or(0);
-    if(body.front<0||body.rear<0||body.front+body.rear<=0)
-        throw std::invalid_argument("Vehicle coupling positions are invalid");
+    if(body.front+body.rear<=0)throw std::invalid_argument("Vehicle coupling positions are invalid");
+    // Some steam tenders share the locomotive's mesh origin. Sample the
+    // centre of their signed coupler interval, then recover the model datum.
+    if(body.front<0||body.rear<0){
+        body.origin_offset=float((body.rear-body.front)/2);
+        body.front=body.rear=(body.front+body.rear)/2;
+    }
     body.axis_front=std::abs(script.train.forward_axis_distance.value_or(float(body.front*.6)));
     body.axis_back=std::abs(script.train.backward_axis_distance.value_or(float(body.rear*.6)));
+    if(reversed){
+        std::swap(body.front,body.rear);
+        std::swap(body.axis_front,body.axis_back);
+    }
     if(!bodies_.empty())body.behind=bodies_.back().behind+bodies_.back().rear+gap+body.front;
     bodies_.push_back(std::move(body));
+    if(script.joint){
+        auto trailer=mesh_body(script.joint->mesh_path,script.material_path);
+        trailer.parent=bodies_.size()-1;
+        // Straight joint datum = body.min.z + authored overlap - joint.max.z.
+        trailer.behind=bodies_.back().behind+rear+trailer.front-script.joint->offset;
+        trailer.axis_front=float(trailer.front);
+        trailer.axis_back=float(trailer.rear);
+        bodies_.push_back(std::move(trailer));
+    }
+}
+
+void VehicleMotion::add_cargo(const std::filesystem::path& media) {
+    if(cargo_.empty()||cargo_.size()>80||cargo_.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=std::string::npos)
+        throw std::invalid_argument("Specify a resource name for cargo");
+    const auto root=media/"resources";
+    auto model=root/(cargo_+"_vehicle.nmf"),material=root/(cargo_+".mtl");
+    if(cargo_=="waste")model=root/"waste_container.nmf";
+    else if(!std::filesystem::is_regular_file(model))model=root/(cargo_+".nmf");
+    else if(std::filesystem::is_regular_file(root/(cargo_+"_vehicle.mtl")))material=root/(cargo_+"_vehicle.mtl");
+    if(!std::filesystem::is_regular_file(model)||!std::filesystem::is_regular_file(material))
+        throw std::invalid_argument("No resource model and material for "+cargo_);
+    if(!fill_)return;
+    const auto count=bodies_.size();
+    for(std::size_t i=0;i<count;++i){
+        const auto* def=bodies_[i].definition.get();
+        if(!def||(!def->allowed_resources.empty()&&
+           std::ranges::find(def->allowed_resources,cargo_)==def->allowed_resources.end()))continue;
+        for(const auto& slot:def->cargo){
+            if(slot.vehicle)continue;
+            if((!slot.bone.empty()&&i!=0)||(slot.joint&&!def->joint)){
+                diagnostics_.push_back("Resource needs an unavailable attachment: "+(slot.joint?"joint":slot.bone));
+                continue;
+            }
+            if(bodies_.size()-count>=256)throw std::invalid_argument("Too many visible loads");
+            const auto lerp=[&](const auto& a,const auto& b){
+                return Vec{std::lerp(a[0],b[0],fill_),std::lerp(a[1],b[1],fill_),std::lerp(a[2],b[2],fill_)};
+            };
+            const auto scale=lerp(slot.min_scale,slot.max_scale);
+            if(!scale.x||!scale.y||!scale.z)continue;
+            VehicleMotionPose local;
+            local.position=lerp(slot.min_position,slot.max_position);
+            local.rotation={slot.rotation[0],slot.rotation[1],0};
+            const float c=std::cos(slot.rotation[2]),s=std::sin(slot.rotation[2]);
+            // Cargo meshes are mirrored at load. Keep the authored translation.
+            // C3D applies scale, roll, pitch, yaw, translation, then the parent.
+            Matrix roll{scale.x*c,scale.x*s,0,0,-scale.y*s,scale.y*c,0,0,0,0,scale.z,0,0,0,0,1};
+            auto body=mesh_body(model,material);
+            body.articulated=false;
+            body.parent=i+(slot.joint?1:0);
+            body.behind=bodies_[body.parent].behind;
+            body.cargo_bone=slot.bone;
+            body.cargo_transform=compose(roll,frame(local));
+            bodies_.push_back(std::move(body));
+        }
+    }
+    if(count==bodies_.size())throw std::invalid_argument("No drawable resource slots for "+cargo_);
 }
 
 void VehicleMotion::bind(PreviewEffects& effects) {
     effects.clear();
-    const auto& body=bodies_.front();
-    if(animation_){
+    if(!animation_role_.empty()){
+        const auto& clip=lead().animations.at(animation_role_);
         try {
-            effects.load({utf8(lead_.animation->mesh_path),body.material,utf8(lead_.animation->clip_path),{},{}});
-        }catch(const std::exception& e){diagnostics_.push_back(e.what());animation_=false;}
+            const auto pose=body_pose(path_.get(),settings_,bodies_.front(),0);
+            const auto offset=place(frame(pose),{0,0,clip.offset_forward-clip.offset_backward});
+            clip_bounds_=effects.load({utf8(clip.mesh_path),bodies_.front().material,
+                                       utf8(clip.clip_path),offset,pose.rotation});
+        }catch(const std::exception& e){diagnostics_.push_back(e.what());animation_role_.clear();}
     }
     if(!particles_)return;
     std::vector<PreviewEmitter> emitters;
-    for(const auto& source:lead_.particles){
-        if(source.joint){
-            diagnostics_.push_back("Joint emitter requires a trailer: "+source.effect);
-            continue;
+    for(std::size_t i=0;i<bodies_.size();++i){
+        const auto* def=bodies_[i].definition.get();
+        if(!def)continue;
+        for(const auto& source:def->particles){
+            if(source.joint&&!def->joint){
+                diagnostics_.push_back("Joint emitter requires a trailer: "+source.effect);
+                continue;
+            }
+            if(emitters.size()==16){
+                diagnostics_.push_back("Vehicle particle preview limited to 16 emitters");
+                break;
+            }
+            const MotionPlacement placement=bodies_[i+(source.joint?1:0)];
+            PreviewEmitter emitter{source.effect,{-source.x,source.y,source.z},0};
+            emitter.position_at=[path=path_,settings=settings_,placement](Vec local,double t)
+                    ->std::optional<Vec>{
+                const auto pose=body_pose(path.get(),settings,placement,t);
+                if(pose.speed_kmh<=0)return std::nullopt;
+                return place(frame(pose),local);
+            };
+            emitters.push_back(std::move(emitter));
         }
-        PreviewEmitter emitter{source.effect,{-source.x,source.y,source.z},0};
-        emitter.position_at=[path=path_,front=body.axis_front,back=body.axis_back](Vec local,double t)
-                ->std::optional<Vec>{
-            const auto pose=body_pose(*path,t,0,front,back);
-            if(pose.speed_kmh<=0)return std::nullopt;
-            return place(frame(pose),local);
-        };
-        emitters.push_back(std::move(emitter));
     }
     try { if(!emitters.empty())effects.particles(std::move(emitters)); }
     catch(const std::exception& e){diagnostics_.push_back(e.what());}
@@ -233,7 +372,7 @@ void VehicleMotion::update_sound(PreviewEffects& effects,const PreviewTime& time
     const bool active=speed>0||(!automatic_&&!loop);
     PreviewSoundDrive drive{1,active?1.f:0.f};
     if(role=="sound_engine")
-        drive=preview_engine_sound(profile_,rail_,speed,lead_.speed_kmh.value_or(float(settings_.speed_kmh)),lead_.steam);
+        drive=preview_engine_sound(profile_,rail_,speed,lead().speed_kmh.value_or(float(settings_.speed_kmh)),lead().steam);
     else if(role.starts_with("sound_underlay_"))
         drive=preview_underlay_sound(profile_,std::string_view(role).substr(15),speed);
     pitch_=drive.pitch;
@@ -251,47 +390,118 @@ void VehicleMotion::update_sound(PreviewEffects& effects,const PreviewTime& time
 
 void VehicleMotion::update(const PreviewTime& time,PreviewEffects& effects) {
     const double seconds=time.seconds();
+    // Working and refuse-handling clips contain the whole animated vehicle.
+    // Movement overlays and aircraft landing gear need the rigid body too.
+    const bool whole_clip=animation_role_=="working"||animation_role_=="loading"||
+                          animation_role_=="unloading"||animation_role_=="unloading2";
     if(last_time_!=seconds)for(auto& body:bodies_){
-        body.pose=body_pose(*path_,seconds,body.behind,body.axis_front,body.axis_back);
-        if(&body==&bodies_.front())travel_=std::max(0.,body.pose.distance-settings_.rear_allowance);
+        if(body.cargo_transform)continue;
+        body.pose=body_pose(path_.get(),settings_,body,seconds);
+        if(&body==&bodies_.front())travel_=path_?std::max(0.,body.pose.distance-settings_.rear_allowance)
+                                                  :seconds*settings_.speed_kmh/3.6;
+        if(whole_clip&&(&body==&bodies_.front()||(!body.definition&&body.parent==0))){
+            body.transforms.clear();
+            continue;
+        }
         const auto world=frame(body.pose);
         if(!body.articulated){
             body.transforms={{-1,world}};
             continue;
         }
         std::vector<PreviewBogieYaw> yaws;
-        for(const auto& part:body.parts){
+        const int direction=body.reversed?-1:1;
+        if(path_)for(const auto& part:body.parts){
             if(!preview_running_gear_detail::chassis(part.name))continue;
-            const auto a=path_->point_at(body.pose.distance+part.bounds.minimum.z);
-            const auto b=path_->point_at(body.pose.distance+part.bounds.maximum.z);
+            const auto a=path_->point_at(body.pose.distance+direction*(part.bounds.minimum.z+body.origin_offset));
+            const auto b=path_->point_at(body.pose.distance+direction*(part.bounds.maximum.z+body.origin_offset));
             if(std::hypot(b.x-a.x,b.z-a.z)>.001f)
                 yaws.push_back({part.index,std::remainder(std::atan2(b.x-a.x,b.z-a.z)-body.pose.rotation.y,
                                                          2*std::numbers::pi_v<float>)});
         }
-        body.transforms=preview_running_gear_pose(body.parts,{true,0,0,yaws,travel_});
+        body.transforms=preview_running_gear_pose(body.parts,{true,0,0,yaws,direction*travel_});
         for(auto& part:body.transforms)part.local_matrix=compose(part.local_matrix,world);
     }
-    const auto& lead=bodies_.front().pose;
-    if(animation_)effects.move_animation(lead.position,lead.rotation,travel_*3.6*lead_.animation->rate/100.);
+    auto animated_pose=bodies_.front().pose;
+    if(!animation_role_.empty()){
+        const auto& pose=bodies_.front().pose;
+        const auto& clip=lead().animations.at(animation_role_);
+        const auto position=place(frame(pose),{0,0,clip.offset_forward-clip.offset_backward});
+        const auto sample=animation_role_=="movement"?travel_*3.6*clip.rate/100.:seconds*effects.animation_fps();
+        effects.move_animation(position,pose.rotation,sample);
+        animated_pose.position=position;
+    }
+    if(last_time_!=seconds)for(auto& body:bodies_){
+        if(!body.cargo_transform)continue;
+        body.pose=bodies_[body.parent].pose;
+        auto parent=frame(body.pose);
+        if(!body.cargo_bone.empty()){
+            const auto bone=effects.bone_matrix(body.cargo_bone,time);
+            if(!bone){
+                if(last_time_<0)diagnostics_.push_back("No active animation bone for cargo: "+body.cargo_bone);
+                body.transforms.clear();
+                continue;
+            }
+            parent=compose(*bone,frame(animated_pose));
+        }
+        const auto matrix=compose(*body.cargo_transform,parent);
+        body.pose.position={matrix[12],matrix[13],matrix[14]};
+        body.transforms={{-1,matrix}};
+    }
     update_sound(effects,time);
     last_time_=seconds;
+}
+
+ModelBounds VehicleMotion::bounds()const {
+    const auto origin=bodies_.front().pose.position;
+    ModelBounds result=clip_bounds_.value_or(ModelBounds{origin,origin});
+    for(const auto& body:bodies_){
+        if(body.transforms.empty())continue;
+        const auto world=body.cargo_transform?body.transforms.front().local_matrix:frame(body.pose);
+        for(const auto& part:body.parts){
+            const auto& lo=part.bounds.minimum;
+            const auto& hi=part.bounds.maximum;
+            for(float x:{lo.x,hi.x})for(float y:{lo.y,hi.y})for(float z:{lo.z,hi.z}){
+                const auto p=place(world,{x,y,z});
+                auto& a=result.minimum;auto& b=result.maximum;
+                a={std::min(a.x,p.x),std::min(a.y,p.y),std::min(a.z,p.z)};
+                b={std::max(b.x,p.x),std::max(b.y,p.y),std::max(b.z,p.z)};
+            }
+        }
+    }
+    return result;
 }
 
 Json VehicleMotion::status()const {
     auto result=Json::Object();
     result.set("route",Json::String(route_));
-    result.set("length",Json::Number(path_->length()));
-    result.set("duration",Json::Number(path_->duration()));
+    result.set("length",Json::Number(path_?path_->length():settings_.front_allowance+settings_.rear_allowance));
+    result.set("duration",Json::Number(path_?path_->duration():0));
     result.set("distance",Json::Number(travel_));
     result.set("phase",Json::String(phase_name(bodies_.front().pose.phase)));
     result.set("speedKmh",Json::Number(bodies_.front().pose.speed_kmh));
     result.set("soundRole",Json::String(active_role_));
     result.set("pitch",Json::Number(pitch_));
     result.set("gain",Json::Number(gain_));
+    result.set("animationRole",Json::String(animation_role_));
+    result.set("cargo",Json::String(cargo_));
+    result.set("fill",Json::Number(fill_));
     auto bodies=Json::Array();
     for(const auto& body:bodies_){
         auto item=Json::Object();
+        item.set("kind",Json::String(body.definition?"body":body.cargo_transform?"cargo":"joint"));
+        item.set("reversed",Json::Bool(body.reversed));
+        item.set("visible",Json::Bool(!body.transforms.empty()));
         item.set("model",Json::String(body.model));
+        item.set("material",Json::String(body.material));
+        if(body.definition){
+            item.set("vehicleScript",Json::String(body.source));
+            append_vehicle_script_status(item,*body.definition);
+        }else{
+            item.set("parent",Json::Integer(body.parent));
+            if(body.cargo_transform){
+                item.set("bone",Json::String(body.cargo_bone));
+            }else item.set("particles",vehicle_script_status_detail::particles(*bodies_[body.parent].definition,true));
+        }
         item.set("behind",Json::Number(body.behind));
         item.set("position",coordinates(body.pose.position));
         item.set("rotation",coordinates(body.pose.rotation));

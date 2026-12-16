@@ -23,6 +23,7 @@ public:
     int source_fps() const noexcept { return source_fps_; }
     void set_motion(SceneVector position, SceneVector rotation, double source_frame);
     float frame(const PreviewTime& time) const noexcept;
+    std::optional<std::array<float,16>> bone_matrix(const std::string& bone, const PreviewTime& time) const;
     void draw(void* shader, const PreviewTime& time) const;
 
 private:

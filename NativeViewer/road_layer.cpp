@@ -4,6 +4,7 @@
 #include "engine_host.h"
 #include "enhanced_visuals.h"
 #include "native_texture_staging.h"
+#include "vehicle_trainset.h"
 #include <d3d11.h>
 #include <algorithm>
 #include <array>
@@ -111,8 +112,8 @@ std::optional<MaterialTexture> read_texture_reference(const std::string& token, 
         if (!std::filesystem::is_regular_file(path))
             path = visuals.texture_path(local_first ? native : local);
     }
-    if (!std::filesystem::is_regular_file(path))
-        throw std::invalid_argument("Road material texture missing: " + name);
+    if (!std::filesystem::is_regular_file(path))path=vehicle_pack_texture(material,std::filesystem::u8path(name));
+    if (path.empty())throw std::invalid_argument("Material texture missing: " + name);
     return MaterialTexture{index, std::move(path), std::move(name)};
 }
 }

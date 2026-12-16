@@ -9,6 +9,7 @@
 #include "fixture_scene.h"
 #include "preview_effects.h"
 #include "vehicle_motion.h"
+#include "vehicle_script_status.h"
 #include "preview_sound_profile.h"
 #include "preview_running_gear.h"
 #include "terrain_cache.h"
@@ -496,6 +497,7 @@ native_viewer::ModelShaderProfile preview_profile(const std::filesystem::path& m
 
 constexpr auto sheet_usage =
     "Use --road <material.mtl> --name <comparison> for road comparison shots, "
+    "or --vehicle <script.ini> [--cargo <resource> --fill <0..1>] [--animation <role>] [--out <sheet.png>] "
     "or --road <material.mtl> [--out <sheet.png>] or --model <file.nmf> <file.mtl> "
     "[--model-shader vehicle|generic] [--out <sheet.png or folder>] [--game-root <directory>]. "
     "--output is an alias for --out. Both sheets accept --world-lights <file.json>. "
@@ -520,7 +522,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     bool height_explicit=false;
     std::filesystem::path capture_frame_path;
     std::filesystem::path surface_preview_material;
-    std::filesystem::path sheet_model,sheet_material,sheet_output;
+    std::filesystem::path sheet_model,sheet_material,sheet_output,vehicle_script;
+    auto vehicle_options=Json::Object();
     std::optional<std::wstring> comparison_name;
     std::optional<float> road_sheet_heading;
     std::optional<native_viewer::RoadComparison> comparison;
@@ -561,6 +564,32 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         for(int i=1;i<argc;++i){
             const std::wstring arg=argv[i];
             if(arg==L"--cube")throw std::invalid_argument("Use --model <file.nmf> <file.mtl> for model sheets.");
+            if(arg==L"--vehicle"||(arg==L"--model"&&has_operand(i+1)&&
+               _wcsicmp(std::filesystem::path(argv[i+1]).extension().c_str(),L".ini")==0)){
+                if(!vehicle_script.empty()||!sheet_material.empty()||!has_operand(i+1))
+                    throw std::invalid_argument("Select one vehicle script.ini");
+                vehicle_script=std::filesystem::absolute(argv[++i]);
+                const auto path=vehicle_script.u8string();
+                vehicle_options.set("vehicleScript",Json::String({path.begin(),path.end()}));
+                if(sheet_mode){
+                    sheet_model=vehicle_script.parent_path()/"main.nmf";
+                    sheet_material=vehicle_script.parent_path()/"material.mtl";
+                }
+                continue;
+            }
+            if(arg==L"--cargo"||arg==L"--animation"||arg==L"--sound-role"||arg==L"--speed-kmh"||arg==L"--fill"){
+                const char* key=arg==L"--cargo"?"cargo":arg==L"--animation"?"animationRole":
+                                arg==L"--sound-role"?"soundRole":arg==L"--speed-kmh"?"speedKmh":"fill";
+                if(vehicle_options.has(key)||!has_operand(i+1))throw std::invalid_argument(std::string("Expected one ")+key);
+                const std::wstring value=argv[++i];
+                if(arg==L"--speed-kmh"||arg==L"--fill"){
+                    std::size_t end{};
+                    const auto n=std::stod(value,&end);
+                    if(end!=value.size()||!std::isfinite(n))throw std::invalid_argument("Invalid vehicle number");
+                    vehicle_options.set(key,Json::Number(n));
+                }else vehicle_options.set(key,Json::String({value.begin(),value.end()}));
+                continue;
+            }
             if(sheet_mode && arg!=L"--road" && arg!=L"--model" && arg!=L"--model-shader" && !is_sheet_output(arg) && arg!=L"--name" && arg!=L"--road-heading" && arg!=L"--no-divider" && arg!=L"--no-lights" && arg!=L"--game-root" && arg!=L"--hidden" && arg!=L"--world-lights")
                 throw std::invalid_argument(sheet_usage);
             if(arg==L"--stdio")continue;
@@ -650,6 +679,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             else throw std::runtime_error(std::string("Usage: NativeViewer [--game-root path] [--stdio] [--parent-hwnd decimal] [--width n --height n] [--startup jsonl] [--frames n]. ")+sheet_usage);
         }
         LocalFree(argv);argv=nullptr;
+        if(!vehicle_script.empty()){
+            if(!model.empty()||!material.empty()||(initial_model_shader&&*initial_model_shader!=native_viewer::ModelShaderProfile::Vehicle))
+                throw std::invalid_argument("Vehicle scripts select the body, material and vehicle shader");
+            initial_model_shader=native_viewer::ModelShaderProfile::Vehicle;
+        }else if(!vehicle_options.members().empty())throw std::invalid_argument("Vehicle options require a script.ini");
         if(initial_phase && initial_time)throw std::invalid_argument("Choose either --phase or --time");
         if(sheet_mode){
             const bool model_sheet=!sheet_model.empty();
@@ -677,8 +711,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             height=comparison_name?1600:400;
             initial_mode="Off";
         }
-        if((!road.empty()?1:0)+(!rail.empty()?1:0)+(!bridge.empty()?1:0)+(!model.empty()?1:0)+(!surface_preview_material.empty()?1:0)>1)
-            throw std::runtime_error("Choose only one of --road, --rail, --bridge, --model or --road-surface-preview");
+        if((!road.empty()?1:0)+(!rail.empty()?1:0)+(!bridge.empty()?1:0)+(!model.empty()||!vehicle_script.empty()?1:0)+(!surface_preview_material.empty()?1:0)>1)
+            throw std::runtime_error("Choose only one of --road, --rail, --bridge, --model, --vehicle or --road-surface-preview");
         if((!road.empty()||!rail.empty()||!bridge.empty())&&initial_top&&!height_explicit)height=350;
         if(!capture_frame_path.empty()) {
             if(!frame_limit || _wcsicmp(capture_frame_path.extension().c_str(),L".png")!=0 ||
@@ -958,7 +992,19 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(initial_top)fitted.set_top_view();reset_camera=fitted.camera();
         }};
         const auto frame_model=[&](){frame_bounds(scene.model_bounds());};
-        if(!model.empty()){
+        const auto load_vehicle=[&](const Json& options,bool in_place,Json* response){
+            auto movement=std::make_unique<native_viewer::VehicleMotion>(
+                options,root/L"media_soviet",motion_routes,rail_loaded,in_place);
+            if(response)response->set("profile",sound_profile_state(movement->profile()));
+            const bool fit=in_place&&!sheet_mode&&(!options.has("preserveView")||!options.at("preserveView").as_bool());
+            scene.set_vehicle_motion(std::move(movement));
+            if(fit)frame_model();
+        };
+        if(!vehicle_script.empty()){
+            if(sheet_mode||hidden)vehicle_options.set("volume",Json::Number(0));
+            load_vehicle(vehicle_options,true,nullptr);
+            if(!sheet_mode&&!stdio_mode)scene.playback().play(true);
+        }else if(!model.empty()){
             if(material.empty())throw std::runtime_error("--model requires --material");
             const auto mp=model.u8string(),mt=material.u8string();
             scene.load_model(std::string(mp.begin(),mp.end()),std::string(mt.begin(),mt.end()),preview_profile(model,initial_model_shader));
@@ -1412,7 +1458,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 const auto runtime=content_root.empty()?root/L"WorldOverhaul":content_root;
                 const bool model_sheet=!sheet_model.empty();
                 const auto profile=model_sheet?preview_profile(sheet_model,initial_model_shader):native_viewer::ModelShaderProfile::Generic;
-                const auto title=model_sheet?sheet_model.filename().wstring()+L"  \u00b7  "+sheet_material.filename().wstring():
+                const auto title=!vehicle_script.empty()?vehicle_script.parent_path().filename().wstring()+L"  \u00b7  script.ini":
+                    model_sheet?sheet_model.filename().wstring()+L"  \u00b7  "+sheet_material.filename().wstring():
                     sheet_material.filename().wstring()+L"  \u00b7  Road";
                 const auto prepared=roads->load_sheet_material(sheet_material,model_sheet);
                 native_viewer::SurfaceSheetImage sheet(width,height,scene.frame_device_resource(),title,prepared.settings,comparison.has_value(),model_sheet);
@@ -1428,7 +1475,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 sheet.add_details(prepared.material_data,frames);
                 const auto output=comparison?comparison->staging_directory()/sheet_output.filename():sheet_output;
                 if(comparison)comparison->write_reports(prepared.material_data,frames,runtime,width,height);
-                native_viewer::save_sheet_with_metadata(output,prepared.material_data,std::move(frames),[&]{sheet.save(output);},sheet_model,profile);
+                native_viewer::save_sheet_with_metadata(output,prepared.material_data,std::move(frames),[&]{sheet.save(output);},
+                    sheet_model,profile,scene.vehicle_motion_status());
                 if(comparison)comparison->publish();
             }
             release_renderer();
@@ -1698,9 +1746,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     if(scene.has_vehicle_motion())scene.sync_vehicle_motion();
                     response.set("playback",playback_state(clock.state()));
                 }
-                else if(command=="setVehicleMotion"){
-                    scene.set_vehicle_motion(std::make_unique<native_viewer::VehicleMotion>(
-                        request,root/L"media_soviet",motion_routes,rail_loaded));
+                else if(command=="setVehicleMotion"||command=="loadVehicle"||
+                        (command=="loadModel"&&request.has("vehicleScript"))){
+                    const bool in_place=command!="setVehicleMotion";
+                    load_vehicle(request,in_place,&response);
+                    if(in_place&&(surface_preview_active()||asset_preview_revision==road_scene_revision))++road_scene_revision;
                     response.set("vehicleMotion",scene.vehicle_motion_status());
                     response.set("effects",scene.effects().status(scene.playback().state()));
                     response.set("playback",playback_state(scene.playback().state()));
@@ -1730,9 +1780,24 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                     response.set("runningGear",scene.running_gear_status());
                 }
-                else if(command=="getVehicleSounds"){
-                    response.set("profile",sound_profile_state(native_viewer::read_preview_sound_profile(
-                        std::filesystem::u8path(request.string_at("vehicleScript")),root/L"media_soviet")));
+                else if(command=="getVehicleSounds"||command=="getVehicleScript"){
+                    const auto file=std::filesystem::u8path(request.string_at("vehicleScript"));
+                    const auto media=root/L"media_soviet";
+                    if(command=="getVehicleScript"){
+                        const auto script=native_viewer::read_vehicle_motion_script(file,media);
+                        if(script.kind==native_viewer::VehicleMotionKind::Unsupported)
+                            throw std::invalid_argument(script.diagnostics.empty()?"Invalid vehicle script":script.diagnostics.front());
+                        auto definition=Json::Object(),warnings=Json::Array();
+                        native_viewer::append_vehicle_script_status(definition,script);
+                        namespace detail=native_viewer::vehicle_script_status_detail;
+                        definition.set("jointParticles",detail::particles(script,true));
+                        definition.set("model",detail::path(script.mesh_path));
+                        definition.set("material",detail::path(script.material_path));
+                        for(const auto& message:script.diagnostics)warnings.push(detail::text(message));
+                        definition.set("diagnostics",std::move(warnings));
+                        response.set("definition",std::move(definition));
+                    }
+                    response.set("profile",sound_profile_state(native_viewer::read_preview_sound_profile(file,media)));
                 }
                 else if(command=="loadAnimatedModel"||command=="setParticlePreview"||
                         command=="setSoundPreview"||command=="clearPreviewEffects"){
@@ -2478,11 +2543,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("resetTerrainEdits"));
             capabilities.push(Json::String("setBridgeAssetPreview"));
             capabilities.push(Json::String("captureEditorFrame"));
+            capabilities.push(Json::String("loadVehicle"));
             capabilities.push(Json::String("setVehicleMotion"));
             capabilities.push(Json::String("setVehicleSound"));
             capabilities.push(Json::String("clearVehicleMotion"));
             for(auto name:{"setPlaybackClock","play","pause","seek","step","resetPlaybackClock",
-                           "loadAnimatedModel","setParticlePreview","getVehicleSounds","setSoundPreview","clearPreviewEffects","setRunningGear"})
+                           "loadAnimatedModel","setParticlePreview","getVehicleScript","getVehicleSounds","setSoundPreview","clearPreviewEffects","setRunningGear"})
                 capabilities.push(Json::String(name));
             capabilities.push(Json::String("captureFootpathIcon"));
             capabilities.push(Json::String("setRoadSurfacePreview"));
