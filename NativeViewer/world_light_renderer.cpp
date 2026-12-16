@@ -196,6 +196,7 @@ void WorldLightRenderer::detach_forest(void* native){
 void WorldLightRenderer::replace(std::vector<WorldLight> lights,std::vector<WorldLightCaster> casters){
     auto& s=*impl_;
     s.lights=std::move(lights);s.casters=std::move(casters);
+    // Part motion, caster removal, and binding changes can affect other lamps' pictures too.
     s.dirty=true;s.published=0;s.tree_count=0;s.armed=false;s.error.clear();
     if(!s.active)s.terrain_mode=0;
 }
@@ -245,7 +246,9 @@ updater::Json WorldLightRenderer::status()const{
     result.set("effects",std::move(effects));
     result.set("requested",Json::Integer(static_cast<int>(s.lights.size())));
     result.set("published",Json::Integer(s.published));
-    result.set("buildings",Json::Integer(static_cast<int>(s.casters.size())));
+    const auto parts=std::ranges::count_if(s.casters,[](const WorldLightCaster& c){return c.fixture_part!=0;});
+    result.set("fixtureParts",Json::Integer(parts));
+    result.set("buildings",Json::Integer(static_cast<int>(s.casters.size())-parts));
     result.set("trees",Json::Integer(s.tree_count));
     result.set("armed",Json::Bool(s.armed));
     result.set("terrainMode",Json::Integer(s.terrain_mode));

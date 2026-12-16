@@ -15,11 +15,17 @@ struct WorldLight {
     float strength{1}, range{}, cone_angle{}, horizontal_angle{}, vertical_angle{};
     bool always{};
     bool operator==(const WorldLight&) const = default;
+    std::uint64_t fixture_part{}; // Resolved instance, owner and part identity. Zero is unbound.
 };
 
 struct WorldLightFace {
     std::array<float, 16> view_projection; // C3D row-vector layout
     unsigned x, y, edge;
+    std::uint64_t fixture_part{}; // CPU-only caster exclusion, shared by all faces of a lamp.
+
+    [[nodiscard]] bool excludes_caster(std::uint64_t caster_part) const {
+        return fixture_part != 0 && fixture_part == caster_part;
+    }
 };
 
 inline constexpr unsigned world_light_atlas_size = 4096;

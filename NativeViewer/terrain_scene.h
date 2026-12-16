@@ -26,6 +26,7 @@ class EngineHost;
 class PreviewEffects;
 class VehicleMotion;
 struct PreviewBogieYaw;
+struct FixtureScene;
 class EnhancedVisuals;
 class NativeShadow;
 enum class GamePhase;
@@ -163,7 +164,8 @@ public:
     ModelShaderProfile model_shader_profile() const noexcept;
     void clear_model();
     void replace_model_instances(const std::vector<ModelInstanceState>& instances);
-    void replace_world_lights(std::vector<WorldLight> lights);
+    void replace_world_lights(FixtureScene scene);
+    std::size_t edit_world_lights(const updater::Json& request);
     updater::Json world_light_status() const;
     std::vector<ModelInstanceState> model_instances() const;
     void clear_model_instances();

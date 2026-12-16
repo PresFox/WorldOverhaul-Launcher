@@ -1,5 +1,27 @@
 # NativeViewer status
 
+## Fixture lighting (16 December 2026)
+
+NativeViewer draws named fixture parts and whole meshes, moves their lamps
+with the parent chain and excludes only a lamp's own bound part from its
+depth pictures. A turn rebuilds the preview atlas, including other lamps.
+The [viewer JSON and live commands](../native-viewer.md#fixture-lighting)
+support group edits and simulated building power. No new building.ini
+syntax, editor UI, streetlight changes or shader copies.
+
+RelWithDebInfo and six focused native tests passed. The hidden C3D viewer
+used the isolated installation in `build/launcher/wlf20e7d3/game`. Its
+C3DDLL64 and all seven compiled Core receivers matched gameDev by SHA-256.
+All 27 delivered luminaire variants emitted light using test beam settings.
+Checked yaw, tilt, mirroring, building attachment and removal, group and
+power changes, invalid replacement, resize and whole meshes. A point-light
+test kept the housing visible and confirmed that an unbound lamp, a second
+housing and a child guard each produced occlusion where the lamp's own
+housing did not. Captures are in `build/launcher/fixtures/fixture-jbt775uv`.
+The existing lamp, building, tree, terrain and water checks passed.
+No in-game test. The game was running, so the executable stayed in
+`build/native-viewer/RelWithDebInfo`.
+
 ## Moving vehicles (16 December 2026)
 
 `setVehicleMotion` moves one road vehicle or a locomotive with up to 31

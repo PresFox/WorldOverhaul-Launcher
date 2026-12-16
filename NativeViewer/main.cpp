@@ -6,6 +6,7 @@
 #include "surface_sheet_image.h"
 #include "surface_sheet_model.h"
 #include "terrain_scene.h"
+#include "fixture_scene.h"
 #include "preview_effects.h"
 #include "vehicle_motion.h"
 #include "preview_sound_profile.h"
@@ -296,43 +297,6 @@ Json environment_json(const native_viewer::EnvironmentState& value){
     result.set("weather",Json::String(value.weather));result.set("shadows",Json::Bool(value.shadows));return result;
 }
 native_viewer::SceneVector vector_value(const Json& j){return {number(j,"x"),number(j,"y"),number(j,"z")};}
-std::vector<native_viewer::WorldLight> world_lights_value(const Json& request){
-    using namespace native_viewer;
-    const auto& values=request.at("lights");
-    if(!values.is_array() || values.items().size()>world_light_max_rows)
-        throw std::invalid_argument("lights must be an array of at most 1024 world lights");
-    const auto xyz=[](const Json& value){
-        const auto v=vector_value(value);
-        return std::array<float,3>{v.x,v.y,v.z};
-    };
-    std::vector<WorldLight> lights;
-    for(const auto& item:values.items()){
-        WorldLight light;
-        const auto shape=item.string_at("shape");
-        if(shape=="spot"){
-            light.shape=WorldLightShape::Spot;
-            light.cone_angle=number(item,"coneAngle");
-        }else if(shape=="rect"){
-            light.shape=WorldLightShape::Rect;
-            light.horizontal_angle=number(item,"horizontalAngle");
-            light.vertical_angle=number(item,"verticalAngle");
-            light.up=xyz(item.at("up"));
-        }else if(shape!="point")throw std::invalid_argument("World light shape must be point, spot or rect");
-        if(shape!="point")light.direction=xyz(item.at("direction"));
-        light.position=xyz(item.at("position"));
-        const auto& color=item.at("color");
-        light.color={number(color,"r"),number(color,"g"),number(color,"b")};
-        light.range=number(item,"range");
-        light.strength=number(item,"strength");
-        const auto mode=item.find("mode")?item.string_at("mode"):"night";
-        if(mode!="always" && mode!="night" && mode!="off")
-            throw std::invalid_argument("World light mode must be always, night or off");
-        light.always=mode=="always";
-        validate_world_light(light);
-        if(mode!="off")lights.push_back(light);
-    }
-    return lights;
-}
 std::string existing_asset(const Json& j,const char* name){
     const auto value=j.string_at(name);const auto path=std::filesystem::u8path(value);
     if(value.empty()||!path.is_absolute()||!std::filesystem::is_regular_file(path))
@@ -771,7 +735,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             std::ifstream input(world_lights_file,std::ios::binary);
             if(!input)throw std::runtime_error("Cannot open world lights");
             const std::string text(std::istreambuf_iterator<char>{input},{});
-            scene.replace_world_lights(world_lights_value(Json::Parse(text)));
+            scene.replace_world_lights(native_viewer::read_fixture_scene(Json::Parse(text),world_lights_file.parent_path()));
         }
         std::unique_ptr<native_viewer::PreparedTreeCatalogue> tree_catalogue;
         std::unique_ptr<native_viewer::ForestLayer> forest;
@@ -1500,7 +1464,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 scene.set_season(native_viewer::SceneSeason::Grow);
                 // No Display/Present: the next displayed frame always uses the editor camera.
                 draw_scene(0,true);sequence=photo.publish(id,true);
-                if(capture_metadata)response.set("captureMetadata",native_viewer::capture_frame_metadata(scene));
+                response.set("worldLights",scene.world_light_status());
+                    if(capture_metadata)response.set("captureMetadata",native_viewer::capture_frame_metadata(scene));
             }catch(...){restore();throw;}
             restore();
             response.set("frameSequence",Json::Integer(sequence));
@@ -2289,7 +2254,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                 }
                 else if(command=="replaceWorldLights"){
-                    scene.replace_world_lights(world_lights_value(request));
+                    scene.replace_world_lights(native_viewer::read_fixture_scene(request));
+                }
+                else if(command=="setFixtureTurn"||command=="setWorldLightGroup"||command=="setWorldLightPower"){
+                    response.set("changed",Json::Integer(scene.edit_world_lights(request)));
                 }
                 else if(command=="replaceModelInstances"){
                     const auto& values=request.at("instances");if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("instances must be an array of at most 4096 models");
@@ -2502,7 +2470,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             ready.set("hwnd",Json::String(std::to_string(reinterpret_cast<std::uintptr_t>(window.value))));
             auto capabilities=Json::Array();for(auto name:{"ping","getState","setCamera","moveCamera","resetView","setEnvironment","resize","setInput","shutdown","setCameraMode","loadModel","clearModel","replaceModelInstances","clearModelInstances","replaceSurfaceLayers","clearSurfaceLayers","setTerrainPreset","setWater","setUnderground","setDaylight","setTime","setSeason","setPreviewFog","setInteractive","setVisible","renderFrame","addPrimitive","updatePrimitive","removePrimitive","addBillboard","updateBillboard","removeBillboard","loadRoad","setRoadEra","clearRoad","loadRail","setRailClassPreview","focusRailClassSection","setRailEra","clearRail","loadBridge","setBridgeEra","clearBridge","replaceAssetScene","focusAssetModel","setFactoryConnectionPreview","refreshTrees","listTreeTypes","replaceTrees","clearTrees"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setPhase"));
-            capabilities.push(Json::String("replaceWorldLights"));
+            for(const auto* name:{"replaceWorldLights","setFixtureTurn","setWorldLightGroup","setWorldLightPower"})
+                capabilities.push(Json::String(name));
             capabilities.push(Json::String("setEditorCamera"));
             capabilities.push(Json::String("setFrameStream"));
             capabilities.push(Json::String("digTerrain"));

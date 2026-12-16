@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <span>
 
@@ -21,6 +22,7 @@ struct WorldLightCaster {
     int mesh_part{-1};
     std::array<float, 3> center{}, extent{}; // World-space axis-aligned bounds
     float tree_clip{-1.f}; // Nonnegative for trees, using the native type's alpha cut-out.
+    std::uint64_t fixture_part{}; // Same resolved identity as the lamp bound to this part.
 };
 
 // Used on the viewer's render thread before BeginNormal. The engine must outlive the pass.

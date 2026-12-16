@@ -95,7 +95,7 @@ target_sources(WorldOverhaulNativeViewer PRIVATE comparison_identity.cpp compari
 # Receiver effects come from the selected installation's Core shader cache.
 target_sources(WorldOverhaulNativeViewer PRIVATE core_effects.cpp
   world_light_layout.cpp world_light_source.cpp world_light_depth.cpp world_light_trees.cpp
-  world_light_height.cpp world_light_renderer.cpp)
+  world_light_height.cpp world_light_renderer.cpp fixture_scene.cpp fixture_transform.cpp)
 target_include_directories(WorldOverhaulNativeViewer PRIVATE ${TREE_CATALOGUE_ROOT} ../InjectorUpdater/src ${ROAD_PREVIEW_ROOT})
 set_target_properties(WorldOverhaulNativeViewer PROPERTIES
   OUTPUT_NAME "WorldOverhaul.NativeViewer"
@@ -114,6 +114,16 @@ if(BUILD_TESTING)
   target_compile_definitions(native_viewer_core_effects_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_link_libraries(native_viewer_core_effects_tests PRIVATE bcrypt d3dcompiler)
   add_test(NAME native_viewer_core_effects COMMAND native_viewer_core_effects_tests)
+  foreach(test IN ITEMS transform scene)
+    set(target native_viewer_fixture_${test}_tests)
+    add_executable(${target} tests/fixture_${test}_test.cpp fixture_transform.cpp)
+    if(test STREQUAL "scene")
+      target_sources(${target} PRIVATE fixture_scene.cpp world_light_source.cpp world_light_layout.cpp ../InjectorUpdater/src/json.cpp)
+    endif()
+    target_include_directories(${target} PRIVATE .)
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    add_test(NAME native_viewer_fixture_${test} COMMAND ${target})
+  endforeach()
   foreach(test IN ITEMS layout source height)
     set(target native_viewer_world_light_${test}_tests)
     add_executable(${target} tests/world_light_${test}_test.cpp)

@@ -324,7 +324,7 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
         const auto faces = std::span(entry.faces).first(count);
         for (unsigned face = 0; face < count; ++face)
             faces[face] = {face_matrix(light, face == 0 ? first : face_basis(light, face), x_scale, y_scale),
-                0, 0, edge};
+                0, 0, edge, light.fixture_part};
         if (!std::ranges::all_of(faces, [](const auto& face) { return all_finite(face.view_projection); }) ||
             !atlas.allocate(edge, faces))
             continue;

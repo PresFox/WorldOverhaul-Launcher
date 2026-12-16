@@ -1,4 +1,5 @@
 #include "world_light_layout.h"
+#include "world_light_depth.h"
 
 #include <algorithm>
 #include <array>
@@ -180,6 +181,40 @@ void test_grid() {
         cell(tangent, center + 1, center)[0] == 0, "grid slots lost their terminator or included exact tangency");
 }
 
+void test_fixture_part_exclusion() {
+    constexpr std::uint64_t housing_id = (std::uint64_t{1} << 32) + 10;
+    WorldLightCaster housing{}, bracket{}, guard{}, other_instance{}, building{};
+    housing.fixture_part = housing_id;
+    bracket.fixture_part = housing_id + 1;
+    guard.fixture_part = housing_id + 2;
+    other_instance.fixture_part = 10; // Same low bits as housing, but belongs to another instance.
+
+    auto other_lamp = make_light(WorldLightShape::Spot, 10);
+    other_lamp.position[0] = 100;
+    other_lamp.fixture_part = other_instance.fixture_part;
+    auto filtered_lamp = other_lamp;
+    filtered_lamp.position[0] = 1400;
+    filtered_lamp.fixture_part = bracket.fixture_part;
+    auto point = make_light(WorldLightShape::Point, 10);
+    point.fixture_part = housing.fixture_part;
+    const auto unbound_lamp = make_light(WorldLightShape::Rect, 10);
+    const auto layout = build_world_light_layout(std::array{other_lamp, filtered_lamp, point, unbound_lamp}, 0, 0);
+
+    // The point and rect allocate before the spot by distance, but the output faces follow table order.
+    check(layout.count == 3 && layout.faces.size() == 8, "filtered fixture lamp occupied a row or tile");
+    check(layout.faces.front().excludes_caster(other_instance.fixture_part) &&
+        !layout.faces.front().excludes_caster(housing.fixture_part),
+        "allocation order or truncated identities changed the first lamp's exclusion");
+    for (const auto& face : std::span(layout.faces).subspan(1, 6)) {
+        check(face.excludes_caster(housing.fixture_part), "a point face draws its own fixture housing");
+        check(!face.excludes_caster(bracket.fixture_part) && !face.excludes_caster(guard.fixture_part) &&
+            !face.excludes_caster(other_instance.fixture_part) && !face.excludes_caster(building.fixture_part),
+            "a point face excludes an unrelated caster");
+    }
+    check(!layout.faces.back().excludes_caster(building.fixture_part) &&
+        !layout.faces.back().excludes_caster(housing.fixture_part), "an unbound lamp excludes a caster");
+}
+
 void test_atlas_limits() {
     const auto spot = make_light(WorldLightShape::Spot, 20);
     std::array<WorldLight, 4> lod{spot, spot, spot, spot};
@@ -195,9 +230,14 @@ void test_atlas_limits() {
     // Its four leftover tiles must remain available to the following single-face lights.
     std::vector<WorldLight> lights(43, make_light(WorldLightShape::Point, 10));
     lights.back().always = true;
+    lights.back().fixture_part = 42;
     lights.insert(lights.end(), 4, make_light(WorldLightShape::Spot, 2.5f));
+    lights.back().fixture_part = 43;
     const auto full = build_world_light_layout(lights, 0, 0);
     check(full.count == 46 && full.faces.size() == 256 && !full.has_always, "atlas published a partial point light");
+    check(full.faces.back().excludes_caster(43) && std::ranges::none_of(full.faces, [](const auto& face) {
+        return face.excludes_caster(42);
+    }), "a rejected point lamp shifted the remaining fixture face IDs");
     constexpr unsigned tiles_per_row = world_light_atlas_size / 256;
     std::array<bool, tiles_per_row * tiles_per_row> seen{};
     for (const auto& face : full.faces) {
@@ -222,6 +262,7 @@ int main() {
         test_validation();
         test_rows_and_projection();
         test_grid();
+        test_fixture_part_exclusion();
         test_atlas_limits();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

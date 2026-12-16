@@ -6,11 +6,77 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 
 ## What the viewer owns
 
+- **Fixture lighting.** Named NMF parts, mounted lamps, live turns, group commands and simulated power share the existing world-light input. [Fixture example and commands](#fixture-lighting)
 - **Editor playback.** An optional frame clock drives a truck or train along a prepared lane, track or explicit path. It also drives native NAF clips, particle emitters, wheels, bogies and one live C3D sound event. [Playback commands and moving examples](native-viewer-playback.md)
 - **Junction inspection.** The catalogue editor opens on a four-way junction. Choosing an element frames a placed pole and head or signpost and sign face. The camera fits their transformed model bounds at the current viewport aspect ratio. Reset view and catalogue thumbnails use the full junction overview.
 - **Models and scenes.** The helper renders NMF models with game materials, lighting, shadows and water. Road, footpath, rail and bridge previews use the launcher's copy of the infrastructure geometry and catalogue readers. Use these same commands for draft and saved definitions so changes in surface, accessories or width are visible as they will be saved. [Native support](../NativeSupport/README.md)
 - **Building terrain and editing.** The plain, coast, mountain and border islands retain their heightmap edits for the viewer session. The helper supplies the building scene and camera. The Building Editor owns XML interpretation, component selection, undo and saving. It projects routing guides against the displayed frame so a click can select a bay or place a waypoint. [Building Editor routing](../BuildingEditor/README.md) · [Terrain presets](../NativeViewer/README.md#water-and-terrain-presets)
 - **Material comparison.** The same helper photographs a road at dawn, day, dusk and night. For an NMF and MTL pair, it takes ten daytime views and one right-side night view. A named road comparison produces twelve full-resolution PNGs, a contact sheet, per-frame metadata and the material and light reports. The reports distinguish the C3D readbacks from the calibrated luminance the road sheet uses for bloom. Keep the game root, graphics settings, material, camera and phase with comparison evidence. [Capture commands and metadata](../NativeViewer/README.md#generate-a-road-or-model-sheet)
+
+## Fixture lighting
+
+Pass this JSON to `--world-lights` or send it with `command` set to
+`replaceWorldLights`. The example uses the late pan-and-tilt spotlight.
+Paths in a file resolve beside the JSON. Live commands take absolute paths.
+This is the viewer's preview format. The existing `$WORLDLIGHT.LAMP` reader
+continues to read ordinary building lamps. Omitting the outer `lights` list
+keeps those lamps alongside the fixtures. An explicit list replaces them.
+
+```json
+{
+  "fixtures": [{
+    "id": "tower", "model": "custom.nmf", "material": "material.mtl",
+    "position": {"x": 0, "y": 12, "z": 0},
+    "parts": [
+      {"id": "mount", "node": "mount"},
+      {"id": "rotate", "node": "rotate", "parent": "mount",
+       "pivot": {"x": 0, "y": 0.095, "z": 0}},
+      {"id": "pan", "node": "pan", "parent": "rotate",
+       "pivot": {"x": 0, "y": 0.4321, "z": 0}, "turn": {"pitch": 40}},
+      {"id": "light", "node": "light", "parent": "pan"}
+    ],
+    "lights": [{
+      "part": "light", "shape": "spot", "coneAngle": 50,
+      "position": {"x": 0, "y": 0.4321, "z": 0.153},
+      "direction": {"x": 0, "y": 0, "z": 1},
+      "color": {"r": 1, "g": 0.8, "b": 0.6}, "strength": 3, "range": 10,
+      "group": "YARD", "needsPower": true, "mode": "night"
+    }]
+  }]
+}
+```
+
+Set `buildingId` on a fixture to follow a generic model instance, or use
+`@model` for the main generic model. Position and rotation are then local
+to that building. Standalone fixtures use world metres and can set
+`mirrored: true` to reflect local Z. Attached fixtures inherit the building
+transform. A missing building hides its fixtures until it returns.
+
+Declare parents before children, up to 64 parts per building. A part can
+override the fixture's model and material. Use an exact drawable node name
+or omit `node` for the entire mesh. Keep those two uses of a mesh separate.
+Positions are in the parent's model space. Pivots, lamp positions, directions
+and up vectors are in the selected mesh's rest space. Rotation and turn use
+yaw, pitch and roll in degrees. Positive pitch tilts a +Z beam down.
+
+Every part blocks light except the exact part named by that lamp's `part`.
+A lamp without a binding uses fixture coordinates and skips no blocker.
+A missing binding suppresses the lamp and increments `worldLights.missingBindings`.
+Use `shadow: true` on a part to also cast a sun shadow.
+[Point, spot and rectangular beam fields](../NativeViewer/README.md#world-lights)
+
+```jsonl
+{"id":1,"command":"setFixtureTurn","fixture":"tower","part":"rotate","turn":{"yaw":35}}
+{"id":2,"command":"setWorldLightGroup","group":"YARD","mode":"always","strength":4}
+{"id":3,"command":"setWorldLightPower","powered":false}
+```
+
+A turn replaces all three angles, with omitted axes set to zero. Group edits
+apply `mode`, `color`, `strength` or `needsPower` to all matching lamps at
+once. Group names accept up to 63 letters, digits and underscores, ignoring
+ASCII case. Power can target a `buildingId` or reset all buildings and fixtures.
+As in Core, a power cut affects power-dependent lamps only while it is dark.
+Free world lights ignore power. Replacing the lighting scene resets overrides.
 
 ## Development direction
 

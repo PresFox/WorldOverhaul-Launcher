@@ -432,6 +432,8 @@ void WorldLightDepth::draw(ID3D11DeviceContext* context, ID3D11Texture2D* atlas,
             nearby_trees.clear();
             for (std::size_t i = 0; i < casters.size(); ++i) {
                 const auto& caster = casters[i];
+                // Every face of this lamp shares the same bound-part exclusion.
+                if (face.excludes_caster(caster.fixture_part)) continue;
                 float distance_sq = 0.f, nearest_sq = 0.f;
                 for (unsigned axis = 0; axis < 3; ++axis) {
                     const float delta = std::abs(lamp[axis] - caster.center[axis]);
