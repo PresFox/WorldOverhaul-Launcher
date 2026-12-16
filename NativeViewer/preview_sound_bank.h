@@ -59,13 +59,14 @@ inline void stage_wave(const std::filesystem::path& source,const std::filesystem
 
 // C3D eagerly constructs every voice listed in its input. Preserve the stock
 // curves, doppler settings and event variations, with one slot per variation.
+// The caller assigns a distinct staging name per event for the mixer lifetime.
 inline void prepare_sound_bank(const std::filesystem::path& media,const std::filesystem::path& directory,
-                               const std::string& event) {
+                               const std::string& event,const std::string& staging_name) {
     std::ifstream input(media/"sounds/script.ini");
     if(!input)throw std::runtime_error("Cannot read the installed sound bank");
     std::ostringstream bank;
     std::string line;
-    unsigned ordinal=0,variations=0,files=0;
+    unsigned variations=0,files=0;
     bool selected=false;
     while(std::getline(input,line)){
         std::istringstream row(line.substr(0,line.find("//")));
@@ -75,7 +76,6 @@ inline void prepare_sound_bank(const std::filesystem::path& media,const std::fil
         row>>arg;
         if(key=="$END")break;
         if(key=="$EVENT3D"){
-            ++ordinal;
             if(arg==event&&arg.size()<64){
                 selected=true;
                 bank<<key<<" "<<arg<<"\n";
@@ -94,15 +94,15 @@ inline void prepare_sound_bank(const std::filesystem::path& media,const std::fil
                 const auto relative=std::filesystem::path(key).lexically_normal();
                 if(relative.has_root_path()||*relative.begin()==".."||files>=variations)
                     throw std::runtime_error("Invalid sound variation path");
-                // The native sample cache keys by filename across event changes.
-                const auto name="voice_"+std::to_string(ordinal)+"_"+std::to_string(files++)+".wav";
+                // C3D keys its process-wide sample cache by the unprefixed filename.
+                const auto name=staging_name+"_"+std::to_string(files++)+".wav";
                 preview_bank_detail::stage_wave(media/relative,directory/name);
                 bank<<name<<"\n";
             }
         }
     }
     if(!selected||!files||files!=variations)throw std::runtime_error("C3D 3D sound event is unavailable: "+event);
-    std::ofstream out(directory/"preview_sound.ini");
+    std::ofstream out(directory/(staging_name+".ini"));
     out<<bank.str()<<"$END\n";
     out.close();
     if(!out)throw std::runtime_error("Cannot stage preview sound bank");

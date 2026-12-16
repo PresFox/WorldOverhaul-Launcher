@@ -18,15 +18,28 @@ void require_preview_engine(const EngineHost& host) {
 }
 
 void PreviewEffects::attach(EngineHost& host, MeshLoader loader) {
+    particle_pool_=std::make_unique<NativePreviewParticles>(host);
+    attach_channel(host,std::move(loader),*particle_pool_);
+    for(auto& actor:vehicles_)actor->attach_channel(host,loader_,*particle_pool_);
+}
+void PreviewEffects::attach_channel(EngineHost& host, MeshLoader loader, NativePreviewParticles& pool) {
     host_=&host;
+    particles_=&pool;
     loader_=std::move(loader);
     if(!clip_.animation.empty())load(clip_);
     if(!emitters_.empty())particles(emitters_);
     if(!sound_.event.empty())sound(sound_);
 }
+PreviewEffects& PreviewEffects::add_vehicle() {
+    auto actor=std::make_unique<PreviewEffects>();
+    actor->attach_channel(*host_,loader_,*particle_pool_);
+    return *vehicles_.emplace_back(std::move(actor));
+}
 void PreviewEffects::detach() noexcept {
+    for(auto& actor:vehicles_)actor->detach();
     audio_.stop();
-    particles_.reset();
+    particles_=nullptr;
+    particle_pool_.reset();
     animation_.reset();
     loader_={};
     host_=nullptr;
@@ -43,13 +56,8 @@ void PreviewEffects::move_animation(SceneVector position, SceneVector rotation, 
     if (animation_) animation_->set_motion(position, rotation, source_frame);
 }
 void PreviewEffects::particles(std::vector<PreviewEmitter> emitters) {
-    if(emitters.empty()){
-        if(particles_)particles_->clear();
-    }else{
-        require_preview_engine(*host_);
-        if(!particles_)particles_=std::make_unique<NativePreviewParticles>(*host_);
-        particles_->set_emitters(emitters);
-    }
+    if(!emitters.empty())require_preview_engine(*host_);
+    particles_->set_emitters(emitters,!particle_pool_);
     emitters_=std::move(emitters);
 }
 void PreviewEffects::sound(PreviewSound value) {
@@ -67,10 +75,15 @@ void PreviewEffects::move_sound(SceneVector position, SceneVector velocity, floa
     sound_.position = position;
     sound_.pitch = pitch;
 }
+void PreviewEffects::pause() noexcept {
+    audio_.pause();
+    for(auto& actor:vehicles_)actor->pause();
+}
 void PreviewEffects::clear() noexcept {
+    vehicles_.clear();
     audio_.clear();
     sound_={};
-    if(particles_)particles_->clear();
+    if(particle_pool_)particle_pool_->clear();
     emitters_.clear();
     animation_.reset();
     clip_={};
@@ -90,7 +103,7 @@ updater::Json PreviewEffects::status(const PreviewTime& time) const {
         auto list=Json::Array();
         for(const auto& item:emitters_)list.push(Json::String(item.effect));
         result.set("emitters",std::move(list));
-        result.set("particleTicks",Json::Integer(particles_->simulated_ticks()));
+        result.set("particleTicks",Json::Integer(particles_?particles_->simulated_ticks():0));
     }
     const auto state=audio_.status();
     auto sound=Json::Object();
@@ -105,13 +118,15 @@ updater::Json PreviewEffects::status(const PreviewTime& time) const {
     return result;
 }
 void PreviewEffects::update(const PreviewTime& time, CameraState camera, void* native_camera) {
-    if(particles_)particles_->update(time,native_camera);
+    if(particle_pool_)particle_pool_->update(time,native_camera);
     audio_.tick(camera,time);
+    for(auto& actor:vehicles_)actor->audio_.tick(camera,time);
 }
 void PreviewEffects::draw_model(void* shader, const PreviewTime& time) const {
     if(animation_)animation_->draw(shader,time);
+    for(auto& actor:vehicles_)actor->draw_model(shader,time);
 }
 void PreviewEffects::draw_particles() const {
-    if(particles_)particles_->draw();
+    if(particle_pool_)particle_pool_->draw();
 }
 }

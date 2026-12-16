@@ -1818,7 +1818,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 else if(command=="clearVehicleMotion")scene.clear_vehicle_motion();
                 else if(command=="setVehicleSound"){
                     scene.set_vehicle_sound(request.string_at("soundRole"),
-                        request.find("volume")?std::optional{number(request,"volume")}:std::nullopt);
+                        request.find("volume")?std::optional{number(request,"volume")}:std::nullopt,
+                        request.has("vehicle")?request.string_at("vehicle"):"");
                     response.set("vehicleMotion",scene.vehicle_motion_status());
                     response.set("effects",scene.effects().status(scene.playback().state()));
                 }
@@ -2572,7 +2573,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                 }else if(command=="shutdown")running=false;
                 else throw std::runtime_error("Unknown command: "+command);
-                if(command=="getState"||command=="loadScene") {
+                if(command=="getState"||command=="loadScene"||command=="captureEditorFrame"||command=="setVehicleSound") {
                     if(active_scene)response.set("scene",native_viewer::scene_summary(*active_scene,scene));
                     response.set("traffic",scene.traffic_status());
                     response.set("citizens",scene.citizen_status());

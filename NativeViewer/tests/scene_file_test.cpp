@@ -28,9 +28,18 @@ int main() {
             <junction id="j" type="X" definition="other.ini" trafficLights="true"/>
         </infrastructure>
         <world size="550" timeOfDay="19:45" season="harvest"/>
+        <vehicles>
+            <vehicle id="a" from="r" script="script.ini"/>
+            <vehicle id="other" from="r" script="script.ini" volume="0.4"
+                     particles="false" animation="false" soundRole="off"/>
+        </vehicles>
         <buildings><building id="b" renderConfig="one &amp; two/renderconfig.ini"/></buildings>
     </scene>)");
     assert(s.size==550&&s.season==SceneSeason::Harvest&&s.hour==19.75f);
+    const auto& a=s.vehicles.at(0);
+    const auto& other=s.vehicles.at(1);
+    assert(a.particles&&a.animation&&a.volume==.15f&&a.sound_role=="auto");
+    assert(!other.particles&&!other.animation&&other.volume==.4f&&other.sound_role=="off");
     assert(s.segments.size()==3&&s.segments[0].definition==game/"WorldOverhaul/rail.ini");
     assert(s.segments[1].definition==path.parent_path()/"street.ini"&&s.segments[2].traffic_lights);
     assert(s.buildings[0].config==path.parent_path()/"one & two/renderconfig.ini");
@@ -51,6 +60,8 @@ int main() {
     reject("<scene><world/><citizens><citizen id='a' seed='1.5'/></citizens></scene>");
     reject("<scene><world/><citizens><citizen id='a' era='future'/></citizens></scene>");
     reject("<scene><world/><vehicles><vehicle id='a' from='r' script='script.ini' offset='-1'/></vehicles></scene>");
+    for(auto invalid:{"particles='maybe'","animation='0'","volume='-1'","volume='1.1'"})
+        reject(std::string("<scene><world/><vehicles><vehicle id='a' from='r' script='script.ini' ")+invalid+"/></vehicles></scene>");
     reject("<!DOCTYPE scene [<!ENTITY x '42'>]><scene><world size='&x;'/></scene>");
     for(auto invalid:{
         "<road id='r' definition='r' x='500' yaw='90'/>",

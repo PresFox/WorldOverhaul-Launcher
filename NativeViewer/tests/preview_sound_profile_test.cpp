@@ -46,20 +46,27 @@ int main(int argc, char** argv) {
             "$CURVE_NEW test\n$EVENT3D other\n DISTANCE_HEAR 25\n VOLUME 1\n VARIATIONS 1\n"
             " CAPACITY_PER_VARIATION 4\n sounds/missing.wav\n$ACTUAL_DOPPLER_SCALER 1\n"
             "$EVENT3D target\n DISTANCE_HEAR 40\n VOLUME 0.8\n VARIATIONS 1\n"
-            " CAPACITY_PER_VARIATION 35\n sounds/sample.wav\n$END\n");
-        native_viewer::prepare_sound_bank(media,temp,"target");
-        const auto staged=read(temp/"voice_2_0.wav");
+            " CAPACITY_PER_VARIATION 35\n sounds/sample.wav\n"
+            "$EVENT3D second\n DISTANCE_HEAR 25\n VOLUME 1\n VARIATIONS 1\n"
+            " CAPACITY_PER_VARIATION 2\n sounds/sample.wav\n$END\n");
+        native_viewer::prepare_sound_bank(media,temp,"target","wo_audio_1");
+        const auto staged=read(temp/"wo_audio_1_0.wav");
         require(staged.size()==wave.size()+2&&staged[4]==42&&staged[16]==18&&staged[36]==0&&staged[37]==0,
             "private PCM copy includes a zero-length WAVEFORMATEX extension");
         require(staged.substr(38)==wave.substr(36)&&read(media/"sounds/sample.wav")==wave,
             "all sample bytes and the original file are unchanged");
-        const auto bank=read(temp/"preview_sound.ini");
+        const auto bank=read(temp/"wo_audio_1.ini");
         require(bank.find("other")==std::string::npos&&bank.find("$EVENT3D target")!=std::string::npos&&
             bank.find("CAPACITY_PER_VARIATION 1")!=std::string::npos&&bank.find("$CURVE_NEW test")!=std::string::npos,
             "the private bank retains the event and curves and omits unrelated voices");
-        write(media/"sounds/sample.wav",staged);
-        native_viewer::prepare_sound_bank(media,temp,"target");
-        require(read(temp/"voice_2_0.wav")==staged,"an extended WAV is never expanded twice");
+        auto extended_wave=staged;
+        extended_wave.replace(extended_wave.size()-4,4,"wxyz");
+        write(media/"sounds/sample.wav",extended_wave);
+        native_viewer::prepare_sound_bank(media,temp,"second","wo_audio_2");
+        require(read(temp/"wo_audio_2_0.wav")==extended_wave,"an extended WAV is never expanded twice");
+        require(read(temp/"wo_audio_2.ini").find("wo_audio_2_0.wav")!=std::string::npos &&
+            read(temp/"wo_audio_1.ini")==bank && read(temp/"wo_audio_1_0.wav")==staged,
+            "staging a second event preserves the first bank and its cached sample name");
         const auto script = temp / "Workshop vehicle" / "script.ini";
         write(media / "sounds/base profile.ini",
             "$TEXT sound_engine BaseEngine\n"

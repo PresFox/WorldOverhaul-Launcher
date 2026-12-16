@@ -11,24 +11,32 @@ model and skin from the installed catalogue.
 
 The current scope is flat terrain, straight road and ground rail sections,
 perpendicular crossings, fixed signal and barrier states and straight citizen
-walks. The traffic solver covers ten minutes. One vehicle owns the movement
-overlay, particles and sound. See the guide for scene limits.
+walks. The traffic solver covers ten minutes. Each of up to 24 vehicles
+has independent movement animation, up to 16 emitters and one spatial sound
+event at a time. Citizens play their own walk or idle clips without sounds
+or particles. See [vehicle settings](../native-viewer-scenes.md#vehicle-effects)
+for XML options and the command to change one vehicle's sound.
 
-RelWithDebInfo passed 14 focused CTests plus installed-data checks for the
-building, vehicle script and both citizen readers. The old road test also
-failed on untouched 042175a. Its fixture now supplies catalogue markings
-and checks the 250 m default, endpoint repeats and current traffic density.
-Three hidden C3D runs against gameDev checked mixed scenes, traffic and
-existing vehicle motion. The queued trucks had 1.5 m clearance and the
+RelWithDebInfo passed 20 focused CTests plus installed-data checks for the
+building, vehicle script and both citizen readers. Six hidden C3D tests
+against gameDev covered mixed scenes, traffic, concurrent effects, single
+vehicle motion, scripts and playback. The queued trucks had 1.5 m clearance and the
 locomotive stopped 2 m before red. Changing the controls and reloading let
 them through. Captures include the turn lamp on and off, winter clothing and
 the idle pose after a walk.
 
-Evidence under `build/native-viewer/checks/scenes` is in `traffic-ig5sddhp`,
-`mixed-scene-es8db56b` and `motion-lv5nayly`. The installed viewer also
-rendered `installed-2e264a11.png` with the example camera. Its SHA-256 matched
-the build at `D9224E916122EE2029EE2DDA7B311F5BF70A67CA59372991CFAA57EB61DDD9EE`.
-No game process was started. Audio was muted during these checks.
+The capacity check ran 22 trucks and two BR 80s with 24 simultaneous
+muted C3D voices and 28 emitters. Both locomotives emitted smoke and steam
+and sampled their wheel clips at different frames. The smaller scene checked
+individual overrides, pause, rewind, reload, season change and resize.
+Audio checks read C3D queue state. Speaker output was not tested.
+
+Evidence under `build/native-viewer/checks/scenes` is in `actor-effects-nmc6yx_i`,
+`traffic-4xq2gpun`, `mixed-scene-8j0ogzoe`, `motion-3rcf46hd`, `playback-u2iehjrt`
+and `vehicle-script-blwqg10w`. The installed gameDev viewer also rendered
+`installed-bd0c7514.png` with the example camera. Its SHA-256 matched the build at
+`AC9042B517FE3CEB7174228CBAEC4FE2B714A1C70F435A3F6239B7452B595C10`.
+No game process was started.
 
 ## Vehicle scripts (16 December 2026)
 

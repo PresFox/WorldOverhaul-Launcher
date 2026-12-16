@@ -107,14 +107,14 @@ separate routes. The two tracks of a paired rail preview have separate IDs.
   The lead vehicle's `$MOVEMENT_ANIM` uses its authored rate per distance.
   `$PARTICLE_MOVEMENT` emits in world space at the moving outlet until stopped.
   Emitters on other cars and `$PARTICLE_MOVEMENT_JOINT` outlets follow
-  their own bodies. A preview supports up to 16 emitters. Trailer placement
+  their own bodies. Each vehicle supports up to 16 emitters. Trailer placement
   uses the authored overlap and follows the preview route independently.
 - `soundRole` defaults to `auto`, which uses the engine or a rolling
   fallback, switching to the authored brake event when available. Specify a
   profile role such as `sound_underlay_rail` or `sound_horn` to audition it
   alone. The source follows the lead vehicle. Road gear curves use speed,
   steam uses its speed curve and other rail engines estimate traction from
-  speed divided by top speed. Only one event plays at a time. Motion defaults
+  speed divided by top speed. Each vehicle plays one event at a time. Motion defaults
   to `volume` 0.15. Set `sound`, `animation` or `particles` to false to skip a
   subsystem. Use `volume` 0 to test native audio silently.
 - Switch events without restarting the run using
@@ -122,11 +122,15 @@ separate routes. The two tracks of a paired rail preview have separate IDs.
   This replaces the current voice. Select `auto` to return to the engine
   and brakes, or `off` to silence the vehicle. Optional `volume` changes the
   level for subsequent selections. Re-selecting a one-shot triggers it again.
+  In an [XML scene](native-viewer-scenes.md#vehicle-effects) add `"vehicle":"following"`
+  to address a specific vehicle by ID. The first vehicle is the default.
 - `getState` and `captureEditorFrame` include `vehicleMotion` with route
   length, duration, distance travelled, phase, speed, each body's pose and
   velocity, sound role, pitch, gain and diagnostics. `effects` reports the
   actual selected event, source position, emitter names and animation frame.
-  Shape and timing follow the preview course, independent of traffic and signals.
+  These top-level fields describe the first vehicle. In a scene, each entry in
+  `traffic` reports its own `effects`, `soundRole`, `gain`, `animationRole` and
+  `diagnostics`. Traffic stops and queues affect playback for that vehicle.
 
 ## Try the stationary locomotive
 
@@ -238,8 +242,9 @@ roles and direct events default to looping. Set `loop` to override. Volume is
 0–1, default 0. Pitch is a frequency ratio from 1/1024 to 2, default 1.
 An empty event clears the voice.
 
-The native listener follows the camera. One selected voice plays during
-real-time playback. Pause retains its buffer. Stepping is silent. Rewinding
+The native listener follows the camera. Standalone sound preview uses one
+voice. Scene vehicles share the listener and play their own spatial voices
+concurrently. Pause retains the buffers. Stepping is silent. Rewinding
 restarts the sample on the next play. C3D reads a temporary bank with the
 selected event, its variations and stock curves. For ordinary 16-byte WAV
 format chunks, the private copy supplies the two zero extension-size bytes
@@ -248,6 +253,10 @@ This is a live audition without sample-accurate seeking or soundtrack export.
 `queued` is the C3D voice buffer state. It cannot verify speaker output.
 
 ## Check the integration
+
+Run `python -B NativeViewer/tests/actor_effects_smoke.py --viewer <viewer.exe> --game-root <game-root> --output <output-directory>`
+against the traffic example's installation. It checks muted concurrent voices,
+vehicle selection, smoke and wheel animation, replay, reload and resize.
 
 Run `python -B NativeViewer/tests/playback_smoke.py <viewer.exe> <game-root> <output-directory>`
 with Pillow installed. Output must be outside the installation. Use

@@ -125,7 +125,7 @@ public:
     void clear_vehicle_motion() noexcept;
     bool has_vehicle_motion() const noexcept;
     void sync_vehicle_motion();
-    void set_vehicle_sound(const std::string& role,std::optional<float> volume);
+    void set_vehicle_sound(const std::string& role,std::optional<float> volume,const std::string& vehicle);
     updater::Json vehicle_motion_status() const;
     updater::Json traffic_status() const;
     std::vector<BillboardState> vehicle_indicators() const;

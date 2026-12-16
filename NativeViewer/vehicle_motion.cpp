@@ -235,9 +235,10 @@ std::unique_ptr<VehicleMotion> VehicleMotion::traffic(std::span<const SceneVehic
         options.set("route",Json::String(user.from));
         if(!user.to.empty())options.set("destination",Json::String(user.to));
         options.set("speedKmh",Json::Number(user.speed));
-        options.set("sound",Json::Bool(!group&&!mute));
-        options.set("animation",Json::Bool(!group));
-        options.set("particles",Json::Bool(!group));
+        options.set("soundRole",Json::String(user.sound_role));
+        options.set("volume",Json::Number(mute?0:user.volume));
+        options.set("animation",Json::Bool(user.animation));
+        options.set("particles",Json::Bool(user.particles));
         auto motion=std::make_unique<VehicleMotion>(options,media,routes,false);
         const auto& cfg=motion->settings_;
         motion->id_=user.id;
@@ -273,7 +274,13 @@ void VehicleMotion::indicators(std::vector<BillboardState>& lights) const {
     for(const auto& other:others_)other->indicators(lights);
 }
 
-Json VehicleMotion::traffic_status() const {
+VehicleMotion& VehicleMotion::actor(std::string_view id) {
+    if(id.empty()||id_==id)return *this;
+    for(auto& actor:others_)if(actor->id_==id)return *actor;
+    throw std::invalid_argument("Unknown scene vehicle: "+std::string(id));
+}
+
+Json VehicleMotion::traffic_status(const PreviewEffects& effects,const PreviewTime& time) const {
     auto actors=Json::Array();
     const auto append=[&](const VehicleMotion& actor) {
         auto item=Json::Object();
@@ -290,6 +297,13 @@ Json VehicleMotion::traffic_status() const {
         item.set("waitingFor",Json::String(actor.waiting_for_));
         item.set("indicator",Json::String(actor.indicator_<0?"left":actor.indicator_>0?"right":""));
         item.set("flashing",Json::Bool(actor.flashing_));
+        item.set("soundRole",Json::String(actor.active_role_));
+        item.set("gain",Json::Number(actor.gain_));
+        item.set("animationRole",Json::String(actor.animation_role_));
+        item.set("effects",effects.vehicle(actor.user_index_).status(time));
+        auto warnings=Json::Array();
+        for(const auto& message:actor.diagnostics_)warnings.push(Json::String(message));
+        item.set("diagnostics",std::move(warnings));
         actors.push(std::move(item));
     };
     append(*this);
@@ -437,6 +451,11 @@ void VehicleMotion::add_cargo(const std::filesystem::path& media) {
 
 void VehicleMotion::bind(PreviewEffects& effects) {
     effects.clear();
+    bind_actor(effects);
+    for(auto& actor:others_)actor->bind_actor(effects.add_vehicle());
+}
+
+void VehicleMotion::bind_actor(PreviewEffects& effects) {
     if(!animation_role_.empty()){
         const auto& clip=lead().animations.at(animation_role_);
         try {
@@ -562,7 +581,7 @@ void VehicleMotion::update(const PreviewTime& time,PreviewEffects& effects) {
         body.transforms={{-1,matrix}};
     }
     update_sound(effects,time);
-    for(auto& actor:others_)actor->update(time,effects);
+    for(auto& actor:others_)actor->update(time,effects.vehicle(actor->user_index_));
     const auto& head=bodies_.front().pose;
     waiting_for_=flow_?flow_->sample(user_index_,seconds).waiting_for:"";
     if(head.phase==VehicleMotionPhase::Stopped&&path_&&

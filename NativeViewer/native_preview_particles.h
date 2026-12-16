@@ -26,7 +26,9 @@ public:
     explicit NativePreviewParticles(EngineHost& host);
     ~NativePreviewParticles();
 
-    void set_emitters(const std::vector<PreviewEmitter>& emitters);
+    // Load the C3D library once per scene. Each vehicle appends its own set
+    // during binding and keeps a separate spawn schedule per emitter.
+    void set_emitters(const std::vector<PreviewEmitter>& emitters, bool append = false);
     void clear() noexcept;
     void update(const PreviewTime& time, void* native_camera);
     void draw() const;

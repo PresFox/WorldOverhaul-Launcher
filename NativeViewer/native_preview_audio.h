@@ -17,8 +17,8 @@ struct NativePreviewAudioStatus {
     bool queued{};
 };
 
-// One optional sound context on the render thread. Stop it before unloading
-// the EngineHost. Playback follows the real-time preview clock.
+// One spatial voice on the render thread. Voices on an EngineHost share a
+// mixer and listener. Stop them before unloading the EngineHost.
 class NativePreviewAudio {
 public:
     NativePreviewAudio();
@@ -29,11 +29,11 @@ public:
     void set_loop(EngineHost& host, std::string event, SceneVector position, float volume = 0.0f,
                   bool loop = true, float pitch = 1.0f);
     // Update the selected source. Velocity is in world units per second and
-    // gain scales the source independently of the selected master volume.
+    // gain scales the source independently of its selected volume.
     void set_motion(SceneVector position, SceneVector velocity, float pitch, float gain, bool moving);
     void tick(const CameraState& camera, const PreviewTime& time);
     void pause() noexcept;
-    // Release the selected sound and preserve the mixer and last event bank.
+    // Release the selected sound and keep the mixer and bank ready for reuse.
     void clear() noexcept;
     void stop() noexcept;
     NativePreviewAudioStatus status() const;
@@ -41,6 +41,5 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-    bool queued_after_stop_{};
 };
 }

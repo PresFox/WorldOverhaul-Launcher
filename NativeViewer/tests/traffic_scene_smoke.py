@@ -45,6 +45,9 @@ def run(executable, root, output):
             def sample(seconds):
                 command("seek", frame=round(seconds*fps))
                 state = viewer.state()
+                # The particle simulation advances on draw, not on seek.
+                for vehicle in state["traffic"]:
+                    vehicle["effects"].pop("particleTicks", None)
                 return {vehicle["id"]: vehicle for vehicle in state["traffic"]}
 
             start = sample(0)

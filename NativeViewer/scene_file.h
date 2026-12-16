@@ -29,6 +29,9 @@ struct SceneVehicle {
     std::string id,from,to;
     std::filesystem::path script;
     float speed{},offset{};
+    float volume{.15f};
+    std::string sound_role{"auto"};
+    bool particles{true},animation{true};
 };
 struct SceneBuilding {
     std::string id;

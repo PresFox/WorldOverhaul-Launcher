@@ -1129,18 +1129,19 @@ void TerrainScene::sync_vehicle_motion(){
     auto& s=*impl_;
     if(s.motion)s.motion->update(s.playback.state(),s.effects);
 }
-void TerrainScene::set_vehicle_sound(const std::string& role,std::optional<float> volume){
+void TerrainScene::set_vehicle_sound(const std::string& role,std::optional<float> volume,const std::string& vehicle){
     auto& s=*impl_;
     if(!s.motion)throw std::invalid_argument("Load a vehicle script before changing its sound");
-    s.motion->select_sound(role,volume);
-    s.effects.sound({});
+    auto& actor=s.motion->actor(vehicle);
+    actor.select_sound(role,volume);
+    s.effects.vehicle(actor.user_index()).sound({});
     sync_vehicle_motion();
 }
 updater::Json TerrainScene::vehicle_motion_status()const{
     return impl_->motion?impl_->motion->status():updater::Json::Null();
 }
 updater::Json TerrainScene::traffic_status()const{
-    return impl_->motion?impl_->motion->traffic_status():updater::Json::Array();
+    return impl_->motion?impl_->motion->traffic_status(impl_->effects,impl_->playback.state()):updater::Json::Array();
 }
 std::vector<BillboardState> TerrainScene::vehicle_indicators() const {
     std::vector<BillboardState> lights;

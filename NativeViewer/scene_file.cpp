@@ -66,8 +66,8 @@ struct Element {
             throw std::invalid_argument("Invalid "+name+" "+key+" (expected "+std::to_string(int(low))+".."+std::to_string(int(high))+")");
         return value;
     }
-    bool flag(const char* key) {
-        const auto text=get(key,"false");
+    bool flag(const char* key,bool fallback=false) {
+        const auto text=get(key,fallback?"true":"false");
         if(text=="true"||text=="false")return text=="true";
         throw std::invalid_argument(std::string(key)+" must be true or false");
     }
@@ -203,7 +203,9 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     if(e.name!="vehicle")throw std::invalid_argument("Expected a vehicle in vehicles");
                     if(result.vehicles.size()>=24)throw std::invalid_argument("A scene supports up to 24 vehicles");
                     result.vehicles.push_back({id,e.get("from"),e.get("to",""),resource(result,game,e.get("script")),
-                        e.number("speedKmh",35,1,600),e.number("offset",0,0,50000)});
+                        e.number("speedKmh",35,1,600),e.number("offset",0,0,50000),
+                        e.number("volume",.15f,0,1),e.get("soundRole","auto"),
+                        e.flag("particles",true),e.flag("animation",true)});
                 }else if(parents.back()=="buildings") {
                     if(e.name!="building")throw std::invalid_argument("Expected a building in buildings");
                     result.buildings.push_back({id,resource(result,game,e.get("renderConfig")),e.placement(),e.number("y",0,-500,500)});

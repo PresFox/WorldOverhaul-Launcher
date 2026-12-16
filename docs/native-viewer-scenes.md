@@ -91,9 +91,31 @@ indicators use script mounts or derive them from front and rear lights.
 
 This is a preview simulation. It samples up to ten minutes at 10 Hz with
 interpolation between steps, then holds the last vehicle poses. It handles
-up to 24 vehicles and 64 citizens. The first vehicle owns the single sound
-event, movement animation overlay and particle emitters. All vehicles follow
-their paths, including their wheels, bogies and attached bodies.
+up to 24 vehicles and 64 citizens. Each citizen plays its own walk or idle
+animation. Citizens have no sound or particle emitters.
+
+## Vehicle effects
+
+Each `vehicle` automatically uses the sounds, movement animation and emitters
+available in its script. Two vehicles using the same script have separate
+positions, animation frames and playback states. A train counts as one
+vehicle. Its sound follows the locomotive. Emitters on wagons and articulated
+trailers follow those bodies. Each vehicle supports up to 16 emitters.
+
+```xml
+<vehicle id="following" from="main:road_lane_1_ab"
+         script="media_soviet/vehicles/covered_kmz_5320/script.ini"
+         speedKmh="36" soundRole="auto" volume="0.08" particles="true" animation="true"/>
+```
+
+- `soundRole` defaults to `auto`. Each vehicle plays one event at a time,
+  switching between engine or rolling noise and braking where available.
+  Choose a profile role such as `sound_horn` or use `off` to skip audio.
+- `volume` runs from 0 to 1 and defaults to 0.15. Hidden scene loads set it
+  to zero. Sound plays during real-time playback. Pausing and stepping are silent.
+- `particles="false"` skips the vehicle's emitters. `animation="false"`
+  skips the movement clip. Neither setting stops wheels or bogies from
+  following the route.
 
 ## Drive a scene from an editor
 
@@ -110,8 +132,18 @@ Use absolute filenames when the current directory is uncertain.
 
 At the default 30 fps, frame 420 is the crossing shot. Inspect `scene`,
 `motionRoutes`, `traffic` and `citizens` in `getState`. Each driver reports
-`waitingFor`, `indicator` and `flashing`. Each citizen reports the current
+`waitingFor`, `indicator`, `flashing`, `effects` and any `diagnostics`.
+`captureEditorFrame` includes the same traffic and citizen lists for the
+rendered frame. Each citizen reports the current
 model, material, animation, frame and position. Reload with `preserveView:true`
 to keep the camera. [Single vehicle playback](native-viewer-playback.md)
 also accepts `route` and `destination` on this network. Calling
 `setVehicleMotion` replaces the group with that one vehicle.
+
+To change one vehicle's sound without restarting the scene, use its XML ID.
+Omitting `vehicle` targets the first entry. Reloading restores the XML settings.
+
+```jsonl
+{"id":6,"command":"setVehicleSound","vehicle":"following","soundRole":"off"}
+{"id":7,"command":"setVehicleSound","vehicle":"following","soundRole":"auto","volume":0.08}
+```

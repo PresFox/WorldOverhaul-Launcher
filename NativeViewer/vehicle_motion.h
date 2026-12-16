@@ -42,7 +42,7 @@ public:
     ModelBounds bounds() const;
     const PreviewSoundProfile& profile() const { return profile_; }
     const std::vector<MotionBody>& bodies() const { return bodies_; }
-    // The first actor owns the preview sound and animation channel.
+    // XML order determines the traffic solver index and the matching effects channel.
     static std::unique_ptr<VehicleMotion> traffic(std::span<const SceneVehicle> users,
         const std::filesystem::path& media,std::span<const PreviewRoute> routes,bool mute);
     template<class F> void each_body(F&& visit) const {
@@ -51,12 +51,15 @@ public:
         for(const auto& other:others_)for(const auto& body:other->bodies_)visit(index++,body);
     }
     void indicators(std::vector<BillboardState>& lights) const;
-    updater::Json traffic_status() const;
+    updater::Json traffic_status(const PreviewEffects& effects,const PreviewTime& time) const;
+    VehicleMotion& actor(std::string_view id);
+    std::size_t user_index() const { return user_index_; }
     void bind(PreviewEffects& effects);
     void select_sound(const std::string& role,std::optional<float> volume);
     void update(const PreviewTime& time,PreviewEffects& effects);
     updater::Json status() const;
 private:
+    void bind_actor(PreviewEffects& effects);
     void add_body(const std::filesystem::path& script,const std::filesystem::path& media,
                   double gap,bool reversed,bool manual=false);
     void add_cargo(const std::filesystem::path& media);

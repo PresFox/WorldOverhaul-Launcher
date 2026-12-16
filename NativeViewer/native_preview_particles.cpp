@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <utility>
 
 namespace native_viewer {
@@ -139,11 +140,11 @@ struct NativePreviewParticles::Impl {
 NativePreviewParticles::NativePreviewParticles(EngineHost& host) : host_(host) {}
 NativePreviewParticles::~NativePreviewParticles() = default;
 
-void NativePreviewParticles::set_emitters(const std::vector<PreviewEmitter>& emitters) {
+void NativePreviewParticles::set_emitters(const std::vector<PreviewEmitter>& emitters, bool append) {
     if (emitters.size() > max_emitters)
         throw std::invalid_argument("Particle preview supports up to 16 emitters");
     if (emitters.empty()) {
-        clear();
+        if (!append) clear();
         return;
     }
     for (const auto& emitter : emitters) {
@@ -175,8 +176,13 @@ void NativePreviewParticles::set_emitters(const std::vector<PreviewEmitter>& emi
             throw std::runtime_error("Invalid C3D particle spawn interval: " + name);
         replacement.push_back({entry, emitter.position, emitter.duration, double(period_ms) * .001, emitter.position_at});
     }
-    native.emitters = std::move(replacement);
-    native.reset();
+    if (append) {
+        native.emitters.insert(native.emitters.end(), std::make_move_iterator(replacement.begin()),
+                              std::make_move_iterator(replacement.end()));
+    } else {
+        native.emitters = std::move(replacement);
+        native.reset();
+    }
     if (candidate) impl_ = std::move(candidate);
 }
 
