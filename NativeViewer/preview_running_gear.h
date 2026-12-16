@@ -31,6 +31,7 @@ struct PreviewRunningGearState {
     float speed_kmh{};
     double time_seconds{};
     std::span<const PreviewBogieYaw> bogie_yaws;
+    std::optional<double> travel_metres{};
 };
 
 struct PreviewRunningGearPose {
@@ -80,12 +81,13 @@ struct PivotRotation {
 inline PivotRotation axle_roll(const PreviewRunningGearPart& part, const PreviewRunningGearState& state) {
     if (!part.name.starts_with("tire")) return {};
     const double radius = (static_cast<double>(part.bounds.maximum.y) - part.bounds.minimum.y) * 0.5;
-    if (radius <= 0 || state.speed_kmh == 0) return {};
+    if (radius <= 0 || (!state.travel_metres && state.speed_kmh == 0)) return {};
     // Rail movement advances the roll by speed * 0.27 * elapsed / radius.
     // Reduce time by the period first to keep its product with the rate finite.
     constexpr double turn = 2 * std::numbers::pi_v<double>;
     const double rate = static_cast<double>(state.speed_kmh) * 0.27 / radius;
-    const double angle = std::fmod(state.time_seconds, turn / std::abs(rate)) * rate;
+    const double angle = state.travel_metres ? std::fmod(*state.travel_metres, turn * radius) / radius
+                                             : std::fmod(state.time_seconds, turn / std::abs(rate)) * rate;
     return {center(part.bounds), static_cast<float>(std::cos(angle)), static_cast<float>(std::sin(angle))};
 }
 
@@ -137,7 +139,8 @@ inline std::vector<PreviewRunningGearPose> preview_running_gear_pose(
     std::span<const PreviewRunningGearPart> parts, const PreviewRunningGearState& state) {
     using namespace preview_running_gear_detail;
     if (!state.enabled) return {};
-    if (!std::isfinite(state.speed_kmh) || !std::isfinite(state.time_seconds) || state.time_seconds < 0)
+    if (!std::isfinite(state.speed_kmh) || !std::isfinite(state.time_seconds) || state.time_seconds < 0 ||
+        (state.travel_metres && !std::isfinite(*state.travel_metres)))
         throw std::invalid_argument("Invalid running gear preview speed or time");
 
     std::set<int> indices;

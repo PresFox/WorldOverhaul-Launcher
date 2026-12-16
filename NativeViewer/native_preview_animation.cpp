@@ -176,10 +176,8 @@ NativePreviewAnimation::NativePreviewAnimation(EngineHost& host, void* private_m
         auto clip = read_clip(naf);
         validate_binding(mesh_, clip);
         host_.resolve<void* (*)(void*)>("??0C3D_NODE@@QEAA@XZ")(node_.data());
-        const SceneVector scale{1, 1, 1};
-        host_.resolve<void (*)(void*, const SceneVector*, const SceneVector*, const SceneVector*)>(
-            "?CreateFromPositionRotationScale@C3D_NODE@@QEAAXVC3DVECTOR3@@00@Z")
-            (node_.data(), &position, &rotation, &scale);
+        transform_ = host_.resolve<NodeTransform>("?CreateFromPositionRotationScale@C3D_NODE@@QEAAXVC3DVECTOR3@@00@Z");
+        set_transform(position, rotation);
         bounds_ = transformed_bounds(host_, mesh_, node_.data());
         host_.resolve<void (*)(void*, int)>("?AnimationAllocate@C3D_MESH@@QEAAXH@Z")(mesh_, 1);
         host_.resolve<void (*)(void*, unsigned, char*)>("?AnimationLoadFromMemory@C3D_MESH@@QEAAXIPEAD@Z")
@@ -198,7 +196,24 @@ NativePreviewAnimation::~NativePreviewAnimation() {
     destroy_(mesh_);
 }
 
+void NativePreviewAnimation::set_transform(SceneVector position, SceneVector rotation) {
+    alignas(16) const SceneVector at = position;
+    alignas(16) const SceneVector angles = rotation;
+    alignas(16) const SceneVector scale{1, 1, 1};
+    transform_(node_.data(), &at, &angles, &scale);
+}
+
+void NativePreviewAnimation::set_motion(SceneVector position, SceneVector rotation, double source_frame) {
+    if (!finite(position) || !finite(rotation) || !std::isfinite(source_frame))
+        throw std::invalid_argument("Animation motion requires finite position, rotation and source frame");
+    auto sample = std::fmod(source_frame, static_cast<double>(frame_count_));
+    if (sample < 0) sample += frame_count_;
+    motion_frame_ = static_cast<float>(std::min(sample, static_cast<double>(frame_count_ - 1)));
+    set_transform(position, rotation);
+}
+
 float NativePreviewAnimation::frame(const PreviewTime& time) const noexcept {
+    if (motion_frame_) return *motion_frame_;
     if (!time.controlled) return 0.f;
     // Keep exact loop boundaries even when the clip and timeline rates differ.
     const auto period = std::int64_t(frame_count_) * time.fps;

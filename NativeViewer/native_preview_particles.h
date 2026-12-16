@@ -2,7 +2,9 @@
 
 #include "preview_clock.h"
 #include "terrain_scene.h"
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,9 +12,12 @@ namespace native_viewer {
 class EngineHost;
 
 struct PreviewEmitter {
+    using PositionAt = std::function<std::optional<SceneVector>(SceneVector local, double seconds)>;
     std::string effect;
     SceneVector position;
     float duration{}; // Seconds from preview time zero. Zero emits continuously.
+    // Sampled at each simulation substep. Return no position to skip new spawns.
+    PositionAt position_at{};
 };
 
 // Standalone preview of the installed C3D library's billboard effects.

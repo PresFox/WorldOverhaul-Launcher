@@ -1,5 +1,27 @@
 # NativeViewer status
 
+## Moving vehicles (16 December 2026)
+
+`setVehicleMotion` moves one road vehicle or a locomotive with up to 31
+wagons on a prepared route or explicit path. The preview clock drives speed
+ramps, wheel rotation, bogie yaw, the lead vehicle's movement clip and
+particle outlets. `setVehicleSound` switches one positional C3D event
+without rewinding. [Commands and two startup examples](../native-viewer-playback.md)
+
+Fixed intermittent XAudio2 voice creation failures during bank loading and
+resize. The viewer stages the selected event with its original curves and
+sample data and an explicit WAV format extension length in its private cache.
+
+RelWithDebInfo and seven focused CTests passed. The hidden C3D 1.2.0.9
+viewer ran against an isolated engine with gameDev media and Infrastructure
+definitions. Repeated checks covered a KmZ 5320, a BR 80 and two Box066
+wagons, steam and exhaust, muted event switching, pause, rewind, braking,
+reverse and device recreation. A 163 and wagon followed an explicit bend.
+Both startup examples rendered with muted audio and an added seek.
+Stationary playback checks passed. No speaker or in-game verification.
+The game was running so the executable stayed in
+`build/native-viewer/RelWithDebInfo`. No launcher or editor UI changes.
+
 ## Building and vehicle preview playback (15 December 2026)
 
 Added an opt-in frame clock, C3D NMF/NAF playback, native particle emitters,

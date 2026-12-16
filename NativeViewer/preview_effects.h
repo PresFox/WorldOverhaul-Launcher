@@ -24,8 +24,10 @@ public:
     void attach(EngineHost& host, MeshLoader loader);
     void detach() noexcept;
     ModelBounds load(PreviewClip clip);
+    void move_animation(SceneVector position, SceneVector rotation, double source_frame);
     void particles(std::vector<PreviewEmitter> emitters);
     void sound(PreviewSound value);
+    void move_sound(SceneVector position, SceneVector velocity, float pitch, float gain, bool moving);
     void pause() noexcept { audio_.pause(); }
     void clear() noexcept;
     updater::Json status(const PreviewTime& time) const;

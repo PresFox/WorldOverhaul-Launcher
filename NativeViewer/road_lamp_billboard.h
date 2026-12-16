@@ -13,6 +13,7 @@ inline BillboardState road_lamp_billboard(const RoadPreviewLight& lamp, const st
     b.color = {lamp.red / 255.f, lamp.green / 255.f, lamp.blue / 255.f, 1};
     b.strength = b.managed_road_lamp && !ground ? 1.f : lamp.strength;
     b.pickable = false;
+    b.static_vehicle = lamp.static_vehicle;
     return b;
 }
 }

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <array>
 #include <map>
+#include <optional>
 #include "shader_profile.h"
 #include "junction_signal_preview.h"
 #include "terrain_preset.h"
@@ -30,6 +31,8 @@ struct RoadPreviewLayer {
     // Sampling follows the published/cut scene, not the original probe order.
     bool road_user_surface{true};
     bool catalogue_junction_marking{};
+    std::optional<std::uint32_t> motion_lane;
+    bool motion_junction_surface{};
     void set_probe_vertices(const wo_infrastructure::builder::geometry_probe::RoadProbeLayer& source);
 };
 struct RoadPreviewAccessory {
@@ -44,6 +47,7 @@ struct RoadPreviewAccessory {
     float scale{1};
     int mesh_part{-1};
     std::array<float,3> axis_scale{1,1,1};
+    bool static_vehicle{};
 };
 struct RoadPreviewLight {
     float x{},y{},z{},radius{},strength{};
@@ -67,6 +71,7 @@ struct RoadPreviewLight {
     float ground_size{};
     // Circular lamp pool elevation relative to scene terrain (bridge decks).
     float ground_height{};
+    bool static_vehicle{};
 };
 struct RoadPreviewTree {
     std::string id, type;
@@ -81,6 +86,11 @@ struct RoadPreviewEditTarget {
 struct RoadPreviewFocus {
     std::vector<std::string> model_ids;
     std::string face_id;
+};
+struct PreviewRoute {
+    std::string id;
+    // Scene X/Y/Z in travel order, before applying the viewer's ground elevation.
+    std::vector<std::array<float,3>> points;
 };
 struct RoadPreviewData {
     std::wstring internal_name;
@@ -115,6 +125,7 @@ struct RoadPreviewData {
     // Authored main-road ownership only. Scenery and illustrative road users
     // stay outside the editor's selection contract.
     std::vector<RoadPreviewEditTarget> edit_targets;
+    std::vector<PreviewRoute> motion_routes;
 };
 // Shared editor direction aid; only lanes supporting vehicle traffic receive arrows.
 void append_lane_direction_preview(RoadPreviewData& result,

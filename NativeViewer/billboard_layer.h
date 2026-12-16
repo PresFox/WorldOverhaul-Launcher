@@ -24,6 +24,7 @@ struct BillboardState {
     // dimensions, colours and caller-controlled fades.
     bool managed_road_lamp{};
     int flash_phase{-1};
+    bool static_vehicle{};
 };
 struct BillboardHit {
     std::string id;
@@ -44,7 +45,7 @@ public:
     void remove(const std::string& id);
     std::vector<BillboardState> entries() const;
     void draw(void* native_camera, void* native_lighting = nullptr, float darkness = 1,
-              const ParticleDepth& depth = {});
+              const ParticleDepth& depth = {}, bool hide_static_vehicles = false);
     std::vector<BillboardHit> pick(SceneVector origin,SceneVector direction,void* native_camera) const;
 private:
     struct Impl;

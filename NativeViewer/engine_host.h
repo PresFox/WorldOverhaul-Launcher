@@ -29,6 +29,7 @@ public:
     void capture_frame(const std::filesystem::path& filename, ID3D11Resource* device_resource);
     void* middlepoint() const noexcept;
     HMODULE module() const noexcept;
+    std::filesystem::path private_directory() const;
     const GraphicsSettings& graphics_settings() const noexcept;
     void* create_shader(const char* relative_name);
     WorldLightRenderer& world_lights() const;

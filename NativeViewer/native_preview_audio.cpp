@@ -1,6 +1,8 @@
 #include "native_preview_audio.h"
 #include "engine_host.h"
 #include "terrain_scene.h"
+#include "native_texture_staging.h"
+#include "preview_sound_bank.h"
 
 #include <array>
 #include <chrono>
@@ -24,6 +26,11 @@ static_assert(sizeof(SceneVector) == 12);
 
 bool finite(SceneVector v) {
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+bool valid_pitch(float pitch) {
+    // LoadPrepared creates voices with a maximum frequency ratio of 2.
+    return pitch >= 1.0f / 1024.0f && pitch <= 2.0f;
 }
 
 std::uint32_t read_u32(const unsigned char* bytes) {
@@ -73,9 +80,13 @@ struct NativePreviewAudio::Impl {
     const char* (*voice_filename)(void*);
     std::string event;
     SceneVector position{};
+    SceneVector velocity{};
     void* voice{};
     float pitch{1.0f};
-    bool initialized{}, constructed{}, bank_ready{}, muted{true}, playing{}, loop{true}, submitted{};
+    float gain{1.0f};
+    bool initialized{}, constructed{}, muted{true}, playing{}, loop{true}, submitted{};
+    std::string bank_event;
+    bool moving{true}, retiring{};
 
     explicit Impl(EngineHost& host)
         : shutdown(host.resolve<GlobalMethod>("?C3DSound_Destroy@@YAXXZ")),
@@ -99,37 +110,70 @@ struct NativePreviewAudio::Impl {
 
     void initialize(EngineHost& host) {
         const auto init_audio = host.resolve<GlobalMethod>("?C3DSound_Initialize@@YAXXZ");
-        const auto construct = host.resolve<void*(*)(void*)>("??0C3D_SOUNDMANAGER@@QEAA@XZ");
-        const auto init_bank = host.resolve<int(*)(void*,char*,bool,char*)>(
-            "?Initialize@C3D_SOUNDMANAGER@@QEAAHPEAD_N0@Z");
         init_audio();
         initialized = true;
         // This is the mastering voice in this C3D instance.
         master_volume(0.0f);
-        construct(manager.data());
-        constructed = true;
-        char bank[] = "sounds/script.ini";
-        bank_ready = init_bank(manager.data(), bank, true, nullptr) == 0;
     }
 
-    void select(std::string name, SceneVector at, float volume, bool repeat, float ratio) {
-        if (!bank_ready) throw std::runtime_error("C3D could not open the stock sound bank");
+    void release_bank() noexcept {
+        if(!constructed)return;
+        stop_all(manager.data());
+        destroy(manager.data());
+        destruct(manager.data());
+        constructed=false;
+        bank_event.clear();
+    }
+
+    void select(EngineHost& host, std::string name, SceneVector at, float volume, bool repeat, float ratio) {
+        const auto directory=host.private_directory();
+        if(bank_event!=name){
+            const auto construct = host.resolve<void*(*)(void*)>("??0C3D_SOUNDMANAGER@@QEAA@XZ");
+            const auto init_bank = host.resolve<int(*)(void*,char*,bool,char*)>(
+                "?Initialize@C3D_SOUNDMANAGER@@QEAAHPEAD_N0@Z");
+            const auto prefix=host.resolve<void(*)(const char*)>("?C3DPath_SetPathPrefix@@YAXPEBD@Z");
+            const auto path=native_asset_path(directory);
+            if(path.empty()||path.size()>180)throw std::runtime_error("Invalid C3D audio staging path");
+            prepare_sound_bank("media_soviet",directory,name);
+            release_bank();
+            manager.fill({});
+            construct(manager.data());
+            constructed=true;
+            struct Restore { decltype(prefix) set; ~Restore(){set("media_soviet/");} } restore{prefix};
+            prefix((path+"/").c_str());
+            char bank[]="preview_sound.ini";
+            if(init_bank(manager.data(),bank,true,nullptr)!=0)
+                throw std::runtime_error("C3D could not open the selected sound bank");
+            bank_event=name;
+        }
         auto* candidate = get_voice(manager.data(), name.data(), false);
         if (!candidate)
             throw std::runtime_error("C3D 3D sound event is unavailable: " + name);
         if (!voice_initialized(candidate))
             throw std::runtime_error("C3D could not initialize the sound voice: " + name);
         const auto* filename = voice_filename(candidate);
-        if (repeat && (!filename || !has_loop_data(std::filesystem::path("media_soviet") / filename)))
+        if (repeat && (!filename || !has_loop_data(directory / filename)))
             throw std::runtime_error("Sound loop requires a readable WAV with at least 512 bytes of sample data: " + name);
         master_volume(volume);
         voice_volume(candidate, 1.0f);
         event = std::move(name);
         position = at;
+        velocity = {};
         muted = volume == 0.0f;
         loop = repeat;
         pitch = ratio;
+        gain = 1.0f;
+        moving = true;
         voice = candidate;
+    }
+
+    void stop_playback() noexcept {
+        if (submitted) {
+            stop_voice(voice);
+            retiring = true;
+        }
+        playing = false;
+        submitted = false;
     }
 
     bool flush() noexcept {
@@ -149,6 +193,7 @@ struct NativePreviewAudio::Impl {
         voice = nullptr;
         playing = false;
         submitted = false;
+        retiring = false;
         event.clear();
         muted = true;
         return queued;
@@ -156,11 +201,7 @@ struct NativePreviewAudio::Impl {
 
     ~Impl() {
         stop_loop();
-        if (constructed) {
-            stop_all(manager.data());
-            destroy(manager.data());
-            destruct(manager.data());
-        }
+        release_bank();
         if (initialized) shutdown();
     }
 };
@@ -173,8 +214,7 @@ void NativePreviewAudio::set_loop(EngineHost& host, std::string event, SceneVect
     if (event.empty() || event.find('\0') != std::string::npos || !finite(position) ||
         !std::isfinite(volume) || volume < 0.0f || volume > 1.0f)
         throw std::invalid_argument("Sound preview requires an event, a finite position, and volume from 0 to 1");
-    // LoadPrepared creates voices with a maximum frequency ratio of 2.
-    if (!std::isfinite(pitch) || pitch < 1.0f/1024.0f || pitch > 2.0f)
+    if (!valid_pitch(pitch))
         throw std::invalid_argument("Sound preview pitch ratio must be from 1/1024 to 2");
     clear();
     if (!impl_) {
@@ -182,18 +222,30 @@ void NativePreviewAudio::set_loop(EngineHost& host, std::string event, SceneVect
         sound->initialize(host);
         impl_ = std::move(sound);
     }
-    impl_->select(std::move(event), position, volume, loop, pitch);
+    impl_->select(host,std::move(event), position, volume, loop, pitch);
     queued_after_stop_ = false;
+}
+
+void NativePreviewAudio::set_motion(SceneVector position, SceneVector velocity, float pitch, float gain, bool moving) {
+    if (!impl_ || !impl_->voice) return;
+    // The native moving-vehicle calls scale the orientation by speed in km/h.
+    const SceneVector native_velocity{velocity.x * 3.6f, velocity.y * 3.6f, velocity.z * 3.6f};
+    if (!finite(position) || !finite(native_velocity) || !valid_pitch(pitch) || !(gain >= 0.0f && gain <= 1.0f))
+        throw std::invalid_argument("Sound motion requires finite position and velocity, valid pitch, and gain from 0 to 1");
+    auto& sound = *impl_;
+    sound.position = position;
+    sound.velocity = native_velocity;
+    sound.pitch = pitch;
+    sound.gain = gain;
+    sound.moving = moving;
 }
 
 void NativePreviewAudio::tick(const CameraState& camera, const PreviewTime& time) {
     if (!impl_ || !impl_->voice) return;
     auto& sound = *impl_;
-    if (time.restart) {
-        if(sound.submitted)sound.flush();
-        sound.playing = false;
-        sound.submitted = false;
-    }
+    const bool active = sound.moving && sound.gain > 0.0f;
+    if (time.restart || !active) sound.stop_playback();
+    if (!active) return;
     if (!time.playing || !time.realtime) {
         pause();
         return;
@@ -217,7 +269,19 @@ void NativePreviewAudio::tick(const CameraState& camera, const PreviewTime& time
     alignas(16) SceneVector source = sound.position;
     alignas(16) SceneVector source_front{0, 0, 1};
     alignas(16) SceneVector source_up{0, 1, 0};
-    alignas(16) SceneVector source_velocity{};
+    alignas(16) SceneVector source_velocity = sound.velocity;
+    const double horizontal_speed = std::hypot(double(source_velocity.x), double(source_velocity.z));
+    if (horizontal_speed > 0) {
+        source_front.x = static_cast<float>(source_velocity.x / horizontal_speed);
+        source_front.z = static_cast<float>(source_velocity.z / horizontal_speed);
+    }
+    if (sound.retiring) {
+        // Wait for C3D to retire the stopped sample before playing it again.
+        // The bank and selected C3D voice remain available throughout.
+        sound.retiring = sound.is_queued(sound.voice);
+        if (sound.retiring) return;
+    }
+    sound.voice_volume(sound.voice, sound.gain);
     sound.refresh_emitter(sound.voice, &source, &source_front, &source_up, &source_velocity, sound.pitch);
     if (!sound.playing) {
         if (sound.is_queued(sound.voice))

@@ -1,0 +1,4 @@
+{"id":1,"command":"loadRoad","definition":"WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini","era":"mid","length":80}
+{"id":2,"command":"setVehicleMotion","vehicleScript":"media_soviet/vehicles/covered_kmz_5320/script.ini","route":"road_lane_0_ba","speedKmh":32,"acceleration":2.5,"braking":3,"volume":0.1,"repeat":true}
+{"id":3,"command":"setCamera","x":-16,"y":15,"z":-12,"yaw":0.93,"pitch":-0.2}
+{"id":4,"command":"play"}

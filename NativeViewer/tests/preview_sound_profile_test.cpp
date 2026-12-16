@@ -1,4 +1,5 @@
 #include "preview_sound_profile.h"
+#include "preview_sound_bank.h"
 
 #include <chrono>
 #include <filesystem>
@@ -33,6 +34,32 @@ int main(int argc, char** argv) {
 
     try {
         const auto media = temp / "media_soviet";
+        const auto read=[](const fs::path& file){
+            std::ifstream input(file,std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(input),{});
+        };
+        using namespace std::string_literals;
+        const auto wave="RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x44\xac\0\0"
+                        "\x88\x58\x01\0\x02\0\x10\0data\x04\0\0\0abcd"s;
+        write(media/"sounds/sample.wav",wave);
+        write(media/"sounds/script.ini",
+            "$CURVE_NEW test\n$EVENT3D other\n DISTANCE_HEAR 25\n VOLUME 1\n VARIATIONS 1\n"
+            " CAPACITY_PER_VARIATION 4\n sounds/missing.wav\n$ACTUAL_DOPPLER_SCALER 1\n"
+            "$EVENT3D target\n DISTANCE_HEAR 40\n VOLUME 0.8\n VARIATIONS 1\n"
+            " CAPACITY_PER_VARIATION 35\n sounds/sample.wav\n$END\n");
+        native_viewer::prepare_sound_bank(media,temp,"target");
+        const auto staged=read(temp/"voice_2_0.wav");
+        require(staged.size()==wave.size()+2&&staged[4]==42&&staged[16]==18&&staged[36]==0&&staged[37]==0,
+            "private PCM copy includes a zero-length WAVEFORMATEX extension");
+        require(staged.substr(38)==wave.substr(36)&&read(media/"sounds/sample.wav")==wave,
+            "all sample bytes and the original file are unchanged");
+        const auto bank=read(temp/"preview_sound.ini");
+        require(bank.find("other")==std::string::npos&&bank.find("$EVENT3D target")!=std::string::npos&&
+            bank.find("CAPACITY_PER_VARIATION 1")!=std::string::npos&&bank.find("$CURVE_NEW test")!=std::string::npos,
+            "the private bank retains the event and curves and omits unrelated voices");
+        write(media/"sounds/sample.wav",staged);
+        native_viewer::prepare_sound_bank(media,temp,"target");
+        require(read(temp/"voice_2_0.wav")==staged,"an extended WAV is never expanded twice");
         const auto script = temp / "Workshop vehicle" / "script.ini";
         write(media / "sounds/base profile.ini",
             "$TEXT sound_engine BaseEngine\n"

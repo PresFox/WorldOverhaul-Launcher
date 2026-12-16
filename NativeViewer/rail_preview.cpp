@@ -127,9 +127,23 @@ void append_preview_train(RoadPreviewData& result, const std::filesystem::path& 
         car.yaw_degrees = frame.yaw * 180.f / pi + part.yaw_degrees +
             (result.rail_tunnel_scene || reverse_direction ? 180.f : 0.f);
         car.shader_profile = ModelShaderProfile::Vehicle;
+        car.static_vehicle = true;
         cars.push_back(std::move(car));
     }
     for (auto& car : cars) result.accessories.push_back(std::move(car));
+}
+
+void append_track_motion_route(RoadPreviewData& result, const RailPreviewCourse& course,
+    std::size_t track_index, float track_offset, float wheel_height, bool reverse_direction) {
+    PreviewRoute route;
+    route.id = "rail_track_" + std::to_string(track_index);
+    route.points.reserve(course.samples.size());
+    for (const auto& frame : course.samples) {
+        route.points.push_back({frame.x + std::cos(frame.yaw) * track_offset, wheel_height,
+            frame.z - std::sin(frame.yaw) * track_offset});
+    }
+    if (reverse_direction) std::reverse(route.points.begin(), route.points.end());
+    result.motion_routes.push_back(std::move(route));
 }
 
 RoadPreviewLayer layer(const RailPreviewAssetLookup& assets, void* material,
@@ -738,6 +752,9 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
             }
         }
     }
+    const float wheel_height = beam_top.value_or(track_height);
+    append_track_motion_route(result, course, 0, basic ? basic->track_offset : 0.f, wheel_height, result.rail_tunnel_scene);
+    if (basic) append_track_motion_route(result, course, 1, -basic->track_offset, wheel_height, true);
     append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, monorail_specimen,
         basic ? std::optional{basic->train_station} : std::nullopt, basic ? basic->track_offset : 0.f);
     if (basic) append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, false,

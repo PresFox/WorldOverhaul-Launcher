@@ -65,6 +65,9 @@ int main() {
         require(close(transform({0,2,5}, reverse[2].local_matrix), {0,1,4}), "negative speed reverses wheel roll");
         const auto stopped = preview_running_gear_pose(parts, {true, 0, quarter_turn_seconds});
         require(close(transform({0,2,5}, stopped[2].local_matrix), {0,2,5}), "zero speed gives the rest pose");
+        const auto braked = preview_running_gear_pose(parts, {true, 0, 0, {}, std::numbers::pi / 2});
+        require(close(transform({0,2,5}, braked[2].local_matrix), {0,1,6}),
+            "travel distance retains the last wheel angle when a moving vehicle stops");
 
         const auto far_seek = preview_running_gear_pose(parts, {true, 1, std::numeric_limits<double>::max()});
         require(std::ranges::all_of(far_seek[2].local_matrix, [](float value) { return std::isfinite(value); }),

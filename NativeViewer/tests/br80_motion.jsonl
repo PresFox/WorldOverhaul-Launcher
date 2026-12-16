@@ -1,0 +1,4 @@
+{"id":1,"command":"loadRail","definition":"WorldOverhaul/config/infrastructure/rails/native/rail_concrete/rail_concrete.ini","era":"mid","length":90}
+{"id":2,"command":"setVehicleMotion","vehicleScript":"media_soviet/dlc3/vehicles/br80/script.ini","wagons":["media_soviet/trains/russian_vagon_box066/script.ini","media_soviet/trains/russian_vagon_box066/script.ini"],"speedKmh":28,"acceleration":2,"braking":2,"volume":0.1,"repeat":true}
+{"id":3,"command":"setCamera","x":-24,"y":16,"z":12,"yaw":2.04,"pitch":-0.134}
+{"id":4,"command":"play"}

@@ -55,6 +55,7 @@ EngineHost::EngineHost(const std::filesystem::path& private_directory, const std
 EngineHost::~EngineHost() { shutdown(); }
 void* EngineHost::middlepoint() const noexcept { return impl_->middlepoint.data(); }
 HMODULE EngineHost::module() const noexcept { return impl_->dll; }
+std::filesystem::path EngineHost::private_directory() const { return impl_->private_log.parent_path(); }
 const GraphicsSettings& EngineHost::graphics_settings() const noexcept { return impl_->graphics; }
 WorldLightRenderer& EngineHost::world_lights() const { return *impl_->lamps; }
 

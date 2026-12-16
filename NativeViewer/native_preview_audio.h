@@ -28,9 +28,12 @@ public:
 
     void set_loop(EngineHost& host, std::string event, SceneVector position, float volume = 0.0f,
                   bool loop = true, float pitch = 1.0f);
+    // Update the selected source. Velocity is in world units per second and
+    // gain scales the source independently of the selected master volume.
+    void set_motion(SceneVector position, SceneVector velocity, float pitch, float gain, bool moving);
     void tick(const CameraState& camera, const PreviewTime& time);
     void pause() noexcept;
-    // Release the selected sound and preserve the mixer and stock bank.
+    // Release the selected sound and preserve the mixer and last event bank.
     void clear() noexcept;
     void stop() noexcept;
     NativePreviewAudioStatus status() const;

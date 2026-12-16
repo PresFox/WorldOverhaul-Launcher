@@ -7,6 +7,7 @@
 #include "surface_sheet_model.h"
 #include "terrain_scene.h"
 #include "preview_effects.h"
+#include "vehicle_motion.h"
 #include "preview_sound_profile.h"
 #include "preview_running_gear.h"
 #include "terrain_cache.h"
@@ -822,6 +823,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         billboards.set_ground_queries([&](float x,float z){return scene.terrain_height(x,z);},[&](float x,float z){return scene.terrain_normal(x,z);});
         auto roads=std::make_unique<native_viewer::RoadLayer>(terrain_cache.directory(),visuals);roads->initialize(engine);
         std::string road_path;std::filesystem::path road_source_path;std::vector<std::string> road_lights;
+        std::vector<native_viewer::PreviewRoute> motion_routes;
+        const auto forget_network=[&](){
+            road_path.clear();road_source_path.clear();
+            motion_routes.clear();scene.clear_vehicle_motion();
+        };
         // Road and rail previews share resource owners; this tag identifies
         // the active definition without maintaining a second scene lifecycle.
         bool rail_loaded=false,bridge_loaded=false,footpath_loaded=false,rail_tunnel_loaded=false;
@@ -1002,7 +1008,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(forest&&!road_trees.empty())forest->replace_instances(tree_instances);
             road_trees.clear();road_base_instances.clear();for(auto& season:road_citizen_instances)season.clear();road_user_diagnostics.clear();
             roads->clear();scene.clear_model_instances();
-            for(const auto& id:road_lights)billboards.remove(id);road_lights.clear();road_light_states.clear();road_path.clear();road_source_path.clear();
+            for(const auto& id:road_lights)billboards.remove(id);road_lights.clear();road_light_states.clear();forget_network();
             rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
         };
         const auto pick_scene=[&](float x,float y){
@@ -1074,6 +1080,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const float ground_base=native_viewer::preview_ground_elevation;
             for(auto& layer:data.layers)for(auto& vertex:layer.vertices)vertex.y+=ground_base;
             for(auto& accessory:data.accessories)accessory.y+=ground_base;
+            for(auto& route:data.motion_routes)for(auto& point:route.points)point[1]+=ground_base;
             for(auto& season:data.seasonal_citizens)for(auto& citizen:season)citizen.y+=ground_base;
             for(auto& light:data.lights)light.y+=ground_base;
             std::vector<native_viewer::TreeInstanceState> next_trees;
@@ -1192,6 +1199,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             scene.set_preview_fog(scene.preview_fog().enabled,surface_bounds.maximum.z-surface_bounds.minimum.z,
                 surface_bounds.maximum.x-surface_bounds.minimum.x);
             roads.swap(candidate);scene.clear_model();
+            scene.clear_vehicle_motion();
+            motion_routes=std::move(data.motion_routes);
             for(const auto& b:asset_light_states)billboards.remove(b.id);asset_light_states.clear();asset_light_factor=-1;
             for(const auto& id:road_lights)billboards.remove(id);road_lights.clear();road_light_states.clear();road_light_factor=-1;
             std::vector<JunctionSignalBillboard> staged_signals;
@@ -1431,7 +1440,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 [&](unsigned cascade){if(visible_forest)visible_forest->draw_shadow(cascade);},
                 [&](){roads->draw_early(scene.native_shadows(),&scene);},clean_photo,
                 [&](const native_viewer::ParticleDepth& depth){
-                    billboards.draw(scene.native_camera(),scene.native_lighting(),scene.clock_lighting().darkness,depth);
+                    billboards.draw(scene.native_camera(),scene.native_lighting(),scene.clock_lighting().darkness,depth,scene.has_vehicle_motion());
                 },include_photo_lights);
         };
         if(sheet_mode){
@@ -1719,9 +1728,24 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     else if(command=="pause")clock.pause();
                     else if(command=="seek")clock.seek(request.at("frame").as_int64());
                     else if(command=="step")clock.step(request.find("frames")?request.at("frames").as_int64():1);
-                    else {clock.reset();scene.effects().clear();scene.clear_running_gear();}
+                    else {clock.reset();scene.clear_vehicle_motion();scene.effects().clear();scene.clear_running_gear();}
                     if(!clock.state().playing||!clock.state().realtime)scene.effects().pause();
+                    if(scene.has_vehicle_motion())scene.sync_vehicle_motion();
                     response.set("playback",playback_state(clock.state()));
+                }
+                else if(command=="setVehicleMotion"){
+                    scene.set_vehicle_motion(std::make_unique<native_viewer::VehicleMotion>(
+                        request,root/L"media_soviet",motion_routes,rail_loaded));
+                    response.set("vehicleMotion",scene.vehicle_motion_status());
+                    response.set("effects",scene.effects().status(scene.playback().state()));
+                    response.set("playback",playback_state(scene.playback().state()));
+                }
+                else if(command=="clearVehicleMotion")scene.clear_vehicle_motion();
+                else if(command=="setVehicleSound"){
+                    scene.set_vehicle_sound(request.string_at("soundRole"),
+                        request.find("volume")?std::optional{number(request,"volume")}:std::nullopt);
+                    response.set("vehicleMotion",scene.vehicle_motion_status());
+                    response.set("effects",scene.effects().status(scene.playback().state()));
                 }
                 else if(command=="setRunningGear"){
                     if(request.find("enabled")&&!request.at("enabled").as_bool())scene.clear_running_gear();
@@ -1749,6 +1773,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         command=="setSoundPreview"||command=="clearPreviewEffects"){
                     using namespace native_viewer;
                     auto& effects=scene.effects();
+                    if(scene.has_vehicle_motion()&&command!="clearPreviewEffects")
+                        throw std::invalid_argument("Clear vehicle motion before setting standalone effects");
+                    if(command=="clearPreviewEffects")scene.clear_vehicle_motion();
                     const auto position=request.find("position")?vector_value(request.at("position")):
                         SceneVector{0,preview_site_elevation(scene.terrain_preset()),0};
                     if(command=="loadAnimatedModel"){
@@ -1796,6 +1823,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     response.set("effects",effects.status(clock.state()));
                 }
                 else if(command=="getState"){
+                    response.set("vehicleMotion",scene.vehicle_motion_status());
                     response.set("playback",playback_state(scene.playback().state()));
                     response.set("effects",scene.effects().status(scene.playback().state()));
                     response.set("runningGear",scene.running_gear_status());
@@ -1830,6 +1858,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     response.set("modelShaderProfile",Json::String(std::string(native_viewer::shader_profile_name(scene.model_shader_profile()))));
                     auto surface_states=Json::Array();for(const auto& layer:roads->layers()){auto value=Json::Object();value.set("id",Json::String(layer.id));value.set("shaderProfile",Json::String(std::string(native_viewer::shader_profile_name(layer.shader_profile))));surface_states.push(std::move(value));}response.set("surfaceLayers",std::move(surface_states));
                     auto instance_states=Json::Array();for(const auto& model_instance:scene.model_instances()){
+                        if(scene.has_vehicle_motion()&&model_instance.static_vehicle)continue;
                         auto value=Json::Object();value.set("id",Json::String(model_instance.id));
                         value.set("shaderProfile",Json::String(std::string(native_viewer::shader_profile_name(model_instance.shader_profile))));
                         value.set("model",Json::String(model_instance.model));value.set("material",Json::String(model_instance.material));
@@ -2095,6 +2124,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     const auto profile=request.find("shaderProfile")?native_viewer::parse_model_shader_profile(request.string_at("shaderProfile")):
                         preview_profile(std::filesystem::u8path(request.string_at("model")),std::nullopt);
                     scene.load_model(request.string_at("model"),request.string_at("material"),profile);
+                    scene.clear_vehicle_motion();
                     if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;
                     if(!request.find("preserveView")||!request.at("preserveView").as_bool())frame_model();
                 }
@@ -2187,7 +2217,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                     if(electricity_line&&previous_terrain!=native_viewer::TerrainPreset::ElectricityLine)electricity_return_terrain=previous_terrain;
                     else if(!electricity_line)electricity_return_terrain.reset();
-                    scene.clear_model();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
+                    scene.clear_model();clear_edit_targets();++road_scene_revision;forget_network();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
                     road_base_instances.clear();for(auto& season:road_citizen_instances)season.clear();road_lights.clear();road_light_states.clear();road_light_factor=-1;
                     tree_instances.clear();road_trees.clear();
                     asset_light_states.clear();asset_light_factor=-1;
@@ -2240,7 +2270,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     try{replace_forest_instances(all,true);}catch(...){tree_catalogue_path=previous_path;throw;}
                     tree_instances=std::move(candidate);response.set("treeCount",Json::Integer(all.size()));
                     scene.clear_model();scene.clear_model_instances();scene.replace_primitives({});roads->clear();billboards.replace({});
-                    scene.set_rail_bridge_terrain({});road_trees.clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
+                    scene.set_rail_bridge_terrain({});road_trees.clear();clear_edit_targets();++road_scene_revision;forget_network();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
                     road_base_instances.clear();for(auto& season:road_citizen_instances)season.clear();road_lights.clear();road_light_states.clear();road_light_factor=-1;
                     asset_light_states.clear();asset_light_factor=-1;
                     if(!tree_instances.empty()){
@@ -2265,14 +2295,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     const auto& values=request.at("instances");if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("instances must be an array of at most 4096 models");
                     std::vector<native_viewer::ModelInstanceState> candidate;candidate.reserve(values.items().size());
                     for(const auto& value:values.items())candidate.push_back(model_instance_value(value));
-                    scene.replace_model_instances(candidate);scene.set_rail_bridge_terrain({});clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
+                    scene.replace_model_instances(candidate);scene.set_rail_bridge_terrain({});clear_edit_targets();++road_scene_revision;forget_network();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
                 }
-                else if(command=="clearModelInstances"){scene.set_rail_bridge_terrain({});scene.clear_model_instances();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();}
+                else if(command=="clearModelInstances"){scene.set_rail_bridge_terrain({});scene.clear_model_instances();clear_edit_targets();++road_scene_revision;forget_network();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();}
                 else if(command=="replaceSurfaceLayers"){
-                    auto candidate=surface_layers_value(request.at("layers"),visuals);roads->replace(candidate);scene.set_rail_bridge_terrain({});clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
+                    auto candidate=surface_layers_value(request.at("layers"),visuals);roads->replace(candidate);scene.set_rail_bridge_terrain({});clear_edit_targets();++road_scene_revision;forget_network();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();
                 }
-                else if(command=="clearSurfaceLayers"){scene.set_rail_bridge_terrain({});roads->clear();clear_edit_targets();++road_scene_revision;road_path.clear();road_source_path.clear();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();}
-                else if(command=="clearModel"){scene.clear_model();controller.clear_model();if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;}
+                else if(command=="clearSurfaceLayers"){scene.set_rail_bridge_terrain({});roads->clear();clear_edit_targets();++road_scene_revision;forget_network();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();}
+                else if(command=="clearModel"){scene.clear_vehicle_motion();scene.clear_model();controller.clear_model();if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;}
                 else if(command=="setTerrainPreset"){
                     const auto preset=native_viewer::parse_terrain_preset(request.string_at("preset"));switch_terrain(preset);
                     controller.set_camera(scene.camera());scene.set_camera(controller.camera());reset_input();
@@ -2338,6 +2368,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     draw_scene(0.f);
                     const auto sequence=frame_stream->publish(candidate.as_int64());
                     response.set("playback",playback_state(scene.preview_time()));
+                    response.set("vehicleMotion",scene.vehicle_motion_status());
                     response.set("effects",scene.effects().status(scene.preview_time()));
                     if(capture_metadata)response.set("captureMetadata",native_viewer::capture_frame_metadata(scene));
                     engine.end_frame();
@@ -2442,6 +2473,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                 }else if(command=="shutdown")running=false;
                 else throw std::runtime_error("Unknown command: "+command);
+                if(command=="getState"||command=="loadRoad"||command=="loadRail"||
+                   command=="setRailClassPreview"||command=="loadBridge")
+                    response.set("motionRoutes",native_viewer::motion_route_list(motion_routes));
             }catch(const std::exception& error){
                 response=Json::Object();response.set("id",id);response.set("ok",Json::Bool(false));response.set("error",Json::String(error.what()));
                 if(commands)commands->send(response.dump());
@@ -2475,6 +2509,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("resetTerrainEdits"));
             capabilities.push(Json::String("setBridgeAssetPreview"));
             capabilities.push(Json::String("captureEditorFrame"));
+            capabilities.push(Json::String("setVehicleMotion"));
+            capabilities.push(Json::String("setVehicleSound"));
+            capabilities.push(Json::String("clearVehicleMotion"));
             for(auto name:{"setPlaybackClock","play","pause","seek","step","resetPlaybackClock",
                            "loadAnimatedModel","setParticlePreview","getVehicleSounds","setSoundPreview","clearPreviewEffects","setRunningGear"})
                 capabilities.push(Json::String(name));

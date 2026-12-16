@@ -20,6 +20,11 @@ using Constructor = void*(*)(void*);
 using Spawn = void(*)(void*, const SceneVector*, const SceneVector*, bool, float, float, bool, float);
 using Refresh = void(*)(void*, void*, void*);
 using Render = void(*)(void*, int, int, int, int, void*, void*, void*);
+
+bool valid_position(SceneVector position) {
+    return std::abs(position.x) <= 1000000.f && std::abs(position.y) <= 1000000.f &&
+           std::abs(position.z) <= 1000000.f;
+}
 }
 
 struct NativePreviewParticles::Impl {
@@ -28,6 +33,7 @@ struct NativePreviewParticles::Impl {
         SceneVector position;
         float duration;
         double period;
+        PreviewEmitter::PositionAt position_at;
         double next_spawn{};
     };
 
@@ -107,15 +113,20 @@ struct NativePreviewParticles::Impl {
     }
 
     void tick(void* camera) {
+        const double start_time = timeline_tick * tick_seconds;
         const double end_time = (timeline_tick + 1) * tick_seconds;
         for (auto& emitter : emitters) {
+            const auto position = emitter.position_at
+                ? emitter.position_at(emitter.position, start_time)
+                : std::optional{emitter.position};
+            const bool emitting = position && valid_position(*position);
             // MSVC x64 passes the native by-value 12-byte vectors as pointers
             // to aligned caller-owned copies.
-            alignas(16) const SceneVector origin = emitter.position;
+            alignas(16) const SceneVector origin = position.value_or(SceneVector{});
             alignas(16) const SceneVector up{0, 1, 0};
             while (emitter.next_spawn < end_time - time_tolerance &&
                    (emitter.duration == 0 || static_cast<float>(emitter.next_spawn) < emitter.duration)) {
-                spawn(emitter.effect, &origin, &up, false, 1.f, 1.f, false, 1.f);
+                if (emitting) spawn(emitter.effect, &origin, &up, false, 1.f, 1.f, false, 1.f);
                 emitter.next_spawn += emitter.period;
             }
         }
@@ -138,10 +149,8 @@ void NativePreviewParticles::set_emitters(const std::vector<PreviewEmitter>& emi
     for (const auto& emitter : emitters) {
         if (emitter.effect.empty() || emitter.effect.size() > 128 || emitter.effect.find('\0') != std::string::npos)
             throw std::invalid_argument("Invalid native particle effect name");
-        for (float axis : {emitter.position.x, emitter.position.y, emitter.position.z}) {
-            if (!std::isfinite(axis) || std::abs(axis) > 1000000.f)
-                throw std::invalid_argument("Invalid native particle effect position");
-        }
+        if (!valid_position(emitter.position))
+            throw std::invalid_argument("Invalid native particle effect position");
         if (!std::isfinite(emitter.duration) || emitter.duration < 0)
             throw std::invalid_argument("Particle emitter duration must be finite and nonnegative");
     }
@@ -164,7 +173,7 @@ void NativePreviewParticles::set_emitters(const std::vector<PreviewEmitter>& emi
         const float period_ms = frequency(entry);
         if (!std::isfinite(period_ms) || period_ms < 1.f)
             throw std::runtime_error("Invalid C3D particle spawn interval: " + name);
-        replacement.push_back({entry, emitter.position, emitter.duration, double(period_ms) * .001});
+        replacement.push_back({entry, emitter.position, emitter.duration, double(period_ms) * .001, emitter.position_at});
     }
     native.emitters = std::move(replacement);
     native.reset();

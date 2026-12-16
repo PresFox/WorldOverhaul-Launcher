@@ -144,11 +144,15 @@ void BillboardLayer::update(const BillboardState& b){
 }
 void BillboardLayer::remove(const std::string& id){auto& states=impl_->states;auto it=std::find_if(states.begin(),states.end(),[&](const auto& e){return e.id==id;});if(it==states.end())throw std::invalid_argument("Billboard ID not found");states.erase(it);}
 std::vector<BillboardState> BillboardLayer::entries()const{return impl_->states;}
-void BillboardLayer::draw(void* camera,void* lighting,float darkness,const ParticleDepth& particle_depth){
+void BillboardLayer::draw(void* camera,void* lighting,float darkness,const ParticleDepth& particle_depth,bool hide_static_vehicles){
  auto& s=*impl_;if(!s.host||!camera)return;const auto rotation=s.camera_matrix(camera);
  // Submit back-to-front within each depth policy; overlay sprites last.
  alignas(16) Matrix view{};s.fn<void*(*)(void*,void*)>("?ViewGetMatrix@C3D_CAMERA@@QEAA?AVC3DMATRIX@@XZ")(camera,view.data());
- std::vector<const BillboardState*> ordered;for(const auto& b:s.states)if(b.visible&&b.color[3]>0&&(b.style==BillboardStyle::Sprite||b.strength>0))ordered.push_back(&b);
+ std::vector<const BillboardState*> ordered;
+ for(const auto& b:s.states) {
+  if(hide_static_vehicles&&b.static_vehicle)continue;
+  if(b.visible&&b.color[3]>0&&(b.style==BillboardStyle::Sprite||b.strength>0))ordered.push_back(&b);
+ }
  // In 1404046C0 the ground records are drawn in producer order before
  // the coloured head glows. Preserve ordinary billboard depth sorting.
  const auto pass=[](const BillboardState& b) {

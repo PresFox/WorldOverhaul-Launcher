@@ -30,6 +30,7 @@ ModelInstanceState road_model_instance(const RoadPreviewAccessory& accessory) {
     constexpr float radians = std::numbers::pi_v<float> / 180.f;
     ModelInstanceState instance;
     instance.id = accessory.id;
+    instance.static_vehicle = accessory.static_vehicle;
     instance.model = utf8(accessory.mesh_path);
     instance.material = utf8(accessory.material_path);
     for (std::size_t i = 0; i < instance.seasonal_materials.size(); ++i)
@@ -373,6 +374,7 @@ void RoadLayer::draw_pass(bool before_structures,NativeShadow* shadows,TerrainSc
     for(unsigned p=0;p<passes;++p){slot<void(*)(void*,unsigned,int)>(s.shader,0x40)(s.shader,p,-1);
         for(std::size_t i=0;i<s.resources.size();++i){
             const auto candidate=surface_shader_policy(s.layers[i].shader_profile);if(candidate.before_structures!=before_structures||candidate.order!=order)continue;
+            if(scene&&scene->has_vehicle_motion()&&s.layers[i].id.starts_with("road_direction_lane_"))continue;
             const auto& r=s.resources[i];
             s.fn<void(*)(void*,unsigned,unsigned,int)>("?UseForRendering@C3DAPI_D3D11_BUFFER@@UEAAXIIH@Z")(r->buffer.data(),0,sizeof(Vertex),-1);
             s.fn<void(*)(void*,void*,bool,bool,int,float)>("?UseThisMaterial@C3D_MATERIAL@@QEAAXPEAVC3DAPI_SHADERS@@_N1HM@Z")(r->material,s.shader,true,false,0,-1);

@@ -1,7 +1,7 @@
 #include "preview_effects.h"
+#include "capture_metadata.h"
 #include "engine_host.h"
 #include "preview_nmf_validation.h"
-#include "../InjectorUpdater/src/json.h"
 
 namespace native_viewer {
 namespace {
@@ -39,6 +39,9 @@ ModelBounds PreviewEffects::load(PreviewClip clip) {
     clip_=std::move(clip);
     return animation_->bounds();
 }
+void PreviewEffects::move_animation(SceneVector position, SceneVector rotation, double source_frame) {
+    if (animation_) animation_->set_motion(position, rotation, source_frame);
+}
 void PreviewEffects::particles(std::vector<PreviewEmitter> emitters) {
     if(emitters.empty()){
         if(particles_)particles_->clear();
@@ -57,6 +60,12 @@ void PreviewEffects::sound(PreviewSound value) {
         catch(...) { if(audio_.status().event.empty())sound_={}; throw; }
     }
     sound_=std::move(value);
+}
+void PreviewEffects::move_sound(SceneVector position, SceneVector velocity, float pitch, float gain, bool moving) {
+    if (!host_ || sound_.event.empty()) return;
+    audio_.set_motion(position, velocity, pitch, gain, moving);
+    sound_.position = position;
+    sound_.pitch = pitch;
 }
 void PreviewEffects::clear() noexcept {
     audio_.clear();
@@ -91,6 +100,7 @@ updater::Json PreviewEffects::status(const PreviewTime& time) const {
     sound.set("muted",Json::Bool(state.muted));
     sound.set("loop",Json::Bool(sound_.loop));
     sound.set("pitch",Json::Number(sound_.pitch));
+    if (!state.event.empty()) sound.set("position", vector_json(sound_.position));
     result.set("sound",std::move(sound));
     return result;
 }

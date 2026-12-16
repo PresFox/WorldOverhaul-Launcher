@@ -24,6 +24,7 @@ inline constexpr float viewer_vertical_fov_radians=0.7853981633974483f;
 inline constexpr float preview_ground_elevation=10.0f;
 class EngineHost;
 class PreviewEffects;
+class VehicleMotion;
 struct PreviewBogieYaw;
 class EnhancedVisuals;
 class NativeShadow;
@@ -79,6 +80,7 @@ struct ModelInstanceState {
     bool transient_model{};
     // The building editor stages meshes in a private folder, away from their INI.
     std::string building_definition;
+    bool static_vehicle{};
 };
 struct PickResult {
     std::string kind{"empty"}, id;
@@ -116,6 +118,12 @@ public:
     void* native_camera() const noexcept;
     PreviewClock& playback() noexcept;
     PreviewEffects& effects() noexcept;
+    void set_vehicle_motion(std::unique_ptr<VehicleMotion>);
+    void clear_vehicle_motion() noexcept;
+    bool has_vehicle_motion() const noexcept;
+    void sync_vehicle_motion();
+    void set_vehicle_sound(const std::string& role,std::optional<float> volume);
+    updater::Json vehicle_motion_status() const;
     const PreviewTime& preview_time() const noexcept;
     void set_running_gear(float speed_kmh, std::span<const PreviewBogieYaw> bogies);
     void clear_running_gear() noexcept;

@@ -249,6 +249,73 @@ std::optional<float> surface_height_at(const RoadPreviewLayer& layer,float x,flo
     }
     return height;
 }
+void append_lane_motion_routes(RoadPreviewData& result,const reg::LaneDefinition& lane,
+    std::uint32_t lane_index,std::uint64_t road_id,const std::vector<int>& directions) {
+    struct Span {float start{},end{};};
+    std::vector<const RoadPreviewLayer*> surfaces;
+    std::vector<Span> spans;
+    const auto prefix=scene_road_prefix(road_id)+"layer_";
+    const float x=lane.centerOffsetMeters;
+    const float half_length=result.length*.5f;
+    for(const auto& layer:result.layers) {
+        const bool own_lane=layer.motion_lane==lane_index&&layer.id.starts_with(prefix);
+        const bool through_junction=road_id==preview_main_road_id&&layer.motion_junction_surface;
+        if(!own_lane&&!through_junction)continue;
+        surfaces.push_back(&layer);
+        // Intersect the centerline with each published triangle. Point
+        // sampling alone would bridge cuts shorter than the sample spacing.
+        for(std::size_t i=0;i+2<layer.indices.size();i+=3) {
+            std::array<const RoadPreviewVertex*,3> triangle;
+            for(std::size_t j=0;j<3;++j)triangle[j]=&layer.vertices[layer.indices[i+j]];
+            const auto& [a,b,c]=triangle;
+            if(std::abs((b->z-c->z)*(a->x-c->x)+(c->x-b->x)*(a->z-c->z))<1e-6f)continue;
+            float start=std::numeric_limits<float>::max(),end=-start;
+            for(std::size_t j=0;j<3;++j) {
+                const auto& from=*triangle[j];
+                const auto& to=*triangle[(j+1)%3];
+                if(from.x==x){start=std::min(start,from.z);end=std::max(end,from.z);}
+                if(x<=std::min(from.x,to.x)||x>=std::max(from.x,to.x))continue;
+                const float z=std::lerp(from.z,to.z,(x-from.x)/(to.x-from.x));
+                start=std::min(start,z);end=std::max(end,z);
+            }
+            start=std::max(start,-half_length);
+            end=std::min(end,half_length);
+            if(start<end)spans.push_back({start,end});
+        }
+    }
+    std::sort(spans.begin(),spans.end(),[](const auto& a,const auto& b){return a.start<b.start;});
+    std::vector<Span> continuous;
+    for(const auto& span:spans) {
+        if(continuous.empty()||span.start>continuous.back().end+.0001f)continuous.push_back(span);
+        else continuous.back().end=std::max(continuous.back().end,span.end);
+    }
+    const auto id=scene_road_prefix(road_id)+"lane_"+std::to_string(lane_index);
+    std::size_t segment=0;
+    for(const auto& span:continuous) {
+        std::vector<std::array<float,3>> points;
+        const auto count=static_cast<unsigned>(std::ceil(span.end-span.start));
+        const auto append=[&] {
+            if(points.size()<2){points.clear();return;}
+            for(const auto sign:directions) {
+                auto route_id=id+(sign>0?"_ab":"_ba");
+                if(segment)route_id+="_segment_"+std::to_string(segment);
+                result.motion_routes.push_back({std::move(route_id),points});
+                if(sign<0)std::reverse(result.motion_routes.back().points.begin(),result.motion_routes.back().points.end());
+            }
+            ++segment;
+            points.clear();
+        };
+        for(unsigned i=0;i<=count;++i) {
+            const float z=std::lerp(span.start,span.end,static_cast<float>(i)/count);
+            std::optional<float> y;
+            for(const auto* surface:surfaces)
+                if(const auto height=surface_height_at(*surface,x,z);height&&(!y||*height>*y))y=height;
+            if(y)points.push_back({x,*y,z});
+            else append();
+        }
+        append();
+    }
+}
 void append_surface_edit_targets(RoadPreviewData& result,const reg::LinearInfrastructureLayout& layout,
     const probe::RoadGeometryProbeBatch& geometry,const RoadJunctionTopology* topology) {
     // Published layers retain their source slot IDs even when junction cuts
@@ -342,11 +409,13 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
         !prepared.meshes || diagnostics.undrawn || diagnostics.skippedFills || diagnostics.skippedApproaches)
         throw std::runtime_error("Production junction geometry could not prepare the complete preview scene.");
     const auto append_native=[&](std::span<const gpu::NativeInfrastructureVertex> vertices,void* material,std::string id,
-        bool ground=true,bool catalogue_marking=false) {
+        bool ground=true,bool catalogue_marking=false,std::optional<std::uint32_t> lane={},bool junction_surface=false) {
         if(vertices.empty())return;
         const auto& asset=descriptors.find(material);
         RoadPreviewLayer layer;layer.id=std::move(id);layer.material_path=asset.absolutePath;layer.road_user_surface=ground;
         layer.catalogue_junction_marking=catalogue_marking;
+        layer.motion_lane=lane;
+        layer.motion_junction_surface=junction_surface;
         layer.shader_profile=ground?SurfaceShaderProfile::Road:SurfaceShaderProfile::Wire;
         layer.material_is_texture=asset.kind==reg::AssetKind::Texture;
         layer.texture_rotation_degrees=asset.textureRotationDegrees.value_or(0);layer.native_uv=true;
@@ -362,6 +431,11 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
     };
     // Each source slot is either retained, replaced once, or wholly cut away.
     // The CPU seam keeps the same indexing used by the production uploader.
+    const auto motion_lane=[](const so::ManagedRenderLayer& layer)->std::optional<std::uint32_t> {
+        if(layer.kind==so::ManagedRenderLayerKind::LaneSurface&&layer.sourceLaneIndices.size()==1)
+            return layer.sourceLaneIndices.front();
+        return std::nullopt;
+    };
     for(const auto& piece:topology.pieces) {
         const auto cut=std::find_if(prepared.meshes->roadCuts.begin(),prepared.meshes->roadCuts.end(),
             [&](const auto& value){return value.segmentId==piece.id;});
@@ -370,17 +444,23 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
             std::vector<gpu::NativeInfrastructureVertex> vertices;
             const auto& layer=piece.content->renderLayers[index];
             if(!gpu::FlattenLayer(*layer.sourceGeometry,vertices))throw std::runtime_error("Road source triangle conversion failed.");
-            append_native(vertices,layer.material,scene_road_prefix(piece.id)+"layer_"+std::to_string(index),layer.kind!=so::ManagedRenderLayerKind::Wire);
+            append_native(vertices,layer.material,scene_road_prefix(piece.id)+"layer_"+std::to_string(index),
+                layer.kind!=so::ManagedRenderLayerKind::Wire,false,motion_lane(layer));
         }
     }
     for(const auto& upload:prepared.uploads) {
         if(upload.roadIndex==cpu::PreparedRenderUpload::JunctionLayer) {
             const auto& layer=prepared.meshes->renderLayers.at(upload.layerIndex);
-            append_native(upload.vertices,layer.material,scene_junction_prefix(layer.junctionId)+"surface_"+std::to_string(upload.layerIndex),layer.kind!=so::ManagedRenderLayerKind::Wire);
+            // This ID band belongs to the central production junction fill.
+            const bool junction_surface=layer.kind==so::ManagedRenderLayerKind::LaneSurface&&
+                (layer.id&0xffffffffull)==(0x80000000ull|static_cast<std::uint64_t>(layer.kind));
+            append_native(upload.vertices,layer.material,scene_junction_prefix(layer.junctionId)+"surface_"+std::to_string(upload.layerIndex),
+                layer.kind!=so::ManagedRenderLayerKind::Wire,false,{},junction_surface);
         } else {
             const auto& road=prepared.meshes->roadCuts.at(upload.roadIndex);
-            append_native(upload.vertices,road.source->renderLayers.at(upload.layerIndex).material,
-                scene_road_prefix(road.segmentId)+"layer_"+std::to_string(upload.layerIndex),road.source->renderLayers.at(upload.layerIndex).kind!=so::ManagedRenderLayerKind::Wire);
+            const auto& layer=road.source->renderLayers.at(upload.layerIndex);
+            append_native(upload.vertices,layer.material,scene_road_prefix(road.segmentId)+"layer_"+std::to_string(upload.layerIndex),
+                layer.kind!=so::ManagedRenderLayerKind::Wire,false,motion_lane(layer));
         }
     }
     paint::Materials materials;
@@ -592,6 +672,8 @@ void append_traffic_preview(RoadPreviewData& result,const reg::LinearInfrastruct
         else if(direction==reg::LaneDirection::BToA)directions={-1};
         else if(direction==reg::LaneDirection::Both)directions={1,-1};
         const std::string lane_id="lane_"+std::to_string(lane_index)+"_";
+        if(!footpath&&traffic&&!directions.empty())
+            append_lane_motion_routes(result,lane,static_cast<std::uint32_t>(lane_index),road_id,directions);
         if(!footpath)append_lane_direction_preview(result,lane,lane_index,media_root);
         if(traffic&&!directions.empty()) {
             std::vector<VehiclePreviewKind> kinds;
@@ -673,6 +755,7 @@ void append_traffic_preview(RoadPreviewData& result,const reg::LinearInfrastruct
                     instance.id="road_traffic_"+lane_id+label+"_"+std::to_string(slot)+"_"+std::to_string(i);
                     instance.mesh_path=part.mesh_path;instance.material_path=part.material_path;instance.mirror_x=part.mirror_x;
                     instance.scale=part.scale;instance.shader_profile=ModelShaderProfile::Vehicle;
+                    instance.static_vehicle=true;
                     instance.x=origin_x+sign*part.x;instance.y=*elevation-min_y+part.y+.01f;
                     instance.z=origin_z+sign*local_z[i];instance.yaw_degrees=(sign>0?0.f:180.f)+part.yaw_degrees;
                     const float angle=instance.yaw_degrees*3.14159265358979323846f/180.f;
@@ -680,6 +763,7 @@ void append_traffic_preview(RoadPreviewData& result,const reg::LinearInfrastruct
                         const float local_x=(instance.mirror_x?-authored.x:authored.x)*instance.scale;
                         const float local_z=authored.z*instance.scale;
                         RoadPreviewLight light;
+                        light.static_vehicle=true;
                         light.x=instance.x+std::cos(angle)*local_x+std::sin(angle)*local_z;
                         light.y=instance.y+authored.y*instance.scale;
                         light.z=instance.z-std::sin(angle)*local_x+std::cos(angle)*local_z;
@@ -750,6 +834,7 @@ void append_traffic_preview(RoadPreviewData& result,const reg::LinearInfrastruct
                 const auto& asset=looks[season];const auto& b=*asset.bounds;
                 RoadPreviewAccessory instance;
                 instance.id="road_traffic_lane_"+std::to_string(lane_index)+"_crossing_"+std::to_string(crossing)+"_citizen_0";
+                instance.static_vehicle=true; // Clear stationary figures from crossings during playback.
                 instance.mesh_path=asset.mesh;instance.material_path=asset.material;instance.scale=asset.scale;
                 instance.x=x-sign*(b.minimum.z+b.maximum.z)*.5f*asset.scale;
                 instance.y=elevation-b.minimum.y*asset.scale+.01f;
@@ -805,6 +890,7 @@ void append_traffic_preview(RoadPreviewData& result,const reg::LinearInfrastruct
             for(std::size_t season=0;season<looks.size();++season) {
                 const auto& asset=looks[season];const auto& b=*asset.bounds;
                 RoadPreviewAccessory instance;instance.id="road_traffic_lane_"+std::to_string(lane_index)+"_citizen_"+std::to_string(slot);
+                instance.static_vehicle=traffic;
                 instance.mesh_path=asset.mesh;instance.material_path=asset.material;instance.scale=asset.scale;
                 instance.x=x-sign*(b.minimum.x+b.maximum.x)*.5f*asset.scale;
                 instance.y=elevation-b.minimum.y*asset.scale+.01f;
@@ -1035,6 +1121,7 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const auto append_surface = [&](const probe::RoadProbeLayer& source, std::string id) {
         const auto& asset=descriptors.find(source.material);
         RoadPreviewLayer layer; layer.id=std::move(id);
+        if(source.kind==probe::RoadProbeLayerKind::LaneSurface)layer.motion_lane=source.sourceIndex;
         layer.road_user_surface=source.kind!=probe::RoadProbeLayerKind::LaneOverheadWire;
         layer.shader_profile=layer.road_user_surface?SurfaceShaderProfile::Road:SurfaceShaderProfile::Wire;
         layer.material_path=asset.absolutePath; layer.material_is_texture=asset.kind==reg::AssetKind::Texture;
@@ -1344,6 +1431,12 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
             actor.id=scene_road_prefix(piece.id)+actor.id;
         };
         for(auto& actor:branch.accessories){transform(actor);result.accessories.push_back(std::move(actor));}
+        for(auto& route:branch.motion_routes) {
+            for(auto& point:route.points) {
+                const auto [x,z]=world(point[0],point[2]);point[0]=x;point[2]=z;
+            }
+            result.motion_routes.push_back(std::move(route));
+        }
         for(auto& light:branch.lights) {
             const auto [x,z]=world(light.x,light.z);light.x=x;light.z=z;
             const auto forward=light.signal_forward;

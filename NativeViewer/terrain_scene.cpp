@@ -14,6 +14,7 @@
 #include "native_water.h"
 #include "native_timer.h"
 #include "preview_effects.h"
+#include "vehicle_motion.h"
 #include "preview_running_gear.h"
 #include "native_ocean_haze.h"
 #include "native_texture_staging.h"
@@ -221,6 +222,10 @@ struct TerrainScene::Impl {
     // C3D owns managed meshes until EngineHost shutdown; reuse them across preview replacements.
     std::map<std::tuple<std::string,std::string,bool>,ModelResource> instance_resources;
     std::vector<ModelResource> transient_resources;
+    std::unique_ptr<VehicleMotion> motion;
+    std::vector<ModelResource> motion_models;
+    ModelResource cached_resource(const std::string& model_path,const std::string& material_path,bool mirror);
+    std::vector<ModelResource> prepare_motion(const VehicleMotion& movement);
     std::map<std::string,void*> materials;
     void* create_managed_mesh();
     ModelResource load_bound_mesh(const std::filesystem::path& mesh,void* material,bool bake_mirror=false,void* reuse=nullptr);
@@ -503,7 +508,22 @@ struct TerrainScene::Impl {
                 draw_mesh(model,placed,model_profile,caster,false,reflection,part.index);
             }
         }
+        if(motion&&selected(ModelShaderProfile::Vehicle)&&instance_prefix.empty()&&!footpath_icon){
+            Storage<0xc0> placed;
+            fn<Ctor>("??0C3D_NODE@@QEAA@XZ")(placed);
+            const Vec3 zero{};
+            for(std::size_t i=0;i<motion_models.size();++i){
+                const auto& resource=motion_models[i];
+                fn<Pair>("?SetMaterial@C3D_MESH@@QEAAXPEAVC3D_MATERIAL@@@Z")(resource.mesh,resource.base_material);
+                for(const auto& part:motion->bodies()[i].transforms){
+                    alignas(16) auto matrix=part.local_matrix;
+                    fn<void(*)(void*,const float*,bool,bool,bool,const Vec3*)>("?CreateFromMatrix@C3D_NODE@@QEAAXVC3DMATRIX@@_N11VC3DVECTOR3@@@Z")(placed,matrix.data(),true,true,true,&zero);
+                    draw_mesh(resource.mesh,placed,ModelShaderProfile::Vehicle,caster,false,reflection,part.index);
+                }
+            }
+        }
         for(const auto& instance:instances){
+            if(motion&&instance.state.static_vehicle)continue;
             if(!selected(instance.state.shader_profile)||!instance.state.id.starts_with(instance_prefix))continue;
             if(footpath_icon&&instance.state.id.starts_with("road_traffic_"))continue;
             Storage<0xc0> transformed;
@@ -847,9 +867,11 @@ void TerrainScene::initialize(EngineHost& host){
     }
     if(!s.instances.empty()){std::vector<ModelInstanceState> states;for(const auto& instance:s.instances)states.push_back(instance.state);replace_model_instances(states);}
     if(s.underground_enabled)s.ensure_underground();
+    if(s.motion)s.motion_models=s.prepare_motion(*s.motion);
     s.effects.attach(host,[&s](const PreviewClip& clip){
         return s.load_resource(clip.model,clip.material).mesh;
     });
+    sync_vehicle_motion();
 }
 void TerrainScene::move_camera(float forward,float right,float up,float yaw_delta,float pitch_delta){
     auto& s=*impl_;s.yaw+=yaw_delta;s.pitch=std::clamp(s.pitch+pitch_delta,-1.5f,1.5f);
@@ -996,6 +1018,39 @@ void* TerrainScene::native_quadtree()const noexcept{return impl_->host?impl_->qu
 void* TerrainScene::native_camera()const noexcept{return impl_->host?static_cast<void*>(impl_->camera):nullptr;}
 PreviewClock& TerrainScene::playback() noexcept{return impl_->playback;}
 PreviewEffects& TerrainScene::effects() noexcept{return impl_->effects;}
+void TerrainScene::set_vehicle_motion(std::unique_ptr<VehicleMotion> motion){
+    auto& s=*impl_;
+    auto resources=s.prepare_motion(*motion);
+    clear_model();
+    s.motion_models=std::move(resources);
+    s.motion=std::move(motion);
+    s.playback.configure(s.playback.state().fps);
+    s.motion->bind(s.effects);
+    s.motion->update(s.playback.state(),s.effects);
+}
+void TerrainScene::clear_vehicle_motion() noexcept{
+    auto& s=*impl_;
+    if(!s.motion)return;
+    s.effects.clear();
+    s.motion.reset();
+    s.motion_models.clear();
+    s.playback.reset();
+}
+bool TerrainScene::has_vehicle_motion() const noexcept{return bool(impl_->motion);}
+void TerrainScene::sync_vehicle_motion(){
+    auto& s=*impl_;
+    if(s.motion)s.motion->update(s.playback.state(),s.effects);
+}
+void TerrainScene::set_vehicle_sound(const std::string& role,std::optional<float> volume){
+    auto& s=*impl_;
+    if(!s.motion)throw std::invalid_argument("Select a moving vehicle before changing its sound");
+    s.motion->select_sound(role,volume);
+    s.effects.sound({});
+    sync_vehicle_motion();
+}
+updater::Json TerrainScene::vehicle_motion_status()const{
+    return impl_->motion?impl_->motion->status():updater::Json::Null();
+}
 const PreviewTime& TerrainScene::preview_time() const noexcept{return impl_->preview_time;}
 void TerrainScene::set_running_gear(float speed_kmh,std::span<const PreviewBogieYaw> bogies){
     auto& s=*impl_;
@@ -1106,6 +1161,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
     }
     s.bind_lighting(s.lighting);
     s.update_camera();
+    if(s.motion)s.motion->update(s.preview_time,s.effects);
     if(!footpath_icon)s.effects.update(s.preview_time,camera(),s.camera);
     const auto sun = sun_direction();
     if(s.environment.terrain) {
@@ -1416,6 +1472,19 @@ ModelBounds TerrainScene::place_material_preview_model(const std::filesystem::pa
     s.lamps_dirty=true;
     return world;
 }
+TerrainScene::Impl::ModelResource TerrainScene::Impl::cached_resource(const std::string& model_path,const std::string& material_path,bool mirror){
+    const auto key_path=[](const std::string& value){return std::filesystem::absolute(std::filesystem::u8path(value)).lexically_normal().generic_string();};
+    const auto key=std::make_tuple(key_path(model_path),key_path(material_path),mirror);
+    auto found=instance_resources.find(key);
+    if(found==instance_resources.end())found=instance_resources.emplace(key,load_resource(model_path,material_path,mirror)).first;
+    return found->second;
+}
+std::vector<TerrainScene::Impl::ModelResource> TerrainScene::Impl::prepare_motion(const VehicleMotion& movement){
+    prepare_profile(ModelShaderProfile::Vehicle);
+    std::vector<ModelResource> resources;
+    for(const auto& body:movement.bodies())resources.push_back(cached_resource(body.model,body.material,true));
+    return resources;
+}
 void TerrainScene::replace_model_instances(const std::vector<ModelInstanceState>& instances){
     auto& s=*impl_;if(!s.host)throw std::runtime_error("Scene not initialized");
     if(instances.size()>4096)throw std::invalid_argument("Model instance limit reached");
@@ -1447,10 +1516,7 @@ void TerrainScene::replace_model_instances(const std::vector<ModelInstanceState>
             resource=s.transient_resource(p,bake_mirror,reserved);
             reserved.insert(resource.mesh);
         }else{
-            const auto key=std::make_tuple(std::filesystem::absolute(std::filesystem::u8path(p.model)).lexically_normal().generic_string(),std::filesystem::absolute(std::filesystem::u8path(p.material)).lexically_normal().generic_string(),bake_mirror);
-            auto found=s.instance_resources.find(key);
-            if(found==s.instance_resources.end())found=s.instance_resources.emplace(key,s.load_resource(p.model,p.material,bake_mirror)).first;
-            resource=found->second;
+            resource=s.cached_resource(p.model,p.material,bake_mirror);
         }
         std::array<void*,3> variants{};
         for(std::size_t i=0;i<variants.size();++i)
@@ -1589,25 +1655,30 @@ PickResult TerrainScene::pick(float x,float y){
     const Vec3 dir=view_ray(x,y,&clip),end=add(s.position,mul(dir,clip.far_distance));
     float nearest=clip.far_distance;auto accept=[&](Vec3 hit,const char* kind,const std::string& id){float distance=dot(sub(hit,s.position),dir);if(distance>=clip.near_distance&&distance<nearest){nearest=distance;result={kind,id,hit};}};
     if(const auto hit=s.terrain_hit(s.position,end))accept(*hit,"terrain","");
-    if(s.model){alignas(16) float identity[16]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};int face{};
-        const Vec3 offset{0,preview_ground_elevation,0},start_local=sub(s.position,offset),end_local=sub(end,offset);
+    const auto pick_body=[&](void* mesh,const std::vector<PreviewRunningGearPose>& parts,Vec3 offset,const std::string& id){
+        alignas(16) float identity[16]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};int face{};
+        const Vec3 start_local=sub(s.position,offset),end_local=sub(end,offset);
         const auto test=[&](int index,const float* m){
             const auto local=[m](Vec3 p){
                 p=sub(p,{m[12],m[13],m[14]});
                 return Vec3{dot(p,{m[0],m[1],m[2]}),dot(p,{m[4],m[5],m[6]}),dot(p,{m[8],m[9],m[10]})};
             };
             const auto a=local(start_local),b=local(end_local);
-            if(s.fn<bool(*)(void*,const float*,const float*,const Vec3*,const Vec3*,int,int,bool,bool,int*)>("?CollisionDetail@C3D_MESH@@QEAA_NVC3DMATRIX@@0VC3DVECTOR3@@1HH_N2PEAH@Z")(s.model,identity,identity,&a,&b,index,0,false,false,&face)){
-                Vec3 p{};s.fn<void*(*)(void*,void*)>("?GetCollisionPoint@C3D_MESH@@QEAA?AVC3DVECTOR3@@XZ")(s.model,&p);
+            if(s.fn<bool(*)(void*,const float*,const float*,const Vec3*,const Vec3*,int,int,bool,bool,int*)>("?CollisionDetail@C3D_MESH@@QEAA_NVC3DMATRIX@@0VC3DVECTOR3@@1HH_N2PEAH@Z")(mesh,identity,identity,&a,&b,index,0,false,false,&face)){
+                Vec3 p{};s.fn<void*(*)(void*,void*)>("?GetCollisionPoint@C3D_MESH@@QEAA?AVC3DVECTOR3@@XZ")(mesh,&p);
                 accept(add(offset,{p.x*m[0]+p.y*m[4]+p.z*m[8]+m[12],p.x*m[1]+p.y*m[5]+p.z*m[9]+m[13],
-                    p.x*m[2]+p.y*m[6]+p.z*m[10]+m[14]}),"model","model");
+                    p.x*m[2]+p.y*m[6]+p.z*m[10]+m[14]}),"model",id);
             }
         };
-        if(s.gear.poses.empty())test(-1,identity);
-        else for(const auto& pose:s.gear.poses)test(pose.index,pose.local_matrix.data());
-    }
+        if(parts.empty())test(-1,identity);
+        else for(const auto& pose:parts)test(pose.index,pose.local_matrix.data());
+    };
+    if(s.model)pick_body(s.model,s.gear.poses,{0,preview_ground_elevation,0},"model");
+    if(s.motion)for(std::size_t i=0;i<s.motion_models.size();++i)
+        pick_body(s.motion_models[i].mesh,s.motion->bodies()[i].transforms,{},"vehicle_"+std::to_string(i));
     for(const auto& instance:s.instances){
         const auto& p=instance.state;
+        if(s.motion&&p.static_vehicle)continue;
         const auto scale=mul(p.axis_scale,p.scale);
         Vec3 local_start=divide(rotate(sub(s.position,p.position),p.rotation,true),scale),local_end=divide(rotate(sub(end,p.position),p.rotation,true),scale);
         const bool node_mirrored=p.mirror_x&&!instance.resource.mirror_baked;
@@ -1659,6 +1730,7 @@ void TerrainScene::shutdown() noexcept {
     }catch(...){}
     s.native_water.shutdown();
     for(auto& instance:s.instances)instance.resource.mesh=nullptr;
+    s.motion_models.clear();
     s.instance_resources.clear();
     s.transient_resources.clear();
     s.border={};s.border_stripe={};s.border_emblem={};

@@ -5,7 +5,70 @@ The helper loads C3D and media from the selected installation. It runs in its
 own process. No game session, mod loader or separate renderer is required.
 The animation, particle and sound bindings currently require C3D 1.2.0.9.
 
-## Try the locomotive
+## Move a truck or train
+
+From the launcher repo, run either example in PowerShell. These use the
+installed road and rail definitions, the stock KmZ 5320 or the DLC 3 BR 80
+with two box wagons, and the vehicle's engine event at 10% volume.
+
+```powershell
+$game = (Resolve-Path '..\..\gameDev').Path
+$viewer = (Resolve-Path '..\..\build\native-viewer\RelWithDebInfo\WorldOverhaul.NativeViewer.exe').Path
+& $viewer --game-root $game --phase day --startup .\NativeViewer\tests\truck_motion.jsonl
+& $viewer --game-root $game --phase day --startup .\NativeViewer\tests\br80_motion.jsonl
+```
+
+For an editor, send `loadRoad`, `loadRail` or `setRailClassPreview` and inspect
+`motionRoutes` in the reply or `getState`. Each route lists an ID and world-space
+start and end points. Pick one by ID or omit `route` to use the first. A road
+lane follows its traffic direction. Gaps in the surface split a lane into
+separate routes. The two tracks of a paired rail preview have separate IDs.
+
+```jsonl
+{"id":1,"command":"loadRoad","definition":"WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini","era":"mid","length":160}
+{"id":2,"command":"setVehicleMotion","vehicleScript":"media_soviet/vehicles/covered_kmz_5320/script.ini","route":"road_lane_0_ba","speedKmh":36,"acceleration":2,"braking":3,"volume":0.1}
+{"id":3,"command":"play"}
+```
+
+- One active road vehicle or train owns the effects and starts paused at
+  frame zero at the selected clock rate. A new selection replaces it.
+  `clearVehicleMotion` restores the stationary scene and ordinary clock.
+  Replacing the network, clearing effects or resetting playback also ends the run.
+- Use `wagons` for up to 31 trailing wagon script paths. Each body uses its
+  sibling `main.nmf` and `material.mtl`. Longitudinal mesh bounds and signed
+  train corrections set the coupler spacing. Optional `gap` adds metres per pair.
+  All cars must fit on the route. Each samples its own position and heading.
+- For a custom course, supply `path` instead of `route`. It takes 2–4096
+  world points such as `[{"x":0,"y":10,"z":-40},{"x":0,"y":10,"z":40}]`.
+  Use the vehicle origin height. This path does not generate road or rail geometry.
+- `speedKmh` defaults to the script's movement speed or 40 if absent.
+  `acceleration` and `braking` use m/s² and default to zero (instant).
+  Short runs limit peak speed to leave stopping room. `reverse` turns the
+  vehicle around. `repeat` places it back at the beginning after each run.
+- Rigid tires roll by distance. Numbered bogies follow the track tangent.
+  The lead vehicle's `$MOVEMENT_ANIM` uses its authored rate per distance.
+  `$PARTICLE_MOVEMENT` emits in world space at the moving outlet until stopped.
+  Joint emitters for articulated road trailers are skipped with a diagnostic.
+- `soundRole` defaults to `auto`, which uses the engine or a rolling
+  fallback, switching to the authored brake event when available. Specify a
+  profile role such as `sound_underlay_rail` or `sound_horn` to audition it
+  alone. The source follows the lead vehicle. Road gear curves use speed,
+  steam uses its speed curve and other rail engines estimate traction from
+  speed divided by top speed. Only one event plays at a time. Motion defaults
+  to `volume` 0.15. Set `sound`, `animation` or `particles` to false to skip a
+  subsystem. Use `volume` 0 to test native audio silently.
+- Switch events without restarting the run using
+  `{"id":4,"command":"setVehicleSound","soundRole":"sound_horn"}`.
+  This replaces the current voice. Select `auto` to return to the engine
+  and brakes, or `off` to silence the vehicle. Optional `volume` changes the
+  level for subsequent selections. Re-selecting a one-shot triggers it again.
+- `getState` and `captureEditorFrame` include `vehicleMotion` with route
+  length, duration, distance travelled, phase, speed, each body's pose and
+  velocity, sound role, pitch, gain and diagnostics. `effects` reports the
+  actual selected event, source position, emitter names and animation frame.
+  Shape and timing follow the preview course, independent of traffic and signals.
+
+## Try the stationary locomotive
 
 From the launcher repo, run the following in PowerShell with a game installation
 that includes the BR 80. The example uses its body, animated wheels, three
@@ -14,7 +77,7 @@ steam emitters and the engine event from its two sound profiles.
 ```powershell
 $game = (Resolve-Path '..\..\gameDev').Path
 $viewer = (Resolve-Path '..\..\build\native-viewer\RelWithDebInfo\WorldOverhaul.NativeViewer.exe').Path
-& $viewer --game-root $game --phase day --startup .\NativeViewer\tests\br80_playback.jsonl
+& $viewer --game-root $game --phase day --camera-mode Off --startup .\NativeViewer\tests\br80_playback.jsonl
 ```
 
 The [example](../NativeViewer/tests/br80_playback.jsonl) is muted. To hear it,
@@ -77,7 +140,8 @@ native indices of lowercase `tire` and numbered `chass` nodes. To exercise a
 bogie, send the same command with `"bogies":[{"index":0,"yaw":0.2}]`.
 Yaw is in radians. A wheel inherits yaw only when exactly one chassis spans
 its axle. The viewer computes the pose from the axle bounds, preview speed
-and time. C3D draws the parts in place. There is no track or train simulation.
+and time. This standalone command keeps the model in place. Use
+`setVehicleMotion` for travel along a track with automatic bogie yaw.
 
 ## Particle emitters
 
@@ -116,9 +180,12 @@ An empty event clears the voice.
 
 The native listener follows the camera. One selected voice plays during
 real-time playback. Pause retains its buffer. Stepping is silent. Rewinding
-restarts the sample on the next play. This is a live audition without a
-driving simulation, automatic layering, sample-accurate seeking or soundtrack
-export. `queued` is the C3D voice buffer state. It cannot verify speaker output.
+restarts the sample on the next play. C3D reads a temporary bank with the
+selected event, its variations and stock curves. For ordinary 16-byte WAV
+format chunks, the private copy supplies the two zero extension-size bytes
+that C3D expects. The original WAV and sample data stay intact.
+This is a live audition without sample-accurate seeking or soundtrack export.
+`queued` is the C3D voice buffer state. It cannot verify speaker output.
 
 ## Check the integration
 
@@ -126,3 +193,7 @@ Run `python -B NativeViewer/tests/playback_smoke.py <viewer.exe> <game-root> <ou
 with Pillow installed. Output must be outside the installation. Use
 `--checks timer animation particles audio combined gear` to select tests.
 The combined test uses the BR 80. The audio checks stay muted.
+
+Run `python -B NativeViewer/tests/vehicle_motion_smoke.py <viewer.exe> <game-root> <WorldOverhaul-folder> <output-directory>`
+for moving traffic. This test needs the asphalt road, concrete railway, KmZ,
+BR 80 and Box066 assets. It writes frame images and JSON to a fresh directory.
