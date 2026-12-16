@@ -1,0 +1,68 @@
+#include "scene_file.h"
+#include <cassert>
+#include <chrono>
+#include <fstream>
+#include <cmath>
+#include <iostream>
+
+int main() {
+    namespace fs=std::filesystem;
+    using namespace native_viewer;
+    const auto path=fs::temp_directory_path()/("viewer-scene-"+std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count())+".xml");
+    const auto game=path.parent_path()/"game";
+    auto parse=[&](const std::string& xml) {
+        std::ofstream(path,std::ios::binary)<<xml;
+        return read_scene_file(path,game);
+    };
+    auto reject=[&](const std::string& xml) {
+        try{parse(xml);}catch(const std::invalid_argument&){return;}
+        assert(false);
+    };
+    auto s=parse(R"(<scene version="1">
+        <!-- forward reference and rotated road -->
+        <infrastructure>
+            <crossing id="c" road="r" railway="t" closed="true"/>
+            <railway id="t" definition="WorldOverhaul/rail.ini" x="-4" z="11"/>
+            <road id="r" definition="street.ini" x="6" z="2" yaw="90"/>
+            <junction id="j" type="X" definition="other.ini" trafficLights="true"/>
+        </infrastructure>
+        <world size="550" timeOfDay="19:45" season="harvest"/>
+        <buildings><building id="b" renderConfig="one &amp; two/renderconfig.ini"/></buildings>
+    </scene>)");
+    assert(s.size==550&&s.season==SceneSeason::Harvest&&s.hour==19.75f);
+    assert(s.segments.size()==3&&s.segments[0].definition==game/"WorldOverhaul/rail.ini");
+    assert(s.segments[1].definition==path.parent_path()/"street.ini"&&s.segments[2].traffic_lights);
+    assert(s.buildings[0].config==path.parent_path()/"one & two/renderconfig.ini");
+    auto& c=s.crossings.at(0);
+    assert(c.closed&&std::abs(c.at.x+4)<.001f&&std::abs(c.at.z-2)<.001f&&c.at.yaw==90);
+    assert(std::abs(c.road_station+10)<.001f&&std::abs(c.rail_station+9)<.001f);
+    assert(parse("<scene><world timeOfDay='5.125'/></scene>").hour==5.125f);
+    reject("<scene><world/></scene><scene/>");
+    reject("<scene><world/>");
+    reject("<scene/>");
+    reject("<scene><world/><world/></scene>");
+    reject("<scene><world season='fall'/></scene>");
+    reject("<scene><world timeOfDay='23:60'/></scene>");
+    reject("<scene><world size='nan'/></scene>");
+    reject("<scene><world size='0'/></scene>");
+    reject("<scene><world size='1000m'/></scene>");
+    reject("<scene><world/><citizens><citizen id='a' toZ='501'/></citizens></scene>");
+    reject("<scene><world/><citizens><citizen id='a' seed='1.5'/></citizens></scene>");
+    reject("<scene><world/><citizens><citizen id='a' era='future'/></citizens></scene>");
+    reject("<scene><world/><vehicles><vehicle id='a' from='r' script='script.ini' offset='-1'/></vehicles></scene>");
+    reject("<!DOCTYPE scene [<!ENTITY x '42'>]><scene><world size='&x;'/></scene>");
+    for(auto invalid:{
+        "<road id='r' definition='r' x='500' yaw='90'/>",
+        "<road id='r' definition='r' length='-5'/>",
+        "<road id='r' definition='r' rotaton='90'/>",
+        "<junction id='r' definition='r' type='Y'/>",
+        "<junction id='r' definition='r' type='X' trafficLights='yes'/>",
+        "<road id='r' definition='r'/><railway id='r' definition='r'/>",
+        "<crossing id='c' road='r' railway='t'/>",
+        "<road id='r' definition='r'/><railway id='t' definition='t'/><crossing id='c' road='r' railway='t'/>",
+        "<road id='r' definition='r'/><railway id='t' definition='t' yaw='90' z='60'/><crossing id='c' road='r' railway='t'/>"})
+        reject(std::string("<scene><world/><infrastructure>")+invalid+"</infrastructure></scene>");
+    fs::remove(path);
+    std::cout<<"Scene XML and reference checks passed.\n";
+}

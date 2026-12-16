@@ -6,6 +6,7 @@
 #include "road_crossing_preview.h"
 #include "road_junction_topology.h"
 #include "road_junction_controls.h"
+#include "router/network/graph_only_content.h"
 #include "router/network/managed_preview_geometry.h"
 #include "rendering/road_markings.h"
 #include "registry/offline_content.h"
@@ -316,6 +317,60 @@ void append_lane_motion_routes(RoadPreviewData& result,const reg::LaneDefinition
         append();
     }
 }
+
+std::vector<int> authored_lane_directions(const reg::LaneDefinition& lane) {
+    // The registry can normalize the runtime direction of a wholly one-way road.
+    auto authored=lane;authored.directionValue=reg::LaneDirection::None;
+    switch(reg::LaneTravelDirection(authored)) {
+    case reg::LaneDirection::AToB:return {1};
+    case reg::LaneDirection::BToA:return {-1};
+    case reg::LaneDirection::Both:return {1,-1};
+    default:return {};
+    }
+}
+
+void append_clean_motion_routes(RoadPreviewData& result,const reg::LinearInfrastructureLayout& layout,
+    const RoadJunctionTopology* topology) {
+    const auto append=[&](RoadPreviewData& target,std::uint64_t road_id) {
+        for(std::uint32_t lane_index=0;lane_index<layout.lanes.size();++lane_index) {
+            const auto& lane=layout.lanes[lane_index];
+            if(reg::IsDividerLaneKind(lane.kind)||lane.widthMeters<=0||
+                !wo_infrastructure::traffic::graph_only::SupportsVehicleTraffic(lane))continue;
+            const auto directions=authored_lane_directions(lane);
+            if(!directions.empty())append_lane_motion_routes(target,lane,lane_index,road_id,directions);
+        }
+    };
+    append(result,preview_main_road_id);
+    if(!topology)return;
+    for(const auto& piece:topology->pieces) {
+        if(piece.id==preview_main_road_id)continue;
+        const auto& a=piece.probe.samples.front();const auto& b=piece.probe.samples.back();
+        // Clean branches always run in +X. Rotate into the route extractor's +Z frame.
+        const float center_x=(a.x+b.x)*.5f;
+        const auto prefix=scene_road_prefix(piece.id)+"layer_";
+        RoadPreviewData branch;branch.length=b.x-a.x;
+        for(const auto& layer:result.layers) {
+            if(!layer.motion_lane||!layer.id.starts_with(prefix))continue;
+            auto copy=layer;
+            for(auto& vertex:copy.vertices) {
+                const float along=vertex.x-center_x;
+                vertex.x=a.z-vertex.z;
+                vertex.z=along;
+            }
+            branch.layers.push_back(std::move(copy));
+        }
+        append(branch,piece.id);
+        for(auto& route:branch.motion_routes) {
+            for(auto& point:route.points) {
+                const float x=center_x+point[2];
+                point[2]=a.z-point[0];
+                point[0]=x;
+            }
+            result.motion_routes.push_back(std::move(route));
+        }
+    }
+}
+
 void append_surface_edit_targets(RoadPreviewData& result,const reg::LinearInfrastructureLayout& layout,
     const probe::RoadGeometryProbeBatch& geometry,const RoadJunctionTopology* topology) {
     // Published layers retain their source slot IDs even when junction cuts
@@ -396,7 +451,7 @@ void append_junction_controls(RoadPreviewData& result,const RoadJunctionControls
 
 void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology& topology,
     const std::shared_ptr<const reg::InfrastructureRegistry>& registry,const Descriptors& descriptors,
-    bool catalogue_overview) {
+    bool catalogue_overview,RoadPreviewSceneOptions scene) {
     namespace so=wo_infrastructure::builder::segment_ownership;
     namespace cpu=wo_infrastructure::traffic::managed_network::preview_geometry;
     namespace paint=wo_infrastructure::rendering::road_markings;
@@ -469,7 +524,7 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
     for(unsigned i=1;i<8;++i)if(const auto* marking=registry->FindRoadMarking(arrow_names[i],0))materials.arrows[i]=marking->material;
     const auto catalogue=registry->CatalogueAssets();
     if(const auto* junction=catalogue?catalogue->Junctions():nullptr) {
-        if(!catalogue_overview)materials.crossing=junction->junctionMarkings.crossing;
+        if(!catalogue_overview&&scene.scene==RoadPreviewScene::Editor)materials.crossing=junction->junctionMarkings.crossing;
         materials.stopLine=junction->junctionMarkings.stopLine;
     }
     if(const auto* marking=registry->FindRoadMarking(L"one_way_marker_30",90)){materials.oneWay=marking->material;materials.interval=float(marking->repeated);}
@@ -479,10 +534,13 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
     std::vector<paint::Decal> decals;std::vector<paint::BuildFailure> failures;
     if(!paint::Build(sources,topology.junctions,materials,decals,nullptr,&failures))
         throw std::runtime_error("Production junction paint preparation failed.");
-    const auto controls=prepare_road_junction_controls(sources,topology.junctions,decals,*registry,[&](void* mesh){
-        return junction_mesh_source(descriptors,mesh);},catalogue_overview);
-    if(!paint::SuppressRepeatedOverlaps(decals,controls.priority_markings))throw std::runtime_error("Junction yield paint clearance failed.");
-    decals.insert(decals.end(),controls.priority_markings.begin(),controls.priority_markings.end());
+    if(scene.scene==RoadPreviewScene::Editor||scene.traffic_lights) {
+        const auto controls=prepare_road_junction_controls(sources,topology.junctions,decals,*registry,[&](void* mesh){
+            return junction_mesh_source(descriptors,mesh);},catalogue_overview,scene.green);
+        if(!paint::SuppressRepeatedOverlaps(decals,controls.priority_markings))throw std::runtime_error("Junction yield paint clearance failed.");
+        decals.insert(decals.end(),controls.priority_markings.begin(),controls.priority_markings.end());
+        append_junction_controls(result,controls,descriptors);
+    }
     for(std::size_t i=0;i<decals.size();++i) {
         const auto& decal=decals[i];
         const auto prefix=decal.junction?scene_junction_prefix(decal.junction):scene_road_prefix(decal.segment);
@@ -514,7 +572,6 @@ void append_junction_preview(RoadPreviewData& result,const RoadJunctionTopology&
         }
     }
     std::sort(result.crossing_stations.begin(),result.crossing_stations.end());
-    append_junction_controls(result,controls,descriptors);
     if(!failures.empty())result.diagnostics.push_back(std::to_string(failures.size())+" production road markings were omitted (lane policy, material or geometry).");
 }
 
@@ -662,15 +719,7 @@ void append_traffic_preview(RoadPreviewData& result,const reg::LinearInfrastruct
         const bool trams=lane.supportsTrams||supports(L"TRAMS"),trolleys=lane.supportsTrolleybuses||supports(L"TROLLEYBUSES");
         const bool traffic=cars||trams||trolleys;
         if(!traffic&&!pedestrians)continue;
-        // The registry normalizes a wholly one-way road's runtime direction.
-        // This editor instead illustrates the authored token shown by its UI.
-        auto authored=lane;authored.directionValue=reg::LaneDirection::None;
-        const auto direction=reg::LaneTravelDirection(authored);
-        std::vector<int> directions;
-        if(!traffic&&pedestrians)directions={1,-1};
-        else if(direction==reg::LaneDirection::AToB)directions={1};
-        else if(direction==reg::LaneDirection::BToA)directions={-1};
-        else if(direction==reg::LaneDirection::Both)directions={1,-1};
+        auto directions=!traffic&&pedestrians?std::vector<int>{1,-1}:authored_lane_directions(lane);
         const std::string lane_id="lane_"+std::to_string(lane_index)+"_";
         if(!footpath&&traffic&&!directions.empty())
             append_lane_motion_routes(result,lane,static_cast<std::uint32_t>(lane_index),road_id,directions);
@@ -1048,7 +1097,8 @@ RoadSheetFixture prepare_road_sheet_fixture(const std::filesystem::path& vfx_roo
 RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file,const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root,const std::wstring& era,float length,
-    const std::filesystem::path& source_definition,bool junction_scene,const std::filesystem::path& staged_junction_catalogue) {
+    const std::filesystem::path& source_definition,bool junction_scene,const std::filesystem::path& staged_junction_catalogue,
+    RoadPreviewSceneOptions scene) {
     if(era!=L"default" && era!=L"old" && era!=L"mid" && era!=L"late") throw std::runtime_error("Road era must be default, old, mid or late.");
     if(!std::isfinite(length)||length<1 || length>1000) throw std::runtime_error("Road length must be 1..1000 metres.");
     const std::lock_guard lock(preparation_mutex);
@@ -1057,6 +1107,10 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     Descriptors descriptors;
     reg::RegistryNativeAssetLoader loader{}; loader.context=&descriptors; loader.loadDefinition=&Descriptors::load;
     const bool catalogue_overview=!staged_junction_catalogue.empty();
+    const bool clean=scene.scene!=RoadPreviewScene::Editor;
+    if(clean&&catalogue_overview)throw std::invalid_argument("A clean road scene cannot stage a junction catalogue.");
+    if(scene.green!="main"&&scene.green!="side"&&scene.green!="none")
+        throw std::invalid_argument("Junction green phase must be main, side or none.");
     auto catalogue=reg::BuildCatalogueAssetRegistry(paths,loader,1,era,{},staged_junction_catalogue);
     if(!catalogue.registry) throw std::runtime_error("Road catalogue unavailable.");
     if(catalogue_overview&&!catalogue.registry->Junctions()) {
@@ -1082,15 +1136,21 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const auto& layout=road?road->layout:footpath->layout;
     // A pedestrian-only draft cannot host the reference road junctions. Recheck
     // on every preparation, including after removing the last vehicle lane.
-    junction_scene=junction_scene&&road&&std::any_of(layout.lanes.begin(),layout.lanes.end(),[](const auto& lane) {
+    const bool supports_junction=road&&std::any_of(layout.lanes.begin(),layout.lanes.end(),[](const auto& lane) {
         const auto supports=[&](const wchar_t* value){return std::find(lane.supports.begin(),lane.supports.end(),value)!=lane.supports.end();};
         return !reg::IsDividerLaneKind(lane.kind)&&(supports(L"ROAD_VEHICLES")||supports(L"VEHICLES")||
             supports(L"SERVICE_VEHICLES")||supports(L"EMERGENCY_VEHICLES")||supports(L"TRAMS")||supports(L"TROLLEYBUSES")||
             lane.supportsTrams||lane.supportsTrolleybuses);
     });
+    if(clean) {
+        junction_scene=scene.scene==RoadPreviewScene::Tee||scene.scene==RoadPreviewScene::Cross;
+        if(junction_scene&&!supports_junction)throw std::invalid_argument("A centered junction requires a road with a vehicle lane.");
+    } else {
+        junction_scene=junction_scene&&supports_junction;
+    }
     const auto& surroundings=surroundings_by_era[era==L"old"?1:era==L"mid"?2:era==L"late"?3:0];
     std::optional<reg::InfrastructureDefinition> t_definition,cross_definition;
-    if(junction_scene) {
+    if(junction_scene&&!clean) {
         if(!catalogue_overview)t_definition=reg::ReadRoadPreviewDefinition(paths,paths.configRoot/surroundings.t_road,{},
             *catalogue.registry,*profiles.registry,loader);
         if(!catalogue_overview)
@@ -1111,8 +1171,8 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     if(!probe::BuildRoadGeometryProbeBatch(definition,samples,batch)) throw std::runtime_error("Production road geometry builder rejected the definition.");
     std::optional<RoadJunctionTopology> topology;
     if(junction_scene) {
-        topology=build_road_junction_topology(definition,catalogue_overview?definition:*t_definition,
-            catalogue_overview?definition:*cross_definition,length,catalogue.registry->Generation(),catalogue_overview);
+        topology=build_road_junction_topology(definition,(catalogue_overview||clean)?definition:*t_definition,
+            (catalogue_overview||clean)?definition:*cross_definition,length,catalogue.registry->Generation(),catalogue_overview,scene.scene);
         batch=topology->pieces.front().probe;
     }
     RoadPreviewData result; result.internal_name=definition.internalName; result.length=length; result.width=batch.declaredWidthMeters;
@@ -1130,10 +1190,14 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
         layer.set_probe_vertices(source);
         result.layers.push_back(std::move(layer));
     };
-    if(topology)append_junction_preview(result,*topology,profiles.registry,descriptors,catalogue_overview);
+    if(topology)append_junction_preview(result,*topology,profiles.registry,descriptors,catalogue_overview,scene);
     else for(const auto& source:batch.layers) append_surface(source,"road_layer_"+std::to_string(result.layers.size()));
     if(catalogue_overview) {
         append_catalogue_crossing(result,*topology,definition,*profiles.registry,descriptors);
+        return result;
+    }
+    if(clean) {
+        if(road)append_clean_motion_routes(result,layout,topology?&*topology:nullptr);
         return result;
     }
     std::filesystem::path crossing_texture;

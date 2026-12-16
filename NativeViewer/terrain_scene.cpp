@@ -17,6 +17,8 @@
 #include "native_timer.h"
 #include "preview_effects.h"
 #include "vehicle_motion.h"
+#include "scene_citizen.h"
+#include "billboard_layer.h"
 #include "vehicle_trainset.h"
 #include "preview_running_gear.h"
 #include "native_ocean_haze.h"
@@ -100,6 +102,7 @@ struct TerrainScene::Impl {
     WaterState water_state;
     std::map<TerrainPreset,BuildingTerrainEdits> terrain_edits;
     TerrainPreset preset{TerrainPreset::Flat};
+    float scene_size{1000.f};
     BridgeAssetTerrain bridge_asset_site;
     std::optional<RailBridgeTerrain> rail_bridge_site;
     // C3D_TERRAIN grew from 0x908 to 0x918 bytes in 1.2.0.9 (GPS).
@@ -271,6 +274,24 @@ struct TerrainScene::Impl {
     std::vector<ModelResource> transient_resources;
     std::unique_ptr<VehicleMotion> motion;
     std::vector<ModelResource> motion_models;
+    struct Citizen {
+        SceneCitizen person;
+        SceneCitizenAsset asset;
+        std::unique_ptr<NativePreviewAnimation> walk,idle;
+    };
+    std::vector<Citizen> citizens;
+    void bind_citizen(Citizen& actor) {
+        const auto& look=actor.asset.look;
+        const auto mesh=look.mesh_path.u8string(),mtl=look.material_path.u8string();
+        const auto pose=sample_scene_citizen(actor.asset,actor.person,0);
+        const auto bind=[&](const std::filesystem::path& path) {
+            auto resource=load_resource({mesh.begin(),mesh.end()},{mtl.begin(),mtl.end()});
+            return std::make_unique<NativePreviewAnimation>(*host,resource.mesh,path,
+                pose.position,SceneVector{0,pose.heading_radians,0},look.scale,true);
+        };
+        if(pose.walking)actor.walk=bind(actor.asset.walk_animation_path);
+        if(!pose.walking||!actor.person.repeat)actor.idle=bind(actor.asset.idle_animation_path);
+    }
     ModelResource cached_resource(const std::string& model_path,const std::string& material_path,bool mirror);
     std::vector<ModelResource> prepare_motion(const VehicleMotion& movement);
     std::map<std::string,void*> materials;
@@ -572,15 +593,15 @@ struct TerrainScene::Impl {
             Storage<0xc0> placed;
             fn<Ctor>("??0C3D_NODE@@QEAA@XZ")(placed);
             const Vec3 zero{};
-            for(std::size_t i=0;i<motion_models.size();++i){
+            motion->each_body([&](std::size_t i,const MotionBody& body){
                 const auto& resource=motion_models[i];
                 fn<Pair>("?SetMaterial@C3D_MESH@@QEAAXPEAVC3D_MATERIAL@@@Z")(resource.mesh,resource.base_material);
-                for(const auto& part:motion->bodies()[i].transforms){
+                for(const auto& part:body.transforms){
                     alignas(16) auto matrix=part.local_matrix;
                     fn<void(*)(void*,const float*,bool,bool,bool,const Vec3*)>("?CreateFromMatrix@C3D_NODE@@QEAAXVC3DMATRIX@@_N11VC3DVECTOR3@@@Z")(placed,matrix.data(),true,true,true,&zero);
                     draw_mesh(resource.mesh,placed,ModelShaderProfile::Vehicle,caster,false,reflection,part.index);
                 }
-            }
+            });
         }
         for(const auto& instance:instances){
             if(motion&&instance.state.static_vehicle)continue;
@@ -707,7 +728,8 @@ struct TerrainScene::Impl {
     }
     void apply_terrain_appearance(TerrainPreset next) {
         void* mask=original_terrain_mask;
-        if(next==TerrainPreset::Flat || next==TerrainPreset::ElectricityLine || is_building_terrain(next)) {
+        const bool grass_site=next==TerrainPreset::ElectricityLine||next==TerrainPreset::Scene;
+        if(next==TerrainPreset::Flat || grass_site || is_building_terrain(next)) {
             auto& cached=terrain_masks[next];
             if(!cached) {
                 // The road's exposed soil is (0,255,0,0) in the game's RGBA terrain
@@ -715,7 +737,7 @@ struct TerrainScene::Impl {
                 constexpr std::uint32_t exposed_soil=0x0000ff00;
                 // Zero blend weights select the game's base grass layer.
                 constexpr std::uint32_t grass=0;
-                const std::uint32_t* pixels=next==TerrainPreset::ElectricityLine?&grass:&exposed_soil;
+                const std::uint32_t* pixels=grass_site?&grass:&exposed_soil;
                 unsigned side=1;
                 if(is_building_terrain(next)) {
                     auto& rgba=building_mask_pixels[next];
@@ -870,7 +892,7 @@ void TerrainScene::initialize(EngineHost& host){
     s.fn<void(*)(void*,int)>("?GeneratePointerStorages@C3D_QUADTREE@@QEAAXH@Z")(s.quadtree,3);
     // Directly apply the retained preset here. Calling the public setter would
     // reset an explicit water override whenever the viewport/device is resized.
-    apply_terrain_preset(host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,s.rail_bridge_site);
+    apply_terrain_preset(host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,s.rail_bridge_site,s.scene_size);
     s.apply_terrain_appearance(s.preset);
     s.farmap=s.texture(s.terrain_path+"/farmap.dds");
     // Native high-detail terrain requires these inputs even at a fixed season.
@@ -929,6 +951,7 @@ void TerrainScene::initialize(EngineHost& host){
     if(s.underground_enabled)s.ensure_underground();
     s.fixture_meshes=s.prepare_fixtures(s.fixtures);
     if(s.motion)s.motion_models=s.prepare_motion(*s.motion);
+    for(auto& actor:s.citizens)s.bind_citizen(actor);
     s.effects.attach(host,[&s](const PreviewClip& clip){
         return s.load_resource(clip.model,clip.material).mesh;
     });
@@ -970,19 +993,22 @@ void TerrainScene::set_water(const WaterState& state) {
     if(s.native_water.ready())s.native_water.set_level(state.level);
     s.water_state=state;
 }
-void TerrainScene::set_terrain_preset(TerrainPreset preset) {
+float TerrainScene::terrain_extent() const noexcept {
+    return impl_->preset==TerrainPreset::Scene?impl_->scene_size:terrain_preset_extent(impl_->preset);
+}
+void TerrainScene::set_terrain_preset(TerrainPreset preset,float scene_size) {
     terrain_preset_name(preset); // Reject invalid values before changing terrain.
     auto& s=*impl_;
     if(s.host&&s.terrain_initialized) {
         try {
-            apply_terrain_preset(*s.host,s.terrain,preset,s.edits_for(preset),s.bridge_asset_site,s.rail_bridge_site);
+            apply_terrain_preset(*s.host,s.terrain,preset,s.edits_for(preset),s.bridge_asset_site,s.rail_bridge_site,scene_size);
             s.apply_terrain_appearance(preset);
         }
         catch(...) {
             // The helper validates/resolves before writing. Restore the previous
             // shape if a native rebuild nevertheless rejects a new preset.
             try {
-                apply_terrain_preset(*s.host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,s.rail_bridge_site);
+                apply_terrain_preset(*s.host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,s.rail_bridge_site,s.scene_size);
                 s.apply_terrain_appearance(s.preset);
             }catch(...){}
             throw;
@@ -990,6 +1016,7 @@ void TerrainScene::set_terrain_preset(TerrainPreset preset) {
     }
     set_water({terrain_preset_default_water(preset),0.f});
     s.preset=preset;
+    s.scene_size=scene_size;
     if(preset!=TerrainPreset::Bridge)s.rail_bridge_site.reset();
 }
 BridgeAssetTerrain TerrainScene::bridge_asset_terrain() const noexcept{return impl_->bridge_asset_site;}
@@ -1111,6 +1138,50 @@ void TerrainScene::set_vehicle_sound(const std::string& role,std::optional<float
 }
 updater::Json TerrainScene::vehicle_motion_status()const{
     return impl_->motion?impl_->motion->status():updater::Json::Null();
+}
+updater::Json TerrainScene::traffic_status()const{
+    return impl_->motion?impl_->motion->traffic_status():updater::Json::Array();
+}
+std::vector<BillboardState> TerrainScene::vehicle_indicators() const {
+    std::vector<BillboardState> lights;
+    if(impl_->motion)impl_->motion->indicators(lights);
+    return lights;
+}
+void TerrainScene::set_citizens(std::span<const SceneCitizen> people,const std::filesystem::path& media,
+                                const std::filesystem::path& content,SceneSeason season) {
+    if(people.empty()){clear_citizens();return;}
+    CitizenPreviewCatalogue catalogue(media,content);
+    if(!catalogue.usable())throw std::runtime_error("Cannot load the installed citizen catalogue");
+    std::vector<Impl::Citizen> prepared;
+    for(const auto& person:people)try {
+        auto asset=prepare_scene_citizen(catalogue,media,person,season);
+        if(!asset||asset->look.material_is_texture)
+            throw std::invalid_argument("No compatible citizen mesh, MTL and animation");
+        auto& actor=prepared.emplace_back(Impl::Citizen{person,std::move(*asset),{},{}});
+        impl_->bind_citizen(actor);
+    }catch(const std::exception& e){throw std::runtime_error(person.id+": "+e.what());}
+    impl_->citizens.swap(prepared);
+}
+void TerrainScene::clear_citizens() noexcept {impl_->citizens.clear();}
+updater::Json TerrainScene::citizen_status() const {
+    using updater::Json;
+    auto list=Json::Array();
+    for(const auto& actor:impl_->citizens) {
+        auto entry=Json::Object();
+        const auto pose=sample_scene_citizen(actor.asset,actor.person,impl_->playback.state().seconds());
+        entry.set("id",Json::String(actor.person.id));
+        entry.set("model",Json::String(actor.asset.look.model_id));
+        const auto material=actor.asset.look.material_path.u8string();
+        const auto clip=(pose.walking?actor.asset.walk_animation_path:actor.asset.idle_animation_path).u8string();
+        entry.set("material",Json::String({material.begin(),material.end()}));
+        entry.set("animation",Json::String({clip.begin(),clip.end()}));
+        entry.set("walking",Json::Bool(pose.walking));
+        entry.set("frame",Json::Number(pose.source_frame));
+        auto p=Json::Object();
+        p.set("x",Json::Number(pose.position.x));p.set("y",Json::Number(pose.position.y));p.set("z",Json::Number(pose.position.z));
+        entry.set("position",std::move(p));list.push(std::move(entry));
+    }
+    return list;
 }
 const PreviewTime& TerrainScene::preview_time() const noexcept{return impl_->preview_time;}
 void TerrainScene::set_running_gear(float speed_kmh,std::span<const PreviewBogieYaw> bogies){
@@ -1296,6 +1367,12 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         s.draw_model(false,false,false,footpath_icon,instance_prefix);
         s.draw_model(false,true,false,footpath_icon,instance_prefix);
         if(!footpath_icon)s.effects.draw_model(s.model_shader,s.preview_time);
+        if(!footpath_icon&&instance_prefix.empty())for(auto& actor:s.citizens) {
+            const auto pose=sample_scene_citizen(actor.asset,actor.person,s.preview_time.seconds());
+            auto& clip=pose.walking?actor.walk:actor.idle;
+            clip->set_motion(pose.position,{0,pose.heading_radians,0},pose.source_frame);
+            clip->draw(s.model_shader,s.preview_time);
+        }
         if(!footpath_icon)s.draw_primitives(true);
         if(draw_content)draw_content();
     };
@@ -1548,7 +1625,9 @@ TerrainScene::Impl::ModelResource TerrainScene::Impl::cached_resource(const std:
 std::vector<TerrainScene::Impl::ModelResource> TerrainScene::Impl::prepare_motion(const VehicleMotion& movement){
     prepare_profile(ModelShaderProfile::Vehicle);
     std::vector<ModelResource> resources;
-    for(const auto& body:movement.bodies())resources.push_back(cached_resource(body.model,body.material,true));
+    movement.each_body([&](std::size_t,const MotionBody& body){
+        resources.push_back(cached_resource(body.model,body.material,true));
+    });
     return resources;
 }
 void TerrainScene::replace_model_instances(const std::vector<ModelInstanceState>& instances){
@@ -1808,8 +1887,9 @@ PickResult TerrainScene::pick(float x,float y){
         else for(const auto& pose:parts)test(pose.index,pose.local_matrix.data());
     };
     if(s.model)pick_body(s.model,s.gear.poses,{0,preview_ground_elevation,0},"model");
-    if(s.motion)for(std::size_t i=0;i<s.motion_models.size();++i)
-        pick_body(s.motion_models[i].mesh,s.motion->bodies()[i].transforms,{},"vehicle_"+std::to_string(i));
+    if(s.motion)s.motion->each_body([&](std::size_t i,const MotionBody& body){
+        pick_body(s.motion_models[i].mesh,body.transforms,{},"vehicle_"+std::to_string(i));
+    });
     for(const auto& instance:s.instances){
         const auto& p=instance.state;
         if(s.motion&&p.static_vehicle)continue;
@@ -1841,6 +1921,7 @@ void TerrainScene::shutdown() noexcept {
     s.rendered_capture_bloom={};
     if(!s.host)return;
     s.effects.detach();
+    for(auto& actor:s.citizens){actor.walk.reset();actor.idle.reset();}
     s.host->world_lights().detach_terrain();
     s.ocean_haze.shutdown();
     s.guide_depth.Reset();

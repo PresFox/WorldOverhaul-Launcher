@@ -6,6 +6,7 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 
 ## What the viewer owns
 
+- **XML scenes.** [Build and play a scene](native-viewer-scenes.md) with a world, roads, railway lines, buildings, junctions, level crossings, moving vehicles and walking citizens. The viewer reads the same scene from `--scene` and `loadScene`.
 - **Fixture lighting.** Named NMF parts, mounted lamps, live turns, group commands and simulated power share the existing world-light input. [Fixture example and commands](#fixture-lighting)
 - **Vehicle definitions.** [Open a vehicle script](native-viewer-playback.md#open-a-vehicle-script) with `--vehicle` or `loadVehicle`. The same loader assembles the trainset, trailer, resource loads and effects for playback and model sheets. Use `getVehicleScript` to inspect a definition without replacing the preview.
 - **Editor playback.** An optional frame clock drives a truck or train along a prepared lane, track or explicit path. It also drives native NAF clips, particle emitters, wheels, bogies and one live C3D sound event. [Playback commands and moving examples](native-viewer-playback.md)

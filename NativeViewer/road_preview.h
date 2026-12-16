@@ -72,6 +72,7 @@ struct RoadPreviewLight {
     // Circular lamp pool elevation relative to scene terrain (bridge decks).
     float ground_height{};
     bool static_vehicle{};
+    int flash_phase{-1};
 };
 struct RoadPreviewTree {
     std::string id, type;
@@ -87,10 +88,22 @@ struct RoadPreviewFocus {
     std::vector<std::string> model_ids;
     std::string face_id;
 };
+struct PreviewTurn {
+    double start{},end{};
+    bool left{};
+};
+struct PreviewStop {
+    std::string id;
+    double distance{};
+};
 struct PreviewRoute {
     std::string id;
     // Scene X/Y/Z in travel order, before applying the viewer's ground elevation.
     std::vector<std::array<float,3>> points;
+    // Mixed scenes specify the mode per route. Legacy previews use the scene mode.
+    std::optional<bool> railway;
+    std::vector<PreviewStop> stops;
+    std::vector<PreviewTurn> turns;
 };
 struct RoadPreviewData {
     std::wstring internal_name;
@@ -131,13 +144,22 @@ struct RoadPreviewData {
 void append_lane_direction_preview(RoadPreviewData& result,
     const wo_infrastructure::registry::LaneDefinition& lane,std::size_t lane_index,
     const std::filesystem::path& media_root);
+enum class RoadPreviewScene { Editor, Straight, Tee, Cross };
+struct RoadPreviewSceneOptions {
+    RoadPreviewScene scene{RoadPreviewScene::Editor};
+    bool traffic_lights{};
+    std::string green{"main"};  // "main", "side", or "none" for all red.
+};
 // CPU-only production catalogue/parser and road geometry. Absolute input roots;
 // no identity ledger writes, native allocations, game process or GPU required.
+// Non-editor scenes use the selected definition on every arm, centre the geometry
+// at the origin and omit scenery and example crossings. Lights toggle signal models
+// and glows at the junction while retaining the same road markings.
 RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file, const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root, const std::wstring& era=L"default", float length=default_road_length_meters,
     const std::filesystem::path& source_definition={}, bool junction_scene=false,
-    const std::filesystem::path& staged_junction_catalogue={});
+    const std::filesystem::path& staged_junction_catalogue={},RoadPreviewSceneOptions scene={});
 struct RoadSheetOptions {
     bool include_divider = true;
     bool include_streetlights = true;

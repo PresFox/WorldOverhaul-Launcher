@@ -1,6 +1,7 @@
 #include "vehicle_motion_script.h"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -34,6 +35,7 @@ void installed_fixtures(const fs::path& media) {
         "stock string ID and compatible movement animation");
     require(br80.particles.size() == 3 && br80.particles[0].effect == "trainsteam_black"
         && br80.particles[1].effect == "trainsteam_white", "BR 80 steam records");
+    require(br80.blinkers.empty(), "rail lights do not become road turn indicators");
 
     const auto diesel = read_vehicle_motion_script(media / "trains/russian_loco_060da/script.ini", media);
     require(diesel.diagnostics.empty() && diesel.kind == VehicleMotionKind::RailLocomotive
@@ -52,6 +54,15 @@ void installed_fixtures(const fs::path& media) {
         "covered KmZ identifies as a road vehicle");
     require(truck.particles.size() == 1 && truck.particles[0].effect == "vehicle_medium"
         && truck.particles[0].x == .8764f, "covered KmZ exhaust keeps the authored local position");
+    require(truck.has_forward_lights && truck.blinkers.size() == 4
+        && std::abs(truck.blinkers[0].x - .9499f) < .00001f
+        && std::abs(truck.blinkers[1].x + .9499f) < .00001f
+        && std::abs(truck.blinkers[2].x - .8064f) < .00001f,
+        "stock KmZ blinkers derive from front and rear lights with the native outward shift");
+    const auto bus = read_vehicle_motion_script(media / "vehicles/bus_ikr_66/script.ini", media);
+    require(bus.has_forward_lights && bus.blinkers.size() == 6
+        && bus.blinkers[0].x == -.81f && bus.blinkers[2].x == -1.3f,
+        "stock Ikarus uses its authored blinkers instead of the headlight fallback");
 
     const auto garbage = read_vehicle_motion_script(media / "vehicles/garbage_big_kmz_5320/script.ini", media);
     require(garbage.animations.at("loading").clip_path.filename() == "loading.naf"
@@ -62,6 +73,9 @@ void installed_fixtures(const fs::path& media) {
     require(articulated.joint && articulated.joint->mesh_path.filename() == "joint.nmf"
         && articulated.joint->offset == 3 && articulated.joint->guide_offset == -.5f,
         "stock joint has signed placement and guide offsets");
+    require(articulated.blinkers.size() == 4 && !articulated.blinkers[0].trailer
+        && articulated.blinkers[2].trailer && articulated.blinkers[3].trailer,
+        "fallback taillight indicators attach to the stock articulated trailer");
     const auto filtered = read_vehicle_motion_script(media / "vehicles/openwood_rmn_flat/script.ini", media);
     require(filtered.capacity == 13 && filtered.allowed_resources == std::vector<std::string>{"wood", "boards"},
         "stock filters retain all resource names in order");
@@ -163,6 +177,31 @@ int main(int argc, char** argv) {
         require(work.offset_forward == 2 && work.offset_backward == -3 && work.rate == 30
             && work.clip_path == workshop / "work part.v2.naf", "working offsets and full animation basename");
         require(rider.diagnostics.size() == 3, "missing, absolute and escaped animation references are reported");
+
+        write(workshop / "script.ini",
+            "$light_blinker -0.75 1 4\n"
+            "$LIGHT_BLINKER_TRAILER +0.7 2 -3 +1.25 // optional phase\n"
+            "--$LIGHT_BLINKER 0.9 1 4\n"
+            "$LIGHT_BLINKER 0.6 1\n"
+            "$LIGHT_FORWARD -0.8 1 5\n"
+            "$LIGHT_BACKWARD 0.8 1 -5\n"
+            "$TYPE VEHICLETYPE_ROAD\n"
+            "$END\n$LIGHT_BLINKER 1 2 3\n");
+        const auto indicator = read_vehicle_motion_script(workshop / "script.ini", media);
+        require(indicator.has_forward_lights && indicator.blinkers.size() == 2 && indicator.diagnostics.size() == 1,
+            "authored indicator mounts take precedence over headlights and independently tolerate an invalid row");
+        const auto& left = indicator.blinkers[0];
+        const auto& right = indicator.blinkers[1];
+        require(left.x == -.75f && left.y == 1 && left.z == 4 && !left.trailer && left.phase == 0,
+            "body indicator preserves native signed X and defaults the optional phase");
+        require(right.x == .7f && right.y == 2 && right.z == -3 && right.trailer && right.phase == 1.25f,
+            "trailer indicator keeps authored signed coordinates and phase");
+
+        write(workshop / "script.ini", "$TYPE VEHICLETYPE_ROAD\n$LIGHT_BACKWARD 0 1 -5\n");
+        const auto rear_only = read_vehicle_motion_script(workshop / "script.ini", media);
+        require(!rear_only.has_forward_lights && rear_only.blinkers.size() == 1
+            && rear_only.blinkers[0].x == -.1f && rear_only.blinkers[0].phase > 3.14f,
+            "rear-only fallback retains the native render gate and centreline shift");
 
         write(workshop / "script.ini", "$TYPE VEHICLETYPE_ROAD\n$MOVEMENT_ANIM rider.nmf\n");
         const auto default_rate = read_vehicle_motion_script(workshop / "script.ini", media);

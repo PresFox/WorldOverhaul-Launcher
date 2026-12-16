@@ -1,4 +1,7 @@
 #include "vehicle_motion.h"
+#include "scene_file.h"
+#include "scene_routes.h"
+#include "billboard_layer.h"
 #include "vehicle_script_status.h"
 #include "vehicle_trainset.h"
 #include "road_preview.h"
@@ -58,10 +61,17 @@ Matrix compose(const Matrix& local,const Matrix& parent) {
     return world;
 }
 VehicleMotionPose body_pose(const VehicleMotionPath* route,const VehicleMotionSettings& settings,
-                            const MotionPlacement& placement,double seconds) {
+                            const MotionPlacement& placement,double seconds,const TrafficFlow* flow=nullptr,std::size_t index=0) {
     VehicleMotionPose pose;
     const auto front=placement.axis_front,back=placement.axis_back;
-    if(route)pose=route->sample(seconds,placement.behind);
+    if(flow) {
+        auto sample=flow->sample(index,seconds);
+        const auto previous=flow->sample(index,std::max(0.,seconds-.1));
+        auto phase=sample.speed<.001?VehicleMotionPhase::Stopped:sample.speed<previous.speed-.001?VehicleMotionPhase::Braking:
+            sample.speed>previous.speed+.001?VehicleMotionPhase::Accelerating:VehicleMotionPhase::Cruising;
+        pose=route->pose_at(sample.distance-placement.behind,sample.speed,phase);
+    }
+    else if(route)pose=route->sample(seconds,placement.behind);
     else {
         const double centre=(settings.rear_allowance-settings.front_allowance)/2;
         pose.position={0,preview_ground_elevation,float(centre-placement.behind)};
@@ -91,6 +101,9 @@ updater::Json motion_route_list(std::span<const PreviewRoute> routes) {
         auto item=Json::Object();
         const auto point=[](const auto& p){return coordinates({p[0],p[1],p[2]});};
         item.set("id",Json::String(route.id));
+        if(route.railway)item.set("kind",Json::String(*route.railway?"railway":"road"));
+        if(!route.stops.empty())item.set("stop",Json::String(std::ranges::min_element(route.stops,{},&PreviewStop::distance)->id));
+        if(!route.turns.empty())item.set("turn",Json::String(route.turns.front().left?"left":"right"));
         item.set("start",point(route.points.front()));
         item.set("end",point(route.points.back()));
         list.push(std::move(item));
@@ -124,11 +137,35 @@ VehicleMotion::VehicleMotion(const Json& request,const std::filesystem::path& me
         route_="path";
     }else{
         if(routes.empty())throw std::invalid_argument("Load a road or rail with a usable lane or supply a motion path");
-        if(rail_!=rail_scene)throw std::invalid_argument("The vehicle type does not match this route");
-        route_=request.find("route")?request.string_at("route"):routes.front().id;
-        const auto found=std::ranges::find(routes,route_,&PreviewRoute::id);
-        if(found==routes.end())throw std::invalid_argument("Unknown motion route: "+route_);
-        for(const auto& p:found->points)points.push_back({p[0],p[1],p[2]});
+        const auto matches=[&](const PreviewRoute& route){return route.railway.value_or(rail_scene)==rail_;};
+        auto first=std::ranges::find_if(routes,matches);
+        if(first==routes.end())throw std::invalid_argument("The vehicle type does not match this route");
+        auto journey=find_scene_route(routes,request.has("route")?request.string_at("route"):first->id,
+                                      request.has("destination")?request.string_at("destination"):"");
+        if(!matches(journey))throw std::invalid_argument("The vehicle type does not match this route");
+        if(journey.railway&&flag("reverse",false))throw std::invalid_argument("Select the opposite scene route for reverse travel");
+        route_=journey.id;
+        turns_=std::move(journey.turns);
+        for(const auto& p:journey.points)points.push_back({p[0],p[1],p[2]});
+        // Keep the entire front of the consist on the approach side. The
+        // normal motion solver reserves the vehicle nose at the end of a path.
+        if(!journey.stops.empty()) {
+            const auto& stop=*std::ranges::min_element(journey.stops,{},&PreviewStop::distance);
+            stop_=stop.id;
+            double remaining=stop.distance;
+            if(!(remaining>0))throw std::invalid_argument("No room to stop before "+stop_);
+            for(size_t i=1;i<points.size();++i) {
+                const auto a=points[i-1],b=points[i];
+                const auto length=std::hypot(b.x-a.x,b.y-a.y,b.z-a.z);
+                if(remaining<=length&&length>0) {
+                    float t=float(remaining/length);
+                    points[i]={std::lerp(a.x,b.x,t),std::lerp(a.y,b.y,t),std::lerp(a.z,b.z,t)};
+                    points.resize(i+1);
+                    break;
+                }
+                remaining-=length;
+            }
+        }
     }
     const double gap=numeric(request,"gap",0);
     if(gap<0||gap>25)throw std::invalid_argument("Coupler gap must be between 0 and 25 metres");
@@ -153,6 +190,10 @@ VehicleMotion::VehicleMotion(const Json& request,const std::filesystem::path& me
     settings_.braking_mps2=numeric(request,"braking",0);
     settings_.reverse=flag("reverse",false);
     settings_.repeat=flag("repeat",false);
+    if(!stop_.empty()) {
+        settings_.repeat=false;
+        if(!settings_.braking_mps2)settings_.braking_mps2=rail_?.9:3.;
+    }
     if(!in_place){
         for(const auto& body:bodies_)if(body.behind<0||body.behind>settings_.rear_allowance)
             throw std::invalid_argument("Vehicle attachment falls outside the motion path allowances");
@@ -181,6 +222,79 @@ VehicleMotion::VehicleMotion(const Json& request,const std::filesystem::path& me
     diagnostics_.insert(diagnostics_.end(),profile_.diagnostics.begin(),profile_.diagnostics.end());
     const auto role=request.find("soundRole")?request.string_at("soundRole"):"auto";
     select_sound(flag("sound",true)?role:"off",float(numeric(request,"volume",.15)));
+}
+
+std::unique_ptr<VehicleMotion> VehicleMotion::traffic(std::span<const SceneVehicle> users,
+    const std::filesystem::path& media,std::span<const PreviewRoute> routes,bool mute) {
+    if(users.empty())return {};
+    std::vector<TrafficLaneUser> drivers;
+    std::unique_ptr<VehicleMotion> group;
+    for(const auto& user:users)try {
+        auto options=Json::Object();
+        options.set("vehicleScript",Json::String(utf8(user.script)));
+        options.set("route",Json::String(user.from));
+        if(!user.to.empty())options.set("destination",Json::String(user.to));
+        options.set("speedKmh",Json::Number(user.speed));
+        options.set("sound",Json::Bool(!group&&!mute));
+        options.set("animation",Json::Bool(!group));
+        options.set("particles",Json::Bool(!group));
+        auto motion=std::make_unique<VehicleMotion>(options,media,routes,false);
+        const auto& cfg=motion->settings_;
+        motion->id_=user.id;
+        motion->user_index_=drivers.size();
+        drivers.push_back({user.id,motion->path_,cfg.front_allowance,cfg.rear_allowance,
+                           cfg.speed_kmh/3.6,cfg.acceleration_mps2,cfg.braking_mps2,user.offset,motion->rail_});
+        if(!group)group=std::move(motion);
+        else group->others_.push_back(std::move(motion));
+    }catch(const std::exception& e){throw std::invalid_argument(user.id+": "+e.what());}
+    group->flow_=std::make_shared<TrafficFlow>(std::move(drivers));
+    for(auto& actor:group->others_)actor->flow_=group->flow_;
+    return group;
+}
+
+void VehicleMotion::indicators(std::vector<BillboardState>& lights) const {
+    if(flashing_)for(const auto& lamp:lead().blinkers) {
+        if(lamp.x*indicator_<=0||(lamp.trailer&&!lead().joint))continue;
+        const auto& body=bodies_.at(lamp.trailer?1:0);
+        float z=lamp.z;
+        // Stock head and tail light centres can be recessed behind a bumper.
+        // Keep authored indicators exact. Only bring derived glows to the lens face.
+        if(lamp.derived) {
+            const auto face=lamp.phase==0?body.front+.04:-body.rear-.04;
+            z+=static_cast<float>(std::clamp(face-z,-.45,.45));
+        }
+        BillboardState b;
+        b.id="indicator-"+std::to_string(lights.size());
+        b.style=BillboardStyle::LampGlow;
+        b.color={1,.38f,0,1};b.width=b.height=.9f;b.strength=2.f;b.pickable=false;
+        b.position=place(frame(body.pose),{lamp.x,lamp.y,z});
+        lights.push_back(std::move(b));
+    }
+    for(const auto& other:others_)other->indicators(lights);
+}
+
+Json VehicleMotion::traffic_status() const {
+    auto actors=Json::Array();
+    const auto append=[&](const VehicleMotion& actor) {
+        auto item=Json::Object();
+        const auto& pose=actor.bodies_.front().pose;
+        item.set("id",Json::String(actor.id_));
+        item.set("route",Json::String(actor.route_));
+        item.set("position",coordinates(pose.position));
+        item.set("distance",Json::Number(pose.distance));
+        if(actor.flow_)item.set("duration",Json::Number(actor.flow_->duration(actor.user_index_)));
+        item.set("front",Json::Number(actor.settings_.front_allowance));
+        item.set("rear",Json::Number(actor.settings_.rear_allowance));
+        item.set("phase",Json::String(phase_name(pose.phase)));
+        item.set("speedKmh",Json::Number(pose.speed_kmh));
+        item.set("waitingFor",Json::String(actor.waiting_for_));
+        item.set("indicator",Json::String(actor.indicator_<0?"left":actor.indicator_>0?"right":""));
+        item.set("flashing",Json::Bool(actor.flashing_));
+        actors.push(std::move(item));
+    };
+    append(*this);
+    for(const auto& other:others_)append(*other);
+    return actors;
 }
 
 void VehicleMotion::select_sound(const std::string& role,std::optional<float> volume) {
@@ -326,7 +440,7 @@ void VehicleMotion::bind(PreviewEffects& effects) {
     if(!animation_role_.empty()){
         const auto& clip=lead().animations.at(animation_role_);
         try {
-            const auto pose=body_pose(path_.get(),settings_,bodies_.front(),0);
+            const auto pose=body_pose(path_.get(),settings_,bodies_.front(),0,flow_.get(),user_index_);
             const auto offset=place(frame(pose),{0,0,clip.offset_forward-clip.offset_backward});
             clip_bounds_=effects.load({utf8(clip.mesh_path),bodies_.front().material,
                                        utf8(clip.clip_path),offset,pose.rotation});
@@ -348,9 +462,9 @@ void VehicleMotion::bind(PreviewEffects& effects) {
             }
             const MotionPlacement placement=bodies_[i+(source.joint?1:0)];
             PreviewEmitter emitter{source.effect,{-source.x,source.y,source.z},0};
-            emitter.position_at=[path=path_,settings=settings_,placement](Vec local,double t)
+            emitter.position_at=[path=path_,settings=settings_,placement,flow=flow_,index=user_index_](Vec local,double t)
                     ->std::optional<Vec>{
-                const auto pose=body_pose(path.get(),settings,placement,t);
+                const auto pose=body_pose(path.get(),settings,placement,t,flow.get(),index);
                 if(pose.speed_kmh<=0)return std::nullopt;
                 return place(frame(pose),local);
             };
@@ -396,7 +510,7 @@ void VehicleMotion::update(const PreviewTime& time,PreviewEffects& effects) {
                           animation_role_=="unloading"||animation_role_=="unloading2";
     if(last_time_!=seconds)for(auto& body:bodies_){
         if(body.cargo_transform)continue;
-        body.pose=body_pose(path_.get(),settings_,body,seconds);
+        body.pose=body_pose(path_.get(),settings_,body,seconds,flow_.get(),user_index_);
         if(&body==&bodies_.front())travel_=path_?std::max(0.,body.pose.distance-settings_.rear_allowance)
                                                   :seconds*settings_.speed_kmh/3.6;
         if(whole_clip&&(&body==&bodies_.front()||(!body.definition&&body.parent==0))){
@@ -448,6 +562,20 @@ void VehicleMotion::update(const PreviewTime& time,PreviewEffects& effects) {
         body.transforms={{-1,matrix}};
     }
     update_sound(effects,time);
+    for(auto& actor:others_)actor->update(time,effects);
+    const auto& head=bodies_.front().pose;
+    waiting_for_=flow_?flow_->sample(user_index_,seconds).waiting_for:"";
+    if(head.phase==VehicleMotionPhase::Stopped&&path_&&
+       head.distance+settings_.front_allowance>=path_->length()-.01)waiting_for_=stop_;
+    indicator_=0;
+    if(!rail_&&lead().has_forward_lights)for(const auto& turn:turns_) {
+        if(head.distance+settings_.front_allowance+std::max(12.,head.speed_kmh/1.8)>=turn.start&&
+           head.distance-settings_.rear_allowance<=turn.end) {
+            indicator_=turn.left?-1:1;
+            break;
+        }
+    }
+    flashing_=indicator_!=0&&std::fmod(seconds,1.)<.5;
     last_time_=seconds;
 }
 
@@ -474,8 +602,11 @@ ModelBounds VehicleMotion::bounds()const {
 Json VehicleMotion::status()const {
     auto result=Json::Object();
     result.set("route",Json::String(route_));
+    result.set("waitingFor",Json::String(waiting_for_));
+    result.set("indicator",Json::String(indicator_<0?"left":indicator_>0?"right":""));
+    result.set("flashing",Json::Bool(flashing_));
     result.set("length",Json::Number(path_?path_->length():settings_.front_allowance+settings_.rear_allowance));
-    result.set("duration",Json::Number(path_?path_->duration():0));
+    result.set("duration",Json::Number(flow_?flow_->duration(user_index_):path_?path_->duration():0));
     result.set("distance",Json::Number(travel_));
     result.set("phase",Json::String(phase_name(bodies_.front().pose.phase)));
     result.set("speedKmh",Json::Number(bodies_.front().pose.speed_kmh));

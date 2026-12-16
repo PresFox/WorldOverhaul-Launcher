@@ -1,0 +1,253 @@
+#include "scene_file.h"
+#include "time_of_day.h"
+#include <windows.h>
+#include <shlwapi.h>
+#include <xmllite.h>
+#include <wrl/client.h>
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <fstream>
+#include <map>
+#include <numbers>
+#include <set>
+#include <stdexcept>
+
+namespace native_viewer {
+namespace {
+namespace fs=std::filesystem;
+using Microsoft::WRL::ComPtr;
+
+void check(HRESULT hr) {
+    if(FAILED(hr))throw std::runtime_error("Invalid or unsupported XML in scene file");
+}
+std::string utf8(const wchar_t* text,UINT length) {
+    if(!length)return {};
+    int count=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,length,nullptr,0,nullptr,nullptr);
+    if(!count)throw std::runtime_error("Invalid Unicode in scene");
+    std::string result(count,'\0');
+    WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text,length,result.data(),count,nullptr,nullptr);
+    return result;
+}
+std::string read_name(IXmlReader* reader) {
+    LPCWSTR name{};UINT length{};
+    check(reader->GetQualifiedName(&name,&length));
+    return utf8(name,length);
+}
+struct Element {
+    std::string name;
+    std::map<std::string,std::string> attributes;
+    explicit Element(IXmlReader* reader):name(read_name(reader)) {
+        HRESULT hr=reader->MoveToFirstAttribute();
+        while(hr==S_OK) {
+            if(attributes.size()>=16)throw std::invalid_argument("Too many attributes");
+            auto key=read_name(reader);
+            LPCWSTR text{};UINT length{};
+            check(reader->GetValue(&text,&length));
+            attributes.emplace(std::move(key),utf8(text,length));
+            hr=reader->MoveToNextAttribute();
+        }
+        check(hr);
+        if(!attributes.empty())check(reader->MoveToElement());
+    }
+    std::string get(const char* key,const char* fallback=nullptr) {
+        auto value=attributes.extract(key);
+        if(value.empty()&&fallback)return fallback;
+        if(value.empty()||value.mapped().empty())throw std::invalid_argument("Missing "+name+" attribute "+key);
+        return std::move(value.mapped());
+    }
+    float number(const char* key,float fallback,float low,float high) {
+        if(!attributes.contains(key))return fallback;
+        const auto text=get(key);
+        float value{};
+        auto end=text.data()+text.size();
+        auto parsed=std::from_chars(text.data(),end,value);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=end||!std::isfinite(value)||value<low||value>high)
+            throw std::invalid_argument("Invalid "+name+" "+key+" (expected "+std::to_string(int(low))+".."+std::to_string(int(high))+")");
+        return value;
+    }
+    bool flag(const char* key) {
+        const auto text=get(key,"false");
+        if(text=="true"||text=="false")return text=="true";
+        throw std::invalid_argument(std::string(key)+" must be true or false");
+    }
+    ScenePlacement placement() {
+        return {number("x",0,-2000,2000),number("z",0,-2000,2000),number("yaw",0,-360,360)};
+    }
+    void finish() const {
+        if(!attributes.empty())throw std::invalid_argument("Unknown "+name+" attribute "+attributes.begin()->first);
+    }
+};
+
+fs::path resource(const SceneFile& scene,const fs::path& game,const std::string& value) {
+    auto path=fs::u8path(value);
+    if(path.is_absolute())return path.lexically_normal();
+    const auto first=*path.begin();
+    if(first.has_root_name()||path.has_root_directory())throw std::invalid_argument("Use a full path or a relative file name");
+    bool installed=_wcsicmp(first.c_str(),L"WorldOverhaul")==0||_wcsicmp(first.c_str(),L"media_soviet")==0;
+    return ((installed?game:scene.file.parent_path())/path).lexically_normal();
+}
+constexpr float radians=std::numbers::pi_v<float>/180;
+void resolve(SceneFile& scene) {
+    std::map<std::string,const SceneSegment*> links;
+    const auto in_world=[&](const std::string& id,float x,float z) {
+        if(std::max(std::abs(x),std::abs(z))>scene.size*.5f+.001f)
+            throw std::invalid_argument(id+" lies outside the world. Check the centre, length and world size.");
+    };
+    for(const auto& b:scene.buildings)in_world(b.id,b.at.x,b.at.z);
+    for(const auto& p:scene.citizens) {
+        in_world(p.id,p.x,p.z);in_world(p.id,p.to_x,p.to_z);
+    }
+    for(const auto& s:scene.segments) {
+        links.emplace(s.id,&s);
+        const float dx=std::sin(s.at.yaw*radians)*s.length*.5f,dz=std::cos(s.at.yaw*radians)*s.length*.5f;
+        in_world(s.id,s.at.x+dx,s.at.z+dz);
+        in_world(s.id,s.at.x-dx,s.at.z-dz);
+        if(s.kind==SceneSegmentKind::Tee||s.kind==SceneSegmentKind::Cross)
+            in_world(s.id,s.at.x-dz,s.at.z+dx);
+        if(s.kind==SceneSegmentKind::Cross)in_world(s.id,s.at.x+dz,s.at.z-dx);
+    }
+    for(const auto& signal:scene.signals) {
+        const auto it=links.find(signal.railway);
+        if(it==links.end()||it->second->kind!=SceneSegmentKind::Railway||
+           std::abs(signal.station)>=it->second->length*.5f)
+            throw std::invalid_argument("Signal "+signal.id+" needs a station on a railway");
+    }
+    std::set<std::pair<std::string,std::string>> used;
+    for(auto& c:scene.crossings) {
+        const auto find=[&](const std::string& id,SceneSegmentKind kind)->const SceneSegment&{
+            auto found=links.find(id);
+            if(found==links.end()||found->second->kind!=kind)
+                throw std::invalid_argument("Crossing "+c.id+" needs a straight "+
+                    (kind==SceneSegmentKind::Road?"road":"railway")+" named "+id);
+            return *found->second;
+        };
+        const auto& road=find(c.road,SceneSegmentKind::Road);
+        const auto& rail=find(c.railway,SceneSegmentKind::Railway);
+        if(!used.emplace(c.road,c.railway).second)throw std::invalid_argument("Duplicate crossing "+c.id);
+        // Dot products give signed distances from each midpoint for a right-angle intersection.
+        const float a=road.at.yaw*radians,b=rail.at.yaw*radians;
+        if(std::abs(std::cos(a-b))>.00001f)
+            throw std::invalid_argument("Crossing "+c.id+" requires a perpendicular road and railway");
+        const float dx=rail.at.x-road.at.x,dz=rail.at.z-road.at.z;
+        c.road_station=dx*std::sin(a)+dz*std::cos(a);
+        c.rail_station=-dx*std::sin(b)-dz*std::cos(b);
+        if(std::abs(c.road_station)>=road.length*.5f||std::abs(c.rail_station)>=rail.length*.5f)
+            throw std::invalid_argument("The segments for crossing "+c.id+" do not intersect");
+        c.at={road.at.x+c.road_station*std::sin(a),road.at.z+c.road_station*std::cos(a),road.at.yaw};
+    }
+}
+} // namespace
+
+SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
+    SceneFile result;
+    result.file=fs::absolute(file).lexically_normal();
+    std::ifstream input(result.file,std::ios::binary|std::ios::ate);
+    if(!input)throw std::runtime_error("Cannot open scene file");
+    auto size=input.tellg();
+    if(size<=0||size>1024*1024)throw std::invalid_argument("Expected a nonempty scene file up to 1 MiB");
+    std::vector<BYTE> bytes(static_cast<size_t>(size));
+    if(!input.seekg(0).read(reinterpret_cast<char*>(bytes.data()),size))throw std::runtime_error("Cannot read scene file");
+    ComPtr<IStream> stream;
+    stream.Attach(SHCreateMemStream(bytes.data(),static_cast<UINT>(bytes.size())));
+    if(!stream)throw std::bad_alloc();
+    ComPtr<IXmlReader> reader;
+    check(CreateXmlReader(IID_PPV_ARGS(&reader),nullptr));
+    check(reader->SetProperty(XmlReaderProperty_DtdProcessing,DtdProcessing_Prohibit));
+    check(reader->SetProperty(XmlReaderProperty_MaxElementDepth,4));
+    check(reader->SetInput(stream.Get()));
+    std::vector<std::string> parents;
+    std::set<std::string> sections,ids;
+    XmlNodeType node;
+    try {
+        HRESULT hr;
+        while((hr=reader->Read(&node))==S_OK) {
+            if(node==XmlNodeType_Comment||node==XmlNodeType_Whitespace||node==XmlNodeType_XmlDeclaration)continue;
+            if(node==XmlNodeType_EndElement){parents.pop_back();continue;}
+            if(node!=XmlNodeType_Element)throw std::invalid_argument("Expected scene elements and attributes only");
+            Element e(reader.Get());
+            if(parents.empty()) {
+                if(e.name!="scene"||e.get("version","1")!="1")throw std::invalid_argument("Expected <scene version=\"1\">");
+            }else if(parents.size()==1) {
+                if(!sections.insert(e.name).second)throw std::invalid_argument("Repeated scene section "+e.name);
+                if(e.name=="world") {
+                    result.size=e.number("size",1000,64,4000);
+                    const auto season=e.get("season","grow");
+                    if(season=="winter")result.season=SceneSeason::Winter;
+                    else if(season=="harvest")result.season=SceneSeason::Harvest;
+                    else if(season!="grow")throw std::invalid_argument("Season must be grow, harvest or winter");
+                    result.hour=parse_time_of_day(e.get("timeOfDay","12"));
+                }else if(e.name!="infrastructure"&&e.name!="buildings"&&e.name!="vehicles"&&e.name!="citizens")
+                    throw std::invalid_argument("Unknown scene section "+e.name);
+            }else if(parents.size()==2&&parents.back()!="world") {
+                auto id=e.get("id");
+                if(id.size()>48||id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=std::string::npos||
+                    !ids.insert(id).second)throw std::invalid_argument("Invalid or duplicate scene ID "+id);
+                if(ids.size()>512)throw std::invalid_argument("Scene exceeds 512 items");
+                if(parents.back()=="citizens") {
+                    if(e.name!="citizen")throw std::invalid_argument("Expected a citizen in citizens");
+                    if(result.citizens.size()>=64)throw std::invalid_argument("A scene supports up to 64 citizens");
+                    SceneCitizen p;p.id=id;
+                    auto era=e.get("era","default");
+                    if(era!="default"&&era!="old"&&era!="mid"&&era!="late")throw std::invalid_argument("Unknown era "+era);
+                    p.era.assign(era.begin(),era.end());
+                    const auto seed=e.number("seed",float(result.citizens.size()+1),0,10000000);
+                    if(seed!=std::floor(seed))throw std::invalid_argument("Expected an integer citizen seed");
+                    p.seed=static_cast<unsigned>(seed);
+                    p.x=e.number("x",0,-2000,2000);p.z=e.number("z",0,-2000,2000);
+                    p.to_x=e.number("toX",p.x,-2000,2000);p.to_z=e.number("toZ",p.z,-2000,2000);
+                    p.speed=e.number("speedKmh",5,0,20)/3.6f;
+                    p.repeat=e.flag("repeat");
+                    result.citizens.push_back(std::move(p));
+                }else if(parents.back()=="vehicles") {
+                    if(e.name!="vehicle")throw std::invalid_argument("Expected a vehicle in vehicles");
+                    if(result.vehicles.size()>=24)throw std::invalid_argument("A scene supports up to 24 vehicles");
+                    result.vehicles.push_back({id,e.get("from"),e.get("to",""),resource(result,game,e.get("script")),
+                        e.number("speedKmh",35,1,600),e.number("offset",0,0,50000)});
+                }else if(parents.back()=="buildings") {
+                    if(e.name!="building")throw std::invalid_argument("Expected a building in buildings");
+                    result.buildings.push_back({id,resource(result,game,e.get("renderConfig")),e.placement(),e.number("y",0,-500,500)});
+                }else if(e.name=="signal") {
+                    const auto aspect=e.get("aspect","red");
+                    if(aspect!="red"&&aspect!="green")throw std::invalid_argument("Signal aspect must be red or green");
+                    result.signals.push_back({id,e.get("railway"),e.number("station",0,-500,500),aspect=="red",e.flag("reverse")});
+                }else if(e.name=="crossing") {
+                    result.crossings.push_back({id,e.get("road"),e.get("railway"),e.get("set",""),e.flag("closed")});
+                }else{
+                    SceneSegment s;
+                    s.id=id;
+                    if(e.name=="railway")s.kind=SceneSegmentKind::Railway;
+                    else if(e.name=="junction") {
+                        auto kind=e.get("type");
+                        if(kind!="T"&&kind!="X")throw std::invalid_argument("Junction type must be T or X");
+                        s.kind=kind=="T"?SceneSegmentKind::Tee:SceneSegmentKind::Cross;
+                        s.traffic_lights=e.flag("trafficLights");
+                        if(s.traffic_lights) {
+                            s.green=e.get("green","main");
+                            if(s.green!="main"&&s.green!="side"&&s.green!="none")
+                                throw std::invalid_argument("Junction green must be main, side or none");
+                        }
+                    }else if(e.name!="road")throw std::invalid_argument("Unknown infrastructure element "+e.name);
+                    s.definition=resource(result,game,e.get("definition"));
+                    s.at=e.placement();
+                    s.length=e.number("length",100,1,1000);
+                    if(e.name=="junction"&&s.length<40)throw std::invalid_argument("Junction length must be 40..1000 metres");
+                    auto era=e.get("era","default");
+                    if(era!="default"&&era!="old"&&era!="mid"&&era!="late")throw std::invalid_argument("Unknown era "+era);
+                    s.era.assign(era.begin(),era.end());
+                    result.segments.push_back(std::move(s));
+                }
+            }else throw std::invalid_argument("Unexpected child element "+e.name);
+            e.finish();
+            if(!reader->IsEmptyElement())parents.push_back(e.name);
+        }
+        check(hr);
+    }catch(const std::exception& error) {
+        UINT line{};reader->GetLineNumber(&line);
+        throw std::invalid_argument("Scene XML line "+std::to_string(line)+": "+error.what());
+    }
+    if(!sections.contains("world"))throw std::invalid_argument("Scene requires a world section");
+    resolve(result);
+    return result;
+}
+}

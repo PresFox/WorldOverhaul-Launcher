@@ -1,3 +1,4 @@
+#include "preview_orientation.h"
 #include "road_junction_controls.h"
 #include "road_junction_topology.h"
 #include "builder/core/builder_constants.h"
@@ -17,29 +18,9 @@ using Point=managed::ManagedFloat3;
 constexpr float radians=3.14159265358979323846f/180.f;
 Point add(Point a,Point b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
 Point multiply(Point a,Point b) { return {a.x*b.x,a.y*b.y,a.z*b.z}; }
-Point rotate_yaw(Point p,float yaw) {
-    const float c=std::cos(yaw),s=std::sin(yaw);
-    return {c*p.x+s*p.z,p.y,-s*p.x+c*p.z};
-}
-Point rotate_xyz(Point p,Point degrees) {
-    const float cx=std::cos(degrees.x*radians),sx=std::sin(degrees.x*radians);
-    const float cy=std::cos(degrees.y*radians),sy=std::sin(degrees.y*radians);
-    const float cz=std::cos(degrees.z*radians),sz=std::sin(degrees.z*radians);
-    p={p.x,p.y*cx-p.z*sx,p.y*sx+p.z*cx};
-    p={p.x*cy+p.z*sy,p.y,-p.x*sy+p.z*cy};
-    return {p.x*cz-p.y*sz,p.x*sz+p.y*cz,p.z};
-}
-// Compose an authored local rotation with the approach yaw without treating
-// local roll/pitch as world axes. Extract the viewer's Rz * Ry * Rx order.
-Point world_rotation(Point authored,float yaw) {
-    const auto x=rotate_yaw(rotate_xyz({1,0,0},authored),yaw);
-    const auto y=rotate_yaw(rotate_xyz({0,1,0},authored),yaw);
-    const auto z=rotate_yaw(rotate_xyz({0,0,1},authored),yaw);
-    const float pitch=std::asin(std::clamp(-x.z,-1.f,1.f));
-    if(std::abs(std::cos(pitch))>1e-5f)
-        return {std::atan2(y.z,z.z)/radians,pitch/radians,std::atan2(x.y,x.x)/radians};
-    return {0,pitch/radians,std::atan2(-y.x,y.y)/radians};
-}
+using orientation::rotate_yaw;
+using orientation::rotate_xyz;
+using orientation::world_rotation;
 std::optional<JunctionSignalPhase> lens_phase(std::wstring_view value) {
     const auto key=reg::NormalizeCatalogueKey(value);
     if(key==L"red"||key==L"wait")return JunctionSignalPhase::Wait;
@@ -66,7 +47,8 @@ Point light_origin(const reg::JunctionTrafficLight& light,Point bounds_center,bo
 
 RoadJunctionControls prepare_road_junction_controls(std::span<const managed::ManagedSegmentSnapshot> segments,
     const managed::ManagedJunctionNetwork& network,std::span<const render::road_markings::Decal> markings,
-    const reg::InfrastructureRegistry& registry,const RoadJunctionMeshResolver& resolve,bool catalogue_overview) {
+    const reg::InfrastructureRegistry& registry,const RoadJunctionMeshResolver& resolve,bool catalogue_overview,
+    std::string_view green) {
     const auto catalogue=registry.CatalogueAssets();
     const auto* selected=catalogue?catalogue->Junctions():nullptr;
     if(!selected)throw std::runtime_error("Selected junction catalogue set is unavailable.");
@@ -169,7 +151,9 @@ RoadJunctionControls prepare_road_junction_controls(std::span<const managed::Man
             output.models.push_back({id,signal.mesh,signal.part,signal.position,{0,yaw/radians,0},signal.scale,
                 element,signal.mesh==assets.head});
             if(signal.group&&signal.glow>0) {
-                const auto active_phase=signal.segment==preview_main_road_id?JunctionSignalPhase::Go:JunctionSignalPhase::Wait;
+                const bool main_approach=signal.segment==preview_main_road_id;
+                const auto active_phase=green==(main_approach?"main":"side")?
+                    JunctionSignalPhase::Go:JunctionSignalPhase::Wait;
                 unsigned lens_index{};
                 for(const auto& point:light.lights) {
                     const auto phase=lens_phase(point.light);

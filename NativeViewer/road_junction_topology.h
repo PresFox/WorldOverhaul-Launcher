@@ -1,5 +1,6 @@
 #pragma once
 
+#include "road_preview.h"
 #include "builder/core/registry.h"
 #include "builder/junctions/managed_junction.h"
 #include "builder/roads/junction_derivation.h"
@@ -41,5 +42,6 @@ struct RoadJunctionTopology {
     const wo_infrastructure::registry::InfrastructureDefinition& main,
     const wo_infrastructure::registry::InfrastructureDefinition& t_side,
     const wo_infrastructure::registry::InfrastructureDefinition& cross_side,
-    float length=200.0f,std::uint64_t generation=1,bool catalogue_overview=false);
+    float length=200.0f,std::uint64_t generation=1,bool catalogue_overview=false,
+    RoadPreviewScene scene=RoadPreviewScene::Editor);
 }

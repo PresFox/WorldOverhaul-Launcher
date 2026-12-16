@@ -1,5 +1,35 @@
 # NativeViewer status
 
+## XML scenes and traffic (16 December 2026)
+
+[Scene guide and CLI example](../native-viewer-scenes.md). The viewer loads
+mixed scenes from `--scene` and `loadScene`. Directed routes connect aligned
+lanes through T and X junctions. Vehicles brake for fixed traffic lights,
+closed level crossings, rail signals and queues. Turn lamps and walking
+citizens follow the playback clock. Era, season and seed select each citizen's
+model and skin from the installed catalogue.
+
+The current scope is flat terrain, straight road and ground rail sections,
+perpendicular crossings, fixed signal and barrier states and straight citizen
+walks. The traffic solver covers ten minutes. One vehicle owns the movement
+overlay, particles and sound. See the guide for scene limits.
+
+RelWithDebInfo passed 14 focused CTests plus installed-data checks for the
+building, vehicle script and both citizen readers. The old road test also
+failed on untouched 042175a. Its fixture now supplies catalogue markings
+and checks the 250 m default, endpoint repeats and current traffic density.
+Three hidden C3D runs against gameDev checked mixed scenes, traffic and
+existing vehicle motion. The queued trucks had 1.5 m clearance and the
+locomotive stopped 2 m before red. Changing the controls and reloading let
+them through. Captures include the turn lamp on and off, winter clothing and
+the idle pose after a walk.
+
+Evidence under `build/native-viewer/checks/scenes` is in `traffic-ig5sddhp`,
+`mixed-scene-es8db56b` and `motion-lv5nayly`. The installed viewer also
+rendered `installed-2e264a11.png` with the example camera. Its SHA-256 matched
+the build at `D9224E916122EE2029EE2DDA7B311F5BF70A67CA59372991CFAA57EB61DDD9EE`.
+No game process was started. Audio was muted during these checks.
+
 ## Vehicle scripts (16 December 2026)
 
 [Vehicle script commands](../native-viewer-playback.md#open-a-vehicle-script)

@@ -11,8 +11,11 @@ namespace native_viewer {
 // object's storage and must outlive the preview.
 class NativePreviewAnimation {
 public:
+    // Stock citizens use the 72-bone worker shader, with their 0.1 scale
+    // applied by the node just like the normal animated model scale.
     NativePreviewAnimation(EngineHost& host, void* private_mesh, const std::filesystem::path& naf,
-                           SceneVector position, SceneVector rotation);
+                           SceneVector position, SceneVector rotation, float scale = 1.f,
+                           bool worker_skin = false);
     ~NativePreviewAnimation();
     NativePreviewAnimation(const NativePreviewAnimation&) = delete;
     NativePreviewAnimation& operator=(const NativePreviewAnimation&) = delete;
@@ -37,6 +40,8 @@ private:
     NodeTransform transform_{};
     alignas(16) mutable std::array<std::byte, 0xc0> node_{};
     ModelBounds bounds_{};
+    float scale_{1.f};
+    bool worker_skin_{};
     int frame_count_{}, source_fps_{};
     std::optional<float> motion_frame_;
 };

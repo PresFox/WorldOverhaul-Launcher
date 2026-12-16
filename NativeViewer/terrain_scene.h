@@ -27,6 +27,8 @@ class PreviewEffects;
 class VehicleMotion;
 struct PreviewBogieYaw;
 struct FixtureScene;
+struct BillboardState;
+struct SceneCitizen;
 class EnhancedVisuals;
 class NativeShadow;
 enum class GamePhase;
@@ -125,6 +127,12 @@ public:
     void sync_vehicle_motion();
     void set_vehicle_sound(const std::string& role,std::optional<float> volume);
     updater::Json vehicle_motion_status() const;
+    updater::Json traffic_status() const;
+    std::vector<BillboardState> vehicle_indicators() const;
+    void set_citizens(std::span<const SceneCitizen>,const std::filesystem::path& media,
+                      const std::filesystem::path& content,SceneSeason season);
+    void clear_citizens() noexcept;
+    updater::Json citizen_status() const;
     const PreviewTime& preview_time() const noexcept;
     void set_running_gear(float speed_kmh, std::span<const PreviewBogieYaw> bogies);
     void clear_running_gear() noexcept;
@@ -146,7 +154,8 @@ public:
     // Both setters accept startup state before initialize. Explicit preset
     // selection applies its water default; set_water can then override it.
     TerrainPreset terrain_preset() const noexcept;
-    void set_terrain_preset(TerrainPreset preset);
+    void set_terrain_preset(TerrainPreset preset,float scene_size=1000.f);
+    float terrain_extent() const noexcept;
     // Remember the private bridge editor site across resize and preset changes.
     BridgeAssetTerrain bridge_asset_terrain() const noexcept;
     void set_bridge_asset_terrain(BridgeAssetTerrain site);

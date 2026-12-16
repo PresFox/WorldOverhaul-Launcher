@@ -8,7 +8,7 @@
 
 namespace native_viewer {
 class EngineHost;
-enum class TerrainPreset { Flat, River, Coast, Bridge, BridgeAsset, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder, ElectricityLine };
+enum class TerrainPreset { Flat, River, Coast, Bridge, BridgeAsset, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder, ElectricityLine, Scene };
 inline constexpr float terrain_preset_base_elevation=-6.f;
 inline constexpr float terrain_preset_height_scale=16.f;
 inline constexpr float bridge_asset_riverbed_elevation=-4.f;
@@ -75,6 +75,7 @@ inline const char* terrain_preset_name(TerrainPreset preset) {
     case TerrainPreset::BuildingMountains:return "building-mountains";
     case TerrainPreset::BuildingBorder:return "building-border";
     case TerrainPreset::ElectricityLine:return "electricity-line";
+    case TerrainPreset::Scene:return "scene";
     }
     throw std::invalid_argument("Unknown terrain preset");
 }
@@ -195,6 +196,7 @@ inline float terrain_preset_height(TerrainPreset preset,float x,float z,BridgeAs
     case TerrainPreset::BuildingMountains:
         return building_island_height(preset,x,z)+building_mountain_relief(x,z);
     case TerrainPreset::Flat:
+    case TerrainPreset::Scene:
     case TerrainPreset::ElectricityLine:return 10.f;
     case TerrainPreset::River: {
         const float distance=std::abs(x);
@@ -232,7 +234,7 @@ public:
 private:
     friend bool lower_building_terrain(EngineHost&,void*,TerrainPreset,BuildingTerrainEdits&,float,float,float,float);
     friend void apply_terrain_preset(EngineHost&,void*,TerrainPreset,const BuildingTerrainEdits*,BridgeAssetTerrain,
-                                     std::optional<RailBridgeTerrain>);
+                                     std::optional<RailBridgeTerrain>,float);
     float sample(TerrainPreset preset,float x,float z,bool lowering) const;
 
     TerrainPreset preset_{};
@@ -245,7 +247,7 @@ private:
 // Mutates the caller-owned native terrain in memory. Restoring a previously
 // edited site writes its retained samples during the same bulk upload.
 void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,const BuildingTerrainEdits* edits=nullptr,
-                          BridgeAssetTerrain bridge_asset={},std::optional<RailBridgeTerrain> rail_bridge={});
+                          BridgeAssetTerrain bridge_asset={},std::optional<RailBridgeTerrain> rail_bridge={},float scene_size=1000.f);
 bool lower_building_terrain(EngineHost& host,void* terrain,TerrainPreset preset,BuildingTerrainEdits& edits,
                             float world_x,float world_z,float radius,float depth);
 }

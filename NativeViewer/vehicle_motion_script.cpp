@@ -5,6 +5,7 @@
 #include <cmath>
 #include <fstream>
 #include <iomanip>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -16,6 +17,7 @@ namespace fs = std::filesystem;
 
 constexpr std::size_t max_script_bytes = 512 * 1024;
 constexpr std::size_t max_particles = 16;
+constexpr std::size_t max_light_points = 64;
 constexpr std::size_t max_diagnostics = 80;
 constexpr std::size_t max_definition_references = 256;
 
@@ -206,6 +208,28 @@ VehicleMotionKind vehicle_kind(std::string_view name) {
     return VehicleMotionKind::Unsupported;
 }
 
+void parse_light_point(std::istream& row, std::string_view token, std::vector<VehicleMotionBlinker>& points) {
+    if (points.size() >= max_light_points) throw std::runtime_error("too many vehicle light points");
+    VehicleMotionBlinker point{number(row), number(row), number(row)};
+    if (token == "$LIGHT_BLINKER" || token == "$LIGHT_BLINKER_TRAILER") {
+        row >> std::ws;
+        if (!row.eof()) point.phase = number(row);
+        point.trailer = token == "$LIGHT_BLINKER_TRAILER";
+    }
+    points.push_back(point);
+}
+
+void derive_blinkers(std::vector<VehicleMotionBlinker>& target,
+    const std::vector<VehicleMotionBlinker>& lights, float phase, bool trailer) {
+    for (auto point : lights) {
+        point.x += point.x <= 0 ? -.1f : .1f;
+        point.phase = phase;
+        point.trailer = trailer;
+        point.derived = true;
+        target.push_back(point);
+    }
+}
+
 void diagnostic(VehicleMotionScript& result, const fs::path& file, unsigned line, std::string_view message) {
     if (result.diagnostics.size() >= max_diagnostics) return;
     const auto path = file.u8string();
@@ -224,6 +248,7 @@ VehicleMotionScript read_vehicle_motion_script(const fs::path& vehicle_script, c
         if (regular_asset(package, script.filename()).empty())
             throw std::runtime_error("missing or escaped vehicle script");
         std::istringstream input(read_script(script));
+        std::vector<VehicleMotionBlinker> blinkers, front_lights, rear_lights;
         unsigned line_number = 0;
         for (std::string line; std::getline(input, line);) {
             ++line_number;
@@ -272,6 +297,12 @@ VehicleMotionScript read_vehicle_motion_script(const fs::path& vehicle_script, c
                     if (result.particles.size() >= max_particles)
                         throw std::runtime_error("too many movement emitters for the preview");
                     result.particles.push_back(read_particle(row,token=="$PARTICLE_MOVEMENT_JOINT"));
+                } else if (token == "$LIGHT_BLINKER" || token == "$LIGHT_BLINKER_TRAILER") {
+                    parse_light_point(row, token, blinkers);
+                } else if (token == "$LIGHT_FORWARD") {
+                    parse_light_point(row, token, front_lights);
+                } else if (token == "$LIGHT_BACKWARD") {
+                    parse_light_point(row, token, rear_lights);
                 } else if (token == "$TRAIN_BBOX_FORWARD_CORRECTION") {
                     result.train.forward_bbox_correction = number(row);
                 } else if (token == "$TRAIN_BBOX_BACKWARD_CORRECTION") {
@@ -292,6 +323,14 @@ VehicleMotionScript read_vehicle_motion_script(const fs::path& vehicle_script, c
         if (result.kind == VehicleMotionKind::Unsupported) {
             diagnostic(result, script, 0, "missing or invalid vehicle $TYPE");
             return result;
+        }
+        if (result.kind == VehicleMotionKind::Road) {
+            result.has_forward_lights = !front_lights.empty();
+            if (blinkers.empty()) {
+                derive_blinkers(blinkers, front_lights, 0, false);
+                derive_blinkers(blinkers, rear_lights, std::numbers::pi_v<float>, result.joint.has_value());
+            }
+            result.blinkers = std::move(blinkers);
         }
         if (const auto movement = result.animations.find("movement"); movement != result.animations.end())
             result.animation = movement->second;

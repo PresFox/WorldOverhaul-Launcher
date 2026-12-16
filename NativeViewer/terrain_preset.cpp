@@ -48,7 +48,7 @@ float BuildingTerrainEdits::sample(TerrainPreset preset,float x,float z,bool low
 }
 
 void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,const BuildingTerrainEdits* edits,
-                          BridgeAssetTerrain bridge_asset,std::optional<RailBridgeTerrain> rail_bridge) {
+                          BridgeAssetTerrain bridge_asset,std::optional<RailBridgeTerrain> rail_bridge,float scene_size) {
     (void)terrain_preset_name(preset);
     if(preset==TerrainPreset::BridgeAsset)validate_bridge_asset_terrain(bridge_asset);
     if(!terrain)throw std::invalid_argument("Terrain preset requires a native terrain");
@@ -86,7 +86,8 @@ void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,co
        size.x<=0||size.z<=0||width<2||depth<2||width>4096||depth>4096)
         throw std::runtime_error("Native terrain has invalid heightmap dimensions or resources");
 
-    const float extent=terrain_preset_extent(preset);
+    const float extent=preset==TerrainPreset::Scene?scene_size:terrain_preset_extent(preset);
+    if(!(extent>=64.f&&extent<=4000.f))throw std::invalid_argument("Invalid scene world size");
     const float base=terrain_preset_base(preset);
     const float scale=preset==TerrainPreset::Bridge && rail_bridge
         ? std::max(terrain_preset_scale(preset),rail_bridge->bank_elevation-base)

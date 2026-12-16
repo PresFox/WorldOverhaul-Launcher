@@ -144,11 +144,13 @@ void BillboardLayer::update(const BillboardState& b){
 }
 void BillboardLayer::remove(const std::string& id){auto& states=impl_->states;auto it=std::find_if(states.begin(),states.end(),[&](const auto& e){return e.id==id;});if(it==states.end())throw std::invalid_argument("Billboard ID not found");states.erase(it);}
 std::vector<BillboardState> BillboardLayer::entries()const{return impl_->states;}
-void BillboardLayer::draw(void* camera,void* lighting,float darkness,const ParticleDepth& particle_depth,bool hide_static_vehicles){
+void BillboardLayer::draw(void* camera,void* lighting,float darkness,const ParticleDepth& particle_depth,bool hide_static_vehicles,
+                          const std::vector<BillboardState>& indicators,double scene_seconds){
  auto& s=*impl_;if(!s.host||!camera)return;const auto rotation=s.camera_matrix(camera);
  // Submit back-to-front within each depth policy; overlay sprites last.
  alignas(16) Matrix view{};s.fn<void*(*)(void*,void*)>("?ViewGetMatrix@C3D_CAMERA@@QEAA?AVC3DMATRIX@@XZ")(camera,view.data());
  std::vector<const BillboardState*> ordered;
+ for(const auto& b:indicators)ordered.push_back(&b);
  for(const auto& b:s.states) {
   if(hide_static_vehicles&&b.static_vehicle)continue;
   if(b.visible&&b.color[3]>0&&(b.style==BillboardStyle::Sprite||b.strength>0))ordered.push_back(&b);
@@ -175,8 +177,10 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
  // The crossing update advances one full cycle at 0.0016 phase per native
  // timer unit. The viewer uses elapsed milliseconds and a half-cycle boundary.
  using CrossingHalfCycle = std::chrono::duration<std::int64_t, std::ratio<5, 16>>;
- const auto flash_phase = std::chrono::duration_cast<CrossingHalfCycle>(
-     std::chrono::steady_clock::now().time_since_epoch()).count() & 1;
+ const auto ticks = scene_seconds>=0
+     ? std::chrono::duration_cast<CrossingHalfCycle>(std::chrono::duration<double>(scene_seconds))
+     : std::chrono::duration_cast<CrossingHalfCycle>(std::chrono::steady_clock::now().time_since_epoch());
+ const auto flash_phase = ticks.count() & 1;
  for(const auto* b:ordered){
   if(b->flash_phase>=0&&b->flash_phase!=flash_phase)continue;
   if(b->style==BillboardStyle::SignalGlow){

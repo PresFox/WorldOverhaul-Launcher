@@ -218,7 +218,7 @@ const std::vector<std::string>& CitizenPreviewCatalogue::diagnostics() const noe
 std::size_t CitizenPreviewCatalogue::diagnostic_count() const noexcept { return impl_->messages.size(); }
 
 std::optional<CitizenPreviewLook> CitizenPreviewCatalogue::select(const std::wstring& era, int season,
-    std::uint64_t stable_seed) const noexcept {
+    std::uint64_t stable_seed, bool resolve_clips) const noexcept {
     try {
         if (!usable() || season < 1 || season > 3) return std::nullopt;
         const auto& self = *impl_;
@@ -246,8 +246,29 @@ std::optional<CitizenPreviewLook> CitizenPreviewCatalogue::select(const std::wst
         if (pick.model >= self.models.size() || !pick.material) return std::nullopt;
         const auto material = self.materials.find(pick.material);
         if (material == self.materials.end()) return std::nullopt;
-        return CitizenPreviewLook{self.models[pick.model], material->second, self.data.models[pick.model].id,
+        CitizenPreviewLook look{self.models[pick.model], material->second, self.data.models[pick.model].id,
             0.1f, assets::HasExtension(material->second.string(), ".dds")};
+        if (!resolve_clips) return look; // Static road crowds need no NAF reads.
+        std::vector<std::string> model_bones;
+        if (!rig::ReadMeshBones(self.models[pick.model], model_bones)) return std::nullopt;
+        const auto first_usable_clip = [&](const looks::ClipCandidates& candidates) {
+            for (const auto* file : candidates.files) {
+                if (!file) continue;
+                auto path = self.physical(*file);
+                if (path.empty()) continue;
+                std::vector<std::string> tracks;
+                std::uint32_t frames{};
+                if (rig::ReadClipTracks(path, tracks, frames) && rig::Fits(model_bones, tracks)) return path;
+            }
+            return fs::path{};
+        };
+        look.walk_clip_path = first_usable_clip(pick.clips);
+        if (const auto* idle = looks::FindPurpose(self.data, "idle")) {
+            const auto idle_path = looks::ResolvePurpose(self.data, *idle, facts, nullptr);
+            const auto* path_clip = looks::DeepestClip(self.data, idle_path);
+            look.idle_clip_path = first_usable_clip(looks::ClipsFor(self.data, pick.model, *idle, path_clip));
+        }
+        return look;
     } catch (...) { return std::nullopt; }
 }
 } // namespace native_viewer

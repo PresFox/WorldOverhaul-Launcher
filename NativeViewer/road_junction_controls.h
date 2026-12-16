@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 
 namespace native_viewer {
 
@@ -55,7 +56,7 @@ RoadJunctionControls prepare_road_junction_controls(
     const wo_infrastructure::builder::segment_ownership::ManagedJunctionNetwork&,
     std::span<const wo_infrastructure::rendering::road_markings::Decal> markings,
     const wo_infrastructure::registry::InfrastructureRegistry&,
-    const RoadJunctionMeshResolver&, bool catalogue_overview=false);
+    const RoadJunctionMeshResolver&, bool catalogue_overview=false, std::string_view green="main");
 
 // The catalogue fixture reuses the ordinary road preview's central zebra and
 // sidewalk approaches. Place the optional straight assemblies at that crossing.

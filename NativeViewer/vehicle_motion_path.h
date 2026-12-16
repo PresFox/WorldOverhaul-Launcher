@@ -85,23 +85,28 @@ public:
         if(!std::isfinite(seconds) || !std::isfinite(behind) || behind<0 || behind>settings_.rear_allowance)
             throw std::invalid_argument("Invalid vehicle motion time or member offset");
         const auto timing=sample_timing(seconds);
-        const double distance=std::clamp(settings_.rear_allowance-behind+timing.distance,0.,length_);
+        return pose_at(settings_.rear_allowance-behind+timing.distance,timing.speed,timing.phase);
+    }
+
+    VehicleMotionPose pose_at(double distance,double speed,VehicleMotionPhase phase) const {
+        distance=std::clamp(distance,0.,length_);
         const auto& segment=segment_at(distance);
         return {
             position_at(segment,distance),
             segment.rotation,
-            {float(timing.speed*segment.forward.x),float(timing.speed*segment.forward.y),
-             float(timing.speed*segment.forward.z)},
-            distance,timing.speed*3.6,timing.phase
+            {float(speed*segment.forward.x),float(speed*segment.forward.y),
+             float(speed*segment.forward.z)},
+            distance,speed*3.6,phase
         };
     }
 
-private:
     struct Segment {
         SceneVector start,end,forward,rotation;
         double start_distance,end_distance;
     };
 
+    std::span<const Segment> segments() const noexcept { return segments_; }
+private:
     struct Timing {
         double distance{}, speed{};
         VehicleMotionPhase phase{VehicleMotionPhase::Stopped};

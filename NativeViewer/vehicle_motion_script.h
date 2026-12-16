@@ -19,6 +19,14 @@ struct VehicleMotionParticle {
     bool joint{};
 };
 
+struct VehicleMotionBlinker {
+    // Native local coordinates. Negative X is left, positive X is right.
+    float x{}, y{}, z{};
+    float phase{};
+    bool trailer{};
+    bool derived{};
+};
+
 struct VehicleMotionAnimation {
     std::filesystem::path mesh_path, clip_path;
     // Authored movement rate. Native frame advance is seconds * speed / 100 * rate.
@@ -54,6 +62,9 @@ struct VehicleMotionScript {
     std::filesystem::path mesh_path, material_path;
     std::optional<float> speed_kmh;
     std::vector<VehicleMotionParticle> particles;
+    // The game's turn indicator renderer requires a forward light.
+    bool has_forward_lights{};
+    std::vector<VehicleMotionBlinker> blinkers;
     // Retained for callers that only play the movement overlay.
     std::optional<VehicleMotionAnimation> animation;
     std::map<std::string, VehicleMotionAnimation> animations;

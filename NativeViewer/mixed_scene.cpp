@@ -1,0 +1,176 @@
+#include "mixed_scene.h"
+#include "preview_orientation.h"
+#include "rail_preview.h"
+#include "scene_building.h"
+#include "scene_crossing.h"
+#include "scene_crossing_surface.h"
+#include "scene_routes.h"
+#include <algorithm>
+#include <map>
+#include <stdexcept>
+
+namespace native_viewer {
+namespace {
+namespace fs=std::filesystem;
+using orientation::radians;
+struct Transform {
+    ScenePlacement at;
+    float c=std::cos(at.yaw*radians),s=std::sin(at.yaw*radians);
+    void rotate(float& x,float& z) const {
+        const float initial=x;
+        x=c*x+s*z; z=c*z-s*initial;
+    }
+    void place(float& x,float& z) const {
+        rotate(x,z); x+=at.x; z+=at.z;
+    }
+};
+
+// The local road and rail builders share a +Z course and terrain datum.
+// Transform the whole result, including tangent frames and driving paths,
+// before the ordinary preview publisher adds terrain elevation once.
+void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,const std::string& id) {
+    const Transform t{placement};
+    const auto prefix=id+":";
+    for(auto& layer:part.layers) {
+        layer.id=prefix+layer.id;
+        for(auto& v:layer.vertices) {
+            t.place(v.x,v.z);
+            t.rotate(v.normal_x,v.normal_z);
+            t.rotate(v.tangent_x,v.tangent_z);
+        }
+        out.layers.push_back(std::move(layer));
+    }
+    for(auto& a:part.accessories) {
+        a.id=prefix+a.id;
+        t.place(a.x,a.z);
+        if(a.roll_degrees==0)a.yaw_degrees+=placement.yaw;
+        else {
+            auto angles=orientation::world_rotation(SceneVector{a.pitch_degrees,a.yaw_degrees,a.roll_degrees},placement.yaw*radians);
+            a.pitch_degrees=angles.x;a.yaw_degrees=angles.y;a.roll_degrees=angles.z;
+        }
+        out.accessories.push_back(std::move(a));
+    }
+    for(auto& l:part.lights) {
+        t.place(l.x,l.z);
+        t.rotate(l.signal_forward[0],l.signal_forward[2]);
+        t.place(l.ground_position[0],l.ground_position[2]);
+        t.rotate(l.ground_forward[0],l.ground_forward[2]);
+        out.lights.push_back(std::move(l));
+    }
+    for(auto& route:part.motion_routes) {
+        route.id=prefix+route.id;
+        for(auto& p:route.points)t.place(p[0],p[2]);
+        out.motion_routes.push_back(std::move(route));
+    }
+    for(auto& diagnostic:part.diagnostics)out.diagnostics.push_back(prefix+" "+diagnostic);
+}
+
+double station_distance(const PreviewRoute& route,float station) {
+    double distance{};
+    for(std::size_t i=1;i<route.points.size();++i) {
+        const auto& a=route.points[i-1];const auto& b=route.points[i];
+        double length=std::hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+        if(a[2]!=b[2]&&station>=std::min(a[2],b[2])&&station<=std::max(a[2],b[2]))
+            return distance+length*(station-a[2])/(b[2]-a[2]);
+        distance+=length;
+    }
+    return -1;
+}
+
+void controls(RoadPreviewData& part,const SceneSegment& segment,const SceneFile& file,
+              const std::map<std::string,RoadPreviewData>& pieces) {
+    const bool rail=segment.kind==SceneSegmentKind::Railway;
+    if(rail&&part.motion_routes.size()==1) {
+        auto reverse=part.motion_routes.front();
+        reverse.id+="_reverse";
+        std::ranges::reverse(reverse.points);
+        part.motion_routes.push_back(std::move(reverse));
+    }
+    for(auto& route:part.motion_routes) {
+        route.railway=rail;
+        if(route.points.size()<2)continue;
+        if(rail) {
+            bool reverse=route.points.front()[2]>route.points.back()[2];
+            for(const auto& signal:file.signals)if(signal.railway==segment.id&&signal.red&&signal.reverse==reverse) {
+                auto d=station_distance(route,signal.station);
+                if(d>=0)route.stops.push_back({signal.id,std::max(0.,d-2.)});
+            }
+        }else for(const auto& crossing:file.crossings)if(crossing.road==segment.id&&crossing.closed) {
+            auto d=station_distance(route,crossing.road_station);
+            const auto setback=pieces.at(crossing.railway).width*.5+3.;
+            if(d>=0)route.stops.push_back({crossing.id,std::max(0.,d-setback)});
+        }
+    }
+}
+} // namespace
+
+MixedScene prepare_mixed_scene(const fs::path& file,const fs::path& game,const fs::path& content) {
+    MixedScene result;
+    result.file=read_scene_file(file,game);
+    const auto& plan=result.file;
+    const auto runtime=content.empty()?game/"WorldOverhaul":content;
+    const auto cfg=runtime/"config/infrastructure",vfx=runtime/"vfx/infrastructure",media=game/"media_soviet";
+    std::map<std::string,RoadPreviewData> pieces;
+    size_t models{},indices{};
+    for(const auto& segment:plan.segments)try {
+        auto& piece=pieces[segment.id];
+        if(segment.kind==SceneSegmentKind::Railway) {
+            std::vector<SceneRailSignal> signals;
+            for(const auto& light:plan.signals)if(light.railway==segment.id)
+                signals.push_back({light.id,light.station,light.red,light.reverse});
+            piece=prepare_rail_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},"ground",6.f,
+                                       TerrainPreset::Flat,true,signals);
+        }else{
+            const auto kind=segment.kind==SceneSegmentKind::Tee?RoadPreviewScene::Tee:
+                            segment.kind==SceneSegmentKind::Cross?RoadPreviewScene::Cross:RoadPreviewScene::Straight;
+            piece=prepare_road_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},false,{},
+                                       {kind,segment.traffic_lights,segment.green});
+        }
+        models+=piece.accessories.size();
+        for(const auto& layer:piece.layers)indices+=layer.indices.size();
+        if(models>4096||indices>3000000)throw std::invalid_argument("Scene exceeds the viewer geometry budget");
+    }catch(const std::exception& e){throw std::runtime_error(segment.id+": "+e.what());}
+    for(const auto& crossing:plan.crossings)try {
+        auto& road=pieces.at(crossing.road);
+        auto& rail=pieces.at(crossing.railway);
+        fit_crossing_surface(road,crossing.road_station,rail,crossing.rail_station);
+        append(result.network,prepare_scene_crossing(game,crossing.set,road.width,rail.width,crossing.closed,content),
+               crossing.at,crossing.id);
+    }catch(const std::exception& e){throw std::runtime_error(crossing.id+": "+e.what());}
+    for(const auto& s:plan.segments) {
+        auto& part=pieces.at(s.id);
+        prepare_scene_routes(part,s);
+        controls(part,s,plan,pieces);
+    }
+    for(const auto& s:plan.segments)append(result.network,std::move(pieces.at(s.id)),s.at,s.id);
+    for(const auto& b:plan.buildings)try {
+        for(auto& instance:read_scene_building(game,b.config,b.id)) {
+            Transform{b.at}.place(instance.position.x,instance.position.z);
+            instance.position.y+=preview_ground_elevation+b.elevation;
+            instance.rotation.y+=b.at.yaw*radians;
+            result.buildings.push_back(std::move(instance));
+        }
+    }catch(const std::exception& e){throw std::runtime_error(b.id+": "+e.what());}
+    return result;
+}
+
+updater::Json scene_summary(const SceneFile& file,const TerrainScene& scene) {
+    using updater::Json;
+    auto result=Json::Object();
+    const auto path=file.file.u8string();
+    result.set("file",Json::String({path.begin(),path.end()}));
+    result.set("size",Json::Number(scene.terrain_extent()));
+    result.set("season",Json::String(scene_season_name(scene.season())));
+    result.set("timeOfDay",Json::Number(scene.time_of_day()));
+    auto count=[&](auto kind){return std::ranges::count(file.segments,kind,&SceneSegment::kind);};
+    result.set("roads",Json::Integer(count(SceneSegmentKind::Road)));
+    result.set("railways",Json::Integer(count(SceneSegmentKind::Railway)));
+    result.set("junctions",Json::Integer(count(SceneSegmentKind::Tee)+count(SceneSegmentKind::Cross)));
+    result.set("crossings",Json::Integer(file.crossings.size()));
+    result.set("signals",Json::Integer(file.signals.size()));
+    result.set("buildings",Json::Integer(file.buildings.size()));
+    result.set("vehicles",Json::Integer(file.vehicles.size()));
+    result.set("citizens",Json::Integer(file.citizens.size()));
+    return result;
+}
+}

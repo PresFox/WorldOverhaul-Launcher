@@ -19,6 +19,7 @@ struct CitizenPreviewLook {
     // The catalogue supplies no per-model scale.
     float scale{0.1f};
     bool material_is_texture{};
+    std::filesystem::path walk_clip_path, idle_clip_path;
 };
 
 // Read-only adapter over Core's production looks_data + looks_pick. It never
@@ -36,7 +37,7 @@ public:
     // 1 Grow, 2 Harvest, 3 Winter. The seed gives stable age, sex and education
     // and reproduces the same weighted outfit/material choice on every call.
     std::optional<CitizenPreviewLook> select(const std::wstring& era, int season,
-        std::uint64_t stable_seed) const noexcept;
+        std::uint64_t stable_seed, bool resolve_clips=false) const noexcept;
 
 private:
     struct Impl;

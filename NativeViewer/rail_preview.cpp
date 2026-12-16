@@ -520,7 +520,7 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const std::filesystem::path& config_root, const reg::CatalogueAssetRegistry& catalogue,
     const RailDescriptors& descriptors, const std::filesystem::path& media_root, const std::filesystem::path& train_root, float length,
     std::string_view requested_form, float requested_bridge_height, bool class_preview = false,
-    TerrainPreset terrain = TerrainPreset::Flat, const BasicRailSpecimen* basic = nullptr) {
+    TerrainPreset terrain = TerrainPreset::Flat, const BasicRailSpecimen* basic = nullptr, bool scene_segment = false) {
     const auto* rail=std::get_if<reg::RailDefinitionData>(&definition.domainData);
     const auto* bridge=std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
     const auto& profile=*(rail?rail->railClass:bridge->railClass);
@@ -529,6 +529,7 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const std::string_view form_name=bridge?"bridge":rail->tunnel?"tunnel":"ground";
     if (requested_form=="surface") requested_form="ground";
     if (requested_form!="auto"&&requested_form!=form_name) throw std::runtime_error("Requested rail form does not match the definition.");
+    if (scene_segment&&form!=geo::Form::Ground) throw std::runtime_error("Vehicle scene railway requires a ground rail definition.");
     const auto supported=form==geo::Form::Bridge?reg::RailForm::Bridge:form==geo::Form::Tunnel?reg::RailForm::Tunnel:reg::RailForm::Surface;
     if (!class_preview && std::find(profile.formSupport.begin(),profile.formSupport.end(),supported)==profile.formSupport.end())
         throw std::runtime_error("Rail class does not support this form.");
@@ -566,6 +567,7 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const auto interval_count=std::max(class_preview?2u:1u,static_cast<unsigned>(intervals));
     std::vector<float> stations;
     for (unsigned i=0;i<=interval_count;++i) stations.push_back(-length*.5f+length*i/interval_count);
+    if (scene_segment) stations.back()=length*.5f;
     // The track editor uses the level line terrain for a straight guideway
     // specimen. Keep curvedAlignment on the definition for the deck planner.
     const bool curved=bridge&&bridge->curvedAlignment&&!class_preview&&terrain!=TerrainPreset::ElectricityLine;
@@ -755,10 +757,12 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const float wheel_height = beam_top.value_or(track_height);
     append_track_motion_route(result, course, 0, basic ? basic->track_offset : 0.f, wheel_height, result.rail_tunnel_scene);
     if (basic) append_track_motion_route(result, course, 1, -basic->track_offset, wheel_height, true);
-    append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, monorail_specimen,
-        basic ? std::optional{basic->train_station} : std::nullopt, basic ? basic->track_offset : 0.f);
-    if (basic) append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, false,
-        -basic->train_station, -basic->track_offset, true);
+    if (!scene_segment) {
+        append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, monorail_specimen,
+            basic ? std::optional{basic->train_station} : std::nullopt, basic ? basic->track_offset : 0.f);
+        if (basic) append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, false,
+            -basic->train_station, -basic->track_offset, true);
+    }
     if (result.accessories.size()>4096) throw std::runtime_error("Rail model count exceeds the viewer limit.");
     return result;
 }
@@ -767,11 +771,14 @@ static std::wstring configured_rail_signal_set(const std::filesystem::path& root
 RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file,const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root,const std::wstring& era,float length,
-    const std::filesystem::path& source_definition,std::string_view requested_form, float requested_bridge_height, TerrainPreset terrain) {
+    const std::filesystem::path& source_definition,std::string_view requested_form, float requested_bridge_height, TerrainPreset terrain,
+    bool scene_segment, std::span<const SceneRailSignal> scene_signals) {
     if (!std::isfinite(length)||length<1||length>1000) throw std::runtime_error("Rail length must be 1..1000 metres.");
     if (era!=L"default"&&era!=L"old"&&era!=L"mid"&&era!=L"late") throw std::runtime_error("Rail era must be default, old, mid or late.");
     if (requested_form!="auto"&&requested_form!="ground"&&requested_form!="surface"&&requested_form!="bridge"&&requested_form!="tunnel")
         throw std::runtime_error("Rail form must be auto, ground, bridge or tunnel.");
+    if (!scene_segment && !scene_signals.empty())
+        throw std::invalid_argument("Scene rail signals require a scene segment.");
     const std::lock_guard lock(prepare_mutex);
     reg::RegistryBuildPaths paths{std::filesystem::absolute(config_root),config_root.parent_path()/L"state",
         std::filesystem::absolute(vfx_root),std::filesystem::absolute(media_root),config_root.parent_path()/L"cache"};
@@ -783,28 +790,58 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     if (!profiles.registry) throw std::runtime_error("Rail profiles unavailable.");
     const auto definition=reg::ReadRailPreviewDefinition(paths,definition_file,source_definition,*catalogue.registry,*profiles.registry,loader);
     auto result = assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,
-        media_root, vfx_root.parent_path() / "launcher/trainmodels", length, requested_form, requested_bridge_height, false, terrain);
+        media_root, vfx_root.parent_path() / "launcher/trainmodels", length, requested_form, requested_bridge_height, false, terrain,
+        nullptr, scene_segment);
     const auto* bridge = std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
     const auto* rail = std::get_if<reg::RailDefinitionData>(&definition.domainData);
+    // Keep the selected appearance alive if a class needs its own catalogue snapshot.
+    const auto select_signals = [&](const reg::RailClassDefinition& profile) -> std::shared_ptr<const reg::CatalogueAssetEra> {
+        const auto signal_id = profile.signalModel.empty() ? configured_rail_signal_set(config_root) : profile.signalModel;
+        auto selected = catalogue.registry;
+        if (reg::NormalizeCatalogueKey(selected->SelectedSets().railSignalsId) != reg::NormalizeCatalogueKey(signal_id)) {
+            auto sets = selected->SelectedSets();
+            sets.railSignalsId = signal_id;
+            selected = reg::BuildCatalogueAssetRegistry(paths,loader,1,era,sets).registry;
+        }
+        const auto* record = selected ? selected->Find(L"rail_signals", signal_id) : nullptr;
+        const auto* signals = record ? record->ResolveAppearance() : nullptr;
+        return signals ? std::shared_ptr<const reg::CatalogueAssetEra>(selected,signals) : nullptr;
+    };
+    if (scene_segment) {
+        if (scene_signals.empty()) return result;
+        if (scene_signals.size()>4096-result.accessories.size())
+            throw std::runtime_error("Rail model count exceeds the viewer limit.");
+        const auto& profile = *rail->railClass; // The scene segment is already restricted to ground rail.
+        const auto signals = select_signals(profile);
+        if (!signals || !signals->railSignal || !signals->railSignal->model)
+            throw std::runtime_error("Regular signal unavailable for the scene railway.");
+        const auto& model = *signals->railSignal;
+        validate_preview_nmf(descriptors.asset(model.model).absolutePath);
+        const float lateral = profile.signalPostLateralMeters.value_or(2.f);
+        const float hub_y = profile.railBaseHeightMeters + profile.railProfileHeightMeters;
+        for (const auto& signal : scene_signals) {
+            if (signal.id.empty() || std::any_of(result.accessories.begin(),result.accessories.end(),
+                [&](const auto& accessory) { return accessory.id == signal.id; }))
+                throw std::invalid_argument("Missing or duplicate scene rail signal ID: " + signal.id);
+            if (!std::isfinite(signal.station) || std::abs(signal.station)>length*.5f)
+                throw std::invalid_argument("Scene rail signal lies outside the track: " + signal.id);
+            const auto prior_lights = result.lights.size();
+            append_preview_rail_signal(result, descriptors, model, signal.id.c_str(),
+                signal.red ? L"red" : L"green", signal.reverse ? -lateral : lateral, hub_y, signal.station,
+                signal.reverse ? 0.f : 180.f);
+            if (result.lights.size()==prior_lights)
+                throw std::runtime_error("Requested aspect unavailable for scene rail signal: " + signal.id);
+        }
+        return result;
+    }
+
     const bool ground_specimen = rail && !rail->tunnel && terrain == TerrainPreset::ElectricityLine;
     const bool monorail_specimen = result.elevated_guideway && std::abs(length - 200.f) < .001f && bridge &&
         reg::NormalizeCatalogueKey(bridge->railClass->internalName) == L"monorail";
     if (ground_specimen || monorail_specimen) {
         const auto& profile = ground_specimen ? *rail->railClass : *bridge->railClass;
-        const auto signal_id = profile.signalModel.empty() ? configured_rail_signal_set(config_root) : profile.signalModel;
-        // The catalogue snapshot only loads one signal set. Bind the class
-        // override for this specimen without changing other rail assets.
         try {
-            const auto select_signal = [&] {
-                if (reg::NormalizeCatalogueKey(catalogue.registry->SelectedSets().railSignalsId) ==
-                    reg::NormalizeCatalogueKey(signal_id)) return catalogue.registry;
-                auto sets = catalogue.registry->SelectedSets();
-                sets.railSignalsId = signal_id;
-                return reg::BuildCatalogueAssetRegistry(paths,loader,1,era,sets).registry;
-            };
-            const auto selected = select_signal();
-            const auto* record = selected ? selected->Find(L"rail_signals", signal_id) : nullptr;
-            const auto* signals = record ? record->ResolveAppearance() : nullptr;
+            const auto signals = select_signals(profile);
             if (signals) {
                 const float lateral = profile.signalPostLateralMeters.value_or(2.f);
                 const float hub_y = result.bridge_height + profile.railBaseHeightMeters + profile.railProfileHeightMeters;

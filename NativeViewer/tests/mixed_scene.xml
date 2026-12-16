@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scene version="1">
+  <world size="600" season="grow" timeOfDay="14:30"/>
+  <infrastructure>
+    <road id="road1" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"
+          x="0" z="0" yaw="0" length="120" era="mid"/>
+    <railway id="rail1" definition="WorldOverhaul/config/infrastructure/rails/native/rail_concrete/rail_concrete.ini"
+             x="0" z="0" yaw="90" length="120"/>
+    <crossing id="level" road="road1" railway="rail1" closed="true"/>
+    <junction id="city" type="T" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"
+              x="0" z="-102" yaw="0" length="84" trafficLights="true"/>
+    <junction id="outer" type="X" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"
+              x="0" z="102" yaw="0" length="84" trafficLights="false"/>
+  </infrastructure>
+  <buildings>
+    <building id="shop" renderConfig="media_soviet/cwc/buildings/kiosk_food_noheating/renderconfig.ini"
+              x="16" z="13" yaw="270"/>
+  </buildings>
+</scene>

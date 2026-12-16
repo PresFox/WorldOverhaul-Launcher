@@ -148,7 +148,8 @@ void check_tree_preview() {
         "$TREE\n$POSITION LEFT\n$OFFSET 0.3\n$TREE_TYPE BirchExactCase\n$DISTANCE 40\n$SIZE 1\n$GROWTH 0\n$TREE_ADD\n"
         "$TREE\n$POSITION RIGHT\n$OFFSET 0.4\n$TREE_TYPE Pine\n$TREE_HOLE_MODEL tree_hole_plain_6\n$DISTANCE 40\n$SIZE 125\n$GROWTH 1\n$TREE_ADD\n"
         "$TREE\n$POSITION CENTER\n$OFFSET -0.2\n$TREE_TYPE Oak\n$TREE_HOLE_MODEL tree_hole_native_5\n$DISTANCE 40\n$SIZE 60\n$GROWTH 0\n$TREE_ADD\n");
-    if(result.trees.size()!=15||result.accessories.size()!=15)throw std::runtime_error("Tree and surround placement counts differ.");
+    // Three rows spaced 40 m from station zero through the default 250 m road.
+    if(result.trees.size()!=21||result.accessories.size()!=21)throw std::runtime_error("Tree and surround placement counts differ.");
     std::set<std::string> ids;
     for(std::size_t i=0;i<result.trees.size();++i) {
         const auto& tree=result.trees[i];const auto& hole=result.accessories[i];
@@ -207,7 +208,19 @@ void check_traffic_preview() {
     using wo_infrastructure::registry::testing::RegistryFixture;
     RegistryFixture fixture;fixture.Assets("config/roads/custom/traffic");
     fixture.Write("media/white.dds","CPU-only white texture");
-    fixture.Write("vfx/roadmarkings/pedestrian_crossing.dds","CPU-only crossing texture");
+    // The selected junction entry now supplies the crossing material.
+    fixture.Assets("vfx/content/junctions/native_1");
+    fixture.Write("vfx/content/junctions/native_1/pedestrian_crossing.dds","CPU-only crossing texture");
+    fixture.Write("vfx/content/junctions/junctions.json",R"({"eraSupported":1,"junctions":[{
+        "id":1,"internal_name":"native","name":"fixture","asset_directory":"native_1","era":{"default":{
+        "pole_model":"primary.nmf","pole_material":"mesh.mtl","light_model":"secondary.nmf","light_material":"mesh.mtl",
+        "glow":1,"lights":[{"light":"wait","offset":[0,0,0],"emissive":"surface.dds"}],
+        "priority_main":{"pole_model":"primary.nmf","pole_material":"mesh.mtl","model":"secondary.nmf",
+            "material":"mesh.mtl","offset":[0,0,0],"rotation":[0,0,0]},
+        "priority_giveway":{"pole_model":"primary.nmf","pole_material":"mesh.mtl","model":"secondary.nmf",
+            "material":"mesh.mtl","offset":[0,0,0],"rotation":[0,0,0]},
+        "markings":[{"name":"pedestrian_crossing","texture":"pedestrian_crossing.dds"}],
+        "construction_phases":[]}}}]})");
     fixture.Write("config/core/settings.ini","eraOn=1\nold=BEFORE_1930\nmid=1930_1979\nlate=FROM_1980\n");
     auto mesh=preview_fixture_mesh();
     for(const auto* directory:{"vehicles/open_v3s","vehicles/gravel_t138","vehicles/open_avi","vehicles/bust_skd_14Tr","trains/russian_tram_t3"}) {
@@ -245,7 +258,8 @@ void check_traffic_preview() {
     };
     const auto prepare=[&](const std::string& lanes) {
         fixture.Write("config/roads/custom/traffic/traffic.ini","$INTERNAL_NAME traffic\n$NAME_STR Traffic\n$CATEGORY_ROAD_TWOWAY_SMALL\n$SUBCATEGORY_REGULAR\n$ICON icon.png\n$MAX_DRIVING_SPEED 90\n$MAX_WALKING_SPEED 80\n$FOUNDATION_SURFACE fixture_surface_1\n$ROAD_LAYOUT_START\n"+lanes+"$ROAD_LAYOUT_END\n$INSTANT_CONSTRUCTION\n");
-        return native_viewer::prepare_road_preview(fixture.root/"config",fixture.root/"config/roads/custom/traffic/traffic.ini",fixture.root/"vfx",fixture.root/"media");
+        // The density and crossing assertions below use a fixed 200 m stretch.
+        return native_viewer::prepare_road_preview(fixture.root/"config",fixture.root/"config/roads/custom/traffic/traffic.ini",fixture.root/"vfx",fixture.root/"media",L"default",200);
     };
     const auto result=prepare(lane("1.8","BOTH","PEDESTRIANS")+lane("4.6","A_TO_B","ROAD_VEHICLES")+
         lane("4.6","B_TO_A","ROAD_VEHICLES")+lane("4.6","B_TO_A","TRAMS")+lane("4.6","A_TO_B","TROLLEYBUSES")+lane("1","NONE","NONE",true));
@@ -302,7 +316,9 @@ void check_traffic_preview() {
         citizen_models.insert(object.mesh_path);citizen_materials.insert(object.material_path);
         if(std::abs(citizen_center(object)-centers[0])+.65f> .9f-.059f)throw std::runtime_error("Citizen body escaped its lane.");
     }
-    if(counts!=std::array<unsigned,5>{20,3,3,3,3}||!forward_citizen||!reverse_citizen)throw std::runtime_error("Missing road users or bidirectional citizens at the new density.");
+    // One truck per 40 m, up to two complete public transport vehicles per lane.
+    if(counts!=std::array<unsigned,5>{20,5,5,2,2}||!forward_citizen||!reverse_citizen)
+        throw std::runtime_error("Missing road users or bidirectional citizens at the new density.");
     if(citizen_models.size()!=3||citizen_materials.size()<3)throw std::runtime_error("Citizens lack different meshes and outfits.");
     std::array<std::set<std::filesystem::path>,2> truck_models;
     std::array<std::vector<float>,2> truck_stations;
@@ -312,7 +328,8 @@ void check_traffic_preview() {
     }
     std::set<std::filesystem::path> all_trucks=truck_models[0];all_trucks.insert(truck_models[1].begin(),truck_models[1].end());
     if(all_trucks.size()<2)throw std::runtime_error("Road users lack varied truck silhouettes.");
-    for(float a:truck_stations[0])for(float b:truck_stations[1])if(std::abs(a-b)<8.f)
+    // At 40 m spacing the stagger is 13 * 40/70 m between these lanes.
+    for(float a:truck_stations[0])for(float b:truck_stations[1])if(std::abs(a-b)<13.f*40.f/70.f-.001f)
         throw std::runtime_error("Adjacent lane examples form side-by-side rows.");
     unsigned arrow_layers=0;
     for(const auto& arrows:result.layers)if(arrows.id.starts_with("road_direction_lane_")) {
@@ -341,9 +358,12 @@ void check_traffic_preview() {
         }
         if(marks!=4)throw std::runtime_error("Crosswalk paint must cover both travel lanes at both stations.");
         for(const auto& object:crossing.accessories)if(object.id.starts_with("road_traffic_")) {
-            ++stopped;const float sign=object.yaw_degrees==0?1.f:-1.f;
+            const float sign=object.yaw_degrees==0?1.f:-1.f;
             const auto station=*std::min_element(crossing.crossing_stations.begin(),crossing.crossing_stations.end(),[&](float a,float b){return std::abs(object.z-a)<std::abs(object.z-b);});
             const float front=object.z+sign*2.f;
+            // The preview also places distributed traffic away from the stop lines.
+            if(std::abs(station-front)>crossing.crossing_width*.5f+2.f)continue;
+            ++stopped;
             if(std::abs((station-front)*sign-(crossing.crossing_width*.5f+1.2f))>1e-3f)
                 throw std::runtime_error("Vehicle nose is not waiting before its crossing in the lane's travel direction.");
         }
@@ -378,7 +398,7 @@ void check_traffic_preview() {
         ++shared_people;if(std::abs(citizen_center(object))<1.58f)throw std::runtime_error("Shared-lane citizens overlap the vehicle center.");
     }
     for(const auto& object:shared.accessories)if(object.id.find("truck")!=std::string::npos)++shared_cars;
-    if(shared_people!=20||shared_cars!=2)throw std::runtime_error("Shared-lane preview lost an allowed road-user kind.");
+    if(shared_people!=20||shared_cars!=5)throw std::runtime_error("Shared-lane preview lost an allowed road-user kind.");
     const auto paired_shared=prepare(lane("4.6","B_TO_A","ROAD_VEHICLES PEDESTRIANS")+lane("4.6","A_TO_B","ROAD_VEHICLES PEDESTRIANS"));
     std::array<unsigned,2> outer_people{};std::array<bool,2> outer_forward{},outer_reverse{};
     check_crowd(paired_shared);
@@ -530,6 +550,8 @@ void add_seasonal_fixture_props(const wo_infrastructure::registry::testing::Regi
     catalogue.insert(end,records);
     fixture.Write("vfx/content/props/props.json",catalogue);
 }
+// Each fixture prop starts at station zero and repeats every 10 m, including the end.
+std::size_t prop_count(float length) {return 1+static_cast<std::size_t>(length/10.f);}
 void check_seasonal_accessories(const native_viewer::RoadPreviewData& result,const std::wstring& era) {
     std::size_t seasonal_count=0,normal_count=0;
     for(const auto& object:result.accessories) {
@@ -550,7 +572,8 @@ void check_seasonal_accessories(const native_viewer::RoadPreviewData& result,con
         if(object.material_path!=variants[1])throw std::runtime_error("Seasonal preview does not initially use harvest.");
         ++seasonal_count;
     }
-    if(seasonal_count!=40||normal_count!=20)throw std::runtime_error("Seasonal/nonseasonal fixture placement counts changed.");
+    if(seasonal_count!=2*prop_count(result.length)||normal_count!=prop_count(result.length))
+        throw std::runtime_error("Seasonal/nonseasonal fixture placement counts changed.");
 }
 }
 int wmain(int argc,wchar_t** argv) {
@@ -584,9 +607,11 @@ int wmain(int argc,wchar_t** argv) {
     try {
         auto result=native_viewer::prepare_road_preview(argv[1],argv[2],argv[3],argv[4],L"default",
             native_viewer::default_road_length_meters,argc==6?std::filesystem::path(argv[5]):std::filesystem::path{});
-        if(result.length!=native_viewer::default_road_length_meters)throw std::runtime_error("Road preview default length is not 200m.");
+        if(result.length!=250.f)throw std::runtime_error("Road preview default length is not 250m.");
         if(result.layers.empty() || !(result.width>0)) throw std::runtime_error("Missing road surfaces.");
-        if(fixture && (result.layers.size()!=2 || result.accessories.size()!=60 || result.width!=4)) throw std::runtime_error("Fixture geometry/spacing changed at the 200m default length.");
+        if(fixture && (result.layers.size()!=2 || result.accessories.size()!=3*prop_count(result.length) || result.width!=4))
+            throw std::runtime_error("Fixture geometry/spacing changed: layers="+std::to_string(result.layers.size())+
+                " accessories="+std::to_string(result.accessories.size())+" width="+std::to_string(result.width));
         if(fixture) {
             check_surface_uv_preview();
             check_footpath_preview();

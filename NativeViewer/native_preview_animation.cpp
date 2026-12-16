@@ -20,6 +20,7 @@ constexpr std::size_t clip_header_bytes = 32;
 constexpr std::size_t max_clip_bytes = 256 * 1024 * 1024;
 constexpr unsigned max_tracks = 32767;
 constexpr std::int16_t max_draw_bones = 24;
+constexpr std::int16_t max_worker_draw_bones = 72;
 
 template<class T>
 T read_value(const void* data, std::size_t offset) {
@@ -74,7 +75,7 @@ NativeClip read_clip(const std::filesystem::path& path) {
     return clip;
 }
 
-void validate_binding(void* mesh, const NativeClip& clip) {
+void validate_binding(void* mesh, const NativeClip& clip, bool worker_skin) {
     // Loaded 1.2.0.9 C3D_MESH node table and animated draw group's palette.
     // The animation loader allocates by track count but indexes by mesh node.
     constexpr std::size_t mesh_node_count = 0x44, mesh_nodes = 0x58, node_stride = 0xf8;
@@ -114,8 +115,9 @@ void validate_binding(void* mesh, const NativeClip& clip) {
             const auto* group = groups + group_index * group_stride;
             const auto palette_count = read_value<std::int16_t>(group, group_palette_count);
             const auto* palette = read_value<const std::uint16_t*>(group, group_palette);
-            if (palette_count <= 0 || palette_count > max_draw_bones || !palette)
-                throw std::invalid_argument("Animated NMF draw group needs a native skin palette of 1..24 bones");
+            if (palette_count <= 0 || palette_count > (worker_skin ? max_worker_draw_bones : max_draw_bones) || !palette)
+                throw std::invalid_argument(worker_skin ? "Worker NMF draw group needs a native skin palette of 1..72 bones"
+                    : "Animated NMF draw group needs a native skin palette of 1..24 bones");
             for (int bone = 0; bone < palette_count; ++bone) {
                 if (palette[bone] >= count || !matched[palette[bone]])
                     throw std::invalid_argument("Animated NMF skin palette references a bone without a matching NAF track");
@@ -167,14 +169,17 @@ Fn shader_method(void* shader, std::size_t byte_offset) {
 
 NativePreviewAnimation::NativePreviewAnimation(EngineHost& host, void* private_mesh,
                                                const std::filesystem::path& naf,
-                                               SceneVector position, SceneVector rotation)
-    : host_(host), mesh_(private_mesh), destroy_(host.resolve<MeshDestroy>("?Destroy@C3D_MESH@@QEAAXXZ")) {
+                                               SceneVector position, SceneVector rotation, float scale, bool worker_skin)
+    : host_(host), mesh_(private_mesh), destroy_(host.resolve<MeshDestroy>("?Destroy@C3D_MESH@@QEAAXXZ")),
+      scale_(scale), worker_skin_(worker_skin) {
     if (!mesh_) throw std::invalid_argument("Animation requires a private loaded NMF");
     try {
         if (!finite(position) || !finite(rotation))
             throw std::invalid_argument("Animation position and rotation must be finite");
+        if (!std::isfinite(scale_) || scale_ <= 0.f)
+            throw std::invalid_argument("Animation scale must be finite and positive");
         auto clip = read_clip(naf);
-        validate_binding(mesh_, clip);
+        validate_binding(mesh_, clip, worker_skin_);
         host_.resolve<void* (*)(void*)>("??0C3D_NODE@@QEAA@XZ")(node_.data());
         transform_ = host_.resolve<NodeTransform>("?CreateFromPositionRotationScale@C3D_NODE@@QEAAXVC3DVECTOR3@@00@Z");
         set_transform(position, rotation);
@@ -199,7 +204,7 @@ NativePreviewAnimation::~NativePreviewAnimation() {
 void NativePreviewAnimation::set_transform(SceneVector position, SceneVector rotation) {
     alignas(16) const SceneVector at = position;
     alignas(16) const SceneVector angles = rotation;
-    alignas(16) const SceneVector scale{1, 1, 1};
+    alignas(16) const SceneVector scale{scale_, scale_, scale_};
     transform_(node_.data(), &at, &angles, &scale);
 }
 
@@ -246,18 +251,31 @@ void NativePreviewAnimation::draw(void* shader, const PreviewTime& time) const {
         "?RenderAnimation@C3D_MESH@@QEAAXHMH_N0PEAV1@MHHM0M@Z");
     host_.resolve<void (*)(void*, void*, const char*)>(
         "?RenderingSetShaderPair@C3D_MIDDLEPOINT@@QEAAXPEAVC3DAPI_SHADERS@@PEBD@Z")
-        (middlepoint, shader, "BumpAnim");
+        (middlepoint, shader, worker_skin_ ? "BumpAnimWorker" : "BumpAnim");
     host_.resolve<Void>("?RenderingSetLightingConstants@C3D_MIDDLEPOINT@@QEAAXXZ")(middlepoint);
+    if (worker_skin_) {
+        // The game uses ScaleFactorWorker for screen-size adjustment. Keep
+        // it at one, since this preview already scales the scene node.
+        const auto scale_handle = shader_method<const char* (*)(void*, const char*)>(shader, 0x50)
+            (shader, "ScaleFactorWorker");
+        if (!scale_handle) throw std::runtime_error("C3D BumpAnimWorker has no ScaleFactorWorker parameter");
+        host_.resolve<void (*)(void*, const char*, float)>("?ShaderSetFloat@C3D_MIDDLEPOINT@@QEAAXPEBDM@Z")
+            (middlepoint, scale_handle, 1.f);
+        host_.resolve<Void>("?RenderingSetDefaultMaterial@C3D_MIDDLEPOINT@@QEAAXXZ")(middlepoint);
+    }
     const auto passes = shader_method<unsigned (*)(void*)>(shader, 0x30)(shader);
     const auto sample = frame(time);
     for (unsigned pass = 0; pass < passes; ++pass) {
         shader_method<void (*)(void*, unsigned, int)>(shader, 0x40)(shader, pass, -1);
         set_node(middlepoint, node_.data(), true, true, false, 0.f);
-        render(mesh_, 0, sample, 0, true, false, nullptr, 0.f, -1, 0, 0.f, false, -1.f);
+        // The worker draw uses native default material parameters and the
+        // 72-bone mWorldMatrixArray_2 palette instead of mWorldMatrixArray.
+        render(mesh_, 0, sample, 0, true, worker_skin_, nullptr, 0.f, -1, 0, 0.f, worker_skin_, -1.f);
         shader_method<Void>(shader, 0x48)(shader);
     }
     shader_method<Void>(shader, 0x38)(shader);
-    if (!passes) throw std::runtime_error("C3D BumpAnim has no render passes");
+    if (!passes) throw std::runtime_error(worker_skin_ ? "C3D BumpAnimWorker has no render passes"
+        : "C3D BumpAnim has no render passes");
 }
 
 } // namespace native_viewer

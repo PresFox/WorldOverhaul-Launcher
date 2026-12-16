@@ -45,7 +45,8 @@ public:
     void remove(const std::string& id);
     std::vector<BillboardState> entries() const;
     void draw(void* native_camera, void* native_lighting = nullptr, float darkness = 1,
-              const ParticleDepth& depth = {}, bool hide_static_vehicles = false);
+              const ParticleDepth& depth = {}, bool hide_static_vehicles = false,
+              const std::vector<BillboardState>& indicators = {}, double scene_seconds = -1);
     std::vector<BillboardHit> pick(SceneVector origin,SceneVector direction,void* native_camera) const;
 private:
     struct Impl;

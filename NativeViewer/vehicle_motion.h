@@ -3,9 +3,12 @@
 #include "vehicle_motion_script.h"
 #include "preview_running_gear.h"
 #include "preview_sound_profile.h"
+#include "road_preview.h"
+#include "traffic_flow.h"
 
 namespace native_viewer {
-struct PreviewRoute;
+struct SceneVehicle;
+struct BillboardState;
 class PreviewEffects;
 
 struct MotionPlacement {
@@ -39,6 +42,16 @@ public:
     ModelBounds bounds() const;
     const PreviewSoundProfile& profile() const { return profile_; }
     const std::vector<MotionBody>& bodies() const { return bodies_; }
+    // The first actor owns the preview sound and animation channel.
+    static std::unique_ptr<VehicleMotion> traffic(std::span<const SceneVehicle> users,
+        const std::filesystem::path& media,std::span<const PreviewRoute> routes,bool mute);
+    template<class F> void each_body(F&& visit) const {
+        std::size_t index{};
+        for(const auto& body:bodies_)visit(index++,body);
+        for(const auto& other:others_)for(const auto& body:other->bodies_)visit(index++,body);
+    }
+    void indicators(std::vector<BillboardState>& lights) const;
+    updater::Json traffic_status() const;
     void bind(PreviewEffects& effects);
     void select_sound(const std::string& role,std::optional<float> volume);
     void update(const PreviewTime& time,PreviewEffects& effects);
@@ -49,6 +62,13 @@ private:
     void add_cargo(const std::filesystem::path& media);
     void update_sound(PreviewEffects& effects,const PreviewTime& time);
     std::string route_,role_,active_role_;
+    std::string id_,stop_,waiting_for_;
+    std::vector<PreviewTurn> turns_;
+    std::shared_ptr<const TrafficFlow> flow_;
+    std::size_t user_index_{};
+    std::vector<std::unique_ptr<VehicleMotion>> others_;
+    int indicator_{};
+    bool flashing_{};
     const VehicleMotionScript& lead() const { return *bodies_.front().definition; }
     std::string animation_role_,cargo_;
     float fill_{};

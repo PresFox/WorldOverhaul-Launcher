@@ -87,6 +87,9 @@ set(RAIL_PREVIEW_SOURCES rail_preview.cpp rail_structure_preview.cpp bridge_prev
   ${ROAD_PREVIEW_ROOT}/builder/roads/structure_records.cpp)
 add_executable(WorldOverhaulNativeViewer WIN32 main.cpp frame_stream.cpp footpath_photo.cpp road_layer.cpp orbit_cursor.cpp ${ROAD_PREVIEW_SOURCES} ${RAIL_PREVIEW_SOURCES} ${TREE_CATALOGUE_SOURCES} billboard_layer.cpp camera_controller.cpp engine_host.cpp native_shadow.cpp native_water.cpp terrain_cache.cpp terrain_preset.cpp terrain_scene.cpp command_server.cpp ../InjectorUpdater/src/json.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE ${ENHANCED_VISUALS_SOURCES} terrain_border.cpp road_comparison.cpp surface_sheet_capture.cpp surface_sheet_model.cpp surface_sheet_image.cpp surface_sheet_texture.cpp capture_png.cpp)
+target_sources(WorldOverhaulNativeViewer PRIVATE scene_file.cpp scene_building.cpp scene_crossing.cpp
+  scene_crossing_surface.cpp scene_routes.cpp mixed_scene.cpp traffic_flow.cpp scene_citizen.cpp)
+target_link_libraries(WorldOverhaulNativeViewer PRIVATE xmllite)
 target_sources(WorldOverhaulNativeViewer PRIVATE preview_effects.cpp native_preview_animation.cpp
   native_preview_particles.cpp native_preview_audio.cpp preview_sound_profile.cpp
   vehicle_motion.cpp vehicle_motion_script.cpp vehicle_cargo.cpp vehicle_trainset.cpp)
@@ -108,6 +111,19 @@ target_link_libraries(WorldOverhaulNativeViewer PRIVATE user32 shell32 ole32 gdi
 
 include(CTest)
 if(BUILD_TESTING)
+  foreach(part IN ITEMS scene_file scene_building scene_crossing scene_crossing_surface scene_routes traffic_flow)
+    set(target native_viewer_${part}_tests)
+    add_executable(${target} tests/${part}_test.cpp ${part}.cpp)
+    target_include_directories(${target} PRIVATE .)
+    target_compile_features(${target} PRIVATE cxx_std_20)
+    target_compile_definitions(${target} PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(${target} PRIVATE /UNDEBUG /utf-8 /Gy)
+    set_target_properties(${target} PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    add_test(NAME native_viewer_${part} COMMAND ${target})
+  endforeach()
+  target_link_libraries(native_viewer_scene_crossing_tests PRIVATE launcher_content)
+  target_link_options(native_viewer_scene_crossing_tests PRIVATE /OPT:REF)
+  target_link_libraries(native_viewer_scene_file_tests PRIVATE xmllite shlwapi)
   add_executable(native_viewer_core_effects_tests tests/core_effects_test.cpp core_effects.cpp)
   target_include_directories(native_viewer_core_effects_tests PRIVATE .)
   target_compile_features(native_viewer_core_effects_tests PRIVATE cxx_std_20)
@@ -273,10 +289,16 @@ target_compile_definitions(native_viewer_junction_controls_tests PRIVATE UNICODE
 target_compile_options(native_viewer_junction_controls_tests PRIVATE /UNDEBUG /utf-8)
 add_test(NAME native_viewer_junction_controls COMMAND native_viewer_junction_controls_tests)
 
-add_executable(native_viewer_citizen_tests tests/citizen_preview_test.cpp citizen_preview.cpp
+set(CITIZEN_SOURCES citizen_preview.cpp
   ${TREE_CATALOGUE_ROOT}/citizens/looks_data.cpp ${TREE_CATALOGUE_ROOT}/citizens/looks_pick.cpp
   ${TREE_CATALOGUE_ROOT}/citizens/rig_check.cpp ${TREE_CATALOGUE_ROOT}/json.cpp
   ${TREE_CATALOGUE_ROOT}/assets/asset_paths.cpp)
+add_executable(native_viewer_scene_citizen_tests tests/scene_citizen_test.cpp scene_citizen.cpp ${CITIZEN_SOURCES})
+target_include_directories(native_viewer_scene_citizen_tests PRIVATE . ${TREE_CATALOGUE_ROOT})
+target_compile_features(native_viewer_scene_citizen_tests PRIVATE cxx_std_20)
+target_compile_options(native_viewer_scene_citizen_tests PRIVATE /Gy /utf-8)
+target_link_options(native_viewer_scene_citizen_tests PRIVATE /OPT:REF)
+add_executable(native_viewer_citizen_tests tests/citizen_preview_test.cpp ${CITIZEN_SOURCES})
 target_include_directories(native_viewer_citizen_tests PRIVATE . ${TREE_CATALOGUE_ROOT})
 target_compile_features(native_viewer_citizen_tests PRIVATE cxx_std_20)
 target_compile_options(native_viewer_citizen_tests PRIVATE /Gy /utf-8)
@@ -304,6 +326,8 @@ if(NATIVE_VIEWER_TEST_GAME_ROOT)
   endif()
   add_test(NAME native_viewer_citizens COMMAND native_viewer_citizen_tests
     "${NATIVE_VIEWER_TEST_GAME_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/citizen-test-fixture")
+  add_test(NAME native_viewer_scene_citizens COMMAND native_viewer_scene_citizen_tests
+      "${NATIVE_VIEWER_TEST_GAME_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/scene-citizen-test-fixture")
   add_test(NAME native_viewer_tree_catalogue COMMAND native_viewer_tree_catalogue_tests "${NATIVE_VIEWER_TEST_GAME_ROOT}")
   add_test(NAME native_viewer_vehicle_catalogue COMMAND native_viewer_vehicle_tests "${NATIVE_VIEWER_TEST_GAME_ROOT}")
 else()
