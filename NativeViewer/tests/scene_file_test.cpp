@@ -1,4 +1,6 @@
 #include "scene_file.h"
+#include "scene_curve.h"
+#include "rail_preview_course.h"
 #include <cassert>
 #include <chrono>
 #include <fstream>
@@ -42,10 +44,54 @@ int main() {
     assert(!other.particles&&!other.animation&&other.volume==.4f&&other.sound_role=="off");
     assert(s.segments.size()==3&&s.segments[0].definition==game/"WorldOverhaul/rail.ini");
     assert(s.segments[1].definition==path.parent_path()/"street.ini"&&s.segments[2].traffic_lights);
+    assert(s.segments[0].curve==0&&s.segments[1].curve==0&&s.segments[2].curve==0);
     assert(s.buildings[0].config==path.parent_path()/"one & two/renderconfig.ini");
     auto& c=s.crossings.at(0);
     assert(c.closed&&std::abs(c.at.x+4)<.001f&&std::abs(c.at.z-2)<.001f&&c.at.yaw==90);
     assert(std::abs(c.road_station+10)<.001f&&std::abs(c.rail_station+9)<.001f);
+    auto curved=parse("<scene><world/><infrastructure><road id='r' definition='r' length='100' curve='90'/><railway id='t' definition='t' length='100' radius='63.661977'/></infrastructure></scene>");
+    assert(curved.segments.size()==2&&std::abs(curved.segments[0].curve-90)<.001f);
+    assert(std::abs(curved.segments[1].curve-90)<.001f);
+    auto chain=parse(R"(<scene><world/><infrastructure>
+        <road id="exit" definition="r" after="bend" length="40"/>
+        <road id="entry" definition="r" length="40" z="-20"/>
+        <road id="bend" definition="r" length="157.0796327" curve="90" after="entry"/>
+    </infrastructure></scene>)");
+    const auto& end=chain.segments[0].at;
+    assert(std::abs(end.x-120)<.001f&&std::abs(end.z-100)<.001f&&end.yaw==90);
+    assert(std::abs(chain.segments[0].chain_start-197.07963)<.001&&chain.segments[0].first_length==40);
+    const RailPreviewCourse left({-50,0,50},100,-90);
+    const auto quarter=left.at(25);
+    assert(std::abs(quarter.yaw+std::numbers::pi_v<float>/8)<.00001f);
+    assert(std::abs(quarter.x+4.84598f)<.001f&&std::abs(quarter.z-24.36238f)<.001f);
+    assert(std::abs(scene_curve_frame(400,.001f,200).x-.00087266f)<.000001f);
+    assert(scene_curve_intervals(25,90,1.5f,3)>=90);
+    try { (void)scene_curve_intervals(10,180,1.f,4); assert(false); }
+    catch(const std::invalid_argument&) {}
+    reject("<scene><world/><infrastructure><road id='r' definition='r' after='missing'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='a' definition='r' after='b'/><road id='b' definition='r' after='a'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='a' definition='r'/><railway id='b' definition='t' after='a'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='a' definition='r'/><road id='b' definition='r' x='0' after='a'/></infrastructure></scene>");
+    assert(parse("<scene><world/><infrastructure><road id='r' definition='r' length='100' radius='-63.661977'/></infrastructure></scene>").segments[0].curve<0);
+    reject("<scene><world/><infrastructure><road id='r' definition='r' curve='181'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='r' definition='r' curve='nan'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='r' definition='r' radius='0'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='r' definition='r' radius='inf'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='r' definition='r' radius='10'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='r' definition='r' curve='10' radius='572.96'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><junction id='j' definition='j' type='T' curve='10'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><junction id='j' definition='j' type='T' radius='100'/></infrastructure></scene>");
+    reject("<scene><world size='64'/><infrastructure><road id='r' definition='r' x='-32.1' length='100' curve='180'/></infrastructure></scene>");
+    // Both endpoints and the midpoint fit. The leftmost point, 30 degrees
+    // before the midpoint of the semicircle, just crosses the edge.
+    reject("<scene><world size='100'/><infrastructure><road id='r' definition='r' x='-46' yaw='30' length='100' curve='180'/></infrastructure></scene>");
+    assert(parse("<scene><world size='100'/><infrastructure><road id='r' definition='r' x='-45' yaw='30' length='100' curve='180'/></infrastructure></scene>").segments.size()==1);
+    try {
+        parse("<scene><world/><infrastructure><road id='r' definition='r' curve='10'/><railway id='t' definition='t'/><crossing id='c' road='r' railway='t'/></infrastructure></scene>");
+        assert(false);
+    } catch(const std::invalid_argument& error) {
+        assert(std::string(error.what()).find("put a straight segment at the crossing")!=std::string::npos);
+    }
     assert(parse("<scene><world timeOfDay='5.125'/></scene>").hour==5.125f);
     reject("<scene><world/></scene><scene/>");
     reject("<scene><world/>");

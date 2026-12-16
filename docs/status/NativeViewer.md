@@ -1,5 +1,31 @@
 # NativeViewer status
 
+## Curved roads and railways (16 December 2026)
+
+[Scene guide](../native-viewer-scenes.md#join-straight-sections-and-bends) ·
+[S-bend example](../../NativeViewer/tests/curved_scene.xml)
+
+Road and ground rail sections now take a signed circular sweep or radius.
+`after` joins successive sections by position and heading. Vehicles follow
+the rendered lanes and track in either direction. A rail signal uses the
+track tangent and the distance from the midpoint along the arc. Connected
+sections share a coincident mast and carry sleeper spacing across joins.
+Junctions and perpendicular level crossings still use straight sections.
+
+The RelWithDebInfo build passed 20 focused CTests and four installed-data
+checks. Hidden C3D runs against gameDev verified S-bends in both directions,
+the 2 m stop before red, passage on green, replay and a rotated 120° curve
+with a straight exit. Both road and rail joins were within 1 mm and the
+concrete sleepers kept their 0.83 m spacing. The tight test raised the
+expected warning for a radius below 40 m. Traffic, mixed scene and
+single-vehicle motion checks passed as well.
+
+Evidence under `build/native-viewer/checks/scenes` is in `curved-scene-9afc8zny`,
+`traffic-sy6q5jpt`, `mixed-scene-czy4_pk_` and `motion-an1yev1i`.
+The installed viewer produced `installed-bends-0dbd5910.png`. Its SHA-256 is
+`8016AD9699B51135F11C20E32C693C34BAAAEBD7A18CFAC68ED1D610959B36C4`.
+No game launch.
+
 ## Core shader compatibility (16 December 2026)
 
 NativeViewer checks each of Core's seven composed receivers and the staged
@@ -29,7 +55,7 @@ closed level crossings, rail signals and queues. Turn lamps and walking
 citizens follow the playback clock. Era, season and seed select each citizen's
 model and skin from the installed catalogue.
 
-The current scope is flat terrain, straight road and ground rail sections,
+The current scope is flat terrain, straight or curved roads and ground rails,
 perpendicular crossings, fixed signal and barrier states and straight citizen
 walks. The traffic solver covers ten minutes. Each of up to 24 vehicles
 has independent movement animation, up to 16 emitters and one spatial sound

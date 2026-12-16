@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scene version="1">
+  <world size="1000" season="grow" timeOfDay="15:20"/>
+  <infrastructure>
+    <!-- Each 140 m, 65 degree arc has R=123.406 m. The second arc starts
+         at the first one's endpoint and follows its outgoing tangent. -->
+    <road id="road_in" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"
+          x="-20" z="0" yaw="0" length="140" curve="65" era="mid"/>
+    <road id="road_out" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"
+          after="road_in" length="140" curve="-65" era="mid"/>
+
+    <railway id="rail_in" definition="WorldOverhaul/config/infrastructure/rails/native/rail_eletric/rail_eletric.ini"
+             x="20" z="0" yaw="0" length="140" curve="65"/>
+    <railway id="rail_out" definition="WorldOverhaul/config/infrastructure/rails/native/rail_eletric/rail_eletric.ini"
+             after="rail_in" length="140" radius="-123.406294"/>
+    <signal id="curve_signal" railway="rail_in" station="22" aspect="red"/>
+  </infrastructure>
+  <vehicles>
+    <vehicle id="road_kmz" from="road_in" to="road_out"
+             script="media_soviet/vehicles/covered_kmz_5320/script.ini" speedKmh="24" volume="0"/>
+    <vehicle id="rail_br80" from="rail_in" to="rail_out"
+             script="media_soviet/dlc3/vehicles/br80/script.ini" speedKmh="32" volume="0"/>
+  </vehicles>
+</scene>

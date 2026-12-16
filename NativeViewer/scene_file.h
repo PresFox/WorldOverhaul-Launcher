@@ -19,6 +19,10 @@ struct SceneSegment {
     std::wstring era;
     bool traffic_lights{};
     std::string green{"main"};
+    float curve{}; // signed total degrees across the segment
+    std::string after; // Start at the referenced segment's positive end.
+    double chain_start{}; // Metres from the beginning of a connected run.
+    float first_length{}; // Preserve the first section's sampling origin.
 };
 struct SceneSignal {
     std::string id,railway;

@@ -1,4 +1,5 @@
 #pragma once
+#include "scene_curve.h"
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -15,6 +16,12 @@ struct RailPreviewCourse {
     struct Frame { float station{},x{},z{},yaw{}; };
     std::vector<Frame> samples;
     bool curved{};
+    float scene_length{}, scene_curve{};
+    RailPreviewCourse(const std::vector<float>& stations,float length,float sweep)
+        :curved(sweep!=0),scene_length(length),scene_curve(sweep) {
+        samples.reserve(stations.size());
+        for(float station:stations)samples.push_back(scene_at(station));
+    }
     RailPreviewCourse(const std::vector<float>& stations,float radius):curved(radius>0) {
         samples.reserve(stations.size());
         for(float station:stations) {
@@ -24,6 +31,7 @@ struct RailPreviewCourse {
         }
     }
     Frame at(float station)const {
+        if(scene_curve!=0)return scene_at(station);
         auto next=std::upper_bound(samples.begin(),samples.end(),station,
             [](float value,const Frame& frame){return value<frame.station;});
         if(next==samples.begin())next=std::next(samples.begin());
@@ -31,6 +39,11 @@ struct RailPreviewCourse {
         const auto& a=*std::prev(next);const auto& b=*next;
         const float t=(station-a.station)/(b.station-a.station);
         return {station,std::lerp(a.x,b.x,t),std::lerp(a.z,b.z,t),std::lerp(a.yaw,b.yaw,t)};
+    }
+private:
+    Frame scene_at(float station)const {
+        const auto frame=scene_curve_frame(scene_length,scene_curve,station);
+        return {station,frame.x,frame.z,frame.yaw};
     }
 };
 }

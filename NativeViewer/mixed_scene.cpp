@@ -41,6 +41,7 @@ void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,c
         out.layers.push_back(std::move(layer));
     }
     for(auto& a:part.accessories) {
+        const bool mast=part.rail_scene&&a.id.starts_with("rail_mast_");
         a.id=prefix+a.id;
         t.place(a.x,a.z);
         if(a.roll_degrees==0)a.yaw_degrees+=placement.yaw;
@@ -48,6 +49,13 @@ void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,c
             auto angles=orientation::world_rotation(SceneVector{a.pitch_degrees,a.yaw_degrees,a.roll_degrees},placement.yaw*radians);
             a.pitch_degrees=angles.x;a.yaw_degrees=angles.y;a.roll_degrees=angles.z;
         }
+        // The rail planner puts a mast at both ends of each piece. A shared
+        // support must be drawn once, while both adjoining wire spans remain.
+        if(mast&&std::ranges::any_of(out.accessories,[&](const RoadPreviewAccessory& other) {
+            return std::abs(a.x-other.x)<.001f&&std::abs(a.z-other.z)<.001f&&std::abs(a.y-other.y)<.001f&&
+                std::abs(std::remainder(a.yaw_degrees-other.yaw_degrees,360.f))<.01f&&
+                other.id.find(":rail_mast_")!=std::string::npos&&a.mesh_path==other.mesh_path&&a.material_path==other.material_path;
+        }))continue;
         out.accessories.push_back(std::move(a));
     }
     for(auto& l:part.lights) {
@@ -65,11 +73,23 @@ void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,c
     for(auto& diagnostic:part.diagnostics)out.diagnostics.push_back(prefix+" "+diagnostic);
 }
 
-double station_distance(const PreviewRoute& route,float station) {
+double station_distance(const PreviewRoute& route,float station,float arc_length=0) {
     double distance{};
+    // On a bend Z is no longer a station. Rail samples divide the authored
+    // length uniformly. Map the station to the matching chord, in travel order.
+    double target{};
+    if(arc_length>0) {
+        const bool reverse=route.points.front()[2]>route.points.back()[2];
+        target=(.5+(reverse?-station:station)/double(arc_length))*(route.points.size()-1);
+    }
     for(std::size_t i=1;i<route.points.size();++i) {
         const auto& a=route.points[i-1];const auto& b=route.points[i];
         double length=std::hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+        if(arc_length>0) {
+            if(target<=i)return distance+length*(target-(i-1));
+            distance+=length;
+            continue;
+        }
         if(a[2]!=b[2]&&station>=std::min(a[2],b[2])&&station<=std::max(a[2],b[2]))
             return distance+length*(station-a[2])/(b[2]-a[2]);
         distance+=length;
@@ -92,7 +112,7 @@ void controls(RoadPreviewData& part,const SceneSegment& segment,const SceneFile&
         if(rail) {
             bool reverse=route.points.front()[2]>route.points.back()[2];
             for(const auto& signal:file.signals)if(signal.railway==segment.id&&signal.red&&signal.reverse==reverse) {
-                auto d=station_distance(route,signal.station);
+                auto d=station_distance(route,signal.station,segment.curve!=0?segment.length:0);
                 if(d>=0)route.stops.push_back({signal.id,std::max(0.,d-2.)});
             }
         }else for(const auto& crossing:file.crossings)if(crossing.road==segment.id&&crossing.closed) {
@@ -118,13 +138,15 @@ MixedScene prepare_mixed_scene(const fs::path& file,const fs::path& game,const f
             std::vector<SceneRailSignal> signals;
             for(const auto& light:plan.signals)if(light.railway==segment.id)
                 signals.push_back({light.id,light.station,light.red,light.reverse});
+            const SceneRailOptions options{signals,segment.curve,segment.chain_start,segment.first_length};
             piece=prepare_rail_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},"ground",6.f,
-                                       TerrainPreset::Flat,true,signals);
+                                       TerrainPreset::Flat,&options);
         }else{
             const auto kind=segment.kind==SceneSegmentKind::Tee?RoadPreviewScene::Tee:
-                            segment.kind==SceneSegmentKind::Cross?RoadPreviewScene::Cross:RoadPreviewScene::Straight;
+                            segment.kind==SceneSegmentKind::Cross?RoadPreviewScene::Cross:
+                            segment.curve!=0?RoadPreviewScene::Curve:RoadPreviewScene::Straight;
             piece=prepare_road_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},false,{},
-                                       {kind,segment.traffic_lights,segment.green});
+                                       {kind,segment.traffic_lights,segment.green,segment.curve});
         }
         models+=piece.accessories.size();
         for(const auto& layer:piece.layers)indices+=layer.indices.size();

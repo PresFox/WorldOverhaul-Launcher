@@ -144,11 +144,12 @@ struct RoadPreviewData {
 void append_lane_direction_preview(RoadPreviewData& result,
     const wo_infrastructure::registry::LaneDefinition& lane,std::size_t lane_index,
     const std::filesystem::path& media_root);
-enum class RoadPreviewScene { Editor, Straight, Tee, Cross };
+enum class RoadPreviewScene { Editor, Straight, Tee, Cross, Curve };
 struct RoadPreviewSceneOptions {
     RoadPreviewScene scene{RoadPreviewScene::Editor};
     bool traffic_lights{};
     std::string green{"main"};  // "main", "side", or "none" for all red.
+    float curve{}; // Signed sweep in degrees, only for a curved scene segment.
 };
 // CPU-only production catalogue/parser and road geometry. Absolute input roots;
 // no identity ledger writes, native allocations, game process or GPU required.

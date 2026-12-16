@@ -16,6 +16,15 @@ train. At 18 seconds a truck turns left at the T junction while another waits
 on the side street. [A second example](../NativeViewer/tests/mixed_scene.xml)
 shows both junction shapes without traffic.
 
+The [S-bend example](../NativeViewer/tests/curved_scene.xml) runs a truck
+and a steam locomotive along two 140 m curves each. The camera starts
+11 seconds into playback, as the train approaches a red signal. Omit
+`--startup` and its file to play from the beginning with a wider view.
+
+```powershell
+& $viewer --game-root $game --scene .\NativeViewer\tests\curved_scene.xml --startup .\NativeViewer\tests\curved_scene_camera.jsonl
+```
+
 ## Start with a citizen
 
 ```xml
@@ -53,7 +62,7 @@ with `yaw` in degrees from +Z towards +X. Position and yaw default to zero.
 
 | Item | How to place it |
 | --- | --- |
-| `road`, `railway` | Use `definition` for the infrastructure INI. Each segment has its own `era`, centre `x` and `z`, `yaw` and `length` (1–1,000 m, default 100). |
+| `road`, `railway` | Use `definition` for the road or ground rail INI. Each segment has its own `era` and `length` (1–1,000 m, default 100). Position it by midpoint and heading or use `after`. Add `curve` or `radius` for a bend. |
 | `junction` | Set `type="T"` or `type="X"` and give one road definition for all arms. Length is the full through span, at least 40 m. Each arm ends half that length from the centre. The T's side arm points towards local −X. |
 | `crossing` | Reference a straight `road` and `railway` by ID. They must intersect at right angles. The viewer fits the pavement and places two posts and barriers. Use `set` for a crossing catalogue ID or omit it for the installed selection. `closed="true"` lowers the barriers, flashes the lamps and stops road traffic. |
 | `signal` | Reference a `railway` ID. Set `station` in metres from the midpoint along the track, negative towards the start. Use `aspect="red"` (default) or `green`. Set `reverse="true"` for traffic running towards the start. |
@@ -67,6 +76,40 @@ Put buildings in `buildings`. Each `building` takes `renderConfig`, `x`,
 `z`, `yaw` and optional height `y` relative to the ground. The viewer reads
 the principal `MODEL` and `MATERIAL` and uses a sibling `building.ini` for
 lighting when available. It skips LOD alternatives and separate emissive meshes.
+
+## Join straight sections and bends
+
+These two roads form an S. The second starts where the first ends and
+continues in the same direction before bending the other way.
+
+```xml
+<road id="road_in" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"
+      x="-20" z="0" yaw="0" length="140" curve="65"/>
+<road id="road_out" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"
+      after="road_in" length="140" curve="-65"/>
+```
+
+The same attributes work on `railway`.
+
+- `length` measures distance along the centreline. The point at `x`, `z`
+  is halfway along that line. Its tangent there has heading `yaw`.
+- `curve` gives the total turn in degrees, up to 180° in either direction.
+  Positive turns from local +Z towards +X. Negative turns the other way.
+  Zero or omitting both bend attributes gives a straight section.
+- Alternatively specify a signed radius in metres. For a 140 m section,
+  `radius="-123.406294"` gives the same turn as `curve="-65"`. Use one
+  attribute per bend. Chain sections for a larger turn.
+- Use `after` in place of `x`, `z` and `yaw`. It joins the start to the
+  named segment's positive end. A road may also follow the through arm
+  of a junction. Keep lane positions, travel directions and track dimensions
+  consistent across the join. Use `from` and `to` to route vehicles.
+- Signal `station` measures travel along the arc from the track's midpoint.
+  The signal faces the tangent there. The train stops 2 m short of red
+  when there is room. Use `reverse="true"` for the opposite approach.
+- The viewer warns when the radius falls below the rail class minimum.
+  It rejects bends tight enough to fold the road or track surface over itself.
+  Junction arms and the two segments forming a level crossing must be
+  straight. Use short straight sections between bends at a crossing.
 
 ## Route a vehicle
 

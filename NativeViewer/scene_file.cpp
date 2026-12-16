@@ -1,4 +1,5 @@
 #include "scene_file.h"
+#include "scene_curve.h"
 #include "time_of_day.h"
 #include <windows.h>
 #include <shlwapi.h>
@@ -88,8 +89,43 @@ fs::path resource(const SceneFile& scene,const fs::path& game,const std::string&
     return ((installed?game:scene.file.parent_path())/path).lexically_normal();
 }
 constexpr float radians=std::numbers::pi_v<float>/180;
+ScenePlacement at_station(const SceneSegment& segment,float station) {
+    const auto frame=scene_curve_frame(segment.length,segment.curve,station);
+    const float yaw=segment.at.yaw*radians;
+    return {segment.at.x+frame.x*std::cos(yaw)+frame.z*std::sin(yaw),
+            segment.at.z-frame.x*std::sin(yaw)+frame.z*std::cos(yaw),
+            segment.at.yaw+segment.curve*(station/segment.length)};
+}
+
 void resolve(SceneFile& scene) {
-    std::map<std::string,const SceneSegment*> links;
+    std::map<std::string,SceneSegment*> links;
+    for(auto& segment:scene.segments) {
+        links.emplace(segment.id,&segment);
+        segment.first_length=segment.length;
+    }
+    // Resolve chains independently of XML order. A segment entering a bend
+    // starts half a sweep before its midpoint heading.
+    std::set<std::string> active,placed;
+    const auto place=[&](auto& self,SceneSegment& segment)->void {
+        if(segment.after.empty()||placed.contains(segment.id))return;
+        if(!active.insert(segment.id).second)
+            throw std::invalid_argument("Circular segment placement at "+segment.id);
+        auto it=links.find(segment.after);
+        if(it==links.end()||(segment.kind==SceneSegmentKind::Railway)!=(it->second->kind==SceneSegmentKind::Railway))
+            throw std::invalid_argument(segment.id+" needs a matching road or railway after which to start");
+        auto& previous=*it->second;
+        self(self,previous);
+        segment.chain_start=previous.chain_start+previous.length;
+        segment.first_length=previous.first_length;
+        const auto join=at_station(previous,previous.length*.5f);
+        segment.at.yaw=std::remainder(join.yaw+segment.curve*.5f,360.f);
+        const auto start=at_station(segment,-segment.length*.5f);
+        segment.at.x=join.x-start.x;
+        segment.at.z=join.z-start.z;
+        active.erase(segment.id);
+        placed.insert(segment.id);
+    };
+    for(auto& segment:scene.segments)place(place,segment);
     const auto in_world=[&](const std::string& id,float x,float z) {
         if(std::max(std::abs(x),std::abs(z))>scene.size*.5f+.001f)
             throw std::invalid_argument(id+" lies outside the world. Check the centre, length and world size.");
@@ -99,10 +135,22 @@ void resolve(SceneFile& scene) {
         in_world(p.id,p.x,p.z);in_world(p.id,p.to_x,p.to_z);
     }
     for(const auto& s:scene.segments) {
-        links.emplace(s.id,&s);
-        const float dx=std::sin(s.at.yaw*radians)*s.length*.5f,dz=std::cos(s.at.yaw*radians)*s.length*.5f;
-        in_world(s.id,s.at.x+dx,s.at.z+dz);
-        in_world(s.id,s.at.x-dx,s.at.z-dz);
+        const auto check_station=[&](float station) {
+            const auto point=at_station(s,station);
+            in_world(s.id,point.x,point.z);
+        };
+        check_station(-s.length*.5f);
+        check_station(s.length*.5f);
+        if(s.curve!=0) {
+            // Coordinate extrema occur where the tangent is aligned with either world axis.
+            const float half=std::abs(s.curve)*.5f;
+            const int first=static_cast<int>(std::ceil((s.at.yaw-half)/90.f));
+            const int last=static_cast<int>(std::floor((s.at.yaw+half)/90.f));
+            for(int n=first;n<=last;++n)
+                check_station((n*90.f-s.at.yaw)/s.curve*s.length);
+        }
+        const float dx=std::sin(s.at.yaw*radians)*s.length*.5f;
+        const float dz=std::cos(s.at.yaw*radians)*s.length*.5f;
         if(s.kind==SceneSegmentKind::Tee||s.kind==SceneSegmentKind::Cross)
             in_world(s.id,s.at.x-dz,s.at.z+dx);
         if(s.kind==SceneSegmentKind::Cross)in_world(s.id,s.at.x+dz,s.at.z-dx);
@@ -120,6 +168,9 @@ void resolve(SceneFile& scene) {
             if(found==links.end()||found->second->kind!=kind)
                 throw std::invalid_argument("Crossing "+c.id+" needs a straight "+
                     (kind==SceneSegmentKind::Road?"road":"railway")+" named "+id);
+            if(found->second->curve!=0)
+                throw std::invalid_argument("Crossing "+c.id+" cannot use curved segment "+id+
+                    "; put a straight segment at the crossing");
             return *found->second;
         };
         const auto& road=find(c.road,SceneSegmentKind::Road);
@@ -231,8 +282,31 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                         }
                     }else if(e.name!="road")throw std::invalid_argument("Unknown infrastructure element "+e.name);
                     s.definition=resource(result,game,e.get("definition"));
-                    s.at=e.placement();
+                    if(e.name!="junction"&&e.attributes.contains("after")) {
+                        s.after=e.get("after");
+                        if(e.attributes.contains("x")||e.attributes.contains("z")||e.attributes.contains("yaw"))
+                            throw std::invalid_argument("Use either after or x, z and yaw for segment "+s.id);
+                    }else s.at=e.placement();
                     s.length=e.number("length",100,1,1000);
+                    if(e.name=="junction") {
+                        if(e.attributes.contains("curve")||e.attributes.contains("radius"))
+                            throw std::invalid_argument("Junctions cannot have curve or radius");
+                    } else {
+                        const bool has_curve=e.attributes.contains("curve"),has_radius=e.attributes.contains("radius");
+                        if(has_curve&&has_radius)throw std::invalid_argument("Specify curve or radius, not both");
+                        if(has_curve)s.curve=e.number("curve",0,-180,180);
+                        else if(has_radius) {
+                            const auto text=e.get("radius");
+                            float radius{};
+                            const auto parsed=std::from_chars(text.data(),text.data()+text.size(),radius);
+                            if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size()||
+                               !std::isfinite(radius)||radius==0)
+                                throw std::invalid_argument("Radius must be finite and nonzero");
+                            s.curve=s.length/radius*180.0f/std::numbers::pi_v<float>;
+                            if(!std::isfinite(s.curve)||s.curve < -180||s.curve > 180)
+                                throw std::invalid_argument("Radius produces a curve outside -180..180 degrees");
+                        }
+                    }
                     if(e.name=="junction"&&s.length<40)throw std::invalid_argument("Junction length must be 40..1000 metres");
                     auto era=e.get("era","default");
                     if(era!="default"&&era!="old"&&era!="mid"&&era!="late")throw std::invalid_argument("Unknown era "+era);

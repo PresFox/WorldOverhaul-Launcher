@@ -1,5 +1,6 @@
 // Use the launcher-owned compiled content reader shared with save validation.
 #include "road_preview.h"
+#include "scene_curve.h"
 #include "citizen_preview.h"
 #include "vehicle_preview.h"
 #include "road_user_placement.h"
@@ -329,15 +330,37 @@ std::vector<int> authored_lane_directions(const reg::LaneDefinition& lane) {
     }
 }
 
+// A continuous lane ribbon has one left/right vertex pair per sample. Use
+// those pairs directly so the route agrees with both the surface and its
+// inside/outside arc length. Junctions still need the cut-surface extractor.
+void append_arc_lane(RoadPreviewData& result,std::uint32_t lane,const std::vector<int>& directions) {
+    const auto it=std::ranges::find(result.layers,lane,&RoadPreviewLayer::motion_lane);
+    if(it==result.layers.end())return;
+    const auto& vertices=it->vertices;
+    if(vertices.size()<4||vertices.size()%2)throw std::runtime_error("Incomplete road lane ribbon");
+    for(int sign:directions) {
+        PreviewRoute route;
+        route.id="road_lane_"+std::to_string(lane)+(sign>0?"_ab":"_ba");
+        route.points.reserve(vertices.size()/2);
+        for(std::size_t i=0;i<vertices.size();i+=2) {
+            const auto& a=vertices[i];const auto& b=vertices[i+1];
+            route.points.push_back({(a.x+b.x)*.5f,(a.y+b.y)*.5f,(a.z+b.z)*.5f});
+        }
+        if(sign<0)std::ranges::reverse(route.points);
+        result.motion_routes.push_back(std::move(route));
+    }
+}
+
 void append_clean_motion_routes(RoadPreviewData& result,const reg::LinearInfrastructureLayout& layout,
-    const RoadJunctionTopology* topology) {
+    const RoadJunctionTopology* topology,bool curved) {
     const auto append=[&](RoadPreviewData& target,std::uint64_t road_id) {
         for(std::uint32_t lane_index=0;lane_index<layout.lanes.size();++lane_index) {
             const auto& lane=layout.lanes[lane_index];
             if(reg::IsDividerLaneKind(lane.kind)||lane.widthMeters<=0||
                 !wo_infrastructure::traffic::graph_only::SupportsVehicleTraffic(lane))continue;
             const auto directions=authored_lane_directions(lane);
-            if(!directions.empty())append_lane_motion_routes(target,lane,lane_index,road_id,directions);
+            if(curved)append_arc_lane(target,lane_index,directions);
+            else if(!directions.empty())append_lane_motion_routes(target,lane,lane_index,road_id,directions);
         }
     };
     append(result,preview_main_road_id);
@@ -1165,8 +1188,17 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     active_constants=&values; constants::SetProvider(&table,nullptr);
     struct Reset { ~Reset(){ constants::SetProvider(nullptr,nullptr);active_constants=nullptr;} } reset;
     std::vector<probe::RoadProbeSample> samples;
-    const auto segments=static_cast<unsigned>(std::ceil(length/2.0f));
-    for(unsigned i=0;i<=segments;++i) samples.push_back({0,0,-length/2+length*i/segments,1,0});
+    const bool curved=scene.scene==RoadPreviewScene::Curve;
+    const auto segments=curved?scene_curve_intervals(length,scene.curve,1.f,layout.totalWidthMeters*.5f)
+                              :static_cast<unsigned>(std::ceil(length/2.0f));
+    for(unsigned i=0;i<=segments;++i) {
+        const float station=-length/2+length*i/segments;
+        if(!curved)samples.push_back({0,0,station,1,0});
+        else {
+            const auto frame=scene_curve_frame(length,scene.curve,i==segments?length*.5f:station);
+            samples.push_back({frame.x,0,frame.z,std::cos(frame.yaw),-std::sin(frame.yaw)});
+        }
+    }
     probe::RoadGeometryProbeBatch batch;
     if(!probe::BuildRoadGeometryProbeBatch(definition,samples,batch)) throw std::runtime_error("Production road geometry builder rejected the definition.");
     std::optional<RoadJunctionTopology> topology;
@@ -1197,7 +1229,7 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
         return result;
     }
     if(clean) {
-        if(road)append_clean_motion_routes(result,layout,topology?&*topology:nullptr);
+        if(road)append_clean_motion_routes(result,layout,topology?&*topology:nullptr,curved);
         return result;
     }
     std::filesystem::path crossing_texture;

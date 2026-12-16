@@ -520,7 +520,9 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const std::filesystem::path& config_root, const reg::CatalogueAssetRegistry& catalogue,
     const RailDescriptors& descriptors, const std::filesystem::path& media_root, const std::filesystem::path& train_root, float length,
     std::string_view requested_form, float requested_bridge_height, bool class_preview = false,
-    TerrainPreset terrain = TerrainPreset::Flat, const BasicRailSpecimen* basic = nullptr, bool scene_segment = false) {
+    TerrainPreset terrain = TerrainPreset::Flat, const BasicRailSpecimen* basic = nullptr,
+    const SceneRailOptions* scene_segment = nullptr) {
+    const float scene_curve=scene_segment?scene_segment->curve:0.f;
     const auto* rail=std::get_if<reg::RailDefinitionData>(&definition.domainData);
     const auto* bridge=std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData);
     const auto& profile=*(rail?rail->railClass:bridge->railClass);
@@ -564,7 +566,10 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     if (!(profile.sampleDistanceMeters>0)||!(half_width>0)||!(profile.gaugeMeters>0)) throw std::runtime_error("Invalid rail profile dimensions.");
     const auto intervals=std::ceil(length/profile.sampleDistanceMeters);
     if (intervals>10000) throw std::runtime_error("Rail sample count exceeds the preview limit.");
-    const auto interval_count=std::max(class_preview?2u:1u,static_cast<unsigned>(intervals));
+    const auto interval_count=scene_curve!=0?
+        scene_curve_intervals(length,scene_curve,profile.sampleDistanceMeters,
+            std::max(half_width*tuning->ballastToeFactor,profile.gaugeMeters*.5f+profile.railProfileHalfWidthMeters)):
+        std::max(class_preview?2u:1u,static_cast<unsigned>(intervals));
     std::vector<float> stations;
     for (unsigned i=0;i<=interval_count;++i) stations.push_back(-length*.5f+length*i/interval_count);
     if (scene_segment) stations.back()=length*.5f;
@@ -575,8 +580,12 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     if(curved&&(!std::isfinite(minimum_radius)||minimum_radius<=0))
         throw std::runtime_error("Invalid rail bridge minimum curve radius.");
     // About 46 degrees across the specimen, relaxed when the authored minimum is larger.
-    const RailPreviewCourse course(stations,curved?std::max(minimum_radius,length/.8f):0.f);
+    const auto course=scene_curve!=0?RailPreviewCourse(stations,length,scene_curve):
+        RailPreviewCourse(stations,curved?std::max(minimum_radius,length/.8f):0.f);
     RoadPreviewData result;result.internal_name=definition.internalName;result.length=length;result.width=profile.trackWidthMeters;
+    if(scene_curve!=0&&length/std::abs(scene_curve*pi/180.f)<profile.minimumCurveRadiusMeters-.001f)
+        result.diagnostics.push_back("Curve is tighter than this rail class's minimum radius of "+
+            std::to_string(profile.minimumCurveRadiusMeters)+" m.");
     result.rail_scene=true;result.rail_tunnel_scene=rail&&rail->tunnel;result.bridge_scene=bridge!=nullptr;result.bridge_height=bridge_height;
     result.elevated_guideway = elevated_guideway;
     if(bridge&&!class_preview&&terrain==TerrainPreset::Bridge) {
@@ -645,7 +654,18 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
         const auto spacing=geo::SleeperSpacing((rail?rail->sleeperDistanceMeters:bridge->sleeperDistanceMeters).value_or(profile.sleeperDistanceMeters.value_or(0)));
         if (!spacing||surfaces.sleeperMeshes.empty()) throw std::runtime_error("Rail sleeper model or spacing unavailable.");
         float carry=tuning->sleeperStart;std::size_t index=0;
-        for (std::size_t i=1;i+1<stations.size();++i) {
+        std::size_t first_ring=1;
+        if(scene_segment&&(scene_curve!=0||scene_segment->chain_start>0)) {
+            // The first sleeper is measured from the first profile sample.
+            // Finer arc tessellation and subsequent pieces must not reset it.
+            const float first=scene_segment->first_length>0?scene_segment->first_length:length;
+            const double origin=first/std::ceil(first/profile.sampleDistanceMeters)+tuning->sleeperStart;
+            const double remaining=origin-scene_segment->chain_start;
+            carry=float(remaining<0?std::fmod(remaining,*spacing):remaining);
+            if(carry<0)carry+=*spacing;
+            first_ring=0;
+        }
+        for (std::size_t i=first_ring;i+1<stations.size();++i) {
             auto walk=geo::BeginSleepers(carry,stations[i+1]-stations[i],*spacing);float station{};
             while (geo::NextSleeper(walk,station)) {
                 if (index>=4096) throw std::runtime_error("Rail sleeper count exceeds the viewer limit.");
@@ -659,7 +679,8 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     }
     const auto power=static_cast<rules::PowerMode>(rail?rail->powerMode:bridge->powerMode);
     const auto mast_tuning=geo::LoadMastTuning("viewer.rail.catenary");
-    const auto cadence=mast_tuning?geo::CadenceOf(profile.catenaryDistanceMeters,profile.sampleDistanceMeters,mast_tuning->firstFraction):std::nullopt;
+    const float mast_sample=scene_curve!=0?length/interval_count:profile.sampleDistanceMeters;
+    const auto cadence=mast_tuning?geo::CadenceOf(profile.catenaryDistanceMeters,mast_sample,mast_tuning->firstFraction):std::nullopt;
     if (!basic_guideway&&cadence&&profile.catenaryOffsetMeters&&*profile.catenaryOffsetMeters>0&&
         (structures::WantsMasts(power,form)||structures::WantsWire(power,form))) {
         std::vector<core::Vec3> samples;
@@ -772,13 +793,11 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file,const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root,const std::wstring& era,float length,
     const std::filesystem::path& source_definition,std::string_view requested_form, float requested_bridge_height, TerrainPreset terrain,
-    bool scene_segment, std::span<const SceneRailSignal> scene_signals) {
+    const SceneRailOptions* scene_segment) {
     if (!std::isfinite(length)||length<1||length>1000) throw std::runtime_error("Rail length must be 1..1000 metres.");
     if (era!=L"default"&&era!=L"old"&&era!=L"mid"&&era!=L"late") throw std::runtime_error("Rail era must be default, old, mid or late.");
     if (requested_form!="auto"&&requested_form!="ground"&&requested_form!="surface"&&requested_form!="bridge"&&requested_form!="tunnel")
         throw std::runtime_error("Rail form must be auto, ground, bridge or tunnel.");
-    if (!scene_segment && !scene_signals.empty())
-        throw std::invalid_argument("Scene rail signals require a scene segment.");
     const std::lock_guard lock(prepare_mutex);
     reg::RegistryBuildPaths paths{std::filesystem::absolute(config_root),config_root.parent_path()/L"state",
         std::filesystem::absolute(vfx_root),std::filesystem::absolute(media_root),config_root.parent_path()/L"cache"};
@@ -808,6 +827,7 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
         return signals ? std::shared_ptr<const reg::CatalogueAssetEra>(selected,signals) : nullptr;
     };
     if (scene_segment) {
+        const auto scene_signals=scene_segment->signals;
         if (scene_signals.empty()) return result;
         if (scene_signals.size()>4096-result.accessories.size())
             throw std::runtime_error("Rail model count exceeds the viewer limit.");
@@ -826,9 +846,12 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
             if (!std::isfinite(signal.station) || std::abs(signal.station)>length*.5f)
                 throw std::invalid_argument("Scene rail signal lies outside the track: " + signal.id);
             const auto prior_lights = result.lights.size();
+            // Place the complete post and its lens offsets in one rigid frame.
+            const auto frame=scene_curve_frame(length,scene_segment->curve,signal.station);
+            const float side=signal.reverse?-lateral:lateral;
             append_preview_rail_signal(result, descriptors, model, signal.id.c_str(),
-                signal.red ? L"red" : L"green", signal.reverse ? -lateral : lateral, hub_y, signal.station,
-                signal.reverse ? 0.f : 180.f);
+                signal.red ? L"red" : L"green", frame.x+side*std::cos(frame.yaw), hub_y,
+                frame.z-side*std::sin(frame.yaw),frame.yaw*180.f/pi+(signal.reverse?0.f:180.f));
             if (result.lights.size()==prior_lights)
                 throw std::runtime_error("Requested aspect unavailable for scene rail signal: " + signal.id);
         }
