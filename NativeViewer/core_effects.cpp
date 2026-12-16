@@ -1,4 +1,5 @@
 #include "core_effects.h"
+#include "world_light_layout.h"
 
 #include <windows.h>
 #include <bcrypt.h>
@@ -7,7 +8,10 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <fstream>
+#include <iostream>
+#include <sstream>
 
 namespace native_viewer {
 namespace {
@@ -142,6 +146,28 @@ bool compile_unlit_road(const fs::path& source, const fs::path& destination) {
 
 } // namespace
 
+std::optional<unsigned> world_light_shader_contract(std::string_view text) {
+    // Core guide 4.6. Only the road has WO_WORLD_LIGHT 1. The contract
+    // directive may be anywhere in a composed receiver, including before the block.
+    constexpr std::string_view marker = "WO_WORLD_LIGHT_CONTRACT";
+    std::optional<unsigned> declared;
+    for (auto at = text.find(marker); at != text.npos; at = text.find(marker, at + marker.size())) {
+        const auto start = text.rfind('\n', at);
+        const auto begin = start == text.npos ? 0 : start + 1;
+        std::istringstream line{std::string(text.substr(begin, text.find('\n', at) - begin))};
+        char hash{};
+        std::string directive, name, value, extra;
+        if (!(line >> hash >> directive >> name) || hash != '#' || directive != "define" || name != marker)
+            continue;
+        if (declared || !(line >> value) || line >> extra) return std::nullopt;
+        unsigned version{};
+        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), version);
+        if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()) return std::nullopt;
+        declared = version;
+    }
+    return declared.value_or(1);
+}
+
 void CoreEffects::initialize(const fs::path& game_root, const fs::path& private_directory) {
     lit_effects_.clear();
     unlit_road_.reset();
@@ -160,8 +186,15 @@ void CoreEffects::initialize(const fs::path& game_root, const fs::path& private_
         const auto binary_time = last_write(binary);
         if (!text_time || !binary_time || *binary_time < *text_time) return;
         const auto staged = read_file(text);
-        if (!has_light_variables(staged, false) || !is_current(staged) ||
-            !has_light_variables(read_file(binary), true) ||
+        if (!has_light_variables(staged, false) || !is_current(staged)) return;
+        const auto contract = world_light_shader_contract(staged);
+        if (contract != world_light_row_contract) {
+            std::cerr << "World lights disabled for " << game_name << " (shader contract "
+                      << (contract ? std::to_string(*contract) : "invalid")
+                      << ", viewer rows " << world_light_row_contract << ")\n";
+            return;
+        }
+        if (!has_light_variables(read_file(binary), true) ||
             text_time != last_write(text) || binary_time != last_write(binary)) return;
         lit_effects_.emplace(game_name, StagedEffect{std::move(name), text, std::move(binary), *text_time, *binary_time});
     };

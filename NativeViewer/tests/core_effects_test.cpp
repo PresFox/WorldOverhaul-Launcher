@@ -50,6 +50,24 @@ void copy(const fs::path& root, const fs::path& fixture, const fs::path& relativ
     fs::copy_file(root / relative, destination, fs::copy_options::overwrite_existing);
 }
 
+void test_contract() {
+    using native_viewer::world_light_shader_contract;
+    check(world_light_shader_contract("#define WO_WORLD_LIGHT 1\r\n#define WO_WORLD_LIGHT_GLINT 1\r\n") == 1,
+          "Unversioned road effects must use contract 1");
+    check(world_light_shader_contract("// #define WO_WORLD_LIGHT_CONTRACT 2\n") == 1,
+          "A comment changed the shader contract");
+    check(world_light_shader_contract("header\n#define WO_WORLD_LIGHT_CONTRACT 2\nblock") == 2,
+          "Core receiver contract without a road define was missed");
+    check(world_light_shader_contract("#define WO_WORLD_LIGHT 1\r\n#define WO_WORLD_LIGHT_CONTRACT 2\r\n"
+                                      "#define WO_WORLD_LIGHT_GLINT 1\r\n") == 2,
+          "Versioned Infrastructure contract was missed");
+    check(world_light_shader_contract(" \t# define WO_WORLD_LIGHT_CONTRACT\t17") == 17,
+          "Future shader contract was missed");
+    for (const auto invalid : {"", "two", "2x", "1 2", "4294967296", "1\n#define WO_WORLD_LIGHT_CONTRACT 2"})
+        check(!world_light_shader_contract(std::string("#define WO_WORLD_LIGHT_CONTRACT ") + invalid),
+              "Ambiguous contract accepted");
+}
+
 void test_fallback(const fs::path& root) {
     const auto staging = root / "private";
     fs::create_directories(staging);
@@ -93,6 +111,19 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
                                "WorldOverhaul/cache/core/shaders/core/wo_default_water.inix"}) copy(game, root, file);
         effects.initialize(root, staging);
         check(effects.lit(water), "The disposable Core water pair was not accepted");
+        // The marker itself does not change compiled bytes. Version both texts
+        // together so this exercises contract selection, not the freshness check.
+        std::ifstream input(root / staged_water, std::ios::binary);
+        const std::string original{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+        input.close();
+        const auto marked = "#define WO_WORLD_LIGHT_CONTRACT 2\n" + original;
+        write(root / staged_water, marked);
+        write(root / "WorldOverhaul/cache/core/world_light/wo_default_water.ini", marked);
+        fs::last_write_time(root / (std::string(staged_water) + "x"), fs::last_write_time(root / staged_water) + 2s);
+        effects.initialize(root, staging);
+        check(!effects.lit(water) && effects.resolve(water) == water, "Contract 2 water received contract 1 rows");
+        write(root / staged_water, original);
+        fs::last_write_time(root / (std::string(staged_water) + "x"), fs::last_write_time(root / staged_water) + 2s);
         write(root / "WorldOverhaul/cache/core/world_light/wo_default_water.ini", "mismatched composition");
         effects.initialize(root, staging);
         check(!effects.lit(water) && effects.resolve(water) == water, "Mismatched Core water was accepted");
@@ -109,6 +140,32 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
     fs::last_write_time(binary, text_time + 2s);
     effects.initialize(root, staging);
     check(effects.lit(road), "The fresh disposable Core road pair was not accepted");
+
+    std::ifstream input_road(text, std::ios::binary);
+    std::string marked_road{std::istreambuf_iterator<char>(input_road), std::istreambuf_iterator<char>()};
+    input_road.close();
+    // The installed road also quotes the define in an earlier comment.
+    const auto directive = marked_road.find("\n#define WO_WORLD_LIGHT 1");
+    check(directive != std::string::npos, "Missing Infrastructure world-light directive");
+    const auto insert_after = marked_road.find('\n', directive + 1);
+    check(insert_after != std::string::npos, "Missing Infrastructure include replacement");
+    const auto select_road = [&](unsigned contract) {
+        auto source = marked_road;
+        source.insert(insert_after + 1, "#define WO_WORLD_LIGHT_CONTRACT " + std::to_string(contract) + "\r\n");
+        write(text, source);
+        fs::last_write_time(binary, fs::last_write_time(text) + 2s);
+        effects.initialize(root, staging);
+    };
+    select_road(1);
+    check(effects.lit(road), "Adding the matching contract broke the road composition");
+    select_road(2);
+    check(!effects.lit(road) && effects.resolve(road).starts_with("../../private/"),
+          "Contract 2 road did not select the unlit Infrastructure effect");
+    copy(game, root, staged_road);
+    fs::last_write_time(text, text_time);
+    fs::last_write_time(binary, text_time + 2s);
+    effects.initialize(root, staging);
+    check(effects.lit(road), "Restoring unmarked Core road did not restore lighting");
 
     fs::last_write_time(binary, text_time - 2s);
     check(!effects.lit(road), "A cache change after initialization was missed");
@@ -139,6 +196,7 @@ int wmain(int argc, wchar_t** argv) {
     try {
         check(argc <= 2, "Usage: core_effects_test [game-root-with-Core-cache]");
         const Fixture fixture;
+        test_contract();
         test_fallback(fixture.root / "fallback");
         if (argc == 2) test_installed_selection(fs::canonical(argv[1]), fixture.root / "installed");
         std::cout << "NativeViewer Core effects checks passed\n";

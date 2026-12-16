@@ -28,6 +28,9 @@ struct WorldLightFace {
     }
 };
 
+// Layout and falloff implemented by build_world_light_layout. Core's original
+// composed shaders omit WO_WORLD_LIGHT_CONTRACT and consume contract 1.
+inline constexpr unsigned world_light_row_contract = 1;
 inline constexpr unsigned world_light_atlas_size = 4096;
 inline constexpr unsigned world_light_grid_cells = 128;
 inline constexpr unsigned world_light_grid_width = world_light_grid_cells * 2;

@@ -1,5 +1,25 @@
 # NativeViewer status
 
+## Core shader compatibility (16 December 2026)
+
+NativeViewer checks each of Core's seven composed receivers and the staged
+Infrastructure road against its lamp data format. The viewer supports
+contract 1, including the unmarked gameDev cache. It logs and skips world
+lighting for mismatched effects. Core's `building-parts` revision `983470b`
+defines contract 2. Its lens, falloff and sRGB changes still need a viewer
+port before those effects can receive world lights.
+
+The RelWithDebInfo build passed six focused CTests. The installed-cache test
+selected all eight gameDev effects and rejected contract 2 markers on disposable
+copies of the water and road texts. This tested version selection only.
+Two hidden native runs with the installed contract 1 shaders checked buildings,
+trees, terrain occlusion, water glints and daylight gating. The installed
+viewer produced the same night PNG as the tested build. Evidence is under
+`build/native-viewer/checks/lighting` in `world-light-80j_oy6k` and
+`world-light-ground-water-uzyhtnav`. Installed viewer SHA-256
+`BFB5768EAB51D1E50D3E82B71A36E82D5183732F268A5605CED1EC146229721C`.
+No game launch or Core cache changes.
+
 ## XML scenes and traffic (16 December 2026)
 
 [Scene guide and CLI example](../native-viewer-scenes.md). The viewer loads

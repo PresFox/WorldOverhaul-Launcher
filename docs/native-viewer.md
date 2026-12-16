@@ -17,6 +17,13 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 
 ## Fixture lighting
 
+The viewer checks `WO_WORLD_LIGHT_CONTRACT` in each composed Core shader.
+It currently supplies contract 1 lamp data. An unmarked effect uses contract 1.
+If the version differs or the declaration is invalid, the viewer reports the
+effect and versions on standard error and draws that surface without world
+lights. Compatible surfaces keep their lighting. The viewer reads Core's
+installed cache and never edits it.
+
 Pass this JSON to `--world-lights` or send it with `command` set to
 `replaceWorldLights`. The example uses the late pan-and-tilt spotlight.
 Paths in a file resolve beside the JSON. Live commands take absolute paths.

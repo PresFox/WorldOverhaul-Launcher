@@ -8,6 +8,9 @@
 
 namespace native_viewer {
 
+// A malformed or repeated declaration cannot identify a compatible shader.
+std::optional<unsigned> world_light_shader_contract(std::string_view text);
+
 class CoreEffects {
 public:
     void initialize(const std::filesystem::path& game_root,
