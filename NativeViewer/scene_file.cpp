@@ -98,6 +98,89 @@ ScenePlacement at_station(const SceneSegment& segment,float station) {
             segment.at.yaw+segment.curve*(station/segment.length)};
 }
 
+struct Point2 { double x{},z{}; };
+struct Circle2 { Point2 centre; double radius{}; };
+constexpr double intersection_tolerance=1e-5;
+
+Point2 segment_point(const SceneSegment& segment,double station) {
+    const auto frame=scene_curve_frame(segment.length,segment.curve,float(station));
+    const double yaw=segment.at.yaw*(std::numbers::pi/180.);
+    return {segment.at.x+frame.x*std::cos(yaw)+frame.z*std::sin(yaw),
+            segment.at.z-frame.x*std::sin(yaw)+frame.z*std::cos(yaw)};
+}
+Point2 tangent(double yaw_degrees) {
+    const double yaw=yaw_degrees*(std::numbers::pi/180.);
+    return {std::sin(yaw),std::cos(yaw)};
+}
+Circle2 circle(const SceneSegment& segment) {
+    const double curvature=segment.curve*(std::numbers::pi/180.)/segment.length;
+    const double yaw=segment.at.yaw*(std::numbers::pi/180.);
+    return {{segment.at.x+std::cos(yaw)/curvature,
+             segment.at.z-std::sin(yaw)/curvature},std::abs(1/curvature)};
+}
+double cross(Point2 a,Point2 b) { return a.x*b.z-a.z*b.x; }
+Point2 subtract(Point2 a,Point2 b) { return {a.x-b.x,a.z-b.z}; }
+double dot(Point2 a,Point2 b) { return a.x*b.x+a.z*b.z; }
+
+double station_at(const SceneSegment& segment,Point2 point) {
+    const double yaw=segment.at.yaw*(std::numbers::pi/180.);
+    const Point2 delta{point.x-segment.at.x,point.z-segment.at.z};
+    if(segment.curve==0)return dot(delta,tangent(segment.at.yaw));
+    const double curvature=segment.curve*(std::numbers::pi/180.)/segment.length;
+    const double local_x=delta.x*std::cos(yaw)-delta.z*std::sin(yaw);
+    const double local_z=delta.x*std::sin(yaw)+delta.z*std::cos(yaw);
+    const double theta=std::atan2(curvature*local_z,-curvature*(local_x-1/curvature));
+    return theta/curvature;
+}
+
+std::vector<Point2> intersections(const SceneSegment& a,const SceneSegment& b) {
+    std::vector<Point2> result;
+    if(a.curve==0&&b.curve==0) {
+        const Point2 origin_a{a.at.x,a.at.z},origin_b{b.at.x,b.at.z};
+        const auto da=tangent(a.at.yaw),db=tangent(b.at.yaw);
+        const double divisor=cross(da,db);
+        if(std::abs(divisor)>intersection_tolerance) {
+            const double t=cross(subtract(origin_b,origin_a),db)/divisor;
+            result.push_back({origin_a.x+da.x*t,origin_a.z+da.z*t});
+        }
+        return result;
+    }
+    if(a.curve==0||b.curve==0) {
+        const auto& line=a.curve==0?a:b;
+        const auto& arc=a.curve==0?b:a;
+        const Point2 origin{line.at.x,line.at.z},direction=tangent(line.at.yaw);
+        const auto c=circle(arc);
+        const auto to_centre=subtract(c.centre,origin);
+        const double along=dot(to_centre,direction);
+        const double perpendicular2=dot(to_centre,to_centre)-along*along;
+        const double remainder=c.radius*c.radius-perpendicular2;
+        if(remainder>=-intersection_tolerance) {
+            const double reach=std::sqrt(std::max(0.,remainder));
+            result.push_back({origin.x+direction.x*(along-reach),origin.z+direction.z*(along-reach)});
+            if(reach>intersection_tolerance)
+                result.push_back({origin.x+direction.x*(along+reach),origin.z+direction.z*(along+reach)});
+        }
+        return result;
+    }
+    const auto ca=circle(a),cb=circle(b);
+    const auto between=subtract(cb.centre,ca.centre);
+    const double distance=std::hypot(between.x,between.z);
+    if(distance<=intersection_tolerance&&std::abs(ca.radius-cb.radius)<=intersection_tolerance)
+        return result; // Coincident circular arcs have no unique crossing.
+    if(distance<=intersection_tolerance||distance>ca.radius+cb.radius+intersection_tolerance||
+       distance<std::abs(ca.radius-cb.radius)-intersection_tolerance)return result;
+    const double along=(ca.radius*ca.radius-cb.radius*cb.radius+distance*distance)/(2*distance);
+    const double height2=ca.radius*ca.radius-along*along;
+    if(height2 < -intersection_tolerance)return result;
+    const double height=std::sqrt(std::max(0.,height2));
+    const Point2 base{ca.centre.x+between.x*along/distance,ca.centre.z+between.z*along/distance};
+    const Point2 perpendicular{-between.z/distance,between.x/distance};
+    result.push_back({base.x+perpendicular.x*height,base.z+perpendicular.z*height});
+    if(height>intersection_tolerance)
+        result.push_back({base.x-perpendicular.x*height,base.z-perpendicular.z*height});
+    return result;
+}
+
 void resolve(SceneFile& scene) {
     std::map<std::string,SceneSegment*> links;
     for(auto& segment:scene.segments) {
@@ -174,27 +257,40 @@ void resolve(SceneFile& scene) {
         const auto find=[&](const std::string& id,SceneSegmentKind kind)->const SceneSegment&{
             auto found=links.find(id);
             if(found==links.end()||found->second->kind!=kind)
-                throw std::invalid_argument("Crossing "+c.id+" needs a straight "+
-                    (kind==SceneSegmentKind::Road?"road":"railway")+" named "+id);
-            if(found->second->curve!=0)
-                throw std::invalid_argument("Crossing "+c.id+" cannot use curved segment "+id+
-                    "; put a straight segment at the crossing");
+                throw std::invalid_argument("Crossing "+c.id+" needs a "+
+                    (kind==SceneSegmentKind::Road?"road ":"railway ")+id);
             return *found->second;
         };
         const auto& road=find(c.road,SceneSegmentKind::Road);
         const auto& rail=find(c.railway,SceneSegmentKind::Railway);
         if(rail.height)throw std::invalid_argument("Crossing "+c.id+" needs ground rail. Omit crossing for an overpass.");
         if(!used.emplace(c.road,c.railway).second)throw std::invalid_argument("Duplicate crossing "+c.id);
-        // Dot products give signed distances from each midpoint for a right-angle intersection.
-        const float a=road.at.yaw*radians,b=rail.at.yaw*radians;
-        if(std::abs(std::cos(a-b))>.00001f)
-            throw std::invalid_argument("Crossing "+c.id+" requires a perpendicular road and railway");
-        const float dx=rail.at.x-road.at.x,dz=rail.at.z-road.at.z;
-        c.road_station=dx*std::sin(a)+dz*std::cos(a);
-        c.rail_station=-dx*std::sin(b)-dz*std::cos(b);
-        if(std::abs(c.road_station)>=road.length*.5f||std::abs(c.rail_station)>=rail.length*.5f)
-            throw std::invalid_argument("The segments for crossing "+c.id+" do not intersect");
-        c.at={road.at.x+c.road_station*std::sin(a),road.at.z+c.road_station*std::cos(a),road.at.yaw};
+        std::vector<std::pair<Point2,std::pair<double,double>>> interior;
+        for(const auto point:intersections(road,rail)) {
+            const double road_station=station_at(road,point),rail_station=station_at(rail,point);
+            constexpr double edge_margin=.001;
+            if(road_station<=-road.length*.5+edge_margin||road_station>=road.length*.5-edge_margin||
+               rail_station<=-rail.length*.5+edge_margin||rail_station>=rail.length*.5-edge_margin)continue;
+            const auto road_point=segment_point(road,road_station),rail_point=segment_point(rail,rail_station);
+            if(std::hypot(road_point.x-rail_point.x,road_point.z-rail_point.z)>.01)continue;
+            if(std::ranges::none_of(interior,[&](const auto& candidate){
+                return std::hypot(candidate.first.x-point.x,candidate.first.z-point.z)<.01;
+            }))interior.push_back({point,{road_station,rail_station}});
+        }
+        if(interior.size()!=1)
+            throw std::invalid_argument("Crossing "+c.id+" needs a unique interior road and rail intersection");
+        const auto [point,stations]=interior.front();
+        const double road_station=stations.first,rail_station=stations.second;
+        const double road_yaw=road.at.yaw+road.curve*(road_station/road.length);
+        const double rail_yaw=rail.at.yaw+rail.curve*(rail_station/rail.length);
+        const auto road_direction=tangent(road_yaw),rail_direction=tangent(rail_yaw);
+        const double acute=std::atan2(std::abs(cross(road_direction,rail_direction)),
+                                      std::abs(dot(road_direction,rail_direction)));
+        if(acute+1e-6<std::numbers::pi/4)
+            throw std::invalid_argument("Crossing "+c.id+" angle must be at least 45 degrees");
+        c.road_station=static_cast<float>(road_station);
+        c.rail_station=static_cast<float>(rail_station);
+        c.at={static_cast<float>(point.x),static_cast<float>(point.z),static_cast<float>(road_yaw)};
     }
 }
 } // namespace

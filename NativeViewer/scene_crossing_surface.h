@@ -4,8 +4,9 @@
 
 namespace native_viewer {
 
-// Fit two straight, centred ground sections in their own coordinates before
-// rotating/translating them. The signed local Z stations meet at a right angle.
-void fit_crossing_surface(RoadPreviewData& road, float road_station, RoadPreviewData& rail, float rail_station);
+// Stations are signed arc lengths from the respective midpoints. The angle
+// is the railway tangent minus the road tangent at their intersection.
+void fit_crossing_surface(RoadPreviewData& road, float road_station, RoadPreviewData& rail, float rail_station,
+                          float road_curve = 0, float rail_curve = 0, float angle_degrees = 90);
 
 } // namespace native_viewer

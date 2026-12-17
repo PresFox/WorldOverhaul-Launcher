@@ -3,7 +3,9 @@
 #include "rail_preview.h"
 #include "scene_building.h"
 #include "scene_crossing.h"
+#include "scene_crossing_groups.h"
 #include "scene_crossing_surface.h"
+#include "scene_curve.h"
 #include "scene_routes.h"
 #include "scene_heightmap.h"
 #include <algorithm>
@@ -128,18 +130,29 @@ void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,c
     for(auto& diagnostic:part.diagnostics)out.diagnostics.push_back(prefix+" "+diagnostic);
 }
 
-double station_distance(const PreviewRoute& route,float station,float arc_length=0) {
+double station_distance(const PreviewRoute& route,float station,float arc_length=0,float road_turn=0) {
     double distance{};
     // On a bend Z is no longer a station. Rail samples divide the authored
     // length uniformly. Map the station to the matching chord, in travel order.
     double target{};
-    if(arc_length>0) {
+    if(arc_length>0 && !road_turn) {
         const bool reverse=route.points.front()[2]>route.points.back()[2];
         target=(.5+(reverse?-station:station)/double(arc_length))*(route.points.size()-1);
     }
     for(std::size_t i=1;i<route.points.size();++i) {
         const auto& a=route.points[i-1];const auto& b=route.points[i];
         double length=std::hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+        if(road_turn) {
+            // Surface fitting inserts extra points at each approach, so the
+            // road route is no longer uniformly sampled along the arc.
+            const double k=road_turn*radians/arc_length;
+            const auto along=[&](const auto& p){return std::atan2(k*p[2],1-k*p[0])/k;};
+            const auto da=along(a),db=along(b);
+            if(da!=db&&station>=std::min(da,db)&&station<=std::max(da,db))
+                return distance+length*(station-da)/(db-da);
+            distance+=length;
+            continue;
+        }
         if(arc_length>0) {
             if(target<=i)return distance+length*(target-(i-1));
             distance+=length;
@@ -171,8 +184,11 @@ void controls(RoadPreviewData& part,const SceneSegment& segment,const SceneFile&
                 if(d>=0)route.stops.push_back({signal.id,std::max(0.,d-2.)});
             }
         }else for(const auto& crossing:file.crossings)if(crossing.road==segment.id&&crossing.closed) {
-            auto d=station_distance(route,crossing.road_station);
-            const auto setback=pieces.at(crossing.railway).width*.5+3.;
+            auto d=station_distance(route,crossing.road_station,segment.curve?segment.length:0,segment.curve);
+            const auto& track=*std::ranges::find(file.segments,crossing.railway,&SceneSegment::id);
+            const float angle=(track.at.yaw+track.curve*crossing.rail_station/track.length-crossing.at.yaw)*radians;
+            const auto setback=(pieces.at(crossing.railway).width*.5+3.+
+                                std::abs(std::cos(angle))*part.width*.5)/std::abs(std::sin(angle));
             if(d>=0)route.stops.push_back({crossing.id,std::max(0.,d-setback)});
         }
     }
@@ -212,8 +228,13 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
     for(const auto& crossing:plan.crossings)try {
         auto& road=pieces.at(crossing.road);
         auto& rail=pieces.at(crossing.railway);
-        fit_crossing_surface(road,crossing.road_station,rail,crossing.rail_station);
-        append(result.network,prepare_scene_crossing(game,crossing.set,road.width,rail.width,crossing.closed,content),
+        const auto& street=*std::ranges::find(plan.segments,crossing.road,&SceneSegment::id);
+        const auto& track=*std::ranges::find(plan.segments,crossing.railway,&SceneSegment::id);
+        const float angle=track.at.yaw+track.curve*crossing.rail_station/track.length-crossing.at.yaw;
+        fit_crossing_surface(road,crossing.road_station,rail,crossing.rail_station,street.curve,track.curve,angle);
+    }catch(const std::exception& e){throw std::runtime_error(crossing.id+": "+e.what());}
+    for(const auto& crossing:crossing_groups(plan,pieces))try {
+        append(result.network,prepare_scene_crossing(game,crossing.set,crossing.road_width,crossing.rail_width,crossing.closed,content),
                crossing.at,crossing.id,scene);
     }catch(const std::exception& e){throw std::runtime_error(crossing.id+": "+e.what());}
     for(const auto& s:plan.segments) {

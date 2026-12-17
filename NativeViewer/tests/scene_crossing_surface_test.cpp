@@ -1,4 +1,5 @@
 #include "scene_crossing_surface.h"
+#include "scene_curve.h"
 
 #include <algorithm>
 #include <array>
@@ -127,6 +128,28 @@ void test_crossing() {
         "train route moved off the original railhead");
 }
 
+void test_curved_crossing() {
+    auto road = make_road();
+    auto rail = make_rail();
+    // At a bend the rails can both have positive local X near an end.
+    // Their width must be measured from the curved centreline.
+    for (auto& layer : rail.layers) {
+        for (auto& v : layer.vertices) {
+            const auto pose = scene_curve_frame(rail.length, 45, v.z);
+            v.z = pose.z - v.x*std::sin(pose.yaw);
+            v.x = pose.x + v.x*std::cos(pose.yaw);
+        }
+    }
+    fit_crossing_surface(road, 0, rail, 0, 0, 45, 70);
+    bool deck = false;
+    for (const auto& v : road.layers.front().vertices) {
+        check(std::isfinite(v.y) && near(v.v,v.z*.1f), "skew cut lost surface height or UV");
+        if (std::abs(v.z) < .5f && near(v.y,.16f)) deck = true;
+    }
+    check(deck && road.layers.front().indices.size() > 6, "curved crossing has no raised deck");
+    check(rail.layers[0].indices.size() == 6, "curved track profile cut");
+}
+
 void test_invalid_crossings() {
     auto road = make_road();
     auto rail = make_rail();
@@ -150,6 +173,7 @@ void test_invalid_crossings() {
 int main() {
     try {
         test_crossing();
+        test_curved_crossing();
         test_invalid_crossings();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

@@ -1,5 +1,24 @@
 # NativeViewer status
 
+## Map placement and level crossings (17 December 2026)
+
+[Scene Editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) draws
+single or paired roads and railways. Wheel steering respects the minimum
+radius of the selected class on the inner track. It places buildings from
+installed or local render configurations and snaps directional red or green
+signals to the nearest track. New at-grade intersections receive crossings
+when the segments meet once at 45° or more and have room for the approaches.
+The viewer fits pavement to curved rails and groups the barrier equipment
+for adjacent parallel tracks. Barrier states are fixed during playback.
+
+Built x64 RelWithDebInfo and installed the tested helper in gameDev after
+the game exited. The installed binary includes the road sheet changes below.
+All 35 scene editor tests and five focused native tests passed. Checked
+the installed building picker and inspected C3D renders using a separate
+copy of a 2,500 m scene with parallel curved tracks, signals, a rotated
+kiosk and shared barriers. Also checked a skew crossing with closed barriers
+and both lines curved. These were viewer runs. No game launch.
+
 ## Road sheets (17 December 2026)
 
 `--road <pavement.mtl> --marker <marker.mtl>` enables both solid edges and
@@ -24,15 +43,13 @@ gameDev's C3D and assets. The tests cover markings, texture mapping, named
 comparisons, model sheets and vehicle orientation. Inspected the marked
 road PNG. The copied Core cache uses world-light contract 2 while this
 viewer sends contract 1, so those effects stayed disabled during the checks.
-The installed helper was left in place while the game was running.
 
 ## Terrain and scene authoring (17 December 2026)
 
 [Scene Editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) is a
 standalone Python tool in the checkout. It writes XML and a 16-bit PNG.
-Its map edits individual trees, terrain, roads and railways. The editor
-stages separate drafts for the native preview. Junctions, signals, animated
-traffic and cameras remain XML controls.
+The editor stages separate drafts for the native preview. Junctions,
+animated traffic and cameras remain XML controls.
 
 NativeViewer samples 8-bit and 16-bit grayscale PNGs into its private C3D
 terrain and regenerates collision and normals. Ground networks, routes

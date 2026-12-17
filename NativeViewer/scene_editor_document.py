@@ -214,6 +214,77 @@ class SceneDocument:
     def _edited(self) -> None:
         self.dirty = True
 
+    def add_signal(self, railway: str, station: float, aspect: str = "red", reverse: bool = False,
+                   *, checkpoint=False) -> ET.Element:
+        if not isinstance(railway, str) or not railway.strip():
+            raise ValueError("A railway segment is required for a signal")
+        station = _number(station, "Signal station")
+        if not -500 <= station <= 500:
+            raise ValueError("Signal station must be within -500..500 metres")
+        if aspect not in {"red", "green"}:
+            raise ValueError("Signal aspect must be 'red' or 'green'")
+        if not isinstance(reverse, bool):
+            raise ValueError("Signal reverse must be true or false")
+        infrastructure = self.root.find("infrastructure")
+        rail = next((element for element in (infrastructure if infrastructure is not None else ())
+                     if element.tag == "railway" and element.get("id") == railway), None)
+        if rail is None:
+            raise ValueError(f"Signal needs an existing railway named {railway}")
+        try:
+            length = float(rail.get("length", "100"))
+        except ValueError as error:
+            raise ValueError(f"Railway {railway} has an invalid length") from error
+        if not math.isfinite(length) or not 1 <= length <= 1000 or abs(station) >= length / 2:
+            raise ValueError(f"Signal station must lie inside railway {railway}")
+        for existing in infrastructure.findall("signal"):
+            existing_reverse = existing.get("reverse") in ("true", "1")
+            if (existing.get("railway") == railway and existing_reverse == reverse
+                    and abs(float(existing.get("station", 0)) - station) < .01):
+                raise ValueError("A signal already exists in this direction at that station")
+        if sum(1 for item in self.root.iter() if item.get("id")) >= 512:
+            raise ValueError("Scene supports at most 512 identified items")
+        if checkpoint:
+            self.checkpoint()
+        element = ET.SubElement(infrastructure, "signal", {
+            "id": f"signal_{self._next_id('signal')}",
+            "railway": railway,
+            "station": self._fmt(station),
+            "aspect": aspect,
+            "reverse": "true" if reverse else "false",
+        })
+        self._edited()
+        return element
+
+    def add_building(self, render_config: str, x: float, z: float, yaw: float = 0, y: float = 0,
+                     *, checkpoint=False) -> ET.Element:
+        if not isinstance(render_config, str) or not render_config.strip():
+            raise ValueError("A building render configuration is required")
+        x, z = _number(x, "Building X coordinate"), _number(z, "Building Z coordinate")
+        yaw, y = _number(yaw, "Building yaw"), _number(y, "Building height")
+        if max(abs(x), abs(z)) > self.size / 2:
+            raise ValueError("Building position must be inside the world")
+        if not -360 <= yaw <= 360:
+            raise ValueError("Building yaw must be within -360..360 degrees")
+        if not -500 <= y <= 500:
+            raise ValueError("Building height must be within -500..500 metres")
+        if sum(1 for item in self.root.iter() if item.get("id")) >= 512:
+            raise ValueError("Scene supports at most 512 identified items")
+        if checkpoint:
+            self.checkpoint()
+        section = self.root.find("buildings")
+        if section is None:
+            section = ET.SubElement(self.root, "buildings")
+        element = ET.SubElement(section, "building", {
+            "id": f"building_{self._next_id('building')}",
+            "renderConfig": render_config,
+            "x": self._fmt(x),
+            "z": self._fmt(z),
+            "yaw": self._fmt(yaw),
+            "y": self._fmt(y),
+        })
+        self._edited()
+        return element
+
     def brush(self, x: float, z: float, radius: float, delta: float) -> None:
         x, z = _number(x, "X coordinate"), _number(z, "Z coordinate")
         radius, delta = _number(radius, "Brush radius"), _number(delta, "Height change")
@@ -269,6 +340,78 @@ class SceneDocument:
 
     def add_segment(self, kind: str, definition: str, x1: float, z1: float, x2: float, z2: float,
                     curve: float = 0, height: float = 0) -> ET.Element:
+        return self.add_run(kind, definition, [((x1, z1), (x2, z2))], curve, height, checkpoint=False)[0]
+
+    def add_run(self, kind, definition, segments, curve, height, *, checkpoint=True, widths=None):
+        """Validate both sides before changing the document or its undo history."""
+        segments = tuple(segments)
+        if not segments:
+            raise ValueError("A run needs at least one segment")
+        rows = [self._segment_attributes(kind, definition, *start, *end, curve, height)
+                for start, end in segments]
+        identified = {item.get("id") for item in self.root.iter() if item.get("id")}
+        next_segment_id = self._segment_id
+        planned = []
+        for attributes in rows:
+            while f"{kind}_{next_segment_id}" in identified:
+                next_segment_id += 1
+            identifier = f"{kind}_{next_segment_id}"
+            identified.add(identifier)
+            planned.append(ET.Element(kind, {"id": identifier, **attributes}))
+            next_segment_id += 1
+
+        new_crossings = []
+        if widths is not None and not height:
+            # Segments in one run all have the same kind and fresh IDs. Test
+            # each against existing opposite-kind lines before the checkpoint.
+            from scene_editor_map import Track, crossing_point
+            existing = {element.get("id"): (element, ends) for element, ends in self.segments()
+                        if element.get("id")}
+
+            def line(element, ends):
+                width = widths.get(element.get("definition")) or (3 if element.tag == "railway" else 9.2)
+                return Track.from_path(element, ends), width
+
+            for other, ends in existing.values():
+                if other.tag == kind:
+                    continue
+                # A railway chained with "after" inherits the first height.
+                parent = other
+                while parent.get("after") in existing and "height" not in parent.attrib:
+                    parent = existing[parent.get("after")][0]
+                if float(parent.get("height", 0)):
+                    continue
+                old_line = line(other, ends)
+                for element, new_ends in zip(planned, segments):
+                    new_line = line(element, new_ends)
+                    road, rail = (new_line, old_line) if kind == "road" else (old_line, new_line)
+                    if crossing_point(road[0], rail[0], road[1], rail[1]) is not None:
+                        ids = element.get("id"), other.get("id")
+                        new_crossings.append(ids if kind == "road" else ids[::-1])
+
+        if len(identified) + len(new_crossings) > 512:
+            raise ValueError("Scene supports at most 512 identified items, including crossings")
+        if checkpoint:
+            self.checkpoint()
+        infrastructure = self.root.find("infrastructure")
+        if infrastructure is None:
+            infrastructure = ET.SubElement(self.root, "infrastructure")
+        infrastructure.extend(planned)
+        next_crossing_id = 1
+        for road_id, rail_id in new_crossings:
+            while f"crossing_{next_crossing_id}" in identified:
+                next_crossing_id += 1
+            identifier = f"crossing_{next_crossing_id}"
+            identified.add(identifier)
+            ET.SubElement(infrastructure, "crossing", {
+                "id": identifier, "road": road_id, "railway": rail_id,
+            })
+            next_crossing_id += 1
+        self._segment_id = next_segment_id
+        self._edited()
+        return planned
+
+    def _segment_attributes(self, kind, definition, x1, z1, x2, z2, curve, height):
         if kind not in {"road", "railway"}:
             raise ValueError("Segment kind must be 'road' or 'railway'")
         if not definition or not definition.strip():
@@ -322,16 +465,8 @@ class SceneDocument:
                 point_z = mz - local_x * math.sin(math.radians(yaw)) + local_z * math.cos(math.radians(yaw))
                 if max(abs(point_x), abs(point_z)) > self.size / 2 + .001:
                     raise ValueError("Curved segment extends outside the world")
-        infrastructure = self.root.find("infrastructure")
-        if infrastructure is None:
-            infrastructure = ET.SubElement(self.root, "infrastructure")
-        identified = [item.get("id") for item in self.root.iter() if item.get("id")]
-        if len(identified) >= 512:
-            raise ValueError("Scene supports at most 512 identified items")
-        while f"{kind}_{self._segment_id}" in identified:
-            self._segment_id += 1
         attributes = {
-            "id": f"{kind}_{self._segment_id}", "definition": definition,
+            "definition": definition,
             "x": self._fmt(mx), "z": self._fmt(mz), "yaw": self._fmt(yaw),
             "length": self._fmt(length),
         }
@@ -339,12 +474,9 @@ class SceneDocument:
             attributes["curve"] = self._fmt(curve)
         if kind == "railway" and height:
             attributes["height"] = self._fmt(height)
-        element = ET.SubElement(infrastructure, kind, attributes)
-        self._segment_id += 1
-        self._edited()
-        return element
+        return attributes
 
-    def remove(self, element: ET.Element) -> None:
+    def remove(self, element: ET.Element, *, checkpoint=False) -> None:
         if element is self.root or element is self.world:
             raise ValueError("The scene root and world settings cannot be removed")
         target_id = element.get("id")
@@ -357,6 +489,8 @@ class SceneDocument:
                         raise ValueError(f"Cannot remove {target_id} while {other.tag} {other.get('id', '')} refers to it")
         for parent in self.root.iter():
             if element in list(parent):
+                if checkpoint:
+                    self.checkpoint()
                 parent.remove(element)
                 self._edited()
                 return

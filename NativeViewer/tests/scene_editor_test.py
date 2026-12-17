@@ -6,6 +6,7 @@ import tempfile
 import tkinter as tk
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scene_editor import Editor
@@ -19,8 +20,10 @@ class SceneEditorTest(unittest.TestCase):
         self.root = tk.Tk()
         self.root.withdraw()
         self.app = Editor(self.root, Path(self.temp.name), None)
-        self.app.assets = {"tree": [Asset("Pine", "pine2")], "road": [Asset("Road", "road.ini")],
-                           "railway": [Asset("Track", "rail.ini")]}
+        self.app.assets = {"tree": [Asset("Pine", "pine2")],
+                           "road": [Asset("Road", "road.ini", width=8, parallel_spacing=8.5)],
+                           "railway": [Asset("Track", "rail.ini", width=3, min_radius=40, parallel_spacing=3.5)]}
+        self.app.widths = {"road.ini": 8, "rail.ini": 3}
         self.app.view = View(300, 900, 650)
         self.app.draw()
 
@@ -32,6 +35,156 @@ class SceneEditorTest(unittest.TestCase):
     def point(self, x, z, shift=False):
         u, v = self.app.view.screen(x, z)
         return SimpleNamespace(x=u, y=v, state=int(shift))
+
+    def test_paired_rail_wheel_clamps_inner_track_and_continues(self):
+        app = self.app
+        app.select("railway")
+        app.parallel.set(True)
+        app.toggle_pair()
+        self.assertEqual(app.separation.get(), "3.5")
+        app.press(self.point(0, -30))
+        end = self.point(0, 0)
+        end.delta = 120 * 20
+        app.wheel(end)
+        self.assertEqual(app.view.zoom, 1)
+        self.assertIn("limit", app.position["text"])
+        self.assertEqual(len(app.canvas.find_withtag("cursor")), 6)
+        initial = app.line_plan((0, 0))
+        end.delta = -120
+        app.wheel(end)
+        self.assertLess(app.turn.get(), initial.bend)
+        end.delta = 120
+        app.wheel(end)
+        app.press(end)
+        rails = list(paths(app.doc))
+        self.assertEqual(len(rails), 2)
+        self.assertTrue(app.spacing_box.instate(["disabled"]))
+        for element, _ in rails:
+            radius = float(element.get("length")) / math.radians(float(element.get("curve")))
+            self.assertGreaterEqual(radius, 40)
+        for a, b in zip(rails[0][1], rails[1][1]):
+            self.assertAlmostEqual(math.dist(a, b), 3.5, places=5)
+        app.straight()
+        app.press(self.point(0, 30))
+        extension = list(paths(app.doc))[2:]
+        self.assertEqual(len(extension), 2)
+        for (_, previous), (_, added) in zip(rails, extension):
+            self.assertLess(math.dist(previous[-1], added[0]), 1e-5)
+        app.history()
+        self.assertEqual(len(list(paths(app.doc))), 2)
+        self.assertIsNone(app.start_yaw)
+        self.assertTrue(app.spacing_box.instate(["!disabled"]))
+        app.history()
+        self.assertFalse(list(paths(app.doc)))
+        app.history(True)
+        self.assertEqual(len(list(paths(app.doc))), 2)
+
+    def test_road_pair_validation_and_zoom(self):
+        app = self.app
+        app.select("road")
+        app.parallel.set(True)
+        app.toggle_pair()
+        app.separation.set("9,5")
+        app.press(self.point(148, 0))
+        app.press(self.point(148, 50))
+        self.assertIn("inside", app.message["text"])
+        self.assertFalse(list(paths(app.doc)))
+        self.assertFalse(app.doc.undo_available)
+        app.cancel()
+        app.press(self.point(0, 0))
+        event = self.point(0, 40)
+        event.delta = 120
+        event.state = 4
+        app.wheel(event)
+        self.assertGreater(app.view.zoom, 1)
+        self.assertEqual(app.turn.get(), 0)
+        app.press(event)
+        (a, first), (b, second) = list(paths(app.doc))
+        self.assertEqual((a.tag, b.tag), ("road", "road"))
+        self.assertAlmostEqual(math.dist(first[0], second[0]), 9.5)
+        app.cancel()
+        event.state = 0
+        app.wheel(event)
+        self.assertGreater(app.view.zoom, 1.2)
+
+    def test_building_and_signals_on_curved_track_save_reopen_and_erase(self):
+        app = self.app
+        app.select("building")
+        target = self.point(24, 30)
+        app.press(target)
+        self.assertFalse(app.doc.undo_available)
+        folder = Path(self.temp.name) / "media_soviet/cwc/buildings/mock_hall"
+        folder.mkdir(parents=True)
+        (folder / "main.nmf").touch()
+        (folder / "main.mtl").touch()
+        config = folder / "renderconfig.ini"
+        config.write_text("MODEL main.nmf\nMATERIAL main.mtl\n")
+        with patch("scene_editor.filedialog.askopenfilename", return_value=str(config)):
+            app.browse_building()
+        target.delta = -120
+        app.wheel(target)
+        app.press(target)
+        app.drag(self.point(35, 40))
+        self.assertEqual(len(app.doc.root.findall("buildings/building")), 1)
+        self.assertEqual(app.doc.root.find("buildings/building").get("yaw"), "345")
+        app.select("railway")
+        app.press(self.point(-60, -45))
+        app.turn.set(-90)
+        app.press(self.point(60, -45))
+        app.select("signal")
+        app.press(self.point(100, 100))
+        self.assertIsNone(app.doc.root.find("infrastructure/signal"))
+        key, track = next(iter(app.tracks.items()))
+        x, z, yaw = track.at(9.45)
+        near = self.point(x + math.cos(yaw), z - math.sin(yaw))
+        app.hover(near)
+        self.assertIn(key, app.position["text"])
+        app.press(near)
+        app.press(near)
+        self.assertIn("already exists", app.message["text"])
+        app.reverse.set(True)
+        app.aspect.set("green")
+        app.press(near)
+        saved = Path(self.temp.name) / "placed.xml"
+        app.doc.save(saved)
+        app.open(saved)
+        app.view = View(300, 900, 650)
+        app.select("erase")
+        signals = app.doc.root.findall("infrastructure/signal")
+        self.assertEqual([(s.get("railway"), s.get("aspect"), s.get("reverse")) for s in signals],
+                         [(key, "red", "false"), (key, "green", "true")])
+        self.assertAlmostEqual(float(signals[0].get("station")), 9.45, places=5)
+        app.press(self.point(*track.at(-20)[:2]))
+        self.assertIn("refers to it", app.message["text"])
+        app.press(target)
+        self.assertIsNone(app.doc.root.find("buildings/building"))
+        for sign in (-1, 1):
+            u, v = app.view.screen(x, z)
+            app.press(SimpleNamespace(x=u+sign*13*math.cos(yaw), y=v+sign*13*math.sin(yaw), state=0))
+        self.assertIsNone(app.doc.root.find("infrastructure/signal"))
+        app.press(self.point(*track.at(-20)[:2]))
+        self.assertFalse(list(paths(app.doc)))
+        self.assertEqual(float(app.doc.heights.min()), 0)
+        self.assertEqual(float(app.doc.heights.max()), 0)
+
+    def test_draw_rail_adds_level_crossing_and_erase_can_remove_it(self):
+        app = self.app
+        app.select("road")
+        app.press(self.point(-60, 0))
+        app.press(self.point(60, 0))
+        app.select("railway")
+        app.press(self.point(0, -50))
+        app.turn.set(30)
+        app.press(self.point(0, 50))
+        self.assertIn("Crossings 1", app.summary["text"])
+        app.history()
+        self.assertIsNone(app.doc.root.find("infrastructure/crossing"))
+        app.history(True)
+        app.select("erase")
+        track = next(iter(app.tracks.values()))
+        app.press(self.point(*track.at(0)[:2]))
+        self.assertIsNone(app.doc.root.find("infrastructure/crossing"))
+        self.assertEqual(len(list(paths(app.doc))), 2)
 
     def test_draw_save_and_preview_draft(self):
         app = self.app

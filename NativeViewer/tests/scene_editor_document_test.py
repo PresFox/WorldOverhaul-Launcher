@@ -178,6 +178,139 @@ class SceneDocumentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Brush radius"):
             document.brush(0, 0, 601, 1)
 
+    def test_building_placement_resources_and_undo(self):
+        document = SceneDocument(self.game)
+        document.add_tree(1, 2, "oak")
+        document.checkpoint()
+        absolute = str((self.root / "absolute.ini").resolve())
+        building = document.add_building(absolute, 12.5, -8, 90, 2.25)
+        self.assertEqual(building.tag, "building")
+        self.assertEqual(building.get("id"), "building_1")
+        self.assertEqual(building.get("renderConfig"), absolute)
+        self.assertEqual((building.get("x"), building.get("z"), building.get("yaw"), building.get("y")),
+                         ("12.5", "-8", "90", "2.25"))
+        document.add_building("WorldOverhaul/config/buildings/shop/renderconfig.ini", 0, 0)
+        document.add_building("local/renderconfig.ini", -1, 1)
+        self.assertEqual([item.get("renderConfig") for item in document.root.findall("./buildings/building")],
+                         [absolute, "WorldOverhaul/config/buildings/shop/renderconfig.ini",
+                          "local/renderconfig.ini"])
+        self.assertTrue(document.undo())
+        self.assertEqual(document.root.findall("./buildings/building"), [])
+        self.assertEqual(len(document.root.findall("./vegetation/tree")), 1)
+        self.assertTrue(document.redo())
+        self.assertEqual(len(document.root.findall("./buildings/building")), 3)
+        with self.assertRaisesRegex(ValueError, "Building position"):
+            document.add_building("shop.ini", 2001, 0)
+        saved = self.root / "buildings.xml"
+        document.save(saved)
+        reread = ET.parse(saved).getroot().find("./buildings/building")
+        self.assertEqual(reread.get("renderConfig"), absolute)
+
+    def test_signal_placement_validation_duplicates_and_removal_guard(self):
+        document = SceneDocument(self.game)
+        rail = document.add_segment("railway", "track.ini", -40, 0, 40, 0)
+        signal = document.add_signal(rail.get("id"), 12, "green", True)
+        self.assertEqual(signal.tag, "signal")
+        self.assertEqual(signal.attrib, {
+            "id": "signal_1", "railway": rail.get("id"), "station": "12",
+            "aspect": "green", "reverse": "true",
+        })
+        document.add_signal(rail.get("id"), 12, "red", False)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            document.add_signal(rail.get("id"), 12, "red", False)
+        with self.assertRaisesRegex(ValueError, "existing railway"):
+            document.add_signal("missing", 0)
+        road = document.add_segment("road", "road.ini", 0, -20, 0, 20)
+        with self.assertRaisesRegex(ValueError, "existing railway"):
+            document.add_signal(road.get("id"), 0)
+        with self.assertRaisesRegex(ValueError, "inside railway"):
+            document.add_signal(rail.get("id"), 40)
+        with self.assertRaisesRegex(ValueError, "aspect"):
+            document.add_signal(rail.get("id"), 0, "yellow")
+        with self.assertRaisesRegex(ValueError, "refers to it"):
+            document.remove(rail)
+        saved = self.root / "signals.xml"
+        document.save(saved)
+        reread = ET.parse(saved).getroot().find("./infrastructure/signal")
+        self.assertEqual(reread.attrib, signal.attrib)
+
+    def test_no_crossing_on_chained_guideway(self):
+        document = SceneDocument(self.game)
+        rail = document.add_segment("railway", "beam.ini", 0, -90, 0, -20, height=10)
+        ET.SubElement(document.root.find("infrastructure"), "railway",
+                      {"id": "extension", "after": rail.get("id"), "length": "80"})
+        document.add_run("road", "road.ini", [((-30, 0), (30, 0))], 0, 0, widths={})
+        self.assertIsNone(document.root.find("infrastructure/crossing"))
+
+    def test_run_auto_crossings_both_orders_pairs_curves_and_levels(self):
+        road_first = SceneDocument(self.game)
+        road = road_first.add_run("road", "road.ini", [((-60, 0), (60, 0))], 0, 0,
+                                  checkpoint=False)[0]
+        rail = road_first.add_run("railway", "rail.ini", [((0, -60), (0, 60))], 0, 0,
+                                  widths={})[0]
+        crossings = road_first.root.findall("./infrastructure/crossing")
+        self.assertEqual(len(crossings), 1)
+        self.assertEqual((crossings[0].get("road"), crossings[0].get("railway")),
+                         (road.get("id"), rail.get("id")))
+        self.assertEqual(road_first.root.find("./infrastructure/railway"), rail)
+
+        rail_first = SceneDocument(self.game)
+        rail = rail_first.add_run("railway", "rail.ini", [((0, -60), (0, 60))], 0, 0,
+                                  widths={})[0]
+        road = rail_first.add_run("road", "road.ini", [((-60, 0), (60, 0))], 0, 0,
+                                  widths={})[0]
+        crossing = rail_first.root.find("./infrastructure/crossing")
+        self.assertEqual((crossing.get("road"), crossing.get("railway")),
+                         (road.get("id"), rail.get("id")))
+
+        curved = SceneDocument(self.game)
+        road = curved.add_run("road", "road.ini", [((-80, 0), (80, 0))], 45, 0,
+                              checkpoint=False)[0]
+        rails = curved.add_run("railway", "rail.ini", [((-20, -80), (-20, 80)),
+                                                          ((20, -80), (20, 80))], 0, 0,
+                               widths={})
+        curve_crossings = curved.root.findall("./infrastructure/crossing")
+        self.assertEqual(len(curve_crossings), 2)
+        self.assertEqual({item.get("road") for item in curve_crossings}, {road.get("id")})
+        self.assertEqual({item.get("railway") for item in curve_crossings}, {rail.get("id") for rail in rails})
+        self.assertTrue(curved.undo())
+        self.assertEqual(curved.root.findall("./infrastructure/crossing"), [])
+        self.assertEqual(curved.root.findall("./infrastructure/railway"), [])
+        self.assertTrue(curved.redo())
+        self.assertEqual(len(curved.root.findall("./infrastructure/crossing")), 2)
+
+        separated = SceneDocument(self.game)
+        separated.add_run("road", "road.ini", [((-60, 0), (60, 0))], 0, 0,
+                          checkpoint=False)
+        separated.add_run("railway", "rail.ini", [((20, -60), (20, 60))], 0, 8,
+                          widths={})
+        self.assertEqual(separated.root.findall("./infrastructure/crossing"), [])
+
+        distant = SceneDocument(self.game)
+        distant.add_run("road", "road.ini", [((-60, 0), (60, 0))], 0, 0,
+                        checkpoint=False)
+        distant.add_run("railway", "rail.ini", [((100, -60), (100, 60))], 0, 0,
+                        widths={})
+        self.assertEqual(distant.root.findall("./infrastructure/crossing"), [])
+
+        explicit_only = SceneDocument(self.game)
+        explicit_only.add_run("road", "road.ini", [((-60, 0), (60, 0))], 0, 0,
+                              checkpoint=False)
+        explicit_only.add_run("railway", "rail.ini", [((0, -60), (0, 60))], 0, 0)
+        self.assertEqual(explicit_only.root.findall("./infrastructure/crossing"), [])
+
+        full = SceneDocument(self.game)
+        full.add_run("road", "road.ini", [((-60, 0), (60, 0))], 0, 0,
+                      checkpoint=False)
+        items = ET.SubElement(full.root, "buildings")
+        for index in range(510):
+            ET.SubElement(items, "building", {"id": f"item_{index}"})
+        with self.assertRaisesRegex(ValueError, "including crossings"):
+            full.add_run("railway", "rail.ini", [((0, -60), (0, 60))], 0, 0,
+                         widths={})
+        self.assertFalse(full.undo_available, "A rejected run must not add an undo checkpoint")
+        self.assertEqual(full.root.findall("./infrastructure/railway"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,11 +13,27 @@ as a fresh draft. **New** lets you choose another world size.
 | --- | --- |
 | Trees | Pick an installed species. Click for one tree or drag to plant a row at the chosen spacing. |
 | Raise and Lower | Adjust the radius and height per pass. Click or drag over the ground. Hold Shift to reverse the brush. |
-| Road and Rail | Pick an installed definition. Click the start and end, then keep clicking to extend. Set Bend for a circular arc. Hold Shift to align to 45° steps. Right-click or press Esc to finish. |
-| Erase | Click a tree, road or railway. Remove dependent references in the XML first if another item uses it. |
+| Road and Rail | Choose a definition, click the start, then roll the wheel to bend by 5° per step. Click to build. Keep clicking to extend. Shift aligns a free endpoint to 45° steps. Right-click or Esc ends the run. |
+| Parallel pair | Enable this under Road or Rail and set the distance between centrelines. Draw down the middle. To continue, move the pointer to set the length and roll the wheel to steer. Both lines join the last pair. Finish the run to change the spacing. |
+| Buildings | Search installed buildings by name, source or Workshop ID, or browse to a `renderconfig.ini`. Roll the wheel to rotate in 15° steps or use the slider. Click to place the building on the terrain. |
+| Signals | Choose red or green. Hover over the track to check the train direction arrow. Reverse the direction to serve the opposite approach. Click to place the signal. Zoom in to choose between tracks. |
+| Erase | Click the item on the map. Erase signals and the gold crossing markers before deleting the lines they use. Other XML references such as vehicle routes must also be removed first. |
 | Import heightmap | Pick a grayscale PNG and enter the elevations represented by black and white. Undo restores the previous terrain. |
 
-Zoom with the mouse wheel and drag with the middle button to pan. **Fit**
+The bottom bar shows the actual bend and radius. Rail curves stop at the
+class minimum, measured on the inside track for a pair. Raised guideways
+use the bridge radius. The initial spacing is the line width plus at least
+0.5 m of clearance. One undo removes the whole pair and its new crossings.
+
+Drawing a ground railway across a road, or a road across a ground railway,
+adds a level crossing automatically. Look for a gold X on each track.
+The segments must cross once at 45° or more with room for both approaches.
+Use longer segments if the intersection is close to an endpoint. Nearby
+parallel tracks share one set of barriers, open by default. Opening an
+existing XML scene leaves its authored intersections alone.
+
+Zoom with the mouse wheel or use **Ctrl + wheel** while bending a line
+or rotating a building. Drag with the middle button to pan. **Fit**
 returns to the whole map. Ctrl+Z and Ctrl+Y undo and redo one stroke at a time.
 **Preview in 3D** or F5 sends a temporary copy to NativeViewer. Use it again
 to refresh the same window. Zoom in on the map before previewing to frame
@@ -29,10 +45,8 @@ maps to that size. The imported PNG stays intact. Use **Save as** with a new
 filename for a separate copy. A local definition or model referenced by
 an existing scene stays in its own folder when you save elsewhere.
 
-The map edits individual trees, terrain, roads and railway segments. Other
-XML elements such as vehicles, groves, signals and camera keys pass through
-when saving. Snapping aligns endpoints. It does not author junctions, level
-crossings or traffic routes. Add those in XML as described below.
+Vehicles, groves, junctions and camera keys pass through when saving.
+Add junctions and traffic routes in XML as described below.
 
 The editor uses Python 3.10+ with Tk, Pillow and NumPy. It finds the workspace
 `gameDev` installation by default. To use another installation or viewer build,
@@ -188,7 +202,7 @@ with `yaw` in degrees from +Z towards +X. Position and yaw default to zero.
 | --- | --- |
 | `road`, `railway` | Use `definition` for the road, ground rail or raised guideway INI. Each segment has its own `era` and `length` (1–1,000 m, default 100). Position it by midpoint and heading or use `after`. Add `curve` or `radius` for a bend. |
 | `junction` | Set `type="T"` or `type="X"` and give one road definition for all arms. Length is the full through span, at least 40 m. Each arm ends half that length from the centre. The T's side arm points towards local −X. |
-| `crossing` | Reference a straight `road` and `railway` by ID. They must intersect at right angles. The viewer fits the pavement and places two posts and barriers. Use `set` for a crossing catalogue ID or omit it for the installed selection. `closed="true"` lowers the barriers, flashes the lamps and stops road traffic. |
+| `crossing` | Reference a `road` and ground `railway` by ID. The viewer fits the pavement to the running rails and positions the barriers outside the tracks. Use `set` for a crossing catalogue ID or omit it for the installed selection. `closed="true"` lowers the barriers, flashes the lamps and stops road traffic. |
 | `signal` | Reference a `railway` ID. Set `station` in metres from the midpoint along the track, negative towards the start. Use `aspect="red"` (default) or `green`. Set `reverse="true"` for traffic running towards the start. |
 
 Junctions start without traffic lights. With `trafficLights="true"`, set
@@ -232,8 +246,12 @@ The same attributes work on `railway`.
   when there is room. Use `reverse="true"` for the opposite approach.
 - The viewer warns when the radius falls below the rail class minimum.
   It rejects bends tight enough to fold the road or track surface over itself.
-  Junction arms and the two segments forming a level crossing must be
-  straight. Use short straight sections between bends at a crossing.
+  Junction arms must be straight. A level crossing can use bends on either
+  or both lines. Their centrelines must meet once inside both segments at
+  an acute angle of at least 45°, measured between the local tangents.
+  Leave enough length for the full road width and the approaches. For
+  multiple tracks, add a crossing per road and track pair. Nearby parallel
+  lines share posts when the catalogue selection and barrier state match.
 
 ## Raise a monorail or maglev
 

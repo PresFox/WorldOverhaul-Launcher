@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 import re
 
@@ -14,6 +15,8 @@ class Asset:
     value: str
     height: float = 0.0
     width: float = 0.0
+    min_radius: float = 0.0
+    parallel_spacing: float = 0.0
 
 
 _TOKEN = re.compile(r'^\s*\$([A-Z0-9_]+)(?:\s+(.*?))?\s*(?:#.*)?$', re.IGNORECASE)
@@ -71,7 +74,7 @@ def _number(value: str) -> float | None:
         result = float(value)
     except (TypeError, ValueError):
         return None
-    return result if result > 0 else None
+    return result if math.isfinite(result) and result > 0 else None
 
 
 def _road_width(tokens: dict[str, list[str]]) -> float:
@@ -80,6 +83,19 @@ def _road_width(tokens: dict[str, list[str]]) -> float:
     # Definitions without parsed lane widths receive a conservative estimate.
     width = sum(value for item in widths if (value := _number(item)) is not None)
     return round(width, 2) if width else 8.0
+
+
+def _nonnegative_number(value: str) -> float | None:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) and result >= 0 else None
+
+
+def _parallel_spacing(width: float, tokens: dict[str, list[str]]) -> float:
+    clearance = _nonnegative_number(_one(tokens, "PLACEMENT_CLEARANCE")) or 0.0
+    return round(width + max(0.5, clearance), 2)
 
 
 def _label(name: str, width: float | None = None) -> str:
@@ -94,8 +110,8 @@ def _game_relative(path: Path, game: Path) -> str | None:
         return None
 
 
-def _rail_class_forms(game: Path) -> dict[str, set[str]]:
-    result: dict[str, set[str]] = {}
+def _rail_class_profiles(game: Path) -> dict[str, dict[str, object]]:
+    result: dict[str, dict[str, object]] = {}
     current: str | None = None
     try:
         text = (game / "WorldOverhaul" / "config" / "infrastructure" / "rails" / "profiles" / "rail_classes.ini").read_text(
@@ -110,9 +126,12 @@ def _rail_class_forms(game: Path) -> dict[str, set[str]]:
         key, value = match.group(1).upper(), (match.group(2) or "").strip()
         if key == "RAIL_CLASS_PROFILE":
             current = value.upper()
-            result[current] = set()
-        elif key == "FORM_SUPPORT" and current:
-            result[current].update(value.upper().split())
+            result[current] = {"forms": set()}
+        elif current:
+            if key == "FORM_SUPPORT":
+                result[current]["forms"].update(value.upper().split())
+            elif key in {"MINIMUM_RADIUS", "BRIDGE_MINIMUM_RADIUS", "TRACK_WIDTH"}:
+                result[current][key] = value
     return result
 
 
@@ -120,7 +139,7 @@ def _ini_assets(game: Path, directory: str, kind: str) -> list[Asset]:
     base = game / "WorldOverhaul" / "config" / "infrastructure" / directory
     if not base.is_dir():
         return []
-    rail_forms = _rail_class_forms(game) if kind == "railway" else {}
+    rail_profiles = _rail_class_profiles(game) if kind == "railway" else {}
     found: list[tuple[str, Asset]] = []
     for path in base.rglob("*.ini"):
         # rails/profiles/rail_classes.ini defines profiles, not selectable track.
@@ -145,14 +164,19 @@ def _ini_assets(game: Path, directory: str, kind: str) -> list[Asset]:
             if "ROAD_LAYOUT_START" not in tokens or "ROAD_LAYOUT_END" not in tokens or not tokens.get("__LANE_WIDTHS__"):
                 continue
             width = _road_width(tokens)
-            found.append((relative.casefold(), Asset(_label(display, width), relative, 0.0, width)))
+            found.append((relative.casefold(), Asset(_label(display, width), relative, 0.0, width,
+                0.0, _parallel_spacing(width, tokens))))
         else:
             rail_class = _one(tokens, "RAIL_CLASS").upper()
-            supported_forms = rail_forms.get(rail_class, set())
+            profile = rail_profiles.get(rail_class, {})
+            supported_forms = profile.get("forms", set())
             if not rail_class:
                 continue
             if form == "SURFACE" and "SURFACE" in supported_forms:
-                found.append((relative.casefold(), Asset(display, relative, 0.0, 0.0)))
+                width = _number(profile.get("TRACK_WIDTH")) or 0.0
+                minimum_radius = _number(profile.get("MINIMUM_RADIUS")) or 0.0
+                found.append((relative.casefold(), Asset(display, relative, 0.0, width,
+                    minimum_radius, _parallel_spacing(width, tokens) if width else 0.0)))
 
     # The two elevated guideways are bridge definitions stored separately from
     # surface rail. Match their rail classes explicitly so unsupported bridges
@@ -164,7 +188,8 @@ def _ini_assets(game: Path, directory: str, kind: str) -> list[Asset]:
             if not tokens or not _enabled(tokens):
                 continue
             rail_class = _one(tokens, "RAIL_CLASS").upper()
-            supported_forms = rail_forms.get(rail_class, set())
+            profile = rail_profiles.get(rail_class, {})
+            supported_forms = profile.get("forms", set())
             if _one(tokens, "FORM").upper() != "BRIDGE" or "BRIDGE" not in supported_forms or rail_class not in {"MONORAIL", "MAGLEV"}:
                 continue
             if not all(_one(tokens, key) for key in ("PRIMARY_MODEL", "PILLAR_MODEL", "NAME_STR")):
@@ -174,7 +199,9 @@ def _ini_assets(game: Path, directory: str, kind: str) -> list[Asset]:
                 continue
             height = 10.0 if rail_class == "MONORAIL" else 15.0
             width = 4.0 if rail_class == "MONORAIL" else 6.0
-            found.append((relative.casefold(), Asset(_label(_one(tokens, "NAME_STR"), width), relative, height, width)))
+            minimum_radius = _number(profile.get("BRIDGE_MINIMUM_RADIUS")) or _number(profile.get("MINIMUM_RADIUS")) or 0.0
+            found.append((relative.casefold(), Asset(_label(_one(tokens, "NAME_STR"), width), relative,
+                height, width, minimum_radius, _parallel_spacing(width, tokens))))
 
     found.sort(key=lambda pair: (pair[1].label.casefold(), pair[0]))
     return [asset for _, asset in found]

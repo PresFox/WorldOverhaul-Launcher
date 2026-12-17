@@ -13,18 +13,21 @@ from PIL import ImageTk
 
 from render_film import ViewerProcess
 from scene_editor_assets import catalogue
+from scene_editor_buildings import building_asset, installed_buildings
 from scene_editor_document import SceneDocument
-from scene_editor_map import View, arc_points, paths, terrain_image, visible_terrain
+from scene_editor_map import Track, View, arc_points, crossing_point, paths, plan_line, terrain_image, visible_terrain
 
 INK, QUIET, PAPER, NAVY, MINT = "#172f32", "#496364", "#f7f9f6", "#162d31", "#9ae4bd"
 FONT = "Segoe UI"
 TOOLS = {
     "tree": ("Trees", "#287551", "Click to plant one tree. Drag to plant a row."),
-    "erase": ("Erase", "#ac4942", "Click a tree, road or railway to remove it. Undo restores it."),
+    "erase": ("Erase", "#ac4942", "Click an item to remove it. Erase crossings and signals before their lines."),
     "raise": ("Raise", "#986029", "Click for one lift or drag to build a ridge. Shift reverses the brush."),
     "lower": ("Lower", "#316f94", "Click to dig or drag to cut a valley. Shift reverses the brush."),
-    "road": ("Road", "#41565c", "Click the start and end. Keep clicking to extend. Right-click to finish."),
-    "railway": ("Rail", "#784b3b", "Click the start and end. Keep clicking to extend. Right-click to finish."),
+    "road": ("Road", "#41565c", "Click to start, scroll to bend, click to place. Right-click to finish."),
+    "railway": ("Rail", "#784b3b", "Click to start, scroll to bend, click to place. Right-click to finish."),
+    "building": ("Buildings", "#70557f", "Choose a building and click to place it. Scroll to rotate before placing."),
+    "signal": ("Signals", "#176d69", "Click a rail to place a signal. The arrow shows train direction."),
 }
 
 
@@ -101,6 +104,18 @@ def emblem(canvas, kind, color):
         line(13, 37, 19, 10)
         line(37, 37, 31, 10)
         line(25, 37, 25, 10, dash=(5, 4))
+    elif kind == "building":
+        line(12, 36, 12, 11, 28, 11, 28, 36, 12, 36)
+        line(28, 21, 38, 21, 38, 36, 28, 36)
+        for y in (16, 22, 28):
+            line(16, y, 19, y)
+            line(21, y, 24, y)
+    elif kind == "signal":
+        canvas.create_rectangle(18, 7, 32, 29, outline=color, width=2)
+        for y in (14, 23):
+            canvas.create_oval(22, y-3, 28, y+3, fill=color, outline="")
+        line(25, 29, 25, 37)
+        line(18, 37, 32, 37)
 
 
 class Editor:
@@ -110,7 +125,11 @@ class Editor:
         self.view = View(self.doc.size)
         self.assets = catalogue(game)
         self.asset_index = dict.fromkeys(self.assets, 0)
-        self.widths = {a.value: a.width for a in self.assets["road"]}
+        self.widths = {a.value: a.width for kind in ("road", "railway") for a in self.assets[kind]}
+        self.buildings = self.building = None
+        self.rotation = tk.DoubleVar(value=0)
+        self.aspect = tk.StringVar(value="red")
+        self.reverse = tk.BooleanVar(value=False)
         self.preview = Preview(game, exe)
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.pending = None
@@ -122,8 +141,14 @@ class Editor:
         self.strength = tk.DoubleVar(value=2)
         self.spacing = tk.DoubleVar(value=8)
         self.turn = tk.DoubleVar(value=0)
+        self.parallel = tk.BooleanVar(value=False)
+        self.separation = tk.StringVar()
+        self.start_yaw = self.last_pointer = None
         self.terrain = self.photo = None
         self.items = {}
+        self.tracks = {}
+        self.roads = {}
+        self.ends = []
         root.geometry("1220x820")
         root.minsize(910, 680)
         root.configure(bg=NAVY)
@@ -152,7 +177,7 @@ class Editor:
         side.pack(fill="y", side="left")
         side.pack_propagate(False)
         header = tk.Frame(side, bg=PAPER)
-        header.pack(fill="x", padx=18, pady=(18, 12))
+        header.pack(fill="x", padx=18, pady=(12, 6))
         label(header, "Tools", 13, bold=True).pack(side="left")
         self.size_label = label(header, "", 10, QUIET)
         self.size_label.pack(side="right")
@@ -160,19 +185,19 @@ class Editor:
         group.pack(padx=14, fill="x")
         self.tiles = {}
         for i, key in enumerate(TOOLS):
-            tile = tk.Canvas(group, height=48, width=130, highlightthickness=0, cursor="hand2")
-            tile.grid(row=i // 2, column=i % 2, padx=4, pady=4, sticky="ew")
+            tile = tk.Canvas(group, height=44, width=130, highlightthickness=0, cursor="hand2")
+            tile.grid(row=i // 2, column=i % 2, padx=4, pady=2, sticky="ew")
             group.columnconfigure(i % 2, weight=1)
             tile.bind("<Button-1>", lambda _, k=key: self.select(k))
             self.tiles[key] = tile
         self.hint = label(side, "", 10, QUIET, wraplength=265)
-        self.hint.pack(fill="x", padx=18, pady=(10, 12))
+        self.hint.pack(fill="x", padx=18, pady=6)
         tk.Frame(side, height=1, bg="#d9e3de").pack(fill="x", padx=18)
         self.options = tk.Frame(side, bg=PAPER)
-        self.options.pack(fill="x", padx=18, pady=12)
-        bottom = tk.Frame(side, bg="#e9f0ec", padx=18, pady=14)
+        self.options.pack(fill="x", padx=18, pady=7)
+        bottom = tk.Frame(side, bg="#e9f0ec", padx=18, pady=8)
         bottom.pack(side="bottom", fill="x")
-        self.summary = label(bottom, "", 10, QUIET)
+        self.summary = label(bottom, "", 9, QUIET)
         self.summary.pack(fill="x", pady=(0, 8))
         button(bottom, "Import heightmap…", self.import_map, "#d3e2db").pack(fill="x")
 
@@ -201,7 +226,7 @@ class Editor:
                                  ("<Button-1>", self.press), ("<B1-Motion>", self.drag),
                                  ("<ButtonRelease-1>", self.release), ("<Button-3>", self.cancel),
                                  ("<Button-2>", self.pan_start), ("<B2-Motion>", self.pan_move),
-                                 ("<MouseWheel>", lambda e: self.zoom(1.2 if e.delta > 0 else 1 / 1.2, e)),
+                                 ("<MouseWheel>", self.wheel),
                                  ("<Leave>", lambda _: self.canvas.delete("cursor"))]:
             self.canvas.bind(gesture, handler)
         for key, action in [("<Control-n>", self.new), ("<Control-o>", self.open), ("<Control-s>", self.save),
@@ -210,11 +235,11 @@ class Editor:
                             ("<Escape>", self.cancel)]:
             root.bind(key, lambda _, f=action: f())
 
-    def slider(self, text, variable, lo, hi, step=1):
+    def slider(self, text, variable, lo, hi, step=1, command=None):
         row = tk.Frame(self.options, bg=PAPER)
         row.pack(fill="x", pady=(6, 0))
         label(row, text, 10, bold=True).pack(side="left")
-        tk.Scale(self.options, variable=variable, from_=lo, to=hi, resolution=step, orient="horizontal",
+        tk.Scale(self.options, variable=variable, from_=lo, to=hi, resolution=step, orient="horizontal", command=command,
                  bg=PAPER, fg=INK, troughcolor="#d6e5df", highlightthickness=0, bd=0, sliderlength=18,
                  activebackground="#5a9c8d", font=(FONT, 10)).pack(fill="x", pady=(0, 5))
 
@@ -227,20 +252,21 @@ class Editor:
             tile.delete("all")
             tile.configure(bg=color if active else "#e6ede9")
             emblem(tile, key, "white" if active else color)
-            tile.create_text(48, 24, text=name, font=(FONT, 11, "bold"), anchor="w", fill="white" if active else INK)
+            tile.create_text(46, 22, text=name, font=(FONT, 10, "bold"), anchor="w", fill="white" if active else INK)
         self.hint.config(text=TOOLS[tool][2])
         for child in self.options.winfo_children():
             child.destroy()
         if tool in self.assets:
             choices = self.assets[tool]
-            label(self.options, {"tree": "Tree species", "road": "Road type", "railway": "Rail type"}[tool],
-                  10, bold=True).pack(fill="x", pady=(0, 5))
+            title = {"tree": "Tree species", "road": "Road type", "railway": "Rail type"}[tool]
+            self.line_info = label(self.options, title, 10, bold=True)
+            self.line_info.pack(fill="x", pady=(0, 4))
             picker = ttk.Combobox(self.options, state="readonly", font=(FONT, 10), height=14,
                                   values=[a.label for a in choices])
-            picker.pack(fill="x", ipady=5, pady=(0, 6))
+            picker.pack(fill="x", ipady=4, pady=(0, 4))
             if choices:
                 picker.current(self.asset_index[tool])
-                picker.bind("<<ComboboxSelected>>", lambda _: self.asset_index.update({tool: picker.current()}))
+                picker.bind("<<ComboboxSelected>>", lambda _: self.choose_asset(picker.current()))
             else:
                 label(self.options, "No installed choices found.", color="#a43c31").pack(fill="x")
         if tool == "tree":
@@ -248,14 +274,172 @@ class Editor:
         elif tool in ("raise", "lower"):
             self.slider("Brush radius (m)", self.radius, 3, min(100, self.doc.size / 2))
             self.slider("Height per pass (m)", self.strength, .5, 10, .5)
-        elif tool in ("road", "railway"):
-            self.slider("Bend (degrees)", self.turn, -150, 150, 5)
+        elif tool == "signal":
+            label(self.options, "Rail signal", 10, bold=True).pack(fill="x")
             row = tk.Frame(self.options, bg=PAPER)
             row.pack(fill="x", pady=6)
-            button(row, "Straight", lambda: self.turn.set(0)).pack(side="left")
+            for value, text, color in [("red", "Red", "#aa403d"), ("green", "Green", "#217356")]:
+                tk.Radiobutton(row, text=text, value=value, variable=self.aspect, font=(FONT, 10, "bold"),
+                               command=self.refresh_cursor, bg=PAPER, fg=color).pack(side="left", padx=5)
+            tk.Checkbutton(self.options, text="Reverse train direction", variable=self.reverse,
+                           command=self.refresh_cursor, bg=PAPER, fg=INK, font=(FONT, 10)).pack(anchor="w")
+            label(self.options, "Red stops approaching trains. Green lets them pass.", 9, QUIET,
+                  wraplength=265).pack(fill="x", pady=8)
+        elif tool == "building":
+            self.building_label = label(self.options, "", 10, bold=True, wraplength=265)
+            self.building_label.pack(fill="x", pady=(0, 5))
+            self.show_building()
+            button(self.options, "Choose building…", self.choose_building, "#e5def0").pack(fill="x")
+            button(self.options, "Browse for renderconfig.ini…", self.browse_building).pack(fill="x", pady=5)
+            self.slider("Rotation (degrees)", self.rotation, 0, 360, 1, self.refresh_cursor)
+        elif tool in ("road", "railway") and self.assets[tool]:
+            row = tk.Frame(self.options, bg=PAPER)
+            row.pack(fill="x", pady=2)
+            tk.Checkbutton(row, text="Parallel pair", variable=self.parallel, bg=PAPER, fg=INK,
+                           command=self.toggle_pair, font=(FONT, 10, "bold")).pack(side="left")
+            label(row, "m apart", 9, QUIET).pack(side="right", padx=(4, 0))
+            self.spacing_box = ttk.Spinbox(row, textvariable=self.separation, width=5, increment=.5,
+                                           font=(FONT, 10), command=self.refresh_cursor)
+            self.spacing_box.pack(side="right")
+            self.spacing_box.bind("<KeyRelease>", self.refresh_cursor)
+            self.choose_asset(self.asset_index[tool])
+            self.slider("Bend (degrees)", self.turn, -180, 180, 5, self.refresh_cursor)
+            row = tk.Frame(self.options, bg=PAPER)
+            row.pack(fill="x", pady=2)
+            button(row, "Straight", self.straight).pack(side="left")
             tk.Checkbutton(row, text="Snap ends", variable=self.snap, bg=PAPER, fg=INK,
                            font=(FONT, 10)).pack(side="right")
-            label(self.options, "Hold Shift for 45° angles.", 9, QUIET).pack(fill="x", pady=5)
+
+    def show_building(self):
+        name = self.building.label.split(" [", 1)[0] if self.building else "No building selected"
+        self.building_label.config(text=name[:52] + ("…" if len(name) > 52 else ""))
+
+    def browse_building(self):
+        path = filedialog.askopenfilename(parent=self.root, title="Choose a building render configuration",
+                                          filetypes=[("Building configuration", "renderconfig.ini"), ("INI", "*.ini")])
+        if path:
+            try:
+                self.building = building_asset(self.game, Path(path).resolve())
+                self.show_building()
+            except (OSError, ValueError) as error:
+                messagebox.showerror("Could not load building", str(error), parent=self.root)
+
+    def choose_building(self):
+        if self.buildings is None:
+            self.buildings = installed_buildings(self.game)
+        window = tk.Toplevel(self.root, bg=PAPER, padx=16, pady=12)
+        window.title("Choose building")
+        window.transient(self.root)
+        label(window, "Search by building, source or Workshop ID", 11, bold=True).pack(fill="x")
+        query = tk.StringVar()
+        search = ttk.Entry(window, textvariable=query, font=(FONT, 11))
+        search.pack(fill="x", pady=8, ipady=4)
+        bar = tk.Frame(window, bg=PAPER)
+        bar.pack(side="bottom", fill="x", pady=(10, 0))
+        details = label(window, "", 9, QUIET, wraplength=630)
+        details.pack(side="bottom", fill="x", pady=(6, 0))
+        scroll = ttk.Scrollbar(window)
+        scroll.pack(side="right", fill="y")
+        listing = tk.Listbox(window, width=76, height=15, bg="white", fg=INK, font=(FONT, 10),
+                             selectbackground="#366f67", exportselection=False, yscrollcommand=scroll.set)
+        listing.pack(fill="both", expand=True)
+        scroll.config(command=listing.yview)
+        matches = []
+
+        def selected():
+            return matches[listing.curselection()[0]] if listing.curselection() else None
+
+        def accept(event=None):
+            if selected():
+                self.building = selected()
+                self.show_building()
+                window.destroy()
+
+        def show_path(event=None):
+            details.config(text=selected().value if selected() else "No matches. Try another name or browse for a file.")
+
+        def update(*_):
+            words = query.get().casefold().split()
+            matches[:] = [a for a in self.buildings if all(w in a.label.casefold() for w in words)]
+            listing.delete(0, "end")
+            if matches:
+                listing.insert("end", *(a.label for a in matches))
+                index = matches.index(self.building) if self.building in matches else 0
+                listing.selection_set(index)
+                listing.activate(index)
+                listing.see(index)
+            confirm.config(state="normal" if matches else "disabled")
+            show_path()
+
+        button(bar, "Cancel", window.destroy).pack(side="left")
+        confirm = button(bar, "Select building", accept, MINT)
+        confirm.pack(side="right")
+        listing.bind("<<ListboxSelect>>", show_path)
+        listing.bind("<Double-Button-1>", accept)
+        window.bind("<Return>", accept)
+        window.bind("<Escape>", lambda _: window.destroy())
+        query.trace_add("write", update)
+        update()
+        window.grab_set()
+        search.focus_set()
+
+    def choose_asset(self, index):
+        self.asset_index[self.tool] = index
+        if self.tool not in ("railway", "road"):
+            return
+        asset = self.assets[self.tool][index]
+        self.separation.set(f"{asset.parallel_spacing or asset.width + .5:g}")
+        self.spacing_box.configure(from_=max(.1, asset.width), to=self.doc.size)
+        title = "Rail type" if self.tool == "railway" else "Road type"
+        self.line_info.config(text=title + (f"   ·   Min. radius {asset.min_radius:g} m" if asset.min_radius else ""))
+        self.toggle_pair()
+
+    def toggle_pair(self):
+        if self.start_yaw is not None:
+            self.cancel()
+        self.spacing_box.config(state="normal" if self.parallel.get() else "disabled")
+        self.refresh_cursor()
+
+    def straight(self):
+        self.turn.set(0)
+        self.refresh_cursor()
+
+    def refresh_cursor(self, *_):
+        if self.last_pointer:
+            self.hover(self.last_pointer)
+
+    def line_plan(self, point):
+        asset = self.assets[self.tool][self.asset_index[self.tool]]
+        distance = 0.
+        if self.parallel.get():
+            try:
+                distance = float(self.separation.get().replace(",", "."))
+            except ValueError:
+                distance = 0.
+            if not 0 < distance <= self.doc.size:
+                raise ValueError("Choose a positive spacing within the map.")
+        return plan_line(self.anchor, point, self.turn.get(), asset.width, asset.min_radius,
+                         distance, self.start_yaw)
+
+    def wheel(self, event):
+        steps = round(event.delta / 120) or (1 if event.delta > 0 else -1)
+        if event.state & 4:
+            self.zoom(1.2 ** steps, event)
+        elif self.anchor is not None:
+            bend = self.turn.get()
+            try:
+                effective = self.line_plan(self.cursor_point(event)).bend
+                if (bend - effective) * steps < 0:
+                    bend = math.copysign(math.ceil(abs(effective) / 5) * 5, effective)
+            except ValueError:
+                pass
+            self.turn.set(max(-180, min(180, bend + steps * 5)))
+        elif self.tool == "building" and self.building:
+            self.rotation.set((self.rotation.get() + steps * 15) % 360)
+        else:
+            self.zoom(1.2 ** steps, event)
+        self.hover(event)
+        return "break"
 
     def resize(self, event):
         self.view.width, self.view.height = event.width, event.height
@@ -305,6 +489,8 @@ class Editor:
                     c.create_line(left, v, right, v, fill=color)
         c.create_rectangle(left, top, right, bottom, outline="#adc3a1")
         self.ends = []
+        self.tracks.clear()
+        self.roads.clear()
         counts = {"road": 0, "railway": 0}
         for element, points in paths(self.doc):
             kind = element.tag
@@ -312,12 +498,17 @@ class Editor:
             self.ends.extend([(kind, points[0]), (kind, points[-1])])
             coords = [view.screen(*p) for p in points]
             if kind == "road":
-                width = max(6, self.widths.get(element.get("definition"), 9.2) * view.scale)
+                if element.get("id"):
+                    self.roads[element.get("id")] = Track.from_path(element, points)
+                width = max(3, self.widths.get(element.get("definition"), 9.2) * view.scale)
                 styles = [(width + 2, "#c8c6ae", None), (width, "#49565a", None), (1.5, "#f5eac5", (7, 5))]
             else:
-                width = max(6, 4.5 * view.scale)
-                styles = [(width + 2, "#634c3b", None), (width, "#c6b59d", None),
-                          (width * .65, "#453b39", None), (width * .34, "#ccb396", (3, 3))]
+                if element.get("id"):
+                    self.tracks[element.get("id")] = Track.from_path(element, points)
+                width = (self.widths.get(element.get("definition")) or 3) * view.scale
+                styles = ([(width + 1, "#634c3b", None), (width, "#c6b59d", None),
+                           (width * .65, "#453b39", None), (width * .34, "#ccb396", (3, 3))]
+                          if width >= 4 else [(max(1, width), "#453b39", None)])
             for w, color, dash in styles:
                 item = c.create_line(coords, width=w, fill=color, dash=dash, joinstyle="round")
                 self.items[item] = element
@@ -343,7 +534,11 @@ class Editor:
             u, v = view.screen(*self.anchor)
             c.create_oval(u-5, v-5, u+5, v+5, fill="#ffe391", outline=NAVY, width=2)
         self.size_label.config(text=f"{view.size:g} × {view.size:g} m")
-        self.summary.config(text=f"Trees  {trees}     Roads  {counts['road']}     Railways  {counts['railway']}")
+        buildings = len(self.doc.root.findall("./buildings/building"))
+        signals = len(self.doc.root.findall("./infrastructure/signal"))
+        crossings = len(self.doc.root.findall("./infrastructure/crossing"))
+        self.summary.config(text=f"Trees {trees}    Roads {counts['road']}    Rails {counts['railway']}\n"
+                                 f"Buildings {buildings}    Signals {signals}    Crossings {crossings}")
         self.zoom_label.config(text=f"{view.zoom:.0%}")
         title = self.doc.path.name if self.doc.path else "Untitled scene"
         self.root.title(f"{'*' if self.doc.dirty else ''}{title} — WorldOverhaul Scene Editor")
@@ -352,7 +547,7 @@ class Editor:
         self.redo_btn.config(state="normal" if self.doc.redo_available else "disabled")
 
     def draw_context(self):
-        # Context taken from an existing XML scene remains read-only.
+        # Groves, grass and junctions are read-only context.
         c, view = self.canvas, self.view
         for element in self.doc.root.findall("./vegetation/*"):
             if element.tag not in ("grass", "grove"):
@@ -365,19 +560,79 @@ class Editor:
                 w, h = float(element.get("width", 0))/2, float(element.get("length", 0))/2
                 shape = c.create_rectangle
             shape(*view.screen(x-w, z+h), *view.screen(x+w, z-h), outline="#3d6445", width=2, dash=(5, 4))
-        for tag in ("buildings/building", "infrastructure/junction"):
-            for element in self.doc.root.findall(tag):
-                u, v = view.screen(float(element.get("x", 0)), float(element.get("z", 0)))
-                c.create_rectangle(u-5, v-5, u+5, v+5, fill="#a87d45", outline=PAPER)
-                c.create_text(u+8, v, anchor="w", text=element.get("id"), fill=INK)
+        for element in self.doc.root.findall("infrastructure/junction"):
+            u, v = view.screen(float(element.get("x", 0)), float(element.get("z", 0)))
+            c.create_rectangle(u-5, v-5, u+5, v+5, fill="#a87d45", outline=PAPER)
+            c.create_text(u+8, v, anchor="w", text=element.get("id"), fill=INK)
+        for element in self.doc.root.findall("buildings/building"):
+            self.draw_building(float(element.get("x", 0)), float(element.get("z", 0)),
+                               float(element.get("yaw", 0)), element)
+        for element in self.doc.root.findall("infrastructure/crossing"):
+            road = self.roads.get(element.get("road"))
+            track = self.tracks.get(element.get("railway"))
+            point = crossing_point(road, track, .1, .1) if road and track else None
+            if point:
+                u, v = view.screen(*point)
+                self.marker([c.create_oval(u-7, v-7, u+7, v+7, fill="#ffd377", outline=NAVY),
+                             c.create_line(u-4, v-4, u+4, v+4, fill=NAVY, width=2),
+                             c.create_line(u-4, v+4, u+4, v-4, fill=NAVY, width=2)], element)
+        for element in self.doc.root.findall("infrastructure/signal"):
+            track = self.tracks.get(element.get("railway"))
+            if track:
+                self.draw_signal(track, float(element.get("station", 0)), element.get("aspect", "red"),
+                                 element.get("reverse") in ("true", "1"), element)
+
+    def marker(self, items, element):
+        for item in items:
+            if element is None:
+                self.canvas.addtag_withtag("cursor", item)
+            else:
+                self.items[item] = element
+
+    def draw_building(self, x, z, yaw, element=None):
+        c = self.canvas
+        u, v = self.view.screen(x, z)
+        a = math.radians(yaw)
+        dx, dy = math.sin(a), -math.cos(a)
+        corners = [(u + i*dx - j*dy, v + i*dy + j*dx) for i, j in
+                   ((-7, -10), (7, -10), (7, 10), (-7, 10))]
+        outline = "#ffe18b" if element is None else PAPER
+        self.marker([c.create_polygon(corners, fill=TOOLS["building"][1], outline=outline, width=2),
+                     c.create_line(u, v, u+15*dx, v+15*dy, arrow="last", width=2, fill=outline)], element)
+        if element is not None and self.view.scale > 2:
+            name = Path(element.get("renderConfig", "")).parent.name.replace("_", " ")
+            c.create_text(u+16, v, anchor="w", text=name or element.get("id"), fill=INK)
+
+    def draw_signal(self, track, station, aspect, reverse, element=None):
+        c = self.canvas
+        x, z, yaw = track.at(station)
+        u, v = self.view.screen(x, z)
+        sign = -1 if reverse else 1
+        dx, dy = sign * math.sin(yaw), -sign * math.cos(yaw)
+        a, b = u - dy*13, v + dx*13
+        edge = "#ffe18b" if element is None else PAPER
+        color = "#ef4949" if aspect == "red" else "#3adb89"
+        self.marker([c.create_line(u, v, a, b, fill=NAVY, width=2),
+                     c.create_line(a, b, a+19*dx, b+19*dy, fill=NAVY, width=3, arrow="last"),
+                     c.create_oval(a-7, b-7, a+7, b+7, fill=NAVY, outline=edge, width=2),
+                     c.create_oval(a-4, b-4, a+4, b+4, fill=color, outline="")], element)
+
+    def nearest_track(self, point):
+        if not self.tracks:
+            return None
+        distance, station, key = min((*track.project(point), key) for key, track in self.tracks.items())
+        if distance <= max(1.5, 12 / self.view.scale):
+            return key, station
+        return None
 
     def cursor_point(self, event):
         x, z = self.view.world(event.x, event.y)
-        if self.tool in ("road", "railway"):
+        if self.tool in ("road", "railway") and self.start_yaw is None:
             if self.snap.get():
-                for kind, point in self.ends:
-                    if kind == self.tool and math.dist(point, (x, z)) * self.view.scale < 11:
-                        return point
+                nearest = min(((math.dist(point, (x, z)), point) for kind, point in self.ends
+                               if kind == self.tool and point != self.anchor), default=None)
+                if nearest and nearest[0] * self.view.scale < 11:
+                    return nearest[1]
             if self.anchor and event.state & 1:
                 a, b = self.anchor
                 angle = round(math.atan2(x - a, z - b) / (math.pi / 4)) * math.pi / 4
@@ -389,6 +644,7 @@ class Editor:
         return max(map(abs, point)) <= self.doc.size / 2 + 1e-6
 
     def hover(self, event):
+        self.last_pointer = event
         c, view = self.canvas, self.view
         c.delete("cursor")
         point = x, z = self.cursor_point(event)
@@ -402,19 +658,42 @@ class Editor:
         r = 6
         if self.tool in ("raise", "lower"):
             r = self.radius.get() * view.scale
+        elif self.tool == "building" and self.building:
+            self.draw_building(x, z, self.rotation.get())
+            return
+        elif self.tool == "signal":
+            found = self.nearest_track(point)
+            if found:
+                key, station = found
+                self.draw_signal(self.tracks[key], station, self.aspect.get(), self.reverse.get())
+                self.position.config(text=f"{key}    Station {station:+.1f} m")
+                return
         elif self.anchor:
-            points = arc_points(self.anchor, point, self.turn.get())
-            coords = [view.screen(*p) for p in points]
-            c.create_line(coords, fill=NAVY, width=5, tags="cursor")
-            c.create_line(coords, fill="#ffe18b", width=2, dash=(8, 4), tags="cursor")
-            length = sum(math.dist(a, b) for a, b in zip(points, points[1:]))
-            c.create_text(u+13, v-12, text=f"{length:.1f} m", fill=NAVY, font=(FONT, 11, "bold"),
-                          anchor="w", tags="cursor")
+            try:
+                plan = self.line_plan(point)
+            except ValueError:
+                return
+            lines = [[view.screen(*p) for p in arc_points(a, b, plan.bend)] for a, b in plan.segments]
+            for coords in lines:
+                c.create_line(coords, fill=NAVY, width=4, tags="cursor")
+            for coords in lines:
+                c.create_line(coords, fill="#ffe18b", width=1.5, dash=(8, 4), tags="cursor")
+            u, v = view.screen(*plan.end)
+            info = f"{plan.length:.1f} m    {plan.bend:+.1f}°"
+            if plan.bend:
+                radius = "Inner R" if len(lines) == 2 else "R"
+                info += f"    {radius} {plan.inner_radius:.1f} m"
+                if not math.isclose(plan.bend, self.turn.get()):
+                    info += "  (limit)"
+            self.position.config(text=info)
         c.create_oval(u-r, v-r, u+r, v+r, outline=INK, width=3, tags="cursor")
         c.create_oval(u-r, v-r, u+r, v+r, outline="#fff7d1", width=1, tags="cursor")
 
     def cancel(self, event=None):
         self.anchor = self.stroke = None
+        self.start_yaw = self.last_pointer = None
+        if hasattr(self, "spacing_box") and self.spacing_box.winfo_exists():
+            self.spacing_box.config(state="normal" if self.parallel.get() else "disabled")
         self.canvas.delete("cursor")
         self.message.config(text="Wheel to zoom   ·   Middle-drag to pan   ·   Esc to finish")
         self.draw()
@@ -430,38 +709,68 @@ class Editor:
             return
         if tool in ("road", "railway") and self.anchor is None:
             self.anchor = point
-            self.message.config(text="Choose an end point. Right-click or Esc finishes the line.")
+            self.message.config(text="Wheel to bend   ·   Ctrl + wheel to zoom   ·   Esc to finish")
             self.draw()
             return
         target = self.hit(event) if tool == "erase" else None
         if tool == "erase" and target is None:
             return
-        self.doc.checkpoint()
         try:
             if tool in ("road", "railway"):
                 asset = self.assets[tool][self.asset_index[tool]]
-                self.doc.add_segment(tool, asset.value, *self.anchor, *point, self.turn.get(), asset.height)
-                self.anchor = point
-                self.message.config(text="Click again to extend. Right-click or Esc finishes the line.")
+                plan = self.line_plan(point)
+                self.doc.add_run(tool, asset.value, plan.segments, plan.bend, asset.height, widths=self.widths)
+                self.anchor = plan.end
+                if self.parallel.get():
+                    self.start_yaw = plan.end_yaw
+                    self.spacing_box.config(state="disabled")
+                    self.message.config(text="Move to set length   ·   Wheel to steer   ·   Esc to finish")
+                else:
+                    self.message.config(text="Click to extend   ·   Wheel to bend   ·   Esc to finish")
+            elif tool == "building":
+                if self.building is None:
+                    raise ValueError("Choose a building first.")
+                self.doc.add_building(self.building.value, *point, self.rotation.get(), checkpoint=True)
+                self.message.config(text="Building placed. Scroll to rotate the next one.")
+            elif tool == "signal":
+                found = self.nearest_track(point)
+                if not found:
+                    raise ValueError("Click close to a railway to attach a signal.")
+                self.doc.add_signal(*found, self.aspect.get(), self.reverse.get(), checkpoint=True)
+                self.message.config(text=f"Signal placed on {found[0]}.")
             elif tool == "erase":
-                self.doc.remove(target)
+                self.doc.remove(target, checkpoint=True)
+                self.message.config(text="Removed. Ctrl + Z to undo.")
             else:
+                self.doc.checkpoint()
                 self.stamp(point, event.state & 1)
                 self.stroke = point
             self.draw()
-            self.hover(event)
+            if tool not in ("road", "railway", "building", "signal"):
+                self.hover(event)
+            else:
+                self.last_pointer = None
         except ValueError as exc:
             self.message.config(text=str(exc))
 
     def hit(self, event):
         u, v = event.x, event.y
-        hits = self.canvas.find_overlapping(u-4, v-4, u+4, v+4)
-        return next((self.items[i] for i in reversed(hits) if i in self.items), None)
+        for r in (0, 4):
+            hits = self.canvas.find_overlapping(u-r, v-r, u+r, v+r)
+            targets = [self.items[i] for i in reversed(hits) if i in self.items]
+            if targets:
+                if targets[0].tag in ("road", "railway"):
+                    lines = self.roads if targets[0].tag == "road" else self.tracks
+                    same = [e for e in targets if e.tag == targets[0].tag and e.get("id") in lines]
+                    if same:
+                        return min(same, key=lambda e: lines[e.get("id")].project(self.view.world(u, v))[0])
+                return targets[0]
+        return None
 
     def stamp(self, point, reverse):
         if self.tool == "tree":
             self.doc.add_tree(*point, self.assets["tree"][self.asset_index["tree"]].value)
-        else:
+        elif self.tool in ("raise", "lower"):
             sign = 1 if self.tool == "raise" else -1
             self.doc.brush(*point, self.radius.get(), self.strength.get() * sign * (-1 if reverse else 1))
             self.terrain = None

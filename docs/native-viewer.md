@@ -6,7 +6,7 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 
 ## What the viewer owns
 
-- **Scene editor and heightmaps.** [Paint and preview a scene](native-viewer-scenes.md#edit-a-scene-on-the-map) with terrain, individual trees, roads and railways. NativeViewer also reads [grayscale heightmaps and water levels](native-viewer-scenes.md#import-terrain-in-xml) directly from scene XML.
+- **Scene editor and heightmaps.** [Paint and preview a scene](native-viewer-scenes.md#edit-a-scene-on-the-map) with terrain, trees, buildings and rail signals. Draw single or paired roads and railways with the wheel to steer. The editor limits rail bends by class and adds level crossings automatically. NativeViewer also reads [grayscale heightmaps and water levels](native-viewer-scenes.md#import-terrain-in-xml) directly from scene XML.
 
 - **Road sheets.** The PNG shows twelve views in three columns and four rows. Material and lighting details stay in the companion JSON. [Add `--enable lines`](native-viewer-sheets.md) for solid white outside lines and a dashed centre line. Use `--marker <file.mtl>` to test a paint material while keeping the catalogue widths and dash spacing.
 

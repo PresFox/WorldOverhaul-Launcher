@@ -26,15 +26,25 @@ $LANE_SPECIAL_TRAM
 $WIDTH 2.0
 $LANE_ADD
 $ROAD_LAYOUT_END
+$PLACEMENT_CLEARANCE 0
 '''
 
 RAIL_PROFILE = '''
 $RAIL_CLASS_PROFILE CONVENTIONAL_CONCRETE
 $FORM_SUPPORT SURFACE BRIDGE TUNNEL
+$MINIMUM_RADIUS 40
+$BRIDGE_MINIMUM_RADIUS 60
+$TRACK_WIDTH 3.2
 $RAIL_CLASS_PROFILE MONORAIL
 $FORM_SUPPORT BRIDGE
+$MINIMUM_RADIUS 50
+$BRIDGE_MINIMUM_RADIUS 80
+$TRACK_WIDTH 2.4
 $RAIL_CLASS_PROFILE MAGLEV
 $FORM_SUPPORT BRIDGE
+$MINIMUM_RADIUS 70
+$BRIDGE_MINIMUM_RADIUS 90
+$TRACK_WIDTH 3.4
 '''
 
 
@@ -50,16 +60,20 @@ class SceneEditorAssetsTests(unittest.TestCase):
     def test_returns_supported_assets_and_prioritizes_defaults(self):
         asphalt = self.config / "roads/native/road_asphalt/road_asphalt.ini"
         write(asphalt, ROAD.replace("test_road", "road_asphalt").replace("Test Road", "Asphalt road"))
-        write(self.config / "roads/custom/road_extra/definition.ini", ROAD.replace("test_road", "extra").replace("Test Road", "Extra road"))
+        extra_road = ROAD.replace("test_road", "extra").replace("Test Road", "Extra road").replace(
+            "$PLACEMENT_CLEARANCE 0", "$PLACEMENT_CLEARANCE 1.25")
+        write(self.config / "roads/custom/road_extra/definition.ini", extra_road)
         write(self.config / "roads/native/road_disabled/definition.ini", ROAD.replace("#$DISABLED", "$DISABLED"))
         write(self.config / "roads/native/no_layout/definition.ini", '$INTERNAL_NAME bad\n$NAME_STR "Bad"\n$WIDTH 3\n')
 
         concrete = self.config / "rails/native/rail_concrete/rail_concrete.ini"
-        write(concrete, '$INTERNAL_NAME rail_concrete\n$NAME_STR "Concrete railway"\n$FORM SURFACE\n$RAIL_CLASS CONVENTIONAL_CONCRETE\n')
+        write(concrete, '$INTERNAL_NAME rail_concrete\n$NAME_STR "Concrete railway"\n$FORM SURFACE\n$RAIL_CLASS CONVENTIONAL_CONCRETE\n$PLACEMENT_CLEARANCE 1.25\n')
         write(self.config / "rails/native/rail_tunnel/rail_tunnel.ini", '$INTERNAL_NAME tunnel\n$NAME_STR "Tunnel"\n$FORM TUNNEL\n$RAIL_CLASS CONVENTIONAL_CONCRETE\n')
         write(self.config / "rails/native/rail_bad/rail_bad.ini", '$INTERNAL_NAME bad\n$NAME_STR "Unsupported"\n$FORM SURFACE\n$RAIL_CLASS MISSING\n')
         guideway = self.config / "rail_bridges/custom/rail_bridge_monorail/definition.ini"
-        write(guideway, '$INTERNAL_NAME monorail\n$NAME_STR "Monorail guideway"\n$FORM BRIDGE\n$RAIL_CLASS MONORAIL\n$PRIMARY_MODEL primary.nmf\n$PILLAR_MODEL pillar.nmf\n')
+        write(guideway, '$INTERNAL_NAME monorail\n$NAME_STR "Monorail guideway"\n$FORM BRIDGE\n$RAIL_CLASS MONORAIL\n$PRIMARY_MODEL primary.nmf\n$PILLAR_MODEL pillar.nmf\n$PLACEMENT_CLEARANCE 0\n')
+        maglev = self.config / "rail_bridges/custom/rail_bridge_maglev/definition.ini"
+        write(maglev, '$INTERNAL_NAME maglev\n$NAME_STR "Maglev guideway"\n$FORM BRIDGE\n$RAIL_CLASS MAGLEV\n$PRIMARY_MODEL primary.nmf\n$PILLAR_MODEL pillar.nmf\n$PLACEMENT_CLEARANCE 1.25\n')
         write(self.config / "rail_bridges/custom/other/definition.ini", '$INTERNAL_NAME other\n$NAME_STR "Other bridge"\n$FORM BRIDGE\n$RAIL_CLASS CONVENTIONAL_CONCRETE\n$PRIMARY_MODEL p.nmf\n$PILLAR_MODEL q.nmf\n')
         write(self.config / "rails/profiles/rail_classes.ini", RAIL_PROFILE)
 
@@ -79,9 +93,23 @@ class SceneEditorAssetsTests(unittest.TestCase):
         self.assertEqual(list(result), ["road", "railway", "tree"])
         self.assertEqual(result["road"][0].value, asphalt.relative_to(self.game).as_posix())
         self.assertEqual(result["road"][0].width, 5.5)
+        self.assertEqual(result["road"][0].parallel_spacing, 6.0)
+        extra = next(asset for asset in result["road"] if asset.label.startswith("Extra road"))
+        self.assertEqual(extra.parallel_spacing, 6.75)
         self.assertEqual(result["railway"][0].value, concrete.relative_to(self.game).as_posix())
-        mono = next(asset for asset in result["railway"] if asset.height)
+        self.assertEqual(result["railway"][0].width, 3.2)
+        self.assertEqual(result["railway"][0].min_radius, 40)
+        self.assertEqual(result["railway"][0].parallel_spacing, 4.45)
+        mono = next(asset for asset in result["railway"] if "rail_bridge_monorail" in asset.value)
         self.assertEqual(mono.height, 10)
+        self.assertEqual(mono.width, 4.0)
+        self.assertEqual(mono.min_radius, 80)
+        self.assertEqual(mono.parallel_spacing, 4.5)
+        maglev_asset = next(asset for asset in result["railway"] if asset.value == maglev.relative_to(self.game).as_posix())
+        self.assertEqual(maglev_asset.height, 15)
+        self.assertEqual(maglev_asset.width, 6.0)
+        self.assertEqual(maglev_asset.min_radius, 90)
+        self.assertEqual(maglev_asset.parallel_spacing, 7.25)
         self.assertEqual(result["tree"][0].value, "pine2")
         self.assertEqual(result["tree"][0].label, "Pine 2")
         self.assertFalse(any("tunnel" in item.value for item in result["railway"]))

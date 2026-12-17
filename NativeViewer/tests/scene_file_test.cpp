@@ -1,4 +1,5 @@
 #include "scene_file.h"
+#include "scene_crossing_groups.h"
 #include "scene_curve.h"
 #include "rail_preview_course.h"
 #include <cassert>
@@ -125,6 +126,60 @@ int main() {
     auto& c=s.crossings.at(0);
     assert(c.closed&&std::abs(c.at.x+4)<.001f&&std::abs(c.at.z-2)<.001f&&c.at.yaw==90);
     assert(std::abs(c.road_station+10)<.001f&&std::abs(c.rail_station+9)<.001f);
+    auto curved_crossing=parse(R"(<scene><world/><infrastructure>
+        <road id="r" definition="r" x="0" z="19.6686" yaw="90"/>
+        <railway id="t" definition="t" curve="90"/>
+        <crossing id="c" road="r" railway="t"/>
+    </infrastructure></scene>)");
+    const auto& curved_cross=curved_crossing.crossings[0];
+    assert(std::abs(curved_cross.rail_station-20)<.02f);
+    assert(std::abs(curved_cross.road_station-3.119)<.03f);
+    assert(std::abs(curved_cross.at.x-3.119)<.03f&&std::abs(curved_cross.at.z-19.6686)<.02f);
+    assert(std::abs(curved_cross.at.yaw-90)<.001f);
+    auto curved_road=parse(R"(<scene><world/><infrastructure>
+        <road id="r" definition="r" curve="90"/>
+        <railway id="t" definition="t" yaw="90"/>
+        <crossing id="c" road="r" railway="t"/>
+    </infrastructure></scene>)");
+    assert(std::abs(curved_road.crossings[0].road_station)<.001f&&
+           std::abs(curved_road.crossings[0].rail_station)<.001f);
+    assert(std::abs(curved_road.crossings[0].at.yaw)<.001f);
+    auto both_curved=parse(R"(<scene><world/><infrastructure>
+        <road id="r" definition="r" curve="90"/>
+        <railway id="t" definition="t" yaw="90" curve="-90"/>
+        <crossing id="c" road="r" railway="t"/>
+    </infrastructure></scene>)");
+    assert(std::abs(both_curved.crossings[0].road_station)<.001f&&
+           std::abs(both_curved.crossings[0].rail_station)<.001f);
+    assert(std::abs(both_curved.crossings[0].at.yaw)<.001f);
+    auto diagonal=parse(R"(<scene><world/><infrastructure>
+        <road id="r" definition="r" yaw="90"/>
+        <railway id="t" definition="t" yaw="45"/>
+        <crossing id="c" road="r" railway="t"/>
+    </infrastructure></scene>)");
+    assert(diagonal.crossings.size()==1);
+    std::map<std::string,RoadPreviewData> pieces;
+    pieces["r"].width=pieces["s"].width=8;
+    pieces["t"].width=pieces["u"].width=3;
+    auto skewed=crossing_groups(diagonal,pieces);
+    assert(skewed.size()==1&&std::abs(skewed[0].rail_width-(8+3*std::sqrt(2.f)))<.001f);
+    auto four=parse(R"(<scene><world/><infrastructure>
+        <road id="r" definition="r" x="-4.25"/><road id="s" definition="r" x="4.25"/>
+        <railway id="t" definition="t" yaw="90" z="-1.75"/>
+        <railway id="u" definition="t" yaw="-90" z="1.75"/>
+        <crossing id="c" road="r" railway="t"/><crossing id="d" road="r" railway="u"/>
+        <crossing id="e" road="s" railway="t"/><crossing id="f" road="s" railway="u"/>
+    </infrastructure></scene>)");
+    auto groups=crossing_groups(four,pieces);
+    assert(groups.size()==1&&std::abs(groups[0].at.x)<.001f&&std::abs(groups[0].at.z)<.001f);
+    assert(std::abs(groups[0].rail_width-6.5f)<.001f&&std::abs(groups[0].road_width-16.5f)<.001f);
+    four.crossings.resize(2);
+    assert(crossing_groups(four,pieces).size()==1);
+    four.crossings[1].closed=true;
+    assert(crossing_groups(four,pieces).size()==2);
+    four.crossings[1].closed=false;
+    four.crossings[1].at.z=25;
+    assert(crossing_groups(four,pieces).size()==2);
     auto curved=parse("<scene><world/><infrastructure><road id='r' definition='r' length='100' curve='90'/><railway id='t' definition='t' length='100' radius='63.661977'/></infrastructure></scene>");
     assert(curved.segments.size()==2&&std::abs(curved.segments[0].curve-90)<.001f);
     assert(std::abs(curved.segments[1].curve-90)<.001f);
@@ -162,12 +217,10 @@ int main() {
     // before the midpoint of the semicircle, just crosses the edge.
     reject("<scene><world size='100'/><infrastructure><road id='r' definition='r' x='-46' yaw='30' length='100' curve='180'/></infrastructure></scene>");
     assert(parse("<scene><world size='100'/><infrastructure><road id='r' definition='r' x='-45' yaw='30' length='100' curve='180'/></infrastructure></scene>").segments.size()==1);
-    try {
-        parse("<scene><world/><infrastructure><road id='r' definition='r' curve='10'/><railway id='t' definition='t'/><crossing id='c' road='r' railway='t'/></infrastructure></scene>");
-        assert(false);
-    } catch(const std::invalid_argument& error) {
-        assert(std::string(error.what()).find("put a straight segment at the crossing")!=std::string::npos);
-    }
+    reject("<scene><world/><infrastructure><road id='r' definition='r'/><railway id='t' definition='t' yaw='44'/><crossing id='c' road='r' railway='t'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='r' definition='r'/><railway id='t' definition='t' height='5' yaw='90'/><crossing id='c' road='r' railway='t'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='r' definition='r' curve='90'/><railway id='t' definition='t' curve='90'/><crossing id='c' road='r' railway='t'/></infrastructure></scene>");
+    reject("<scene><world/><infrastructure><road id='r' definition='r'/><railway id='t' definition='t'/><crossing id='a' road='r' railway='t'/><crossing id='b' road='r' railway='t'/></infrastructure></scene>");
     assert(parse("<scene><world timeOfDay='5.125'/></scene>").hour==5.125f);
     reject("<scene><world/></scene><scene/>");
     reject("<scene><world/>");
