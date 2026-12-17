@@ -25,8 +25,6 @@ inline constexpr float camera_max_fov_degrees=120.f;
 inline constexpr float camera_fov_radians(float degrees) noexcept {
     return degrees*0.01745329251994329577f;
 }
-// Keep the preview above the native terrain shader's 0..2m shoreline band.
-inline constexpr float preview_ground_elevation=10.0f;
 class EngineHost;
 class BillboardLayer;
 class SceneGrass;
@@ -169,7 +167,10 @@ public:
     // Both setters accept startup state before initialize. Explicit preset
     // selection applies its water default; set_water can then override it.
     TerrainPreset terrain_preset() const noexcept;
-    void set_terrain_preset(TerrainPreset preset,float scene_size=1000.f);
+    void set_terrain_preset(TerrainPreset preset,float scene_size=1000.f,
+                            std::shared_ptr<const SceneHeightmap> heightmap={});
+    std::shared_ptr<const SceneHeightmap> scene_heightmap() const;
+    float scene_ground(float x,float z) const;
     float terrain_extent() const noexcept;
     // Remember the private bridge editor site across resize and preset changes.
     BridgeAssetTerrain bridge_asset_terrain() const noexcept;

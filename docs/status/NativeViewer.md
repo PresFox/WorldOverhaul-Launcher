@@ -1,5 +1,25 @@
 # NativeViewer status
 
+## Terrain and scene authoring (17 December 2026)
+
+[Scene Editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) is a
+standalone Python tool in the checkout. It writes XML and a 16-bit PNG.
+Its map edits individual trees, terrain, roads and railways. The editor
+stages separate drafts for the native preview. Junctions, signals, animated
+traffic and cameras remain XML controls.
+
+NativeViewer samples 8-bit and 16-bit grayscale PNGs into its private C3D
+terrain and regenerates collision and normals. Ground networks, routes
+and scenery follow that terrain. Level elevated lines adapt the lengths
+of their supports. The optional water plane uses the same elevation datum.
+
+RelWithDebInfo passed 38 native tests. Hidden C3D runs against gameDev
+checked measured elevations, a grounded pine, RGB rejection, flat reload,
+guideways, traffic, Workshop audio and vegetation. The editor checks
+exercise the catalogue, map, height import, strokes, eraser, history, save
+and reopen. Inspected the example in the editor and rendered the exported
+draft through C3D. No game launch.
+
 ## Road sheet markings (17 December 2026)
 
 `--road <material.mtl> --enable lines` draws white catalogue markings through

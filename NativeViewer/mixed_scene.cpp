@@ -5,6 +5,7 @@
 #include "scene_crossing.h"
 #include "scene_crossing_surface.h"
 #include "scene_routes.h"
+#include "scene_heightmap.h"
 #include <algorithm>
 #include <map>
 #include <stdexcept>
@@ -25,18 +26,60 @@ struct Transform {
     }
 };
 
+// Stops and turn cues use travelled distance. Preserve their horizontal
+// station when the new path gains length on a grade.
+void drape_route(PreviewRoute& route,const TerrainScene& scene) {
+    if(route.points.empty())return;
+    std::vector<double> flat{0},graded{0};
+    auto previous=route.points.front();
+    const auto distance=[](const auto& a,const auto& b){return std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);};
+    for(std::size_t i=0;i<route.points.size();++i) {
+        auto& p=route.points[i];
+        if(i)flat.push_back(flat.back()+distance(p,previous));
+        previous=p;
+        p[1]+=scene.scene_ground(p[0],p[2])-preview_ground_elevation;
+        if(i)graded.push_back(graded.back()+distance(p,route.points[i-1]));
+    }
+    const auto remap=[&](double d) {
+        const auto i=std::size_t(std::upper_bound(flat.begin(),flat.end(),d)-flat.begin());
+        if(!i)return 0.;
+        if(i==flat.size())return graded.back();
+        return std::lerp(graded[i-1],graded[i],(d-flat[i-1])/(flat[i]-flat[i-1]));
+    };
+    for(auto& stop:route.stops)stop.distance=remap(stop.distance);
+    for(auto& turn:route.turns){turn.start=remap(turn.start);turn.end=remap(turn.end);}
+}
+
 // The local road and rail builders share a +Z course and terrain datum.
 // Transform the whole result, including tangent frames and driving paths,
 // before the ordinary preview publisher adds terrain elevation once.
-void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,const std::string& id) {
+void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,const std::string& id,
+            const TerrainScene& scene,float deck_offset=0) {
     const Transform t{placement};
     const auto prefix=id+":";
+    const bool relief=bool(scene.scene_heightmap());
+    const auto offset=[&](float x,float z){return scene.scene_ground(x,z)-preview_ground_elevation;};
     for(auto& layer:part.layers) {
         layer.id=prefix+layer.id;
         for(auto& v:layer.vertices) {
             t.place(v.x,v.z);
             t.rotate(v.normal_x,v.normal_z);
             t.rotate(v.tangent_x,v.tangent_z);
+            if(relief&&!part.bridge_scene) {
+                v.y+=offset(v.x,v.z);
+                // Transform tangents by the local slope and normals by its inverse transpose.
+                const float dx=offset(v.x+.5f,v.z)-offset(v.x-.5f,v.z);
+                const float dz=offset(v.x,v.z+.5f)-offset(v.x,v.z-.5f);
+                v.normal_x-=dx*v.normal_y;
+                v.normal_z-=dz*v.normal_y;
+                v.tangent_y+=dx*v.tangent_x+dz*v.tangent_z;
+                const auto normalize=[](float& x,float& y,float& z){
+                    const float n=std::hypot(x,y,z);
+                    if(n>.00001f){x/=n;y/=n;z/=n;}
+                };
+                normalize(v.normal_x,v.normal_y,v.normal_z);
+                normalize(v.tangent_x,v.tangent_y,v.tangent_z);
+            }else v.y+=deck_offset;
         }
         out.layers.push_back(std::move(layer));
     }
@@ -45,6 +88,13 @@ void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,c
         const bool pillar=part.bridge_scene&&(a.id.starts_with("rail_structure_pillar_")||a.id.starts_with("monorail_tower_"));
         a.id=prefix+a.id;
         t.place(a.x,a.z);
+        if(relief&&a.support_height>0) {
+            const float ground=offset(a.x,a.z);
+            const float ratio=(a.support_height+deck_offset-ground)/a.support_height;
+            if(ratio<=0)throw std::invalid_argument(id+" has a buried support. Raise the guideway or move the pillar.");
+            a.axis_scale[1]*=ratio;
+            a.y=ground+a.y*ratio;
+        }else a.y+=part.bridge_scene?deck_offset:offset(a.x,a.z);
         if(a.roll_degrees==0)a.yaw_degrees+=placement.yaw;
         else {
             auto angles=orientation::world_rotation(SceneVector{a.pitch_degrees,a.yaw_degrees,a.roll_degrees},placement.yaw*radians);
@@ -62,6 +112,7 @@ void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,c
     }
     for(auto& l:part.lights) {
         t.place(l.x,l.z);
+        l.y+=part.bridge_scene?deck_offset:offset(l.x,l.z);
         t.rotate(l.signal_forward[0],l.signal_forward[2]);
         t.place(l.ground_position[0],l.ground_position[2]);
         t.rotate(l.ground_forward[0],l.ground_forward[2]);
@@ -70,6 +121,8 @@ void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,c
     for(auto& route:part.motion_routes) {
         route.id=prefix+route.id;
         for(auto& p:route.points)t.place(p[0],p[2]);
+        if(part.bridge_scene)for(auto& p:route.points)p[1]+=deck_offset;
+        else if(relief)drape_route(route,scene);
         out.motion_routes.push_back(std::move(route));
     }
     for(auto& diagnostic:part.diagnostics)out.diagnostics.push_back(prefix+" "+diagnostic);
@@ -126,9 +179,9 @@ void controls(RoadPreviewData& part,const SceneSegment& segment,const SceneFile&
 }
 } // namespace
 
-MixedScene prepare_mixed_scene(const fs::path& file,const fs::path& game,const fs::path& content) {
+MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::path& content,const TerrainScene& scene) {
     MixedScene result;
-    result.file=read_scene_file(file,game);
+    result.file=std::move(file);
     const auto& plan=result.file;
     const auto runtime=content.empty()?game/"WorldOverhaul":content;
     const auto cfg=runtime/"config/infrastructure",vfx=runtime/"vfx/infrastructure",media=game/"media_soviet";
@@ -161,18 +214,29 @@ MixedScene prepare_mixed_scene(const fs::path& file,const fs::path& game,const f
         auto& rail=pieces.at(crossing.railway);
         fit_crossing_surface(road,crossing.road_station,rail,crossing.rail_station);
         append(result.network,prepare_scene_crossing(game,crossing.set,road.width,rail.width,crossing.closed,content),
-               crossing.at,crossing.id);
+               crossing.at,crossing.id,scene);
     }catch(const std::exception& e){throw std::runtime_error(crossing.id+": "+e.what());}
     for(const auto& s:plan.segments) {
         auto& part=pieces.at(s.id);
         prepare_scene_routes(part,s);
         controls(part,s,plan,pieces);
     }
-    for(const auto& s:plan.segments)append(result.network,std::move(pieces.at(s.id)),s.at,s.id);
+    for(const auto& s:plan.segments) {
+        float shift=0;
+        if(s.height&&scene.scene_heightmap()) {
+            // A whole connected elevated line stays level at the first piece's
+            // reference elevation. Ground can rise or fall below the beam.
+            const auto* anchor=&s;
+            while(!anchor->after.empty())
+                anchor=&*std::ranges::find(plan.segments,anchor->after,&SceneSegment::id);
+            shift=scene.scene_ground(anchor->at.x,anchor->at.z)-preview_ground_elevation;
+        }
+        append(result.network,std::move(pieces.at(s.id)),s.at,s.id,scene,shift);
+    }
     for(const auto& b:plan.buildings)try {
         for(auto& instance:read_scene_building(game,b.config,b.id)) {
             Transform{b.at}.place(instance.position.x,instance.position.z);
-            instance.position.y+=preview_ground_elevation+b.elevation;
+            instance.position.y+=scene.scene_ground(b.at.x,b.at.z)+b.elevation;
             instance.rotation.y+=b.at.yaw*radians;
             result.buildings.push_back(std::move(instance));
         }
@@ -186,6 +250,14 @@ updater::Json scene_summary(const SceneFile& file,const TerrainScene& scene) {
     const auto path=file.file.u8string();
     result.set("file",Json::String({path.begin(),path.end()}));
     result.set("size",Json::Number(scene.terrain_extent()));
+    if(const auto map=scene.scene_heightmap()) {
+        const auto path=file.heightmap.u8string();
+        result.set("heightmap",Json::String({path.begin(),path.end()}));
+        result.set("heightmapWidth",Json::Integer(map->width()));
+        result.set("heightmapHeight",Json::Integer(map->height()));
+        result.set("minHeight",Json::Number(map->min_height()));
+        result.set("maxHeight",Json::Number(map->max_height()));
+    }
     result.set("season",Json::String(scene_season_name(scene.season())));
     result.set("timeOfDay",Json::Number(scene.time_of_day()));
     auto count=[&](auto kind){return std::ranges::count(file.segments,kind,&SceneSegment::kind);};

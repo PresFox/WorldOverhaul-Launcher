@@ -105,6 +105,17 @@ struct TerrainScene::Impl {
     std::map<TerrainPreset,BuildingTerrainEdits> terrain_edits;
     TerrainPreset preset{TerrainPreset::Flat};
     float scene_size{1000.f};
+    std::shared_ptr<const SceneHeightmap> heightmap;
+    using GroundQuery=float(*)(void*,const Vec3*);
+    GroundQuery ground_query{};
+    float scene_ground(float x,float z) {
+        if(!heightmap || !terrain_initialized || !ground_query)return preview_ground_elevation;
+        // Keep the collision query inside the native map even for the outer
+        // edge of a road whose centreline reaches the scene boundary.
+        const float edge=scene_size*.5f-.001f;
+        const Vec3 point{std::clamp(x,-edge,edge),0,std::clamp(z,-edge,edge)};
+        return ground_query(terrain,&point);
+    }
     BridgeAssetTerrain bridge_asset_site;
     std::optional<RailBridgeTerrain> rail_bridge_site;
     // C3D_TERRAIN grew from 0x908 to 0x918 bytes in 1.2.0.9 (GPS).
@@ -287,10 +298,15 @@ struct TerrainScene::Impl {
         std::unique_ptr<NativePreviewAnimation> walk,idle;
     };
     std::vector<Citizen> citizens;
+    SceneCitizenPose citizen_pose(const Citizen& actor,double seconds) {
+        auto pose=sample_scene_citizen(actor.asset,actor.person,seconds);
+        pose.position.y=scene_ground(pose.position.x,pose.position.z);
+        return pose;
+    }
     void bind_citizen(Citizen& actor) {
         const auto& look=actor.asset.look;
         const auto mesh=look.mesh_path.u8string(),mtl=look.material_path.u8string();
-        const auto pose=sample_scene_citizen(actor.asset,actor.person,0);
+        const auto pose=citizen_pose(actor,0);
         const auto bind=[&](const std::filesystem::path& path) {
             auto resource=load_resource({mesh.begin(),mesh.end()},{mtl.begin(),mtl.end()});
             return std::make_unique<NativePreviewAnimation>(*host,resource.mesh,path,
@@ -899,7 +915,8 @@ void TerrainScene::initialize(EngineHost& host){
     s.fn<void(*)(void*,int)>("?GeneratePointerStorages@C3D_QUADTREE@@QEAAXH@Z")(s.quadtree,3);
     // Directly apply the retained preset here. Calling the public setter would
     // reset an explicit water override whenever the viewport/device is resized.
-    apply_terrain_preset(host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,s.rail_bridge_site,s.scene_size);
+    s.ground_query=s.fn<Impl::GroundQuery>("?CollisionTerrainHeightOverPoint@C3D_TERRAIN@@QEAAMVC3DVECTOR3@@@Z");
+    apply_terrain_preset(host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,s.rail_bridge_site,s.scene_size,s.heightmap.get());
     s.apply_terrain_appearance(s.preset);
     s.farmap=s.texture(s.terrain_path+"/farmap.dds");
     // Native high-detail terrain requires these inputs even at a fixed season.
@@ -1004,19 +1021,21 @@ void TerrainScene::set_water(const WaterState& state) {
 float TerrainScene::terrain_extent() const noexcept {
     return impl_->preset==TerrainPreset::Scene?impl_->scene_size:terrain_preset_extent(impl_->preset);
 }
-void TerrainScene::set_terrain_preset(TerrainPreset preset,float scene_size) {
+std::shared_ptr<const SceneHeightmap> TerrainScene::scene_heightmap() const {return impl_->heightmap;}
+float TerrainScene::scene_ground(float x,float z) const {return impl_->scene_ground(x,z);}
+void TerrainScene::set_terrain_preset(TerrainPreset preset,float scene_size,std::shared_ptr<const SceneHeightmap> heightmap) {
     terrain_preset_name(preset); // Reject invalid values before changing terrain.
     auto& s=*impl_;
     if(s.host&&s.terrain_initialized) {
         try {
-            apply_terrain_preset(*s.host,s.terrain,preset,s.edits_for(preset),s.bridge_asset_site,s.rail_bridge_site,scene_size);
+            apply_terrain_preset(*s.host,s.terrain,preset,s.edits_for(preset),s.bridge_asset_site,s.rail_bridge_site,scene_size,heightmap.get());
             s.apply_terrain_appearance(preset);
         }
         catch(...) {
             // The helper validates/resolves before writing. Restore the previous
             // shape if a native rebuild nevertheless rejects a new preset.
             try {
-                apply_terrain_preset(*s.host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,s.rail_bridge_site,s.scene_size);
+                apply_terrain_preset(*s.host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,s.rail_bridge_site,s.scene_size,s.heightmap.get());
                 s.apply_terrain_appearance(s.preset);
             }catch(...){}
             throw;
@@ -1025,6 +1044,7 @@ void TerrainScene::set_terrain_preset(TerrainPreset preset,float scene_size) {
     set_water({terrain_preset_default_water(preset),0.f});
     s.preset=preset;
     s.scene_size=scene_size;
+    s.heightmap=std::move(heightmap);
     if(preset!=TerrainPreset::Bridge)s.rail_bridge_site.reset();
 }
 BridgeAssetTerrain TerrainScene::bridge_asset_terrain() const noexcept{return impl_->bridge_asset_site;}
@@ -1207,7 +1227,7 @@ updater::Json TerrainScene::citizen_status() const {
     auto list=Json::Array();
     for(const auto& actor:impl_->citizens) {
         auto entry=Json::Object();
-        const auto pose=sample_scene_citizen(actor.asset,actor.person,impl_->playback.state().seconds());
+        const auto pose=impl_->citizen_pose(actor,impl_->playback.state().seconds());
         entry.set("id",Json::String(actor.person.id));
         entry.set("model",Json::String(actor.asset.look.model_id));
         const auto material=actor.asset.look.material_path.u8string();
@@ -1299,7 +1319,7 @@ void TerrainScene::prepare_grass() {
 void TerrainScene::draw_grass(SceneGrass& grass,BillboardLayer& billboards) {
     auto& s=*impl_;
     if(s.season==SceneSeason::Winter||s.preset!=TerrainPreset::Scene||!s.environment.terrain||s.underground_enabled)return;
-    if(std::abs(s.position.y-preview_ground_elevation)>SceneGrass::draw_distance)return;
+    if(std::abs(s.position.y-s.scene_ground(s.position.x,s.position.z))>SceneGrass::draw_distance)return;
     const auto clumps=grass.nearby(s.position.x,s.position.z);
     if(clumps.empty())return;
     prepare_grass(); // The managed textures are recreated after a device resize.
@@ -1460,7 +1480,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         s.draw_model(false,true,false,footpath_icon,instance_prefix);
         if(!footpath_icon)s.effects.draw_model(s.model_shader,s.preview_time);
         if(!footpath_icon&&instance_prefix.empty())for(auto& actor:s.citizens) {
-            const auto pose=sample_scene_citizen(actor.asset,actor.person,s.preview_time.seconds());
+            const auto pose=s.citizen_pose(actor,s.preview_time.seconds());
             auto& clip=pose.walking?actor.walk:actor.idle;
             clip->set_motion(pose.position,{0,pose.heading_radians,0},pose.source_frame);
             clip->draw(s.model_shader,s.preview_time);

@@ -8,6 +8,9 @@
 
 namespace native_viewer {
 class EngineHost;
+class SceneHeightmap;
+// Engine Y at zero relief for scene terrain and all ground-relative content.
+inline constexpr float preview_ground_elevation=10.0f;
 enum class TerrainPreset { Flat, River, Coast, Bridge, BridgeAsset, BuildingPlain, BuildingCoast, BuildingMountains, BuildingBorder, ElectricityLine, Scene };
 inline constexpr float terrain_preset_base_elevation=-6.f;
 inline constexpr float terrain_preset_height_scale=16.f;
@@ -234,7 +237,7 @@ public:
 private:
     friend bool lower_building_terrain(EngineHost&,void*,TerrainPreset,BuildingTerrainEdits&,float,float,float,float);
     friend void apply_terrain_preset(EngineHost&,void*,TerrainPreset,const BuildingTerrainEdits*,BridgeAssetTerrain,
-                                     std::optional<RailBridgeTerrain>,float);
+                                     std::optional<RailBridgeTerrain>,float,const SceneHeightmap*);
     float sample(TerrainPreset preset,float x,float z,bool lowering) const;
 
     TerrainPreset preset_{};
@@ -247,7 +250,8 @@ private:
 // Mutates the caller-owned native terrain in memory. Restoring a previously
 // edited site writes its retained samples during the same bulk upload.
 void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,const BuildingTerrainEdits* edits=nullptr,
-                          BridgeAssetTerrain bridge_asset={},std::optional<RailBridgeTerrain> rail_bridge={},float scene_size=1000.f);
+                          BridgeAssetTerrain bridge_asset={},std::optional<RailBridgeTerrain> rail_bridge={},float scene_size=1000.f,
+                          const SceneHeightmap* heightmap=nullptr);
 bool lower_building_terrain(EngineHost& host,void* terrain,TerrainPreset preset,BuildingTerrainEdits& edits,
                             float world_x,float world_z,float radius,float depth);
 }

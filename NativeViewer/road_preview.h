@@ -48,6 +48,7 @@ struct RoadPreviewAccessory {
     int mesh_part{-1};
     std::array<float,3> axis_scale{1,1,1};
     bool static_vehicle{};
+    float support_height{}; // Vertical distance from the foot to the fixed seat, for scene pillars.
 };
 struct RoadPreviewLight {
     float x{},y{},z{},radius{},strength{};

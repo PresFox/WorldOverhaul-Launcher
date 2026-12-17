@@ -3,16 +3,20 @@
 #include "road_preview.h"
 
 namespace native_viewer {
-// The flat XML scene has a constant ground elevation. Grass is sampled on a
-// world grid near the camera so a 4 km meadow costs no more to draw than a field.
+// Grass is sampled on a world grid near the camera so a 4 km meadow
+// costs no more to draw than a field.
 class SceneGrass {
 public:
     using Clump=std::array<float,4>; // world X,Y,Z and scale
     static constexpr int draw_distance=50;
     bool empty() const {return patches_.empty();}
     std::span<const Clump> nearby(float x,float z);
-    static SceneGrass plant(const SceneFile&,RoadPreviewData&,std::span<const ModelBounds> buildings={});
+    using Ground=std::function<float(float,float)>;
+    static SceneGrass plant(const SceneFile&,RoadPreviewData&,std::span<const ModelBounds> buildings={},Ground ground={});
 private:
+    Ground ground_;
+    std::optional<float> water_;
+    float elevation(float x,float z) const {return ground_?ground_(x,z):preview_ground_elevation;}
     std::vector<SceneVegetation> patches_;
     std::vector<bool> blocked_;
     int half_{},last_x_{-100000},last_z_{-100000};

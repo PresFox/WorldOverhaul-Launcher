@@ -1,4 +1,5 @@
 #include "terrain_preset.h"
+#include "scene_heightmap.h"
 #include "engine_host.h"
 #include <cstddef>
 #include <vector>
@@ -48,7 +49,8 @@ float BuildingTerrainEdits::sample(TerrainPreset preset,float x,float z,bool low
 }
 
 void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,const BuildingTerrainEdits* edits,
-                          BridgeAssetTerrain bridge_asset,std::optional<RailBridgeTerrain> rail_bridge,float scene_size) {
+                          BridgeAssetTerrain bridge_asset,std::optional<RailBridgeTerrain> rail_bridge,float scene_size,
+                          const SceneHeightmap* heightmap) {
     (void)terrain_preset_name(preset);
     if(preset==TerrainPreset::BridgeAsset)validate_bridge_asset_terrain(bridge_asset);
     if(!terrain)throw std::invalid_argument("Terrain preset requires a native terrain");
@@ -88,8 +90,10 @@ void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,co
 
     const float extent=preset==TerrainPreset::Scene?scene_size:terrain_preset_extent(preset);
     if(!(extent>=64.f&&extent<=4000.f))throw std::invalid_argument("Invalid scene world size");
-    const float base=terrain_preset_base(preset);
-    const float scale=preset==TerrainPreset::Bridge && rail_bridge
+    if(heightmap&&preset!=TerrainPreset::Scene)throw std::invalid_argument("Heightmap requires a scene terrain");
+    const float base=heightmap?preview_ground_elevation+heightmap->min_height():terrain_preset_base(preset);
+    const float scale=heightmap?heightmap->max_height()-heightmap->min_height():
+        preset==TerrainPreset::Bridge && rail_bridge
         ? std::max(terrain_preset_scale(preset),rail_bridge->bank_elevation-base)
         : terrain_preset_scale(preset);
     const bool rescale=size.x!=extent || size.z!=extent;
@@ -110,7 +114,9 @@ void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,co
         const float world_z=origin_z+static_cast<float>(z)*extent/static_cast<float>(depth);
         const std::size_t index=static_cast<std::size_t>(z)*width+x;
         const float saved=restore ? edits->samples_[index] : -1.f;
-        const float normalized=saved>=0.f ? saved :
+        const float normalized=heightmap?
+            std::clamp((heightmap->offset(world_x,world_z)-heightmap->min_height())/scale,0.f,1.f):
+            saved>=0.f ? saved :
             (terrain_preset_height(preset,world_x,world_z,bridge_asset,rail_bridge)-base)/scale;
         if(!std::isfinite(normalized)||normalized<0||normalized>1)
             throw std::runtime_error("Terrain preset exceeds the native heightmap range");

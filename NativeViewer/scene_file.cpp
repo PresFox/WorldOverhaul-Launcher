@@ -233,6 +233,15 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                 if(!sections.insert(e.name).second)throw std::invalid_argument("Repeated scene section "+e.name);
                 if(e.name=="world") {
                     result.size=e.number("size",1000,64,4000);
+                    if(e.attributes.contains("heightmap")) {
+                        result.heightmap=resource(result,game,e.get("heightmap"));
+                        result.min_height=e.number("minHeight",0,-500,500);
+                        result.max_height=e.number("maxHeight",100,-500,500);
+                        if(!(result.max_height-result.min_height>=.001f))
+                            throw std::invalid_argument("Heightmap maxHeight must exceed minHeight by at least 1 mm");
+                    }else if(e.attributes.contains("minHeight")||e.attributes.contains("maxHeight"))
+                        throw std::invalid_argument("Specify a heightmap for minHeight or maxHeight");
+                    if(e.attributes.contains("waterLevel"))result.water_level=e.number("waterLevel",0,-500,500);
                     const auto season=e.get("season","grow");
                     if(season=="winter")result.season=SceneSeason::Winter;
                     else if(season=="harvest")result.season=SceneSeason::Harvest;

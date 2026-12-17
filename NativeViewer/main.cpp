@@ -7,6 +7,7 @@
 #include "surface_sheet_model.h"
 #include "terrain_scene.h"
 #include "mixed_scene.h"
+#include "scene_heightmap.h"
 #include "scene_audio.h"
 #include "fixture_scene.h"
 #include "preview_effects.h"
@@ -1185,12 +1186,19 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 if(mixed&&mixed->file.citizens.empty()&&mixed->file.vegetation.empty()) {
                     const auto half=mixed->file.size*.5f;
                     main_surface_bounds=surface_bounds={{-half,ground_base,-half},{half,ground_base+.1f,half}};
+                    if(const auto map=scene.scene_heightmap()) {
+                        surface_bounds.minimum.y+=map->min_height();
+                        surface_bounds.maximum.y+=map->max_height();
+                        main_surface_bounds=surface_bounds;
+                    }
                 }else if(mixed&&!mixed->file.citizens.empty()) {
                     const auto& p=mixed->file.citizens.front();
-                    surface_bounds={{p.x,ground_base,p.z},{p.x,ground_base+2.f,p.z}};
+                    const float ground=scene.scene_ground(p.x,p.z);
+                    surface_bounds={{p.x,ground,p.z},{p.x,ground+2.f,p.z}};
                 }else if(mixed) {
                     const auto& p=mixed->file.vegetation.front();
-                    surface_bounds={{p.x,ground_base,p.z},{p.x,ground_base+1.f,p.z}};
+                    const float ground=scene.scene_ground(p.x,p.z);
+                    surface_bounds={{p.x,ground,p.z},{p.x,ground+1.f,p.z}};
                 }
             }
             // The model/forest owners both stage and roll back their own loads.
@@ -1210,6 +1218,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 surface_bounds.maximum.x=std::max({surface_bounds.maximum.x,p.x+1.f,p.to_x+1.f});
                 surface_bounds.minimum.z=std::min({surface_bounds.minimum.z,p.z-1.f,p.to_z-1.f});
                 surface_bounds.maximum.z=std::max({surface_bounds.maximum.z,p.z+1.f,p.to_z+1.f});
+                if(scene.scene_heightmap()) {
+                    const auto from=scene.scene_ground(p.x,p.z),to=scene.scene_ground(p.to_x,p.to_z);
+                    surface_bounds.minimum.y=std::min({surface_bounds.minimum.y,from,to});
+                    surface_bounds.maximum.y=std::max({surface_bounds.maximum.y,from+2.f,to+2.f});
+                }
                 main_surface_bounds=surface_bounds;
             }
             if(mixed)for(const auto& v:mixed->file.vegetation) {
@@ -1218,7 +1231,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 auto& b=surface_bounds;
                 b.minimum.x=std::min(b.minimum.x,v.x-dx);b.maximum.x=std::max(b.maximum.x,v.x+dx);
                 b.minimum.z=std::min(b.minimum.z,v.z-dz);b.maximum.z=std::max(b.maximum.z,v.z+dz);
-                b.maximum.y=std::max(b.maximum.y,ground_base+(trees?18.f:1.f));
+                const float ground=scene.scene_ground(v.x,v.z);
+                b.minimum.y=std::min(b.minimum.y,ground);
+                b.maximum.y=std::max(b.maximum.y,ground+(trees?18.f:1.f));
                 main_surface_bounds=b;
             }
             if(class_preview) {
@@ -1249,10 +1264,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     std::vector<native_viewer::ModelBounds> footprints;
                     for(size_t i=0;i<building_count;++i)
                         if(auto b=scene.model_instances_bounds(std::span(&base_instances[i].id,1)))footprints.push_back(*b);
-                    mixed->grass=native_viewer::SceneGrass::plant(mixed->file,data,footprints);
+                    mixed->grass=native_viewer::SceneGrass::plant(mixed->file,data,footprints,
+                        [&scene](float x,float z){return scene.scene_ground(x,z);});
                     if(!mixed->grass.empty())scene.prepare_grass();
                 }
-                for(const auto& tree:data.trees)next_trees.push_back({tree.id,tree.type,{tree.x,tree.y+ground_base,tree.z}});
+                for(const auto& tree:data.trees)next_trees.push_back({tree.id,tree.type,
+                    {tree.x,tree.y+(mixed?scene.scene_ground(tree.x,tree.z):ground_base),tree.z}});
                 scene.set_rail_bridge_terrain(data.rail_bridge_terrain);
                 if(forest||!next_trees.empty())replace_forest_instances(combined_trees(next_trees),!next_trees.empty());
             }catch(...) {
@@ -1468,11 +1485,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(!frame_stream_name.empty())
                 frame_stream=std::make_unique<native_viewer::FrameStream>(frame_stream_name,w,h,scene.frame_device_resource(),frame_sequence);
         };
-        const auto switch_terrain=[&](native_viewer::TerrainPreset preset,float scene_size=1000.f) {
+        const auto switch_terrain=[&](native_viewer::TerrainPreset preset,float scene_size=1000.f,
+                                      std::shared_ptr<const native_viewer::SceneHeightmap> heightmap={}) {
             const auto previous=scene.terrain_preset();
             const auto prior_extent=scene.terrain_extent();
             if(native_viewer::is_building_terrain(previous)==native_viewer::is_building_terrain(preset)) {
-                scene.set_terrain_preset(preset,scene_size);
+                scene.set_terrain_preset(preset,scene_size,heightmap);
                 return;
             }
             // Native heightmap, collision and quadtree allocations are fixed at
@@ -1481,17 +1499,18 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const auto& previous_path=terrain_cache.path_for(previous,visuals);
             const auto previous_water=scene.water();
             const auto previous_rail_bridge_terrain=scene.rail_bridge_terrain();
+            const auto previous_map=scene.scene_heightmap();
             release_renderer();
             try {
                 scene.set_terrain_path(next_path);
-                scene.set_terrain_preset(preset,scene_size);
+                scene.set_terrain_preset(preset,scene_size,heightmap);
                 initialize_renderer(width,height);
             }catch(...) {
                 const auto failure=std::current_exception();
                 release_renderer();
                 try {
                     scene.set_terrain_path(previous_path);
-                    scene.set_terrain_preset(previous,prior_extent);
+                    scene.set_terrain_preset(previous,prior_extent,previous_map);
                     scene.set_rail_bridge_terrain(previous_rail_bridge_terrain);
                     scene.set_water(previous_water);
                     initialize_renderer(width,height);
@@ -1511,18 +1530,24 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         };
         const auto load_scene=[&](const std::filesystem::path& path,bool preserve) {
             const auto prior_camera=scene.camera();
-            auto mixed=native_viewer::prepare_mixed_scene(path,root,content_root);
+            auto file=native_viewer::read_scene_file(path,root);
+            const auto heightmap=file.heightmap.empty()?nullptr:
+                native_viewer::SceneHeightmap::load(file.heightmap,file.size,file.min_height,file.max_height);
+            const auto previous_map=scene.scene_heightmap();
+            native_viewer::MixedScene mixed;
             const auto prior=scene.terrain_preset();
             const auto extent=scene.terrain_extent();
             const auto water=scene.water();
             const auto bridge_site=scene.rail_bridge_terrain();
             const auto runtime=content_root.empty()?root/"WorldOverhaul":content_root;
-            switch_terrain(native_viewer::TerrainPreset::Scene,mixed.file.size);
+            switch_terrain(native_viewer::TerrainPreset::Scene,file.size,heightmap);
             try {
+                if(file.water_level)scene.set_water({true,native_viewer::preview_ground_elevation+*file.water_level});
+                mixed=native_viewer::prepare_mixed_scene(std::move(file),root,content_root,scene);
                 scene.set_citizens(mixed.file.citizens,root/"media_soviet",runtime,mixed.file.season);
                 load_road({},L"default",mixed.file.size,preserve,{},false,false,"auto",false,6.f,{}, {},nullptr,false,&mixed);
             }catch(...){
-                switch_terrain(prior,extent);
+                switch_terrain(prior,extent,previous_map);
                 scene.set_rail_bridge_terrain(bridge_site);
                 scene.set_water(water);
                 if(active_scene)scene.set_citizens(active_scene->citizens,root/"media_soviet",runtime,selected_season);
@@ -2481,6 +2506,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 else if(command=="clearSurfaceLayers"){scene.set_rail_bridge_terrain({});roads->clear();clear_edit_targets();++road_scene_revision;forget_network();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();}
                 else if(command=="clearModel"){scene.clear_vehicle_motion();scene.clear_model();controller.clear_model();if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;}
+                else if(command=="getTerrainHeight"){
+                    const float x=number(request,"x"),z=number(request,"z");
+                    if(!std::isfinite(x)||!std::isfinite(z)||std::max(std::abs(x),std::abs(z))>scene.terrain_extent()*.5f)
+                        throw std::invalid_argument("Terrain sample lies outside the world");
+                    response.set("y",Json::Number(scene.terrain_preset()==native_viewer::TerrainPreset::Scene?
+                        scene.scene_ground(x,z):scene.terrain_height(x,z)));
+                }
                 else if(command=="setTerrainPreset"){
                     const auto preset=native_viewer::parse_terrain_preset(request.string_at("preset"));switch_terrain(preset);
                     controller.set_camera(scene.camera());scene.set_camera(controller.camera());reset_input();
@@ -2703,6 +2735,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             for(auto name:{"setSceneCamera","startSceneAudio","finishSceneAudio"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setFrameStream"));
             capabilities.push(Json::String("digTerrain"));
+            capabilities.push(Json::String("getTerrainHeight"));
             capabilities.push(Json::String("resetTerrainEdits"));
             capabilities.push(Json::String("setBridgeAssetPreview"));
             capabilities.push(Json::String("captureEditorFrame"));

@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scene version="1">
+  <world size="320" heightmap="valley.png" minHeight="-2" maxHeight="16" waterLevel="0.35" timeOfDay="15:20"/>
+  <infrastructure>
+    <road id="east" x="52" length="295" curve="23" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"/>
+    <railway id="west" x="-76" length="300" curve="-12" definition="WorldOverhaul/config/infrastructure/rails/native/rail_concrete/rail_concrete.ini"/>
+  </infrastructure>
+  <vegetation>
+    <tree id="pine_1" type="pine2" x="-126" z="98"/>
+    <tree id="pine_2" type="pine1" x="-104" z="88"/>
+    <tree id="pine_3" type="pine2" x="-121" z="83"/>
+    <tree id="pine_4" type="pine1" x="-109" z="76"/>
+    <tree id="pine_5" type="pine2" x="-101" z="72"/>
+    <tree id="pine_6" type="pine1" x="-114" z="66"/>
+    <tree id="pine_7" type="pine2" x="-99" z="55"/>
+    <tree id="pine_8" type="pine1" x="-129" z="62"/>
+    <tree id="pine_9" type="pine2" x="-136" z="53"/>
+    <tree id="pine_10" type="pine1" x="-107" z="45"/>
+    <tree id="pine_11" type="pine2" x="-112" z="32"/>
+    <tree id="pine_12" type="pine1" x="-127" z="37"/>
+    <tree id="pine_13" type="pine2" x="-113" z="22"/>
+    <tree id="pine_14" type="pine1" x="-126" z="17"/>
+    <tree id="pine_15" type="pine2" x="-134" z="24"/>
+    <tree id="pine_16" type="pine1" x="-102" z="-65"/>
+    <tree id="pine_17" type="pine2" x="-119" z="-68"/>
+    <tree id="pine_18" type="pine1" x="-111" z="-81"/>
+    <tree id="pine_19" type="pine2" x="-124" z="-90"/>
+    <tree id="pine_20" type="pine1" x="-103" z="-94"/>
+    <tree id="pine_21" type="pine2" x="-111" z="-101"/>
+    <tree id="pine_22" type="pine1" x="-128" z="-104"/>
+    <tree id="pine_23" type="pine2" x="-139" z="-95"/>
+    <tree id="pine_24" type="pine1" x="-137" z="-114"/>
+    <tree id="pine_25" type="pine2" x="-64" z="-72"/>
+    <tree id="pine_26" type="pine1" x="-58" z="-86"/>
+    <tree id="pine_27" type="pine2" x="-53" z="-85"/>
+    <tree id="pine_28" type="pine1" x="-45" z="-93"/>
+    <tree id="pine_29" type="pine2" x="-53" z="-103"/>
+    <tree id="pine_30" type="pine1" x="37" z="83"/>
+    <tree id="pine_31" type="pine2" x="41" z="76"/>
+    <tree id="pine_32" type="pine1" x="39" z="65"/>
+    <tree id="pine_33" type="pine2" x="34" z="56"/>
+    <tree id="pine_34" type="pine1" x="39" z="48"/>
+    <tree id="pine_35" type="pine2" x="86" z="-32"/>
+    <tree id="pine_36" type="pine1" x="98" z="-21"/>
+    <tree id="pine_37" type="pine2" x="92" z="-14"/>
+    <tree id="pine_38" type="pine1" x="102" z="-8"/>
+    <tree id="pine_39" type="pine2" x="111" z="-24"/>
+    <tree id="pine_40" type="pine1" x="121" z="-19"/>
+    <tree id="pine_41" type="pine2" x="119" z="-4"/>
+    <tree id="pine_42" type="pine1" x="130" z="-12"/>
+    <tree id="pine_43" type="pine2" x="92" z="3"/>
+    <tree id="pine_44" type="pine1" x="82" z="-4"/>
+    <tree id="pine_45" type="pine2" x="85" z="9"/>
+    <tree id="pine_46" type="pine1" x="96" z="12"/>
+    <tree id="pine_47" type="pine2" x="112" z="7"/>
+    <tree id="pine_48" type="pine1" x="105" z="23"/>
+    <tree id="pine_49" type="pine2" x="120" z="17"/>
+    <tree id="pine_50" type="pine1" x="128" z="1"/>
+    <tree id="pine_51" type="pine2" x="138" z="22"/>
+    <tree id="pine_52" type="pine1" x="102" z="32"/>
+    <tree id="pine_53" type="pine2" x="114" z="37"/>
+    <tree id="pine_54" type="pine1" x="124" z="31"/>
+    <tree id="pine_55" type="pine2" x="119" z="53"/>
+    <tree id="pine_56" type="pine1" x="134" z="46"/>
+    <tree id="pine_57" type="pine2" x="133" z="62"/>
+    <tree id="pine_58" type="pine1" x="100" z="45"/>
+    <tree id="pine_59" type="pine2" x="100" z="61"/>
+    <tree id="pine_60" type="pine1" x="89" z="51"/>
+  </vegetation>
+</scene>

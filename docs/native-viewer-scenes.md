@@ -2,6 +2,78 @@
 
 [Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains) · [Raise a monorail or maglev](#raise-a-monorail-or-maglev)
 
+## Edit a scene on the map
+
+Double-click [Scene Editor.pyw](../NativeViewer/Scene%20Editor.pyw) in the
+launcher's NativeViewer folder. It opens a new 300 m square. **Example**
+loads an editable [valley with a lake](../NativeViewer/tests/valley_scene.xml)
+as a fresh draft. **New** lets you choose another world size.
+
+| Tool | How to use it |
+| --- | --- |
+| Trees | Pick an installed species. Click for one tree or drag to plant a row at the chosen spacing. |
+| Raise and Lower | Adjust the radius and height per pass. Click or drag over the ground. Hold Shift to reverse the brush. |
+| Road and Rail | Pick an installed definition. Click the start and end, then keep clicking to extend. Set Bend for a circular arc. Hold Shift to align to 45° steps. Right-click or press Esc to finish. |
+| Erase | Click a tree, road or railway. Remove dependent references in the XML first if another item uses it. |
+| Import heightmap | Pick a grayscale PNG and enter the elevations represented by black and white. Undo restores the previous terrain. |
+
+Zoom with the mouse wheel and drag with the middle button to pan. **Fit**
+returns to the whole map. Ctrl+Z and Ctrl+Y undo and redo one stroke at a time.
+**Preview in 3D** or F5 sends a temporary copy to NativeViewer. Use it again
+to refresh the same window. Zoom in on the map before previewing to frame
+a smaller area. An authored scene camera takes priority.
+
+**Save** writes an XML scene and a 16-bit PNG beside it. Keep the pair
+together. The editor uses a 513 × 513 elevation grid and resamples imported
+maps to that size. The imported PNG stays intact. Use **Save as** with a new
+filename for a separate copy. A local definition or model referenced by
+an existing scene stays in its own folder when you save elsewhere.
+
+The map edits individual trees, terrain, roads and railway segments. Other
+XML elements such as vehicles, groves, signals and camera keys pass through
+when saving. Snapping aligns endpoints. It does not author junctions, level
+crossings or traffic routes. Add those in XML as described below.
+
+The editor uses Python 3.10+ with Tk, Pillow and NumPy. It finds the workspace
+`gameDev` installation by default. To use another installation or viewer build,
+run this from the launcher repo.
+
+```powershell
+python -B NativeViewer/scene_editor.py --game-root $game --viewer $viewer --example
+```
+
+## Import terrain in XML
+
+```xml
+<scene version="1">
+  <world size="320" heightmap="valley.png" minHeight="-2" maxHeight="16"
+         waterLevel="0.35" season="grow" timeOfDay="15:20"/>
+</scene>
+```
+
+Use an 8-bit or 16-bit single-channel grayscale PNG, 2–4096 pixels per side.
+The image spans the square world. The top left corner is negative X and
+positive Z. Columns increase X and rows decrease Z. The viewer samples
+between pixels with bilinear interpolation and rebuilds C3D terrain and
+collision data in memory.
+
+Black maps to `minHeight` (default 0) and white to `maxHeight` (default 100).
+Both and the optional water plane are metres relative to the usual ground
+at engine Y = 10. Values run from −500 to 500. The range must span at least
+1 mm. In this example the terrain runs from Y = 8 to 26 m and water is at
+Y = 10.35 m. Omit `waterLevel` for dry ground.
+
+Roads, ground rails and their routes follow the terrain. Buildings use
+the height at their origin. Individual trees plant exactly where placed.
+Scattered trees and grass avoid submerged ground. Raised rail chains keep
+a level deck relative to terrain at the first piece's midpoint. Supports
+extend down to local ground. A buried support produces an error. Check
+steep grades, clearances and building foundations in 3D.
+
+For automation, `getTerrainHeight` takes `x` and `z` in metres and returns
+the engine elevation `y`. `getState.scene` reports the map path, dimensions,
+and elevation range when the scene uses a PNG.
+
 ## Play a scene
 
 Open [the traffic example](../NativeViewer/tests/traffic_scene.xml) from the launcher repo.
@@ -42,7 +114,7 @@ and a steam locomotive along two 140 m curves each. The camera starts
 </scene>
 ```
 
-- Only `world` is required. Its flat square has a side of 64 to 4,000 metres
+- Only `world` is required. Its square has a side of 64 to 4,000 metres
   (default 1,000). Its centre is X/Z zero. Ground is at engine Y = 10 m.
   Time accepts `HH:mm` or decimal hours. Seasons are `grow`, `harvest` and
   `winter`. Defaults are noon and `grow`.
@@ -192,7 +264,7 @@ In `infrastructure`, use the installed bridge INIs with ordinary `railway` eleme
          definition="WorldOverhaul/config/infrastructure/rail_bridges/custom/rail_bridge_maglev_basic/rail_bridge_maglev_basic.ini"/>
 ```
 
-- `height` measures metres from flat terrain to the beam top. Both installed
+- `height` measures metres from the first segment's midpoint terrain to the beam top. Both installed
   definitions accept 10–35 m. The first section needs a height. Each `after`
   inherits it. A chain stays level throughout. Omit height on ground track.
 - Scripted trains follow the rail class's model origin. In `traffic[].position.y`

@@ -11,7 +11,7 @@ struct MixedScene {
     std::vector<ModelInstanceState> buildings;
     SceneGrass grass;
 };
-MixedScene prepare_mixed_scene(const std::filesystem::path& file,const std::filesystem::path& game,
-                               const std::filesystem::path& content);
+MixedScene prepare_mixed_scene(SceneFile file,const std::filesystem::path& game,
+                               const std::filesystem::path& content,const TerrainScene& scene);
 updater::Json scene_summary(const SceneFile&,const TerrainScene&);
 }

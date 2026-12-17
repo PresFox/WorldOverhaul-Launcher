@@ -21,6 +21,11 @@ int main() {
         try{parse(xml);}catch(const std::invalid_argument&){return;}
         assert(false);
     };
+    const auto relief=parse("<scene><world heightmap='hills.png' minHeight='-15' maxHeight='70' waterLevel='-10'/></scene>");
+    assert(relief.heightmap==path.parent_path()/"hills.png"&&relief.min_height==-15&&relief.max_height==70&&relief.water_level==-10);
+    reject("<scene><world heightmap='hills.png' minHeight='10' maxHeight='10'/></scene>");
+    reject("<scene><world maxHeight='50'/></scene>");
+    reject("<scene><world heightmap='hills.png' maxHeight='nan'/></scene>");
     const auto elevated=parse(R"(<scene><world/><infrastructure>
         <railway id="b" definition="beam" after="a" radius="400" pillars="none"/>
         <railway id="a" definition="beam" height="10" length="120">

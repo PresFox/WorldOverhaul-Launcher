@@ -160,6 +160,7 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
             if (span<=0 || top<=0) throw std::runtime_error("Invalid raised guideway pillar bounds.");
             instance.axis_scale[1]=top/span;
             instance.y=top-bounds.maximum.y*instance.axis_scale[1];
+            instance.support_height=top;
         }
         instance.pitch_degrees = -std::atan2(record.direction.y,
             std::hypot(record.direction.x, record.direction.z)) * 180.f / 3.14159265358979323846f;

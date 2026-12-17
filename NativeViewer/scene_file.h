@@ -67,6 +67,9 @@ struct SceneVegetation {
 struct SceneFile {
     std::filesystem::path file;
     float size{1000}, hour{12};
+    std::filesystem::path heightmap;
+    float min_height{},max_height{100}; // Metres relative to the flat scene's ground.
+    std::optional<float> water_level;
     SceneSeason season{SceneSeason::Grow};
     std::vector<SceneSegment> segments;
     std::vector<SceneBuilding> buildings;

@@ -758,7 +758,8 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
             pillar.yaw_degrees=frame.yaw*180.f/pi;
             // Scale only the upright, preserving the authored 1.75 m
             // difference between the seat and the rail connector.
-            pillar.axis_scale[1]=(bridge_height-(monorail_tower_guideway_height-10.f))/10.f;
+            pillar.support_height=bridge_height-(monorail_tower_guideway_height-10.f);
+            pillar.axis_scale[1]=pillar.support_height/10.f;
             result.accessories.push_back(std::move(pillar));
         }
     }

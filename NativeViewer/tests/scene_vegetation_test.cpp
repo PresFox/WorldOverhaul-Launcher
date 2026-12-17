@@ -80,6 +80,19 @@ void roads_clear_grass_and_grove_trees() {
     for(const auto& t:network.trees)assert(clear(t.x,t.z));
 }
 
+void slope_and_water() {
+    SceneFile file;file.size=120;file.water_level=0;
+    file.vegetation.push_back(rectangle(SceneVegetation::Kind::Grass,"grass",0,0,50,50));
+    auto grove=rectangle(SceneVegetation::Kind::Grove,"grove",0,0,50,50);
+    grove.count=20;file.vegetation.push_back(grove);
+    RoadPreviewData network;
+    auto ground=[](float x,float){return preview_ground_elevation+.2f*x;};
+    auto grass=SceneGrass::plant(file,network,{},ground);
+    assert(!grass.nearby(0,0).empty()&&network.trees.size()==20);
+    for(const auto& c:grass.nearby(0,0))assert(c[0]>0&&c[1]==ground(c[0],c[2]));
+    for(const auto& t:network.trees)assert(t.x>0);
+}
+
 void zero_density_and_impossible_grove() {
     SceneFile file;file.size=100;
     auto zero=rectangle(SceneVegetation::Kind::Grass,"empty",0,0,30,30);zero.density=0;
@@ -106,5 +119,6 @@ int main() {
     bounds_and_repeatability();
     grove_count_spacing_and_explicit_tree();
     roads_clear_grass_and_grove_trees();
+    slope_and_water();
     zero_density_and_impossible_grove();
 }

@@ -28,7 +28,8 @@ void SceneGrass::mark_footprints(const RoadPreviewData& network,std::span<const 
     if(network.layers.empty()&&buildings.empty())return;
     blocked_.resize(4*half_*half_);
     for(const auto& b:buildings) {
-        if(b.minimum.y>preview_ground_elevation+1.f||b.maximum.y<preview_ground_elevation)continue;
+        const float ground=elevation((b.minimum.x+b.maximum.x)*.5f,(b.minimum.z+b.maximum.z)*.5f);
+        if(b.minimum.y>ground+1.f||b.maximum.y<ground-.05f)continue;
         const auto cell=[&](float v){return int(std::clamp(std::floor(2*v)+half_,0.f,2.f*half_-1));};
         const auto left=cell(b.minimum.x),right=cell(b.maximum.x);
         for(int j=cell(b.minimum.z);j<=cell(b.maximum.z);++j) {
@@ -73,9 +74,11 @@ bool SceneGrass::blocked(float x,float z,int margin) const {
     return false;
 }
 
-SceneGrass SceneGrass::plant(const SceneFile& file,RoadPreviewData& network,std::span<const ModelBounds> buildings) {
+SceneGrass SceneGrass::plant(const SceneFile& file,RoadPreviewData& network,std::span<const ModelBounds> buildings,Ground ground) {
     SceneGrass grass;
     if(file.vegetation.empty())return grass;
+    grass.ground_=std::move(ground);
+    if(file.water_level)grass.water_=preview_ground_elevation+*file.water_level;
     grass.half_=int(std::ceil(file.size));
     grass.mark_footprints(network,buildings);
     using Kind=SceneVegetation::Kind;
@@ -91,6 +94,7 @@ SceneGrass SceneGrass::plant(const SceneFile& file,RoadPreviewData& network,std:
             const float x=v.x+(2*unit(rng())-1)*v.half_width();
             const float z=v.z+(2*unit(rng())-1)*v.half_length();
             if(!contains(v,x,z)||grass.blocked(x,z,3))continue;
+            if(grass.water_&&grass.elevation(x,z)<=*grass.water_)continue;
             if(std::ranges::any_of(network.trees,[&](const RoadPreviewTree& tree){
                 return (tree.x-x)*(tree.x-x)+(tree.z-z)*(tree.z-z)<spacing*spacing;
             }))continue;
@@ -126,7 +130,9 @@ std::span<const SceneGrass::Clump> SceneGrass::nearby(float x,float z) {
             if(unit(h)>=v.density)continue;
             const float px=(i+unit(mix(h+1)))*step,pz=(j+unit(mix(h+2)))*step;
             if(!contains(v,px,pz)||blocked(px,pz,1))continue;
-            clumps_.push_back({px,preview_ground_elevation,pz,.52f+.36f*unit(mix(h+3))});
+            const float y=elevation(px,pz);
+            if(water_&&y<=*water_)continue;
+            clumps_.push_back({px,y,pz,.52f+.36f*unit(mix(h+3))});
             used[cell]=true;
         }
     }
