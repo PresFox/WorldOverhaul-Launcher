@@ -1,5 +1,24 @@
 # NativeViewer status
 
+## Distant trees in film frames (17 December 2026)
+
+The final tree billboard fade now scales the 0.93 and 1.05 factors by
+`GRAPHIC_DRAWDISTANCE`. The two native billboard techniques compare against
+depth before perspective division. Passing the bare factors discarded the
+distant image while C3D continued to draw the shadow. The close model
+transition, shadow passes, shaders and configuration files are unchanged.
+
+The RelWithDebInfo executable installed in gameDev has SHA-256
+`2C5128C08D7C1BEF08DBB7E1988388399604006F3BC2E0B08EFF85380C205859`.
+The hidden viewer vegetation check compared an empty skyline with a row
+of pines and poplars. It measured 41,408 changed sky pixels at 300 m,
+34,058 at 600 m and 13,669 at 1,000 m, excluding ground shadows. Three
+focused CTest checks passed. The trainSpotting `Mid_design_pre.xml` scene
+loaded 10,188 trees. Matching cameras showed the wooded hill and town
+canopies again. See `build/native-viewer/checks/distant-trees-1217` for
+the before and installed frames. No game launch. The existing Core shader
+contract warning for world lights still applies to these daylight checks.
+
 ## Level terrain, erase trees and preview larger forests (17 December 2026)
 
 [Level](../native-viewer-scenes.md#edit-a-scene-on-the-map) samples the

@@ -117,6 +117,27 @@ def run(executable, root, output):
             assert only["scene"]["trees"] == only["scene"]["grassPatches"] == 1
             assert only["roadTrees"][0]["position"] == {"x": 6, "y": 10, "z": 7}
             assert only["scene"]["roads"] == only["scene"]["railways"] == 0
+
+            # A flat world and level camera keep all ground shadows below the
+            # horizon. This catches missing distant foliage even if shadows draw.
+            skyline = work / "skyline.xml"
+            skyline.write_text('<scene><world size="2400" season="grow" timeOfDay="12:00"/>'
+                               '<vegetation><tree id="offscreen" type="pine1" x="-900" z="-920"/>'
+                               '</vegetation></scene>', encoding="utf-8")
+            command("loadScene", file=str(skyline))
+            command("setCamera", fov=10)
+            row = [{"id": f"tree{i}", "type": "topol" if i % 2 else "pine1",
+                    "position": {"x": (i - 5) * 7, "y": 0, "z": 500}} for i in range(11)]
+            sky = (WIDTH // 4, HEIGHT // 4, WIDTH * 3 // 4, HEIGHT // 2 - 5)
+            for distance in (300, 600, 1000):
+                eye, target = (0, 12, 500 - distance), (0, 12, 500)
+                clear, _ = capture(f"sky-{distance}", skyline, eye, target)
+                command("replaceTrees", trees=row)
+                wooded, _ = capture(f"trees-{distance}", skyline, eye, target)
+                pixels = changed(clear.crop(sky), wooded.crop(sky), threshold=40)
+                print(f"Foliage at {distance} m: {pixels} sky pixels changed", flush=True)
+                assert pixels > 800, (distance, pixels)
+                command("clearTrees")
             command("setFrameStream", name="")
     finally:
         viewer.close()

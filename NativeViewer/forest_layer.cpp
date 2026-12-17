@@ -224,7 +224,13 @@ void ForestLayer::draw(NativeShadow* shadows) {
     if(shadowed)shadows->bind_receiver(s.shader,6,.9f);
     auto get=vslot<const char*(*)(void*,const char*)>(s.shader,0x50);
     auto set=s.fn<void(*)(void*,const char*,float)>("?ShaderSetFloat@C3D_MIDDLEPOINT@@QEAAXPEBDM@Z");
-    set(middle,get(s.shader,"AlphaStart2"),0.93f); set(middle,get(s.shader,"AlphaEnd2"),1.05f);
+    // Both native billboard techniques compare the second fade to clip-space
+    // position.z (before division by w). In the perspective camera that is
+    // depth in metres. The near mesh-to-billboard transition is set by C3D.
+    // Keep distinct endpoints if both graphics config files omit the setting.
+    const auto distance=static_cast<float>(std::max(1,s.host->graphics_settings().draw_distance));
+    set(middle,get(s.shader,"AlphaStart2"),distance*0.93f);
+    set(middle,get(s.shader,"AlphaEnd2"),distance*1.05f);
     // Billboard selectors are 1=base, 2=fall, 3=winter. Season zero addresses
     // an uninitialized pointer slot. File suffix order is not season numbering.
     s.fn<void(*)(void*,int,int)>("?RenderBillBoardModels@C3D_FOREST@@QEAAXHH@Z")(s.forest.data(),season,0);

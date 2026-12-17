@@ -230,6 +230,10 @@ no buildings, vehicles or roads.
   Use the internal `type` from `WorldOverhaul/vfx/core/trees/trees.json`.
   Scenes with trees load the catalogue automatically. Send `listTreeTypes`
   to see the choices. For an empty viewer, start it with `--trees` first.
+  At distance the engine replaces nearby models with seasonal tree images.
+  Their final fade follows the selected game's `GRAPHIC_DRAWDISTANCE` in
+  metres, read at viewer startup. Film captures use the same setting as
+  the interactive preview. There is no separate scene or camera override.
 - A `grove` scatters `count` trees of one type. Combine groves for a mixed
   forest. The viewer supports up to 50,000 trees in total, including
   individual trees, groves and roadside trees. Each scene XML file can
