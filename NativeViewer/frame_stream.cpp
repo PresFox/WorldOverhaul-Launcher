@@ -148,12 +148,12 @@ void FrameReadback::Mapping::copy_bgra(std::uint32_t* pixels, std::size_t stride
     const auto& s = *owner_.impl_;
     for (unsigned y = 0; y < s.height; ++y) {
         const auto* row = reinterpret_cast<const std::uint32_t*>(static_cast<const std::byte*>(s.mapped.pData) + size_t(y) * s.mapped.RowPitch);
+        auto* destination = pixels + y * stride_pixels;
         for (unsigned x = 0; x < s.width; ++x) {
             const auto p = row[x];
-            pixels[x] = s.rgba ? (0xff000000u | ((p & 0xffu) << 16) | (p & 0xff00u) | ((p >> 16) & 0xffu))
-                             : (p | 0xff000000u);
+            destination[x] = s.rgba ? (0xff000000u | ((p & 0xffu) << 16) | (p & 0xff00u) | ((p >> 16) & 0xffu))
+                                    : (p | 0xff000000u);
         }
-        pixels += stride_pixels;
     }
 }
 

@@ -1,5 +1,20 @@
 # NativeViewer status
 
+## Road sheets (17 December 2026)
+
+The [road sheet](../native-viewer-sheets.md) contains only the twelve
+camera views. Standalone sheets measure 1920 × 1600. Named comparisons
+use 1920 × 1920 centre-crop grids and keep the original individual shots.
+Both preserve material and lighting data in JSON, including the existing
+frame coordinates. Model and vehicle sheets retain their labels and maps.
+
+Built x64 RelWithDebInfo and checked the layout with a private copy of
+gameDev's C3D and assets. The tests cover markings, texture mapping, named
+comparisons, model sheets and vehicle orientation. Inspected the marked
+road PNG. The copied Core cache uses world-light contract 2 while this
+viewer sends contract 1, so those effects stayed disabled during the checks.
+The installed helper was left in place while the game was running.
+
 ## Terrain and scene authoring (17 December 2026)
 
 [Scene Editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) is a
@@ -24,8 +39,8 @@ draft through C3D. No game launch.
 
 `--road <material.mtl> --enable lines` draws white catalogue markings through
 the road geometry builder. The outer lines follow both edges. The dashed
-line stays centred with or without the divider. Unmarked sheets keep their
-existing layout and metadata. [Examples](../native-viewer-sheets.md)
+line stays centred with or without the divider. Omit the switch for a
+road without added paint. [Examples](../native-viewer-sheets.md)
 
 Compared native C3D sheets of `road1_nolines.mtl` with and without paint.
 Checked all twelve frame records and inspected daylight plan and oblique

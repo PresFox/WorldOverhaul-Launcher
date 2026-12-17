@@ -17,13 +17,13 @@ public:
                       bool comparison = false, bool model_sheet = false);
     ~SurfaceSheetImage();
     float frame_aspect() const noexcept;
-    // Zero-based render row and column, independent of the source map row.
-    // Model sheets reserve the last cell for capture luminance.
+    // Road sheets contain only the render grid. Models also have source maps,
+    // captions and a luminance panel in the last cell.
     void add_render(unsigned row, unsigned col, std::wstring_view time_label, std::wstring_view angle_label,
                     const std::filesystem::path& screenshot = {});
     void add_source_maps(const std::array<std::filesystem::path, 3>& paths,
                          const std::array<ID3D11Texture2D*, 3>& textures);
-    void add_details(const updater::Json& material, const updater::Json& frames);
+    void add_model_luminance(const updater::Json& frames);
     // Encode captured frames and the sheet after every view exists. Each PNG
     // is published only if its destination is free.
     void save(const std::filesystem::path& output);

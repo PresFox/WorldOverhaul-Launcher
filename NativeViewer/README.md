@@ -32,6 +32,7 @@ $viewer = '.\WorldOverhaul\include\WorldOverhaul.NativeViewer.exe'
 $mtl = '.\media_soviet\paths\road1_nolines.mtl'
 & $viewer --road $mtl --name asphalt | Write-Output
 & $viewer --road $mtl | Write-Output
+& $viewer --road $mtl --enable lines --out .\marked.png | Write-Output
 & $viewer --road $mtl --no-divider --name asphalt_undivided | Write-Output
 & $viewer --road $mtl --no-lights --out .\asphalt_without_lamps.png | Write-Output
 $building = '.\media_soviet\buildings'
@@ -40,12 +41,18 @@ $wagon = '.\media_soviet\trains\russian_vagon_covered'
 & $viewer --model "$wagon\main.nmf" "$wagon\material.mtl" --out ".\previews\Wagon.png" | Write-Output
 ```
 
+Road PNG sheets show only twelve views in a grid. The columns show the plan,
+three-quarter and grazing views. The rows show dawn, day, dusk and night.
+An unnamed sheet is 1920 × 1600 with 640 × 400 views. Use `--enable lines`
+to add solid edges and a dashed centre. The viewer reads each marking's DDS
+directly from the installed markings catalogue and uses the road shader.
+The supplied MTL controls the lane surface.
+
 For a named road comparison, the viewer saves twelve 2560 × 1600 lossless PNGs in
 `WorldOverhaul\comparison\<name>\` beneath the selected game installation.
 Filenames follow `viewer_<pose>_<phase>.png`, using `plan`, `three_quarter`,
 and `grazing` with `dawn`, `day`, `dusk`, and `night`. The same folder gets
-`viewer_sheet.png`, with the material settings, three texture maps, a
-640 × 480 centre crop of each shot, and a fourth column of capture data.
+`viewer_sheet.png`, a 1920 × 1920 grid of 640 × 480 centre crops.
 Each PNG has a matching JSON file. Two additional reports use the game's
 comparison layout. `viewer_material.json` lists the loaded material and bound
 textures. When the comparison name matches a card in the selected installation's
@@ -89,7 +96,8 @@ hard links are unavailable, the viewer updates the log on exit.
 For a single frame, open the JSON with the same filename stem as the PNG.
 For a sheet, its JSON contains the loaded `material` and one record per
 rendered camera view in `frames`. Model sheets also record the absolute NMF path in `model`.
-`sheetRow` and `sheetColumn` start at zero, with the DDS thumbnails in row zero.
+Camera views use `sheetRow` 1–4 and `sheetColumn` 0–2 on both types of sheet.
+The first road view is at the top left. Only model sheets have a texture row above it.
 Road frames include `roadLayout` with the sample dimensions and all strips in
 definition order. Each strip records its kind, width, lateral centre offset,
 material, rotation, longitudinal repeat distance and starting texture phase.
@@ -124,26 +132,21 @@ For an in-memory editor capture, pass `"includeLighting": true` to
 `captureEditorFrame` or `captureFootpathIcon` to get the same record in
 `captureMetadata` alongside the frame sequence.
 
-The black header lists the first submaterial’s diffuse, specular and ambient RGBA
+On model sheets, the black header lists the first submaterial’s diffuse, specular and ambient RGBA
 values and its specular power as written in the MTL. An omitted setting reads
 `Not set`. The first row shows the diffuse, specular and normal maps used by the first
-submaterial, with their filenames and original aspect ratios. On model sheets,
-an empty slot reads `Unassigned`. Road sheets show the native fallback textures
-for omitted specular and normal slots. Both commands support native
+submaterial, with their filenames and original aspect ratios. An empty slot
+reads `Unassigned`. Road sheet JSON records the native fallback textures for
+omitted specular and normal slots. Both commands support native
 texture paths and paths relative to the MTL.
 
 Model sheets are 2000 × 2370 pixels with three columns. The final tile lists
 measured and adapted luminance for all eleven views. The matching JSON retains
 the full material and lighting data.
 
-On road sheets the top-right panel shows the submaterial used for the render. It reports the
-values read from C3D, the bound textures and their GPU formats, sizes and mip
-counts. The sheet shows filenames, and the JSON keeps their paths. Unused slot
-numbers are grouped into ranges. Each lighting row shows
-the values shared by the three views once. The viewer holds the game phase
-fixed while it renders each camera in sequence. Measured scene luminance
-depends on what the camera sees, and adapted luminance also depends on previous
-frames, so both readings are listed by pose.
+For road sheets, see the JSON for material values read from C3D, bound texture
+paths, GPU formats, sizes and mip counts. Each view records its own lighting
+and luminance.
 
 Road and model sheets use the mid era and grow season for every view, including warmup.
 Their flat terrain uses the RoadShots save's exposed-soil layer across the full

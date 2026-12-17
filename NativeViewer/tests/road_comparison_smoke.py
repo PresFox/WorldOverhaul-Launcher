@@ -11,7 +11,8 @@ import tempfile
 from PIL import Image, ImageOps
 
 from surface_sheet_smoke import (PHASES, ROAD_POSES, difference, invoke, read_metadata,
-                                verify_frame_metadata, verify_sheet_layout, verify_sheet_metadata)
+                                road_tile_origin, verify_frame_metadata, verify_sheet_layout,
+                                verify_sheet_metadata)
 
 
 POSES = ("plan", "three_quarter", "grazing")
@@ -148,7 +149,7 @@ def verify(directory, preserved, material, root, *, divided, lights_enabled):
             assert record["image"] == path.name, (path, record["image"])
             frame = read_png(path, FRAME_SIZE)
             expected = ImageOps.fit(frame, SAMPLE_SIZE, Image.Resampling.LANCZOS)
-            x, y = 24 + col * (640 + 16), 72 + row * (480 + 42 + 16)
+            x, y = road_tile_origin(row - 1, col, TILE_SIZE[1])
             tile = sheet.crop((x, y, x + TILE_SIZE[0], y + TILE_SIZE[1]))
             actual = tile.resize(SAMPLE_SIZE, Image.Resampling.LANCZOS)
             assert difference(expected, actual) < 4.0, f"{path.name} differs from its sheet tile"

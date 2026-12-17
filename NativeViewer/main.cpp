@@ -1591,7 +1591,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 const auto profile=model_sheet?preview_profile(sheet_model,initial_model_shader):native_viewer::ModelShaderProfile::Generic;
                 const auto title=!vehicle_script.empty()?vehicle_script.parent_path().filename().wstring()+L"  \u00b7  script.ini":
                     model_sheet?sheet_model.filename().wstring()+L"  \u00b7  "+sheet_material.filename().wstring():
-                    sheet_material.filename().wstring()+L"  \u00b7  Road";
+                    std::wstring{};
                 const auto prepared=roads->load_sheet_material(sheet_material,model_sheet);
                 native_viewer::SurfaceSheetImage sheet(width,height,scene.frame_device_resource(),title,prepared.settings,comparison.has_value(),model_sheet);
                 Json frames;
@@ -1602,8 +1602,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         root/L"media_soviet",engine,scene,*roads,billboards,draw_scene,sheet,
                         comparison ? comparison->staging_directory() : std::filesystem::path{},road_sheet_heading.value_or(90.f),
                         road_sheet_options);
-                sheet.add_source_maps(prepared.paths,prepared.textures);
-                sheet.add_details(prepared.material_data,frames);
+                if(model_sheet) {
+                    sheet.add_source_maps(prepared.paths,prepared.textures);
+                    sheet.add_model_luminance(frames);
+                }
                 const auto output=comparison?comparison->staging_directory()/sheet_output.filename():sheet_output;
                 if(comparison)comparison->write_reports(prepared.material_data,frames,runtime,width,height);
                 native_viewer::save_sheet_with_metadata(output,prepared.material_data,std::move(frames),[&]{sheet.save(output);},

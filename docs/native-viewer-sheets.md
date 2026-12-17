@@ -39,8 +39,10 @@ or on the lane seam with `--no-divider`. Omit the switch to see the material
 without added paint. Each marked frame records its profiles in `roadLayout.lines`.
 
 **Check the result.** The viewer prints the completed PNG path and writes a matching
-JSON file. A model sheet has ten day views and one night view. A road sheet has
-three angles at dawn, day, dusk and night. A failed command returns exit code 1.
+JSON file. A model sheet has ten day views and one night view. Road sheets show
+only the pictures. Read across for plan, three-quarter and grazing views and
+down for dawn, day, dusk and night. The JSON holds the material and lighting
+details. A failed command returns exit code 1.
 
 **Inspect a vehicle script.** Pass `--vehicle <script.ini>` or `--model <script.ini>`.
 With `--out`, the sheet frames the assembled vehicle at frame zero. The JSON

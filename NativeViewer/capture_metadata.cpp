@@ -140,7 +140,7 @@ Json capture_frame_metadata(const TerrainScene& scene, const fs::path& image) {
 void record_sheet_frame(Json& frames, const TerrainScene& scene, unsigned row, unsigned column,
                          std::wstring_view pose, const fs::path& image, const Json* streetlights, const Json* road_layout) {
     auto frame = capture_frame_metadata(scene, image);
-    frame.set("sheetRow", Json::Integer(row + 1)); // The DDS thumbnails occupy row zero.
+    frame.set("sheetRow", Json::Integer(row + 1)); // Render rows remain 1-based in comparison reports.
     frame.set("sheetColumn", Json::Integer(column));
     frame.set("pose", Json::String(filename_utf8(fs::path(pose))));
     frame.set("era", Json::String(std::string(surface_sheet_era)));

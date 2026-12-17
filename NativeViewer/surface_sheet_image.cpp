@@ -2,7 +2,6 @@
 #include "capture_png.h"
 #include "frame_stream.h"
 #include "sheet_detail_facts.h"
-#include "surface_sheet_capture.h"
 #include "surface_sheet_texture.h"
 
 #include <windows.h>
@@ -74,18 +73,6 @@ struct Canvas {
         SetBkMode(dc, TRANSPARENT);
     }
 
-    void extend_width(unsigned old_width, unsigned new_width, unsigned height) {
-        Canvas expanded;
-        expanded.create(new_width,height);
-        GdiFlush();
-        for (unsigned y=0; y<height; ++y)
-            std::copy_n(pixels+size_t(y)*old_width,old_width,expanded.pixels+size_t(y)*new_width);
-        std::swap(dc,expanded.dc);
-        std::swap(bitmap,expanded.bitmap);
-        std::swap(previous,expanded.previous);
-        std::swap(pixels,expanded.pixels);
-    }
-
     LONG text_width(std::wstring_view value, const Font& font) const {
         const auto old_font = SelectObject(dc, font.handle);
         SIZE extent{};
@@ -120,9 +107,7 @@ struct ComApartment {
     ~ComApartment() { if (SUCCEEDED(result)) CoUninitialize(); }
 };
 
-// Long paths, native shader identifiers and vector components can exceed one
-// text column. Measure using the destination font and wrap the original text.
-constexpr LONG detail_padding=18, detail_lane_gap=16, detail_min_width=1664;
+constexpr LONG detail_padding=18, detail_lane_gap=16;
 constexpr LONG detail_start_y=47, detail_line_height=20, detail_group_height=23;
 enum class Ink { Heading, Label, Value };
 struct InkRun { LONG x{}, y{}; Ink ink{}; std::wstring text; };
@@ -187,7 +172,7 @@ std::vector<DetailRow> wrap_detail(const Canvas& canvas, const DetailFonts& font
 
 DetailLayout layout_detail(const Canvas& canvas, const DetailFonts& fonts,
                            const std::vector<SheetDetailGroup>& groups, LONG height,
-                           LONG lane_width, bool separate_groups) {
+                           LONG lane_width) {
     DetailLayout layout;
     const LONG bottom=height-detail_padding;
     if (bottom<detail_start_y+detail_group_height+detail_line_height)
@@ -211,7 +196,7 @@ DetailLayout layout_detail(const Canvas& canvas, const DetailFonts& fonts,
             first_item_height=std::min(bottom-detail_start_y-heading_height,
                                        static_cast<LONG>(first_rows)*detail_line_height);
         }
-        if (y>detail_start_y && (separate_groups || y+heading_height+first_item_height>bottom))
+        if (y>detail_start_y && y+heading_height+first_item_height>bottom)
             next_lane();
         auto place_heading=[&] { for (const auto& row : heading) place(row,detail_group_height); };
         place_heading();
@@ -269,7 +254,6 @@ struct SurfaceSheetImage::Impl {
     unsigned width, height, sheet_width, sheet_height;
     struct ComparisonFrame {
         std::filesystem::path path;
-        std::wstring time_label, angle_label;
         std::unique_ptr<std::uint32_t[]> pixels;
     };
     std::array<ComparisonFrame, render_rows * columns> frames;
@@ -295,13 +279,16 @@ struct SurfaceSheetImage::Impl {
         captured.set(row * columns + col);
     }
 
+    std::uint32_t* render_tile(unsigned render_row, unsigned col) {
+        const unsigned x = model_sheet ? margin + col * (width + gutter) : col * width;
+        const unsigned y = model_sheet ? header + (render_row + 1) * (height + caption + gutter) : render_row * height;
+        return canvas.pixels + size_t(y) * sheet_width + x;
+    }
+
     void save_comparison_frame(unsigned i) {
         auto& frame = frames[i];
         auto bitmap = bitmap_from_pixels(factory.Get(), frame.pixels.get(), frame_width, frame_height);
-        const unsigned row = 1 + i / columns, col = i % columns;
-        const unsigned x = margin + col * (width + gutter);
-        const unsigned y = header + row * (height + caption + gutter);
-        auto* destination = canvas.pixels + size_t(y) * sheet_width + x;
+        auto* destination = render_tile(i / columns, i % columns);
         // Fill the 4:3 sheet tile from the middle of the 16:10 capture while
         // preserving the road's proportions. Keep the full frame in the PNG.
         const double scale = std::max(double(width) / frame_width, double(height) / frame_height);
@@ -318,9 +305,8 @@ struct SurfaceSheetImage::Impl {
                            static_cast<INT>((scaled_height - height) / 2),
                            static_cast<INT>(width), static_cast<INT>(height)};
         const UINT stride = sheet_width * 4;
-        check_hr(scaled->CopyPixels(&crop, stride, height * stride,
+        check_hr(scaled->CopyPixels(&crop, stride, (height - 1) * stride + width * 4,
                                     reinterpret_cast<BYTE*>(destination)), "Copy comparison tile pixels");
-        finish_tile(row, col, frame.time_label, frame.angle_label);
         save_capture_png(factory.Get(), bitmap.Get(), frame.path);
     }
 
@@ -328,13 +314,14 @@ struct SurfaceSheetImage::Impl {
          const std::array<std::wstring, 4>& settings, bool comparison_mode, bool model_mode)
         : reader(capture_width, capture_height, resource), frame_width(capture_width), frame_height(capture_height),
           width(comparison_mode ? 640 : capture_width), height(comparison_mode ? 480 : capture_height),
-          sheet_width(2 * margin + columns * width + (columns - 1) * gutter),
-          sheet_height(header + rows * (height + caption) + (rows - 1) * gutter + margin),
+          sheet_width(model_mode ? 2 * margin + columns * width + (columns - 1) * gutter : columns * width),
+          sheet_height(model_mode ? header + rows * (height + caption) + (rows - 1) * gutter + margin : render_rows * height),
           comparison(comparison_mode), model_sheet(model_mode) {
         if (comparison && model_sheet) throw std::invalid_argument("Only road sheets support named comparisons");
-        if (heading.empty()) throw std::invalid_argument("The surface sheet requires a title");
         factory = create_capture_imaging_factory();
         canvas.create(sheet_width, sheet_height);
+        if (!model_sheet) return;
+        if (heading.empty()) throw std::invalid_argument("The model sheet requires a title");
         std::fill_n(canvas.pixels, size_t(sheet_width) * header, 0xff000000u);
         const COLORREF white = RGB(255, 255, 255);
         const Font title(30, FW_SEMIBOLD);
@@ -378,31 +365,28 @@ void SurfaceSheetImage::add_render(unsigned render_row, unsigned col, std::wstri
     if (render_row >= render_rows || col >= columns ||
         (s.model_sheet && render_row==render_rows-1 && col==columns-1))
         throw std::out_of_range("Invalid surface sheet tile");
-    const unsigned row = 1 + render_row;
+    const unsigned row = s.model_sheet ? 1 + render_row : render_row;
     const auto index = row * columns + col;
     if (s.captured[index]) throw std::logic_error("Surface sheet tile already captured");
     if (s.comparison) {
         if (screenshot.empty()) throw std::logic_error("The comparison shot needs an output path");
         auto& frame = s.frames[render_row * columns + col];
         frame.path = screenshot;
-        frame.time_label = time_label;
-        frame.angle_label = angle_label;
         frame.pixels = std::make_unique_for_overwrite<std::uint32_t[]>(size_t(s.frame_width) * s.frame_height);
         s.reader.map(true).copy_bgra(frame.pixels.get(), s.frame_width);
         s.captured.set(index);
     } else {
         if (!screenshot.empty()) throw std::logic_error("Individual shots require a comparison sheet");
-        const unsigned x = margin + col * (s.width + gutter);
-        const unsigned y = header + row * (s.height + caption + gutter);
-        auto* destination = s.canvas.pixels + size_t(y) * s.sheet_width + x;
-        s.reader.map(true).copy_bgra(destination, s.sheet_width);
-        s.finish_tile(row, col, time_label, angle_label);
+        s.reader.map(true).copy_bgra(s.render_tile(render_row, col), s.sheet_width);
+        if (s.model_sheet) s.finish_tile(row, col, time_label, angle_label);
+        else s.captured.set(index);
     }
 }
 
 void SurfaceSheetImage::add_source_maps(const std::array<std::filesystem::path, 3>& paths,
                                        const std::array<ID3D11Texture2D*, 3>& textures) {
     auto& s = *impl_;
+    if (!s.model_sheet) throw std::logic_error("Only model sheets have source maps");
     constexpr std::array labels{L"Diffuse  ·  Slot 0", L"Specular  ·  Slot 1", L"Normal  ·  Slot 2"};
     for (unsigned col = 0; col < columns; ++col) {
         if (s.captured[col]) throw std::logic_error("Surface map already captured");
@@ -425,69 +409,32 @@ void SurfaceSheetImage::add_source_maps(const std::array<std::filesystem::path, 
     }
 }
 
-void SurfaceSheetImage::add_details(const updater::Json& material, const updater::Json& frames) {
+void SurfaceSheetImage::add_model_luminance(const updater::Json& frames) {
     auto& s=*impl_;
-    if (s.details_added) throw std::logic_error("Surface sheet diagnostics already drawn");
+    if (!s.model_sheet || s.details_added) throw std::logic_error("Unexpected model luminance panel");
     const DetailFonts fonts;
     const Font title_font(21,FW_SEMIBOLD);
     const LONG cell_height=static_cast<LONG>(s.height+caption);
-    if (s.model_sheet) {
-        // The last tile holds all eleven HDR samples. Full diagnostics stay in JSON.
-        const LONG spare_x=static_cast<LONG>(margin+(columns-1)*(s.width+gutter));
-        const LONG spare_y=header+render_rows*(cell_height+gutter);
-        const LONG spare_width=static_cast<LONG>(s.width);
-        const auto luminance=layout_detail(s.canvas,fonts,model_sheet_luminance(frames),
-            cell_height,spare_width-2*detail_padding,false);
-        if (luminance.lanes!=1) throw std::length_error("Model sheet luminance must fit the last tile");
-        draw_detail(s.canvas,{spare_x,spare_y,spare_x+spare_width,spare_y+cell_height},
-            luminance,fonts,title_font,L"Luminance (measured / adapted)");
+    // The last tile holds all eleven HDR samples. Full diagnostics stay in JSON.
+    const LONG spare_x=static_cast<LONG>(margin+(columns-1)*(s.width+gutter));
+    const LONG spare_y=header+render_rows*(cell_height+gutter);
+    const LONG spare_width=static_cast<LONG>(s.width);
+    const auto luminance=layout_detail(s.canvas,fonts,model_sheet_luminance(frames),
+        cell_height,spare_width-2*detail_padding);
+    if (luminance.lanes!=1) throw std::length_error("Model sheet luminance must fit the last tile");
+    draw_detail(s.canvas,{spare_x,spare_y,spare_x+spare_width,spare_y+cell_height},
+        luminance,fonts,title_font,L"Luminance (measured / adapted)");
 
-        GdiFlush();
-        s.details_added=true;
-        return;
-    }
-    const auto panels=sheet_detail_panels(material,frames);
-    std::array<DetailLayout,rows> layouts;
-    LONG panel_width=detail_min_width;
-    // Try four comfortable text columns, then five narrower ones in the same
-    // space. Unusually large materials/presets expand the diagnostics area.
-    for (const unsigned target_lanes : {4u,5u}) {
-        const LONG lane_width=(detail_min_width-2*detail_padding-(target_lanes-1)*detail_lane_gap)/target_lanes;
-        unsigned used_lanes=0;
-        for (unsigned row=0;row<rows;++row) {
-            const bool separate=row==0 && panels[row].size()<=target_lanes;
-            layouts[row]=layout_detail(s.canvas,fonts,panels[row],cell_height,lane_width,separate);
-            if (separate && layouts[row].lanes>target_lanes)
-                layouts[row]=layout_detail(s.canvas,fonts,panels[row],cell_height,lane_width,false);
-            used_lanes=std::max(used_lanes,layouts[row].lanes);
-        }
-        if (used_lanes<=target_lanes) break;
-        panel_width=2*detail_padding+static_cast<LONG>(used_lanes)*(lane_width+detail_lane_gap)-detail_lane_gap;
-        if (target_lanes==4) panel_width=detail_min_width;
-    }
-    const unsigned old_width=s.sheet_width;
-    const LONG left=static_cast<LONG>(old_width-margin+gutter);
-    const unsigned new_width=static_cast<unsigned>(left+panel_width+margin);
-    s.canvas.extend_width(old_width,new_width,s.sheet_height);
-    s.sheet_width=new_width;
-    fill(s.canvas.dc,{static_cast<LONG>(old_width),0,static_cast<LONG>(new_width),header},RGB(0,0,0));
-    for (unsigned row=0;row<rows;++row) {
-        const LONG top=header+row*(cell_height+gutter);
-        const RECT box{left,top,left+panel_width,top+cell_height};
-        const auto title=row==0 ? std::wstring(L"Bound material") :
-            std::wstring(surface_sheet_phases[row-1].label)+L" lighting";
-        draw_detail(s.canvas,box,layouts[row],fonts,title_font,title);
-    }
     GdiFlush();
     s.details_added=true;
 }
 
 void SurfaceSheetImage::save(const std::filesystem::path& output) {
     auto& s = *impl_;
-    const size_t expected_tiles=rows*columns-(s.model_sheet?1:0);
+    const size_t expected_tiles=s.model_sheet ? rows*columns-1 : render_rows*columns;
     if (s.captured.count()!=expected_tiles)
         throw std::logic_error("All surface sheet views must be captured before saving");
-    if (!s.details_added) throw std::logic_error("Surface sheet capture diagnostics are missing");
+    if (s.model_sheet && !s.details_added) throw std::logic_error("Model sheet luminance is missing");
     // Finish all native renders before CPU scaling or PNG compression can affect
     // the elapsed time used by HDR adaptation at the following camera pose.
     for (unsigned i = 0; i < s.frames.size(); ++i) {

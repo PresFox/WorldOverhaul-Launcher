@@ -8,7 +8,7 @@ import tempfile
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 from surface_sheet_smoke import (DAY_ROW, NIGHT_ROW, DIVIDER_WIDTH, LANE_WIDTH, ROAD_HALF_WIDTH, ROAD_POSES,
-                                divider_assets, invoke, read_metadata, tile_origin,
+                                divider_assets, invoke, read_metadata, road_tile_origin, tile_origin,
                                 verify_road_layout, verify_sheet_layout, verify_sheet_metadata)
 
 
@@ -54,14 +54,21 @@ def read_code(rgb):
     return sum(bit for bit, channel in zip((1, 2, 4), rgb) if channel > (high + low) / 2)
 
 
-def verify_texture_row(sheet, textures):
+def verify_texture_slots(sheet, textures):
     slots = read_metadata(sheet)["material"]["slots"]
+    for slot, filename in enumerate(textures):
+        with Image.open(filename) as source:
+            binding = slots[slot]
+            assert Path(binding["sourceFile"]).resolve() == filename.resolve(), (filename, binding)
+            assert (binding["width"], binding["height"]) == source.size, (filename, source.size, binding)
+
+
+def verify_texture_row(sheet, textures):
+    # Model sheets still show the authored maps above the views.
+    verify_texture_slots(sheet, textures)
     with Image.open(sheet) as image:
         for slot, filename in enumerate(textures):
             with Image.open(filename) as source:
-                binding = slots[slot]
-                assert Path(binding["sourceFile"]).resolve() == filename.resolve(), (filename, binding)
-                assert (binding["width"], binding["height"]) == source.size, (filename, source.size, binding)
                 reference = source.convert("RGB")
             left, top = tile_origin(0, slot)
             scale = min(PLAN_WIDTH / reference.width, PLAN_HEIGHT / reference.height)
@@ -145,7 +152,7 @@ def measure_wraps(plan, chart, repeat, phase, left_edge, pixels_per_meter, occlu
 
 def plan_view(sheet, phase_row=DAY_ROW):
     with Image.open(sheet) as image:
-        x, y = tile_origin(1 + phase_row, 0)  # Source maps precede the lighting phases.
+        x, y = road_tile_origin(phase_row, 0)
         return image.crop((x, y, x + PLAN_WIDTH, y + PLAN_HEIGHT)).convert("RGB")
 
 
@@ -252,8 +259,8 @@ def run(viewer, root, output):
                 arguments.append("--no-divider")
             sheet = invoke(viewer, arguments, work, os.environ)
             verify_road_layout(read_metadata(sheet), mtl, root, divided=divided)
-            verify_texture_row(sheet, [work / ("directional." + extension), root / "media_soviet/blankspecular.dds",
-                                       root / "media_soviet/blankbump.dds"])
+            verify_texture_slots(sheet, [work / ("directional." + extension), root / "media_soviet/blankspecular.dds",
+                                         root / "media_soviet/blankbump.dds"])
             results = verify(sheet, repeat, chart, pixels_per_meter, divided=divided)
             print(f"PASS {extension.upper()}: {sheet}")
             for lane, checks, length, phase in results:
@@ -296,8 +303,8 @@ def run(viewer, root, output):
                    work, os.environ)
     with Image.open(sheet) as image:
         verify_sheet_layout(image)
-    verify_texture_row(sheet, [work / "directional.dds", spec, normal])
-    print(f"PASS diffuse/specular/normal source colors, slot ordering, aspect fit and native fallbacks. {sheet}")
+    verify_texture_slots(sheet, [work / "directional.dds", spec, normal])
+    print(f"PASS diffuse/specular/normal source binding, slot ordering and native fallbacks. {sheet}")
 
 
 if __name__ == "__main__":

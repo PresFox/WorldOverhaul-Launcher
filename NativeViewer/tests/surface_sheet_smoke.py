@@ -1,6 +1,6 @@
 """Run the one-shot CLI on installed native asphalt and WorldOverhaul timber surfaces."""
 import argparse
-from itertools import combinations, groupby
+from itertools import combinations
 import json
 import math
 import os
@@ -15,8 +15,8 @@ from PIL import Image, ImageChops, ImageFilter, ImageStat
 PHASES = ("dawn", "day", "dusk", "night")
 ROWS, COLUMNS = len(PHASES), 3
 DAY_ROW, NIGHT_ROW = PHASES.index("day"), PHASES.index("night")
-MIN_SHEET_WIDTH = 3680
 ROAD_POSES = ("Plan view", "Three-quarter view", "Grazing detail")
+ROAD_TILE_SIZE = (640, 400)
 LANE_WIDTH, DIVIDER_WIDTH = 4.6, 0.5
 ROAD_HALF_WIDTH = LANE_WIDTH + DIVIDER_WIDTH / 2
 
@@ -282,28 +282,13 @@ def tile_origin(row, column):
     return 24 + 656 * column, 72 + 458 * row
 
 
+def road_tile_origin(row, column, tile_height=ROAD_TILE_SIZE[1]):
+    return ROAD_TILE_SIZE[0] * column, tile_height * row
+
+
 def verify_sheet_layout(image, tile_height=400):
-    cell_height = tile_height + 42
-    row_stride = cell_height + 16
-    assert image.format == "PNG" and image.width >= MIN_SHEET_WIDTH, (image.format, image.size)
-    assert image.height == 72 + (ROWS + 1) * row_stride + 8, image.size
-    panels = []
-    for row in range(ROWS + 1):
-        x, y = tile_origin(0, COLUMNS)[0], 72 + row * row_stride
-        # Ignore the panel frame. Several separate runs of text are required
-        # so an outlined rectangle or just a row heading cannot pass.
-        panel = image.crop((x + 8, y + 5, image.width - 32, y + cell_height - 5)).convert("L")
-        ink = panel.point(lambda value: 255 if value >= 135 else 0)
-        # Columns can wrap independently. Project only the first text column
-        # when counting lines, then check that diagnostics span the panel.
-        _, ink_rows = ink.crop((4, 36, 275, ink.height)).getprojection()
-        lines = sum(1 for present, _ in groupby(ink_rows) if present)
-        assert lines >= 5, (row, "missing diagnostics", lines)
-        assert ink.getbbox()[2] > 640, (row, "missing diagnostic columns")
-        panels.append(panel)
-    for first, second in combinations(range(1, ROWS + 1), 2):
-        delta = ImageChops.difference(panels[first], panels[second]).histogram()
-        assert sum(delta[40:]) > 200, (first, second, "identical lighting diagnostics")
+    expected_size = (ROAD_TILE_SIZE[0] * COLUMNS, tile_height * ROWS)
+    assert image.format == "PNG" and image.size == expected_size, (image.format, image.size, expected_size)
 
 
 def invoke(viewer, arguments, cwd, env, success=True):
@@ -339,9 +324,8 @@ def samples(path, source, root):
         for row in range(ROWS):
             cells = []
             for column in range(COLUMNS):
-                # Sample only the middle of each 640 × 400 photograph, clear of
-                # the captions, sky and framing, where the road surface appears.
-                x, y = tile_origin(row + 1, column)  # First row contains the source textures.
+                # Sample the middle of each standalone photograph, where the road surface appears.
+                x, y = road_tile_origin(row, column)
                 cell = image.crop((x + 160, y + 155, x + 480, y + 280)).convert("RGB")
                 # Test only the road in the center, so a visible sky, lamp or
                 # shoulder cannot hide a missing or completely dark surface.

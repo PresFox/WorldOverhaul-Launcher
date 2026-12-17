@@ -8,7 +8,7 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 
 - **Scene editor and heightmaps.** [Paint and preview a scene](native-viewer-scenes.md#edit-a-scene-on-the-map) with terrain, individual trees, roads and railways. NativeViewer also reads [grayscale heightmaps and water levels](native-viewer-scenes.md#import-terrain-in-xml) directly from scene XML.
 
-- **Road lines.** [Add `--enable lines` to a road sheet](native-viewer-sheets.md) for solid white outside lines and a dashed centre line. The sheet uses the installed marking profiles, including their widths and dash spacing.
+- **Road sheets.** The PNG shows twelve views in three columns and four rows. Material and lighting details stay in the companion JSON. [Add `--enable lines`](native-viewer-sheets.md) for solid white outside lines and a dashed centre line. The installed marking profiles supply the DDS textures, widths and dash spacing.
 
 - **Raised rail.** [Place monorail and maglev guideways](native-viewer-scenes.md#raise-a-monorail-or-maglev) over roads, buildings and rail lines. Set the beam height and choose support positions. The [example](../NativeViewer/tests/guideway_scene.xml) includes four moving trains and a truck.
 
