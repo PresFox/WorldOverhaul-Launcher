@@ -300,6 +300,16 @@ with `yaw` in degrees from +Z towards +X. Position and yaw default to zero.
 | `crossing` | Reference a `road` and ground `railway` by ID. The viewer fits the pavement to the running rails and positions the barriers outside the tracks. Use `set` for a crossing catalogue ID or omit it for the installed selection. `closed="true"` lowers the barriers, flashes the lamps and stops road traffic. |
 | `signal` | Reference a `railway` ID. Set `station` in metres from the midpoint along the track, negative towards the start. Use `aspect="red"` (default) or `green`. Set `reverse="true"` for traffic running towards the start. |
 
+Roads, junction arms and footpaths draw the selected definition's
+`$LIGHTS`, `$TREE` and `$MESH` rows by default. Rows follow bends. A
+junction opening or level crossing skips obstructing pieces without
+moving the remaining ones. Streetlights use the road editor's night glow
+and pool of light. For a night shot try `<world timeOfDay="22:00"/>`.
+
+Set `roadsideObjects="false"` on one `road`, `junction` or `footpath` to
+hide its repeated objects, including lamp effects. Traffic signals and
+routes remain in place. A junction's setting covers all its arms.
+
 In hand-written XML, omitting `trafficLights` leaves a junction unsignalled.
 With `trafficLights="true"`, set
 `green="main"` for the through approaches, `side` for the side approaches,

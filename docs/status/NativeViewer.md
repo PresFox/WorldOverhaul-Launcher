@@ -1,5 +1,22 @@
 # NativeViewer status
 
+## Scene roads with lighting and divider objects (17 December 2026)
+
+XML roads and junction arms now place the definition's lights, trees and
+meshes by default. Lamp heads follow pole height, pools follow terrain and
+the renderer reserves separate space for up to 16,384 lamp effects. The
+[scene guide](../native-viewer-scenes.md#lay-out-the-network) covers
+`roadsideObjects="false"` and night views.
+
+The scene file and road tests passed, including a bend with a railway
+opening and the per-segment switch. Standalone C3D rendered the unchanged
+`late_design_pre.xml` with gameDev assets by day and at 22:00. The map
+had 826 road and junction lamps, 117 roadside trees and 1,948 ordinary
+model placements. Frames, counts and the Scene Editor shortcut are in
+`build/native-viewer/checks/scene-streetlights-1217`. The RelWithDebInfo
+viewer SHA-256 starts with `4DF9C7B4056A`. The game was running so the
+installed viewer remains at the guideway build. No game launch or in-game test.
+
 ## Train spotting map capacity (17 December 2026)
 
 The scene planner and renderer now count primary and secondary guideway

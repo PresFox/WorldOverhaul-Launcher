@@ -225,6 +225,7 @@ void append_light_points(RoadPreviewData& output, const RoadPreviewAccessory& in
         output.lights.push_back({instance.x + c*x + s*light.offsetMeters.z,
             instance.y + light.offsetMeters.y, instance.z - s*x + c*light.offsetMeters.z,
             light.radiusMeters, light.strength, light.color.red, light.color.green, light.color.blue});
+        output.lights.back().pole=std::array{instance.x,instance.z};
     }
 }
 
@@ -1263,9 +1264,9 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
         append_catalogue_crossing(result,*topology,definition,*profiles.registry,descriptors);
         return result;
     }
-    if(clean&&road) {
-        append_clean_motion_routes(result,layout,topology?&*topology:nullptr,curved);
-        return result;
+    if(clean) {
+        if(road)append_clean_motion_routes(result,layout,topology?&*topology:nullptr,curved);
+        if(!scene.roadside_objects)return result;
     }
     std::filesystem::path crossing_texture;
     if(const auto* junction=catalogue.registry->Junctions();junction&&junction->junctionMarkings.crossing)
@@ -1279,8 +1280,8 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     };
     // Each central path connects independently to its outer lane. Crossing
     // the road additionally requires both connections and crossing permission.
-    const bool left_path=junction_scene&&!layout.lanes.empty()&&accepts_pedestrians(layout.lanes.front());
-    const bool right_path=junction_scene&&!layout.lanes.empty()&&accepts_pedestrians(layout.lanes.back());
+    const bool left_path=!clean&&junction_scene&&!layout.lanes.empty()&&accepts_pedestrians(layout.lanes.front());
+    const bool right_path=!clean&&junction_scene&&!layout.lanes.empty()&&accepts_pedestrians(layout.lanes.back());
     if(left_path||right_path) {
         footpath_definition=reg::ReadFootpathPreviewDefinition(paths,paths.configRoot/surroundings.footpath,
             *catalogue.registry,*profiles.registry,loader);
@@ -1344,7 +1345,7 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
             }
         }
     }
-    if(road&&!junction_scene&&!crossing_texture.empty()&&crossing_preview_enabled(definition.directives,*road)) {
+    if(!clean&&road&&!junction_scene&&!crossing_texture.empty()&&crossing_preview_enabled(definition.directives,*road)) {
         result.crossing_width=static_cast<float>(values.Get(constants::Key::ROAD_MARKING_CROSSING_WIDTH).value());
         // One-third and two-thirds along a road whose origin is its midpoint.
         if(length/3.f>result.crossing_width+2.f) {
@@ -1408,7 +1409,7 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
             instance.y=begin.y+object.verticalOffsetMeters;instance.z=begin.z+tz*render_station+begin.normalZ*object.lateralOffsetMeters;
             instance.yaw_degrees=road_yaw+object.rotationDegrees+static_cast<float>(index++)*object.turnRate;
             if(curved) {
-                // Place lamps along the walking arc and turn them with the path.
+                // Use arc distance for both road and footpath repeats.
                 const auto frame=scene_curve_frame(length,scene.curve,render_station-length*.5f);
                 instance.x=frame.x+std::cos(frame.yaw)*object.lateralOffsetMeters;
                 instance.z=frame.z-std::sin(frame.yaw)*object.lateralOffsetMeters;
@@ -1442,6 +1443,17 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
             // Full ground extents catch a long barrier whose origin is outside
             // the crossing. Lamp arms and tree canopies may overhang the path.
             if(!road_user_space_clear(footprint,passage_cuts)) continue;
+            if(!scene.rail_openings.empty()) {
+                // Remove the whole assembly before emitting its lights or tree.
+                // Include long meshes whose anchor lies outside the barrier area.
+                const float along=render_station-length*.5f;
+                const float yaw=scene_curve_frame(length,scene.curve,along).yaw;
+                const float reach=std::abs(std::sin(yaw))*std::max(instance.x-footprint.min_x,footprint.max_x-instance.x)+
+                                  std::abs(std::cos(yaw))*std::max(instance.z-footprint.min_z,footprint.max_z-instance.z);
+                if(std::ranges::any_of(scene.rail_openings,[&](const RoadRailOpening& opening) {
+                    return std::abs(along-opening.station)<=opening.setback(result.width)+reach;
+                }))continue;
+            }
             if(piece) {
                 namespace so=wo_infrastructure::builder::segment_ownership;
                 // Use the production cut policy at the actual ground footprint,
@@ -1494,9 +1506,15 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
         }
     }
     };
-    if(road)append_repeats(*road,batch,topology?&topology->pieces.front():nullptr,divider_passages,{},true);
+    if(road)append_repeats(*road,batch,topology?&topology->pieces.front():nullptr,divider_passages,{},!clean);
     else append_repeats(*footpath,batch,nullptr,divider_passages,{},!clean);
-    if(clean)return result; // No editor examples or vehicle routes on scene footpaths.
+    if(clean) {
+        // XML junctions use the selected road on every approach. Each piece
+        // owns its own production junction cuts and repeat spacing.
+        if(topology)for(const auto& piece:topology->pieces)
+            if(piece.id!=preview_main_road_id)append_repeats(*road,piece.probe,&piece,divider_passages);
+        return result;
+    }
     append_surface_edit_targets(result,layout,batch,topology?&*topology:nullptr);
     if(footpath_definition) {
         const auto& path=std::get<reg::FootpathDefinitionData>(footpath_definition->domainData);

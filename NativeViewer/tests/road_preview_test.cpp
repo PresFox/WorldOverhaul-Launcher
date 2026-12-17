@@ -257,10 +257,10 @@ void check_traffic_preview() {
         return std::string(divider?"$LANE_SPECIAL_DIVIDER\n":"$LANE\n")+"$WIDTH "+width+"\n$DIRECTION "+direction+"\n$SURFACE fixture_surface_1\n$SUPPORTS "+supports+"\n"+
             (crossing?std::string("$CROSSING ")+crossing+"\n":"")+"$LANE_ADD\n";
     };
-    const auto prepare=[&](const std::string& lanes) {
+    const auto prepare=[&](const std::string& lanes,native_viewer::RoadPreviewSceneOptions scene={}) {
         fixture.Write("config/roads/custom/traffic/traffic.ini","$INTERNAL_NAME traffic\n$NAME_STR Traffic\n$CATEGORY_ROAD_TWOWAY_SMALL\n$SUBCATEGORY_REGULAR\n$ICON icon.png\n$MAX_DRIVING_SPEED 90\n$MAX_WALKING_SPEED 80\n$FOUNDATION_SURFACE fixture_surface_1\n$ROAD_LAYOUT_START\n"+lanes+"$ROAD_LAYOUT_END\n$INSTANT_CONSTRUCTION\n");
         // The density and crossing assertions below use a fixed 200 m stretch.
-        return native_viewer::prepare_road_preview(fixture.root/"config",fixture.root/"config/roads/custom/traffic/traffic.ini",fixture.root/"vfx",fixture.root/"media",L"default",200);
+        return native_viewer::prepare_road_preview(fixture.root/"config",fixture.root/"config/roads/custom/traffic/traffic.ini",fixture.root/"vfx",fixture.root/"media",L"default",200,{},false,{},scene);
     };
     const auto result=prepare(lane("1.8","BOTH","PEDESTRIANS")+lane("4.6","A_TO_B","ROAD_VEHICLES")+
         lane("4.6","B_TO_A","ROAD_VEHICLES")+lane("4.6","B_TO_A","TRAMS")+lane("4.6","A_TO_B","TROLLEYBUSES")+lane("1","NONE","NONE",true));
@@ -432,13 +432,26 @@ void check_traffic_preview() {
         const std::string start=std::string(kind)=="prop"?"$MESH":std::string(kind)=="lamp"?"$LIGHTS":"$TREE";
         const std::string model=std::string(kind)=="prop"?"$PROP_MODEL fixture_prop_1":std::string(kind)=="lamp"?
             "$LIGHT_MODEL fixture_lamp_1":"$TREE_TYPE Oak\n$TREE_HOLE_MODEL tree_hole_native_5\n$SIZE 100\n$GROWTH 0";
-        const auto prepare_divider=[&](const char* policy) {
+        const auto prepare_divider=[&](const char* policy,native_viewer::RoadPreviewSceneOptions scene={}) {
             auto divider=lane("4","NONE","NONE",true,policy);
             divider.insert(divider.find("$LANE_ADD"),start+"\n$POSITION CENTER\n$OFFSET 0\n$DISTANCE 66\n"+
                 (std::string(kind)=="tree"?std::string{}:"$ROTATION "+std::to_string(rotation)+"\n")+model+"\n"+start+"_ADD\n");
             return prepare(lane("4.6","B_TO_A","ROAD_VEHICLES",false,policy)+divider+
-                lane("4.6","A_TO_B","ROAD_VEHICLES",false,policy));
+                lane("4.6","A_TO_B","ROAD_VEHICLES",false,policy),scene);
         };
+        // A 200 m bend has repeats at 0, 66, 132 and 198 m. The third is
+        // on a railway. The last lies beyond the length of the chord.
+        native_viewer::RoadPreviewSceneOptions scene{native_viewer::RoadPreviewScene::Curve};
+        scene.curve=90;
+        scene.rail_openings.push_back({32,5,0});
+        const auto curved=prepare_divider("PEDESTRIANS",scene);
+        if(curved.accessories.size()!=3||!curved.crossing_stations.empty()||curved.motion_routes.empty()||
+           curved.trees.size()!=(std::string(kind)=="tree"?3:0)||curved.lights.size()!=(std::string(kind)=="lamp"?3:0))
+            throw std::runtime_error("Scene road lost repeats, left an orphan at the crossing or added editor examples.");
+        scene.roadside_objects=false;
+        const auto bare=prepare_divider("PEDESTRIANS",scene);
+        if(!bare.accessories.empty()||!bare.lights.empty()||!bare.trees.empty()||bare.motion_routes.size()!=curved.motion_routes.size())
+            throw std::runtime_error("Disabling scene road objects must leave the traffic routes intact.");
         const auto off=prepare_divider("NONE"),on=prepare_divider("PEDESTRIANS");
         if(std::count_if(on.layers.begin(),on.layers.end(),[](const auto& p){return p.id.starts_with("road_divider_passage_");})!=2||
             std::any_of(off.layers.begin(),off.layers.end(),[](const auto& p){return p.id.starts_with("road_divider_passage_");}))

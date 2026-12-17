@@ -113,9 +113,20 @@ void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,c
         }))continue;
         out.accessories.push_back(std::move(a));
     }
+    for(auto& tree:part.trees) {
+        tree.id=prefix+tree.id;
+        t.place(tree.x,tree.z);
+        // The forest publisher samples terrain at the transformed anchor.
+        out.trees.push_back(std::move(tree));
+    }
     for(auto& l:part.lights) {
         t.place(l.x,l.z);
-        l.y+=part.bridge_scene?deck_offset:offset(l.x,l.z);
+        if(l.pole) {
+            auto& [x,z]=*l.pole;
+            t.place(x,z);
+            l.y+=offset(x,z);
+            l.ground_height+=offset(l.x,l.z);
+        }else l.y+=part.bridge_scene?deck_offset:offset(l.x,l.z);
         t.rotate(l.signal_forward[0],l.signal_forward[2]);
         t.place(l.ground_position[0],l.ground_position[2]);
         t.rotate(l.ground_forward[0],l.ground_forward[2]);
@@ -166,6 +177,16 @@ double station_distance(const PreviewRoute& route,float station,float arc_length
     return -1;
 }
 
+// Use the same clear approach for a closed barrier and for all roadside
+// objects, whether the crossing is currently open or closed.
+RoadRailOpening rail_opening(const SceneCrossing& crossing,const SceneFile& file,float track_width) {
+    const auto& track=*std::ranges::find(file.segments,crossing.railway,&SceneSegment::id);
+    const float angle=(track.at.yaw+track.curve*crossing.rail_station/track.length-crossing.at.yaw)*radians;
+    const float projection=std::abs(std::sin(angle));
+    return {crossing.road_station,(track_width*.5f+crossing_stop_clearance)/projection,
+            std::abs(std::cos(angle))/projection};
+}
+
 void controls(RoadPreviewData& part,const SceneSegment& segment,const SceneFile& file,
               const std::map<std::string,RoadPreviewData>& pieces,const std::vector<CrossingGroup>& sites) {
     const bool rail=segment.kind==SceneSegmentKind::Railway;
@@ -193,10 +214,7 @@ void controls(RoadPreviewData& part,const SceneSegment& segment,const SceneFile&
                 if(crossing.road!=segment.id)continue;
                 const auto d=station_distance(route,crossing.road_station,segment.curve?segment.length:0,segment.curve);
                 if(d<0)continue;
-                const auto& track=*std::ranges::find(file.segments,crossing.railway,&SceneSegment::id);
-                const float angle=(track.at.yaw+track.curve*crossing.rail_station/track.length-crossing.at.yaw)*radians;
-                const auto setback=(pieces.at(crossing.railway).width*.5+crossing_stop_clearance+
-                                    std::abs(std::cos(angle))*part.width*.5)/std::abs(std::sin(angle));
+                const auto setback=rail_opening(crossing,file,pieces.at(crossing.railway).width).setback(part.width);
                 const auto distance=std::max(0.,d-setback);
                 if(!stop||distance<*stop)stop=distance;
             }
@@ -215,7 +233,10 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
     std::map<std::string,RoadPreviewData> pieces;
     std::map<std::wstring,ScenePreviewAssets> assets;
     SceneGeometryBudget budget;
-    for(const auto& segment:plan.segments)try {
+    // Resolve track widths before placing road objects, regardless of XML order.
+    // The final scene, routes and IDs still follow the authored order.
+    for(bool rail_first:{true,false})for(const auto& segment:plan.segments)try {
+        if((segment.kind==SceneSegmentKind::Railway)!=rail_first)continue;
         auto& piece=pieces[segment.id];
         auto& era_assets=assets[segment.era];
         if(segment.kind==SceneSegmentKind::Railway) {
@@ -232,8 +253,11 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
             const auto kind=segment.kind==SceneSegmentKind::Tee?RoadPreviewScene::Tee:
                             segment.kind==SceneSegmentKind::Cross?RoadPreviewScene::Cross:
                             segment.curve!=0?RoadPreviewScene::Curve:RoadPreviewScene::Straight;
-            piece=prepare_road_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},false,{},
-                                       {kind,segment.traffic_lights,segment.green,segment.curve,&era_assets});
+            RoadPreviewSceneOptions options{kind,segment.traffic_lights,segment.green,segment.curve,
+                                            &era_assets,segment.roadside_objects};
+            for(const auto& crossing:plan.crossings)if(crossing.road==segment.id)
+                options.rail_openings.push_back(rail_opening(crossing,plan,pieces.at(crossing.railway).width));
+            piece=prepare_road_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},false,{},std::move(options));
             if(segment.kind==SceneSegmentKind::Footpath && !piece.footpath_scene)
                 throw std::invalid_argument("A footpath needs a definition from config/infrastructure/footpaths.");
         }

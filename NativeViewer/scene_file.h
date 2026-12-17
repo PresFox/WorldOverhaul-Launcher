@@ -29,6 +29,7 @@ struct SceneSegment {
     float end_height{}; // Height at the positive end. Zero for ground rail.
     bool no_pillars{};
     std::vector<float> pillar_stations; // Signed metres from the segment midpoint.
+    bool roadside_objects{true};
 };
 struct SceneSignal {
     std::string id,railway;

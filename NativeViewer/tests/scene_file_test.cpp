@@ -139,7 +139,7 @@ int main() {
         <infrastructure>
             <crossing id="c" road="r" railway="t" closed="true"/>
             <railway id="t" definition="WorldOverhaul/rail.ini" x="-4" z="11"/>
-            <road id="r" definition="street.ini" x="6" z="2" yaw="90"/>
+            <road id="r" definition="street.ini" x="6" z="2" yaw="90" roadsideObjects="false"/>
             <junction id="j" type="X" definition="other.ini" trafficLights="true"/>
         </infrastructure>
         <world size="550" timeOfDay="19:45" season="harvest"/>
@@ -170,6 +170,8 @@ int main() {
     assert(other.gap==0&&other.acceleration==0&&other.braking==0&&other.wagons.empty());
     assert(s.segments.size()==3&&s.segments[0].definition==game/"WorldOverhaul/rail.ini");
     assert(s.segments[1].definition==path.parent_path()/"street.ini"&&s.segments[2].traffic_lights);
+    assert(!s.segments[1].roadside_objects&&s.segments[2].roadside_objects);
+    reject("<scene><world/><infrastructure><road id='r' definition='r' roadsideObjects='invalid'/></infrastructure></scene>");
     assert(s.segments[0].curve==0&&s.segments[1].curve==0&&s.segments[2].curve==0);
     assert(s.buildings[0].config==path.parent_path()/"one & two/renderconfig.ini");
     assert(s.vegetation.size()==3);

@@ -16,6 +16,13 @@ namespace native_viewer {
 namespace {
 using Vec=SceneVector;
 using Matrix=std::array<float,16>;
+// Native lamp heads and ground pools are drawn individually. A scene can
+// contain thousands of them without consuming the caller's sprite slots.
+constexpr std::size_t billboard_limit=1024,road_lamp_limit=16384;
+void check_capacity(std::size_t total,std::size_t road_lamps) {
+ if(total-road_lamps>billboard_limit)throw std::invalid_argument("Billboard limit reached");
+ if(road_lamps>road_lamp_limit)throw std::invalid_argument("Scene exceeds 16384 streetlight glows and ground pools");
+}
 float dot(Vec a,Vec b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 Vec sub(Vec a,Vec b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
 Vec vector_add(Vec a,Vec b){return {a.x+b.x,a.y+b.y,a.z+b.z};}
@@ -128,18 +135,22 @@ void BillboardLayer::shutdown()noexcept{
  s.initialized=false;s.host=nullptr;s.shader=nullptr;s.textures.clear();
 }
 void BillboardLayer::replace(const std::vector<BillboardState>& values){
- if(values.size()>1024)throw std::invalid_argument("Billboard limit reached");
+ check_capacity(values.size(),std::ranges::count_if(values,&BillboardState::managed_road_lamp));
  std::set<std::string> ids;
  for(const auto& b:values){validate(b);if(!ids.insert(b.id).second)throw std::invalid_argument("Duplicate billboard ID");}
  auto candidate=values;auto& s=*impl_;if(s.host)for(const auto& b:candidate)s.prepare(b);
  s.states.swap(candidate);
 }
 void BillboardLayer::add(const BillboardState& b){
- validate(b);auto& s=*impl_;if(s.states.size()>=1024)throw std::invalid_argument("Billboard limit reached");for(const auto& e:s.states)if(e.id==b.id)throw std::invalid_argument("Billboard ID already exists");
+ validate(b);auto& s=*impl_;
+ check_capacity(s.states.size()+1,std::ranges::count_if(s.states,&BillboardState::managed_road_lamp)+b.managed_road_lamp);
+ for(const auto& e:s.states)if(e.id==b.id)throw std::invalid_argument("Billboard ID already exists");
  if(s.host)s.prepare(b);s.states.push_back(b);
 }
 void BillboardLayer::update(const BillboardState& b){
  validate(b);auto& s=*impl_;auto it=std::find_if(s.states.begin(),s.states.end(),[&](const auto& e){return e.id==b.id;});if(it==s.states.end())throw std::invalid_argument("Billboard ID not found");
+ if(it->managed_road_lamp!=b.managed_road_lamp)
+  check_capacity(s.states.size(),std::ranges::count_if(s.states,&BillboardState::managed_road_lamp)+b.managed_road_lamp-it->managed_road_lamp);
  if(s.host)s.prepare(b);*it=b;
 }
 void BillboardLayer::remove(const std::string& id){auto& states=impl_->states;auto it=std::find_if(states.begin(),states.end(),[&](const auto& e){return e.id==id;});if(it==states.end())throw std::invalid_argument("Billboard ID not found");states.erase(it);}

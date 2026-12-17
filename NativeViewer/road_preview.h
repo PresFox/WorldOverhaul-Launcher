@@ -76,6 +76,8 @@ struct RoadPreviewLight {
     float ground_height{};
     bool static_vehicle{};
     int flash_phase{-1};
+    // Sample the base of the pole for the head, even when the arm overhangs a slope.
+    std::optional<std::array<float,2>> pole;
 };
 struct RoadPreviewTree {
     std::string id, type;
@@ -154,17 +156,23 @@ struct ScenePreviewAssets {
     std::shared_ptr<struct SceneRoadAssets> road;
     std::shared_ptr<struct SceneRailAssets> rail;
 };
+struct RoadRailOpening {
+    float station{},half_length{},skew{}; // Half-length at centre, plus skew per metre to the edge.
+    float setback(float road_width) const { return half_length+skew*road_width*.5f; }
+};
 struct RoadPreviewSceneOptions {
     RoadPreviewScene scene{RoadPreviewScene::Editor};
     bool traffic_lights{};
     std::string green{"main"};  // "main", "side", or "none" for all red.
     float curve{}; // Signed sweep in degrees, only for a curved scene segment.
     ScenePreviewAssets* assets{};
+    bool roadside_objects{true};
+    std::vector<RoadRailOpening> rail_openings;
 };
 // CPU-only production catalogue/parser and road geometry. Absolute input roots;
 // no identity ledger writes, native allocations, game process or GPU required.
 // Non-editor scenes use the selected definition on every arm, centre the geometry
-// at the origin and omit scenery and example crossings. Lights toggle signal models
+// at the origin and omit editor examples. Traffic lights toggle signal models
 // and glows at the junction while retaining the same road markings.
 RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file, const std::filesystem::path& vfx_root,

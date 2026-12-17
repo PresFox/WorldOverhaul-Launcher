@@ -308,11 +308,18 @@ void fit_crossing_surface(RoadPreviewData& road, float road_station, RoadPreview
     fit_road_objects(road.trees);
     fit_road_objects(road.edit_targets);
     for (auto& season : road.seasonal_citizens) fit_road_objects(season);
-    std::erase_if(road.lights, on_road_deck);
+    // Keep an overhanging lamp head attached to its pole. Only the pool
+    // follows the pavement directly below the emitter.
+    const auto source_distance = [&](const RoadPreviewLight& light) {
+        return light.pole ? on_road((*light.pole)[0],(*light.pole)[1]) : on_road(light.x,light.z);
+    };
+    std::erase_if(road.lights, [&](const auto& light) {
+        const auto distance=source_distance(light);
+        return distance>=near_deck && distance<=far_deck;
+    });
     for (auto& light : road.lights) {
-        const float lift = approach.lift(on_road(light.x, light.z));
-        light.y += lift;
-        light.ground_height += lift;
+        light.y += approach.lift(source_distance(light));
+        light.ground_height += approach.lift(on_road(light.x, light.z));
         if (!light.ground_texture.empty()) light.ground_position[1] += approach.lift(on_road(light.ground_position[0], light.ground_position[2]));
     }
     for (auto& route : road.motion_routes) fit_route(route, approach, on_road);

@@ -1303,8 +1303,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(!mixed){active_scene.reset();scene_grass={};scene.clear_citizens();scene.set_scene_camera(nullptr);}
             if(traffic)scene.set_vehicle_motion(std::move(traffic));
             motion_routes=std::move(data.motion_routes);
-            for(const auto& b:asset_light_states)billboards.remove(b.id);asset_light_states.clear();asset_light_factor=-1;
-            for(const auto& id:road_lights)billboards.remove(id);road_lights.clear();road_light_states.clear();road_light_factor=-1;
+            // Replace the previous network in one batch. Adding and removing
+            // each individual glow scales quadratically on long city roads.
+            std::set<std::string> replaced(road_lights.begin(),road_lights.end());
+            for(const auto& b:asset_light_states)replaced.insert(b.id);
+            auto next_billboards=billboards.entries();
+            std::erase_if(next_billboards,[&](const auto& b){return replaced.contains(b.id);});
+            std::vector<std::string> next_road_lights;
+            std::vector<native_viewer::BillboardState> next_light_states;
             std::vector<JunctionSignalBillboard> staged_signals;
             for(std::size_t i=0;i<data.lights.size();++i){const auto& l=data.lights[i];
                 if(!l.signal_texture.empty()){native_viewer::BillboardState b;b.id="road-signal-"+std::to_string(i);
@@ -1313,7 +1319,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     b.flash_phase=l.flash_phase;
                     b.width=b.height=l.signal_size;b.strength=l.signal_strength;b.pickable=false;
                     if(l.signal_lens)staged_signals.push_back({b,*l.signal_lens});
-                    if(!l.signal_lens||l.signal_lens->visible(initial_signal)){billboards.add(b);road_lights.push_back(b.id);}
+                    if(!l.signal_lens||l.signal_lens->visible(initial_signal)){next_billboards.push_back(b);next_road_lights.push_back(b.id);}
                     continue;}
                 for(bool ground:{false,true}){if(ground&&!l.ground_patch)continue;
                     auto b=native_viewer::road_lamp_billboard(l,"road-light-"+std::to_string(i),ground);
@@ -1323,8 +1329,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         b.forward={l.ground_forward[0],l.ground_forward[1],l.ground_forward[2]};
                         b.width=b.height=l.ground_size;b.color={1,1,1,1};
                     }
-                    billboards.add(b);road_lights.push_back(b.id);
-                    if(!b.managed_road_lamp)road_light_states.push_back(b);}}
+                    next_billboards.push_back(b);next_road_lights.push_back(b.id);
+                    if(!b.managed_road_lamp)next_light_states.push_back(b);}}
+            billboards.replace(next_billboards);
+            road_lights=std::move(next_road_lights);
+            road_light_states=std::move(next_light_states);
+            asset_light_states.clear();asset_light_factor=road_light_factor=-1;
             road_path=file.string();road_source_path=source_file;road_era=era;road_length=length;road_junction_scene=junction_scene;
             rail_loaded=rail_geometry;bridge_loaded=is_bridge;rail_tunnel_loaded=data.rail_tunnel_scene;
             if(data.elevated_guideway && length>15.f){

@@ -470,6 +470,7 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                         }
                     }else if(e.name=="footpath")s.kind=SceneSegmentKind::Footpath;
                     else if(e.name!="road")throw std::invalid_argument("Unknown infrastructure element "+e.name);
+                    if(s.kind!=SceneSegmentKind::Railway)s.roadside_objects=e.flag("roadsideObjects",true);
                     s.definition=resource(result,game,e.get("definition"));
                     if(e.name!="junction"&&e.attributes.contains("after")) {
                         s.after=e.get("after");
