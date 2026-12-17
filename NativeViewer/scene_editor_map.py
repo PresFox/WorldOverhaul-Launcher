@@ -54,7 +54,7 @@ def terrain_image(document):
     rgb += brightness[:, :, None] * 60
     if "waterLevel" in document.world.attrib:
         water = float(document.world.get("waterLevel"))
-        rgb[h <= water] = (85, 151, 174)
+        rgb[h < water - document.shoreline_tolerance] = (85, 151, 174)
     return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
 
 

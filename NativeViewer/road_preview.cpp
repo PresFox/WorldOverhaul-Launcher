@@ -1143,6 +1143,12 @@ RoadSheetFixture prepare_road_sheet_fixture(const std::filesystem::path& vfx_roo
     return fixture;
 }
 
+struct SceneRoadAssets {
+    Descriptors descriptors;
+    reg::CatalogueAssetBuildResult catalogue;
+    reg::RegistryBuildResult profiles;
+};
+
 RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file,const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root,const std::wstring& era,float length,
@@ -1153,14 +1159,17 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const std::lock_guard lock(preparation_mutex);
     reg::RegistryBuildPaths paths{std::filesystem::absolute(config_root),config_root.parent_path()/L"state",
         std::filesystem::absolute(vfx_root),std::filesystem::absolute(media_root),config_root.parent_path()/L"cache"};
-    Descriptors descriptors;
-    reg::RegistryNativeAssetLoader loader{}; loader.context=&descriptors; loader.loadDefinition=&Descriptors::load;
     const bool catalogue_overview=!staged_junction_catalogue.empty();
     const bool clean=scene.scene!=RoadPreviewScene::Editor;
     if(clean&&catalogue_overview)throw std::invalid_argument("A clean road scene cannot stage a junction catalogue.");
     if(scene.green!="main"&&scene.green!="side"&&scene.green!="none")
         throw std::invalid_argument("Junction green phase must be main, side or none.");
-    auto catalogue=reg::BuildCatalogueAssetRegistry(paths,loader,1,era,{},staged_junction_catalogue);
+    ScenePreviewAssets local;
+    auto& snapshot=clean&&scene.assets?scene.assets->road:local.road;
+    if(!snapshot)snapshot=std::make_shared<SceneRoadAssets>();
+    auto& [descriptors,catalogue,profiles]=*snapshot;
+    reg::RegistryNativeAssetLoader loader{}; loader.context=&descriptors; loader.loadDefinition=&Descriptors::load;
+    if(!catalogue.registry)catalogue=reg::BuildCatalogueAssetRegistry(paths,loader,1,era,{},staged_junction_catalogue);
     if(!catalogue.registry) throw std::runtime_error("Road catalogue unavailable.");
     if(catalogue_overview&&!catalogue.registry->Junctions()) {
         const auto issue=std::find_if(catalogue.issues.begin(),catalogue.issues.end(),[&](const auto& entry) {
@@ -1176,7 +1185,7 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     // Profile-owned markings need the same descriptor handles as catalogue assets.
     // A null loader leaves their material pointers empty, suppressing paint and
     // making the production yield-sign builder reject its required teeth material.
-    auto profiles=reg::BuildInfrastructureRegistry(paths,false,&loader,catalogue.registry);
+    if(!profiles.registry)profiles=reg::BuildInfrastructureRegistry(paths,false,&loader,catalogue.registry);
     if(!profiles.registry) throw std::runtime_error("Road profiles unavailable.");
     auto definition=reg::ReadRoadPreviewDefinition(paths,definition_file,source_definition,
         *catalogue.registry,*profiles.registry,loader);

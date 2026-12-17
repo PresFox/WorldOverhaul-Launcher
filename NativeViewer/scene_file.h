@@ -74,6 +74,7 @@ struct SceneFile {
     std::vector<SceneSegment> segments;
     std::vector<SceneBuilding> buildings;
     std::vector<SceneCrossing> crossings;
+    std::size_t crossing_sites{}; // Resolved after the road and track widths are known.
     std::vector<SceneSignal> signals;
     std::vector<SceneVehicle> vehicles;
     std::vector<SceneCitizen> citizens;

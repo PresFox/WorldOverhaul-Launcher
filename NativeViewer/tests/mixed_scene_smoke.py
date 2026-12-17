@@ -72,6 +72,31 @@ def verify_vehicle_routes(viewer, capture, media):
         assert viewer.state()["vehicleMotion"] is None
 
 
+def check_long_double_track(viewer, work):
+    """Keep enough sleepers to exercise both scene assembly and model publication."""
+    scene = ElementTree.parse(SAMPLE)
+    root = scene.getroot()
+    root.find("world").set("size", "2200")
+    root.remove(root.find("buildings"))
+    net = root.find("infrastructure")
+    road, rail = net.find("road").get("definition"), net.find("railway").get("definition")
+    net.clear()
+    ElementTree.SubElement(net, "road", id="street", definition=road, x="-50", length="150")
+    for label, z in (("north", "2.9"), ("south", "-2.9")):
+        ElementTree.SubElement(net, "railway", id=label, definition=rail, length="950", yaw="90", x="-475", z=z)
+        ElementTree.SubElement(net, "railway", id=label+"_exit", definition=rail, length="950", after=label)
+        ElementTree.SubElement(net, "crossing", id=label+"_cut", road="street", railway=label, closed="true")
+    path = work / "double-track.xml"
+    scene.write(path, encoding="utf-8", xml_declaration=True)
+    viewer.command("loadScene", file=str(path))
+    state = viewer.state()
+    assert state["scene"]["crossings"] == 1 and state["scene"]["crossingPairs"] == 2
+    models = state["modelInstances"]
+    assert sum(":rail_sleeper_" in item["id"] for item in models) > 4096
+    posts = sorted(item["position"]["z"] for item in models if ":crossing_pole_" in item["id"])
+    assert len(posts) == 2 and posts[0] < -2.9 and posts[1] > 2.9, posts
+
+
 def run(executable, root, output):
     assert not output.is_relative_to(root), output
     output.mkdir(parents=True, exist_ok=True)
@@ -135,11 +160,12 @@ def run(executable, root, output):
             verify_vehicle_routes(viewer, capture, root / "media_soviet")
             check_scene(viewer.state(), updated, 720, "winter", 9.25, 22)
             command("setFrameStream", name="")
+        check_long_double_track(viewer, work)
     finally:
         viewer.close()
         (work / "viewer-stderr.log").write_text("\n".join(viewer.stderr), encoding="utf-8")
     assert viewer.process.returncode == 0, viewer.process.returncode
-    print("PASS mixed scene startup, native frames, winter reload, malformed XML rollback and vehicle routes.")
+    print("PASS mixed scene frames, winter reload, rollback, vehicle routes and long double-track crossing.")
 
 
 if __name__ == "__main__":

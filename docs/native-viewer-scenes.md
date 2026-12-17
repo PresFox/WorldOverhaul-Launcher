@@ -13,7 +13,9 @@ as a fresh draft. **New** lets you choose another world size.
 | --- | --- |
 | Trees | Pick an installed species. Click for one tree or drag to plant a row at the chosen spacing. |
 | Raise and Lower | Adjust the radius and height per pass. Click or drag over the ground. Hold Shift to reverse the brush. |
+| Water | Enter the water level in metres and press **Apply level**. Use **0** for the scene datum. **Remove water** switches the water plane off. |
 | Road and Rail | Choose a definition, click the start, then roll the wheel to bend by 5° per step. Click to build. Keep clicking to extend. Shift aligns a free endpoint to 45° steps. Right-click or Esc ends the run. |
+| Upgrade | Pick **Road** or **Rail**, choose a replacement and click the highlighted section. Zoom in to target one track of a pair. Road mode also works on junctions. |
 | Road junctions | Draw into another road for a **T** or across it for an **X**. Click the round **T** or **X** marker to set the traffic lights. |
 | Parallel pair | Enable this under Road or Rail and set the distance between centrelines. Draw down the middle. To continue, move the pointer to set the length and roll the wheel to steer. Both lines join the last pair. Finish the run to change the spacing. |
 | Buildings | Search installed buildings by name, source or Workshop ID, or browse to a `renderconfig.ini`. Roll the wheel to rotate in 15° steps or use the slider. Click to place the building on the terrain. |
@@ -25,6 +27,18 @@ The bottom bar shows the actual bend and radius. Rail curves stop at the
 class minimum, measured on the inside track for a pair. Raised guideways
 use the bridge radius. The initial spacing is the line width plus at least
 0.5 m of clearance. One undo removes the whole pair and its new crossings.
+
+An upgrade keeps the section's position, bend, ID, era and connections.
+The editor checks curve radius and crossing clearance. A raised guideway
+needs a replacement that supports its existing height. Use **Ctrl+Z** to
+undo the last replacement.
+
+Water fills every depression below the chosen level. At exactly 0 m the
+waves can wash over a new flat map. To keep roads dry, tick **Raise low
+land to 0.5 m above water** before applying. This edits the heightmap
+across the scene, raising land in the first half metre above the waterline
+and leaving the basin and higher hills alone. **Ctrl+Z** undoes the level
+and terrain change together. Removing water alone keeps the edited land.
 
 For a road junction, finish the through road with **Esc**. Start the side
 road and click on the through road for a T, or continue past it for an X.
@@ -47,11 +61,12 @@ drawing across multiple roads. Move any vehicle routes or chained sections
 that refer to a road before splitting it.
 
 Drawing a ground railway across a road, or a road across a ground railway,
-adds a level crossing automatically. Look for a gold X on each track.
+adds a level crossing automatically. Look for one gold X per crossing.
 The segments must cross once at 45° or more with room for both approaches.
 Use longer segments if the intersection is close to an endpoint. Nearby
-parallel tracks share one set of barriers, open by default. Opening an
-existing XML scene leaves its authored intersections alone.
+parallel tracks share one marker and one set of outside barriers, open by
+default. Erasing that marker removes the crossing for both tracks. Opening
+an existing XML scene leaves its authored intersections alone.
 
 Zoom with the mouse wheel or use **Ctrl + wheel** while bending a line
 or rotating a building. Drag with the middle button to pan. **Fit**
@@ -274,6 +289,10 @@ The same attributes work on `railway`.
   Leave enough length for the full road width and the approaches. For
   multiple tracks, add a crossing per road and track pair. Nearby parallel
   lines share posts when the catalogue selection and barrier state match.
+  Each pair fits the pavement to its own rails. In `getState`,
+  `scene.crossings` counts physical crossings and `scene.crossingPairs`
+  counts the XML pairs. A closed crossing stops traffic before the first
+  track in each direction.
 
 ## Raise a monorail or maglev
 
@@ -325,8 +344,8 @@ In `infrastructure`, use the installed bridge INIs with ordinary `railway` eleme
   is for a road and ground rail meeting at grade. Traffic respects the height
   difference. The viewer leaves building, vehicle and pillar clearance to the
   scene author. It does not enforce building connectors or construction span limits.
-  The whole scene shares a budget of 4,096 network models including beam pieces,
-  pillars, sleepers and signals, plus 3 million surface indices.
+  The scene allows 16,384 railway sleepers, 4,096 other placed models
+  (including beams, pillars and signals) and 3 million surface indices.
 
 ## Route a vehicle
 

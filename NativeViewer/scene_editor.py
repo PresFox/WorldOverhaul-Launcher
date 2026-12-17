@@ -14,11 +14,12 @@ from PIL import ImageTk
 from render_film import ViewerProcess
 from scene_editor_assets import catalogue
 from scene_editor_buildings import building_asset, installed_buildings
+from scene_editor_crossings import crossing_groups
 from scene_editor_document import SceneDocument
 from scene_editor_junction_dialog import open_junction_dialog
 from scene_editor_junction_map import draw_junction, junction_arms
 from scene_editor_junctions import find_joins
-from scene_editor_map import Track, View, arc_points, crossing_point, paths, plan_line, terrain_image, visible_terrain
+from scene_editor_map import Track, View, arc_points, paths, plan_line, terrain_image, visible_terrain
 
 INK, QUIET, PAPER, NAVY, MINT = "#172f32", "#496364", "#f7f9f6", "#162d31", "#9ae4bd"
 FONT = "Segoe UI"
@@ -31,6 +32,8 @@ TOOLS = {
     "railway": ("Rail", "#784b3b", "Click to start, scroll to bend, click to place. Right-click to finish."),
     "building": ("Buildings", "#70557f", "Choose a building and click to place it. Scroll to rotate before placing."),
     "signal": ("Signals", "#176d69", "Click a rail to place a signal. The arrow shows train direction."),
+    "upgrade": ("Upgrade", "#285995", "Pick a replacement and click a highlighted section. Ctrl+Z undoes one change."),
+    "water": ("Water", "#146b91", "Water fills the whole scene below this level. Waves can reach flat shores."),
 }
 
 
@@ -107,6 +110,12 @@ def emblem(canvas, kind, color):
         line(13, 37, 19, 10)
         line(37, 37, 31, 10)
         line(25, 37, 25, 10, dash=(5, 4))
+    elif kind == "upgrade":
+        line(12, 24, 25, 11, 38, 24)
+        line(12, 36, 25, 23, 38, 36)
+    elif kind == "water":
+        for y in (16, 25, 34):
+            line(10, y, 17, y-6, 25, y, 33, y+6, 40, y, smooth=True)
     elif kind == "building":
         line(12, 36, 12, 11, 28, 11, 28, 36, 12, 36)
         line(28, 21, 38, 21, 38, 36, 28, 36)
@@ -128,6 +137,7 @@ class Editor:
         self.view = View(self.doc.size)
         self.assets = catalogue(game)
         self.asset_index = dict.fromkeys(self.assets, 0)
+        self.upgrade_kind = "road"
         self.widths = {a.value: a.width for kind in ("road", "railway") for a in self.assets[kind]}
         self.buildings = self.building = None
         self.rotation = tk.DoubleVar(value=0)
@@ -190,7 +200,7 @@ class Editor:
         group.pack(padx=14, fill="x")
         self.tiles = {}
         for i, key in enumerate(TOOLS):
-            tile = tk.Canvas(group, height=44, width=130, highlightthickness=0, cursor="hand2")
+            tile = tk.Canvas(group, height=36, width=130, highlightthickness=0, cursor="hand2")
             tile.grid(row=i // 2, column=i % 2, padx=4, pady=2, sticky="ew")
             group.columnconfigure(i % 2, weight=1)
             tile.bind("<Button-1>", lambda _, k=key: self.select(k))
@@ -250,6 +260,8 @@ class Editor:
 
     def select(self, tool):
         self.cancel()
+        if tool == "upgrade" and self.tool in ("road", "railway"):
+            self.upgrade_kind = self.tool
         self.tool = tool
         for key, tile in self.tiles.items():
             name, color, _ = TOOLS[key]
@@ -257,7 +269,8 @@ class Editor:
             tile.delete("all")
             tile.configure(bg=color if active else "#e6ede9")
             emblem(tile, key, "white" if active else color)
-            tile.create_text(46, 22, text=name, font=(FONT, 10, "bold"), anchor="w", fill="white" if active else INK)
+            tile.scale("all", 25, 0, .84, .78)
+            tile.create_text(46, 18, text=name, font=(FONT, 10, "bold"), anchor="w", fill="white" if active else INK)
         self.hint.config(text=TOOLS[tool][2])
         for child in self.options.winfo_children():
             child.destroy()
@@ -274,7 +287,11 @@ class Editor:
                 picker.bind("<<ComboboxSelected>>", lambda _: self.choose_asset(picker.current()))
             else:
                 label(self.options, "No installed choices found.", color="#a43c31").pack(fill="x")
-        if tool == "tree":
+        if tool == "upgrade":
+            self.upgrade_options()
+        elif tool == "water":
+            self.water_options()
+        elif tool == "tree":
             self.slider("Row spacing (m)", self.spacing, 3, 35)
         elif tool in ("raise", "lower"):
             self.slider("Brush radius (m)", self.radius, 3, min(100, self.doc.size / 2))
@@ -314,6 +331,136 @@ class Editor:
             button(row, "Straight", self.straight).pack(side="left")
             tk.Checkbutton(row, text="Snap ends", variable=self.snap, bg=PAPER, fg=INK,
                            font=(FONT, 10)).pack(side="right")
+
+    def water_options(self):
+        level = self.doc.world.get("waterLevel")
+        status = "Off" if level is None else f"{level} m"
+        label(self.options, f"Current water level   ·   {status}", bold=True).pack(fill="x")
+        row = tk.Frame(self.options, bg=PAPER)
+        row.pack(fill="x", pady=6)
+        label(row, "Level (m)").pack(side="left")
+        self.water_level = tk.StringVar(value=level or "0")
+        field = ttk.Spinbox(row, textvariable=self.water_level, from_=-500, to=500, increment=.1,
+                            width=10, font=(FONT, 10))
+        field.pack(side="right", ipady=3)
+        field.bind("<Return>", lambda _: self.apply_water())
+        self.clear_shore = tk.BooleanVar(value=False)
+        tk.Checkbutton(self.options, text="Raise low land to 0.5 m above water", variable=self.clear_shore,
+                       bg=PAPER, fg=INK, font=(FONT, 10)).pack(anchor="w")
+        row = tk.Frame(self.options, bg=PAPER)
+        row.pack(fill="x", pady=6)
+        button(row, "Apply level", self.apply_water, TOOLS["water"][1], "white").pack(side="left", expand=True, fill="x")
+        button(row, "Remove water", lambda: self.apply_water(remove=True),
+               state="disabled" if level is None else "normal").pack(side="right", padx=(6, 0))
+
+    def apply_water(self, remove=False):
+        try:
+            level = None if remove else float(self.water_level.get().replace(",", "."))
+            changed = self.doc.set_water_level(level, clear_shore=self.clear_shore.get())
+        except ValueError:
+            self.message.config(text="Enter a level from −500 to 500 m. Allow 0.5 m for raised land.")
+            return
+        self.terrain = None
+        self.select("water")
+        self.message.config(text="Water updated. Ctrl+Z to undo." if changed else "Water level unchanged.")
+
+    def upgrade_options(self):
+        row = tk.Frame(self.options, bg=PAPER)
+        row.pack(fill="x", pady=(0, 8))
+        for kind, title in (("road", "Road"), ("railway", "Rail")):
+            active = kind == self.upgrade_kind
+            button(row, title, lambda k=kind: self.select_upgrade(k),
+                   TOOLS["upgrade"][1] if active else "#e4ece8", "white" if active else INK,
+                   width=8).pack(side="left", fill="x", expand=True, padx=1)
+        choices = self.assets[self.upgrade_kind]
+        label(self.options, "Replace with", 10, bold=True).pack(fill="x", pady=(0, 4))
+        if not choices:
+            label(self.options, "No installed choices found.", color="#a43c31").pack(fill="x")
+            return
+        self.upgrade_picker = ttk.Combobox(self.options, state="readonly", font=(FONT, 10), height=14,
+                                           values=[a.label for a in choices])
+        self.upgrade_picker.pack(fill="x", ipady=4)
+        self.upgrade_picker.current(self.asset_index[self.upgrade_kind])
+        self.upgrade_picker.bind("<<ComboboxSelected>>", self.choose_upgrade)
+        self.upgrade_info = label(self.options, "", 10, QUIET, wraplength=265)
+        self.upgrade_info.pack(fill="x", pady=6)
+        self.choose_upgrade()
+
+    def select_upgrade(self, kind):
+        self.upgrade_kind = kind
+        self.select("upgrade")
+
+    def choose_upgrade(self, event=None):
+        kind = self.upgrade_kind
+        self.asset_index[kind] = self.upgrade_picker.current()
+        asset = self.assets[kind][self.asset_index[kind]]
+        details = "Click a road section or junction." if kind == "road" else (
+            "Click a raised guideway." if asset.height else "Click a ground track.")
+        if asset.min_radius:
+            details += f"  Min. radius {asset.min_radius:g} m."
+        self.upgrade_info.config(text=details)
+        self.refresh_cursor()
+
+    def upgrade_target(self, event):
+        # Pick by centreline within the selected mode. A crossing marker,
+        # signal or the neighbouring track of a pair can cover the line.
+        kind = self.upgrade_kind
+        accepted = ("road", "junction") if kind == "road" else ("railway",)
+        u, v = event.x, event.y
+        hits = self.canvas.find_overlapping(u-4, v-4, u+4, v+4)
+        candidates = {self.items[i] for i in hits if i in self.items and self.items[i].tag in accepted}
+        point = self.view.world(u, v)
+        lines = self.roads if kind == "road" else self.tracks
+
+        def distance(element):
+            if element.tag == "junction":
+                return 0.
+            return lines[element.get("id")].project(point, margin=0)[0]
+
+        eligible = (e for e in candidates if e.tag == "junction" or e.get("id") in lines)
+        return min(eligible, key=lambda e: (distance(e), e.get("id", "")), default=None)
+
+    def show_upgrade(self, event):
+        target = self.upgrade_target(event)
+        self.canvas.configure(cursor="hand2" if target is not None else "crosshair")
+        if target is None:
+            self.position.config(text="")
+            return
+        kind = self.upgrade_kind
+        current = target.get("definition", "")
+        name = next((a.label for a in self.assets[kind] if a.value == current), Path(current).stem)
+        self.position.config(text=f"{target.get('id')}    {name}")
+        if target.tag == "junction":
+            centre = float(target.get("x", 0)), float(target.get("z", 0))
+            strokes = [(centre, p) for p in junction_arms(target)]
+        else:
+            line = (self.roads if kind == "road" else self.tracks)[target.get("id")]
+            strokes = [arc_points(line.start, line.at(line.length/2)[:2], math.degrees(line.turn))]
+        for points in strokes:
+            pixels = [self.view.screen(*p) for p in points]
+            self.canvas.create_line(pixels, fill=NAVY, width=6, tags="cursor")
+            self.canvas.create_line(pixels, fill="#ffe18b", width=3, tags="cursor")
+
+    def apply_upgrade(self, event):
+        target = self.upgrade_target(event)
+        kind = self.upgrade_kind
+        if target is None or not self.assets[kind]:
+            self.message.config(text="Click a road or junction." if kind == "road" else "Click a railway.")
+            return
+        asset = self.assets[kind][self.asset_index[kind]]
+        try:
+            changed = self.doc.upgrade(target, kind, asset, self.widths)
+        except ValueError as exc:
+            self.position.config(text="")
+            self.message.config(text=str(exc))
+            return
+        if changed:
+            self.join_cache = None
+            self.draw()
+            self.hover(event)
+            self.message.config(text="Section upgraded. Ctrl+Z to undo.")
+        else:
+            self.message.config(text="This section already uses that type.")
 
     def show_building(self):
         name = self.building.label.split(" [", 1)[0] if self.building else "No building selected"
@@ -542,7 +689,7 @@ class Editor:
         self.size_label.config(text=f"{view.size:g} × {view.size:g} m")
         buildings = len(self.doc.root.findall("./buildings/building"))
         signals = len(self.doc.root.findall("./infrastructure/signal"))
-        crossings = len(self.doc.root.findall("./infrastructure/crossing"))
+        crossings = len(self.crossing_markers)
         junctions = len(self.doc.root.findall("./infrastructure/junction"))
         self.summary.config(text=f"Trees {trees}   Roads {counts['road']}   Rails {counts['railway']}   T/X {junctions}\n"
                                  f"Buildings {buildings}    Signals {signals}    Crossings {crossings}")
@@ -571,15 +718,13 @@ class Editor:
         for element in self.doc.root.findall("buildings/building"):
             self.draw_building(float(element.get("x", 0)), float(element.get("z", 0)),
                                float(element.get("yaw", 0)), element)
-        for element in self.doc.root.findall("infrastructure/crossing"):
-            road = self.roads.get(element.get("road"))
-            track = self.tracks.get(element.get("railway"))
-            point = crossing_point(road, track, .1, .1) if road and track else None
-            if point:
-                u, v = view.screen(*point)
-                self.marker([c.create_oval(u-7, v-7, u+7, v+7, fill="#ffd377", outline=NAVY),
-                             c.create_line(u-4, v-4, u+4, v+4, fill=NAVY, width=2),
-                             c.create_line(u-4, v+4, u+4, v-4, fill=NAVY, width=2)], element)
+        self.crossing_markers = {}
+        for pairs, point in crossing_groups(self.doc, self.roads, self.tracks, self.widths):
+            u, v = view.screen(*point)
+            self.crossing_markers[pairs[0]] = pairs
+            self.marker([c.create_oval(u-7, v-7, u+7, v+7, fill="#ffd377", outline=NAVY),
+                         c.create_line(u-4, v-4, u+4, v+4, fill=NAVY, width=2),
+                         c.create_line(u-4, v+4, u+4, v-4, fill=NAVY, width=2)], pairs[0])
         for element in self.doc.root.findall("infrastructure/signal"):
             track = self.tracks.get(element.get("railway"))
             if track:
@@ -609,7 +754,7 @@ class Editor:
             self.junction_buttons.append((u, v, plan.preview(), plan))
 
     def junction_at(self, event):
-        if self.anchor is not None or self.stroke is not None or self.tool == "erase":
+        if self.anchor is not None or self.stroke is not None or self.tool in ("erase", "water"):
             return None
         for u, v, element, pending in reversed(self.junction_buttons):
             if math.hypot(u-event.x, v-event.y) <= 15:
@@ -681,6 +826,9 @@ class Editor:
         self.last_pointer = event
         c, view = self.canvas, self.view
         c.delete("cursor")
+        if self.tool == "upgrade":
+            self.show_upgrade(event)
+            return
         junction = self.junction_at(event)
         c.configure(cursor="hand2" if junction else "crosshair")
         if junction:
@@ -694,6 +842,8 @@ class Editor:
         h = self.doc.heights
         y = h[round((.5 - z/view.size)*(len(h)-1)), round((.5 + x/view.size)*(len(h)-1))]
         self.position.config(text=f"X {x:.1f}    Z {z:.1f}    Height {y:+.1f} m")
+        if self.tool == "water":
+            return
         r = 6
         if self.tool in ("raise", "lower"):
             r = self.radius.get() * view.scale
@@ -739,6 +889,11 @@ class Editor:
 
     def press(self, event):
         self.canvas.focus_set()
+        if self.tool == "water":
+            return
+        if self.tool == "upgrade":
+            self.apply_upgrade(event)
+            return
         junction = self.junction_at(event)
         if junction:
             self.last_pointer = None
@@ -787,7 +942,7 @@ class Editor:
                 self.doc.add_signal(*found, self.aspect.get(), self.reverse.get(), checkpoint=True)
                 self.message.config(text=f"Signal placed on {found[0]}.")
             elif tool == "erase":
-                self.doc.remove(target, checkpoint=True)
+                self.doc.remove_many(self.crossing_markers.get(target, (target,)), checkpoint=True)
                 self.message.config(text="Removed. Ctrl + Z to undo.")
             else:
                 self.doc.checkpoint()
@@ -852,7 +1007,11 @@ class Editor:
         changed = self.doc.redo() if redo else self.doc.undo()
         if changed:
             self.terrain = None
-            self.cancel()
+            self.join_cache = None
+            if self.tool == "water":
+                self.select("water")
+            else:
+                self.cancel()
 
     def confirm_changes(self):
         if not self.doc.dirty:
@@ -863,6 +1022,7 @@ class Editor:
     def replace(self, doc):
         self.doc = doc
         self.terrain = None
+        self.join_cache = None
         self.anchor = self.stroke = None
         self.fit()
         self.select(self.tool)

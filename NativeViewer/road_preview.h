@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include "shader_profile.h"
 #include "junction_signal_preview.h"
@@ -146,11 +147,18 @@ void append_lane_direction_preview(RoadPreviewData& result,
     const wo_infrastructure::registry::LaneDefinition& lane,std::size_t lane_index,
     const std::filesystem::path& media_root);
 enum class RoadPreviewScene { Editor, Straight, Tee, Cross, Curve };
+// Owned by one XML load, one entry per era. Each registry must keep the
+// descriptor handles used to resolve its meshes and materials alive.
+struct ScenePreviewAssets {
+    std::shared_ptr<struct SceneRoadAssets> road;
+    std::shared_ptr<struct SceneRailAssets> rail;
+};
 struct RoadPreviewSceneOptions {
     RoadPreviewScene scene{RoadPreviewScene::Editor};
     bool traffic_lights{};
     std::string green{"main"};  // "main", "side", or "none" for all red.
     float curve{}; // Signed sweep in degrees, only for a curved scene segment.
+    ScenePreviewAssets* assets{};
 };
 // CPU-only production catalogue/parser and road geometry. Absolute input roots;
 // no identity ledger writes, native allocations, game process or GPU required.

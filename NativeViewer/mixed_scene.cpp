@@ -6,6 +6,7 @@
 #include "scene_crossing_groups.h"
 #include "scene_crossing_surface.h"
 #include "scene_curve.h"
+#include "scene_geometry_budget.h"
 #include "scene_routes.h"
 #include "scene_heightmap.h"
 #include <algorithm>
@@ -166,7 +167,7 @@ double station_distance(const PreviewRoute& route,float station,float arc_length
 }
 
 void controls(RoadPreviewData& part,const SceneSegment& segment,const SceneFile& file,
-              const std::map<std::string,RoadPreviewData>& pieces) {
+              const std::map<std::string,RoadPreviewData>& pieces,const std::vector<CrossingGroup>& sites) {
     const bool rail=segment.kind==SceneSegmentKind::Railway;
     if(rail&&part.motion_routes.size()==1) {
         auto reverse=part.motion_routes.front();
@@ -183,13 +184,23 @@ void controls(RoadPreviewData& part,const SceneSegment& segment,const SceneFile&
                 auto d=station_distance(route,signal.station,segment.curve!=0?segment.length:0);
                 if(d>=0)route.stops.push_back({signal.id,std::max(0.,d-2.)});
             }
-        }else for(const auto& crossing:file.crossings)if(crossing.road==segment.id&&crossing.closed) {
-            auto d=station_distance(route,crossing.road_station,segment.curve?segment.length:0,segment.curve);
-            const auto& track=*std::ranges::find(file.segments,crossing.railway,&SceneSegment::id);
-            const float angle=(track.at.yaw+track.curve*crossing.rail_station/track.length-crossing.at.yaw)*radians;
-            const auto setback=(pieces.at(crossing.railway).width*.5+3.+
-                                std::abs(std::cos(angle))*part.width*.5)/std::abs(std::sin(angle));
-            if(d>=0)route.stops.push_back({crossing.id,std::max(0.,d-setback)});
+        }else for(const auto& site:sites)if(site.closed) {
+            // The first track encountered depends on travel direction. Stop
+            // once before the shared barrier, never between adjacent tracks.
+            std::optional<double> stop;
+            for(const auto index:site.pairs) {
+                const auto& crossing=file.crossings[index];
+                if(crossing.road!=segment.id)continue;
+                const auto d=station_distance(route,crossing.road_station,segment.curve?segment.length:0,segment.curve);
+                if(d<0)continue;
+                const auto& track=*std::ranges::find(file.segments,crossing.railway,&SceneSegment::id);
+                const float angle=(track.at.yaw+track.curve*crossing.rail_station/track.length-crossing.at.yaw)*radians;
+                const auto setback=(pieces.at(crossing.railway).width*.5+crossing_stop_clearance+
+                                    std::abs(std::cos(angle))*part.width*.5)/std::abs(std::sin(angle));
+                const auto distance=std::max(0.,d-setback);
+                if(!stop||distance<*stop)stop=distance;
+            }
+            if(stop)route.stops.push_back({site.id,*stop});
         }
     }
 }
@@ -202,15 +213,17 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
     const auto runtime=content.empty()?game/"WorldOverhaul":content;
     const auto cfg=runtime/"config/infrastructure",vfx=runtime/"vfx/infrastructure",media=game/"media_soviet";
     std::map<std::string,RoadPreviewData> pieces;
-    size_t models{},indices{};
+    std::map<std::wstring,ScenePreviewAssets> assets;
+    SceneGeometryBudget budget;
     for(const auto& segment:plan.segments)try {
         auto& piece=pieces[segment.id];
+        auto& era_assets=assets[segment.era];
         if(segment.kind==SceneSegmentKind::Railway) {
             std::vector<SceneRailSignal> signals;
             for(const auto& light:plan.signals)if(light.railway==segment.id)
                 signals.push_back({light.id,light.station,light.red,light.reverse});
             const SceneRailOptions options{signals,segment.curve,segment.chain_start,segment.first_length,
-                                           segment.no_pillars,segment.pillar_stations};
+                                           segment.no_pillars,segment.pillar_stations,&era_assets};
             piece=prepare_rail_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},
                                        segment.height?"bridge":"ground",segment.height,
                                        TerrainPreset::Flat,&options);
@@ -219,11 +232,10 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
                             segment.kind==SceneSegmentKind::Cross?RoadPreviewScene::Cross:
                             segment.curve!=0?RoadPreviewScene::Curve:RoadPreviewScene::Straight;
             piece=prepare_road_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},false,{},
-                                       {kind,segment.traffic_lights,segment.green,segment.curve});
+                                       {kind,segment.traffic_lights,segment.green,segment.curve,&era_assets});
         }
-        models+=piece.accessories.size();
-        for(const auto& layer:piece.layers)indices+=layer.indices.size();
-        if(models>4096||indices>3000000)throw std::invalid_argument("Scene exceeds the viewer geometry budget");
+        for(const auto& item:piece.accessories)budget.add_model(item.shader_profile);
+        for(const auto& layer:piece.layers)budget.add_indices(layer.indices.size());
     }catch(const std::exception& e){throw std::runtime_error(segment.id+": "+e.what());}
     for(const auto& crossing:plan.crossings)try {
         auto& road=pieces.at(crossing.road);
@@ -233,14 +245,16 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
         const float angle=track.at.yaw+track.curve*crossing.rail_station/track.length-crossing.at.yaw;
         fit_crossing_surface(road,crossing.road_station,rail,crossing.rail_station,street.curve,track.curve,angle);
     }catch(const std::exception& e){throw std::runtime_error(crossing.id+": "+e.what());}
-    for(const auto& crossing:crossing_groups(plan,pieces))try {
+    const auto sites=crossing_groups(plan,pieces);
+    result.file.crossing_sites=sites.size();
+    for(const auto& crossing:sites)try {
         append(result.network,prepare_scene_crossing(game,crossing.set,crossing.road_width,crossing.rail_width,crossing.closed,content),
                crossing.at,crossing.id,scene);
     }catch(const std::exception& e){throw std::runtime_error(crossing.id+": "+e.what());}
     for(const auto& s:plan.segments) {
         auto& part=pieces.at(s.id);
         prepare_scene_routes(part,s);
-        controls(part,s,plan,pieces);
+        controls(part,s,plan,pieces,sites);
     }
     for(const auto& s:plan.segments) {
         float shift=0;
@@ -286,7 +300,8 @@ updater::Json scene_summary(const SceneFile& file,const TerrainScene& scene) {
     result.set("railways",Json::Integer(count(SceneSegmentKind::Railway)));
     result.set("raisedRailways",Json::Integer(std::ranges::count_if(file.segments,[](const auto& s){return s.height>0;})));
     result.set("junctions",Json::Integer(count(SceneSegmentKind::Tee)+count(SceneSegmentKind::Cross)));
-    result.set("crossings",Json::Integer(file.crossings.size()));
+    result.set("crossings",Json::Integer(file.crossing_sites));
+    result.set("crossingPairs",Json::Integer(file.crossings.size()));
     result.set("signals",Json::Integer(file.signals.size()));
     result.set("buildings",Json::Integer(file.buildings.size()));
     result.set("vehicles",Json::Integer(file.vehicles.size()));

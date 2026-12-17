@@ -1,6 +1,7 @@
 #include "scene_file.h"
 #include "scene_crossing_groups.h"
 #include "scene_curve.h"
+#include "scene_geometry_budget.h"
 #include "rail_preview_course.h"
 #include <cassert>
 #include <chrono>
@@ -11,6 +12,21 @@
 int main() {
     namespace fs=std::filesystem;
     using namespace native_viewer;
+    {
+        SceneGeometryBudget budget;
+        // A 3.86 km double-track drawing alone used 4,624 individual sleepers.
+        for(std::size_t i=0;i<4624;++i)budget.add_model(ModelShaderProfile::Sleeper);
+        for(std::size_t i=0;i<SceneGeometryBudget::model_limit;++i)budget.add_model(ModelShaderProfile::Infrastructure);
+        for(std::size_t i=4624;i<SceneGeometryBudget::sleeper_limit;++i)budget.add_model(ModelShaderProfile::Sleeper);
+        budget.add_indices(SceneGeometryBudget::index_limit);
+        const auto limit=[](auto add,const char* message) {
+            try{add();assert(false);}
+            catch(const std::invalid_argument& error){assert(std::string(error.what()).find(message)!=std::string::npos);}
+        };
+        limit([&]{budget.add_model(ModelShaderProfile::Sleeper);},"railway sleepers");
+        limit([&]{budget.add_model(ModelShaderProfile::Generic);},"placed models");
+        limit([&]{budget.add_indices(1);},"surface indices");
+    }
     const auto path=fs::temp_directory_path()/("viewer-scene-"+std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count())+".xml");
     const auto game=path.parent_path()/"game";
@@ -180,6 +196,23 @@ int main() {
     four.crossings[1].closed=false;
     four.crossings[1].at.z=25;
     assert(crossing_groups(four,pieces).size()==2);
+    auto narrow=parse(R"(<scene><world/><infrastructure>
+        <road id="r" definition="gravel" yaw="90" x="133.248"/>
+        <railway id="t" definition="narrow" yaw="180" x="136.148"/>
+        <railway id="u" definition="narrow" yaw="180" x="130.348"/>
+        <crossing id="left" road="r" railway="t" closed="true"/>
+        <crossing id="right" road="r" railway="u" closed="true"/>
+    </infrastructure></scene>)");
+    pieces["t"].width=pieces["u"].width=1.8f;
+    const auto narrow_sites=crossing_groups(narrow,pieces);
+    assert(narrow_sites.size()==1&&narrow_sites.front().pairs.size()==2);
+    assert(std::abs(narrow_sites.front().at.x-133.248f)<.001f);
+    assert(std::abs(narrow_sites.front().rail_width-7.6f)<.001f);
+    narrow.crossings[1].set="other";
+    assert(crossing_groups(narrow,pieces).size()==2);
+    narrow.crossings[1].set.clear();
+    narrow.crossings[1].at.x=125;
+    assert(crossing_groups(narrow,pieces).size()==2);
     auto curved=parse("<scene><world/><infrastructure><road id='r' definition='r' length='100' curve='90'/><railway id='t' definition='t' length='100' radius='63.661977'/></infrastructure></scene>");
     assert(curved.segments.size()==2&&std::abs(curved.segments[0].curve-90)<.001f);
     assert(std::abs(curved.segments[1].curve-90)<.001f);

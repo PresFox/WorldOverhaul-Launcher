@@ -20,6 +20,7 @@
 #include "scene_citizen.h"
 #include "scene_vegetation.h"
 #include "scene_camera.h"
+#include "scene_geometry_budget.h"
 #include "billboard_layer.h"
 #include "vehicle_trainset.h"
 #include "preview_running_gear.h"
@@ -1744,9 +1745,10 @@ std::vector<TerrainScene::Impl::ModelResource> TerrainScene::Impl::prepare_motio
 }
 void TerrainScene::replace_model_instances(const std::vector<ModelInstanceState>& instances){
     auto& s=*impl_;if(!s.host)throw std::runtime_error("Scene not initialized");
-    if(instances.size()>4096)throw std::invalid_argument("Model instance limit reached");
+    SceneGeometryBudget budget;
     std::set<std::string> ids;
     for(const auto& p:instances){
+        budget.add_model(p.shader_profile);
         shader_profile_name(p.shader_profile);
         const auto scale=mul(p.axis_scale,p.scale);
         if(p.id.empty()||p.id.size()>128||!ids.insert(p.id).second||!finite(p.position)||!finite(p.rotation)||!std::isfinite(p.scale)||p.scale<=0||

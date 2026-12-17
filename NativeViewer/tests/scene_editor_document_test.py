@@ -21,6 +21,44 @@ class SceneDocumentTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_water_zero_survives_save_export_and_removal(self):
+        doc = SceneDocument(self.game)
+        doc.heights[0, 0] = 4
+        original = doc.heights.copy()
+        self.assertFalse(doc.set_water_level(None))
+        for invalid in (float("nan"), float("inf"), -501, 501):
+            with self.assertRaises(ValueError):
+                doc.set_water_level(invalid)
+        self.assertFalse(doc.undo_available)
+        self.assertTrue(doc.set_water_level(0))
+        self.assertFalse(doc.set_water_level(0))
+        np.testing.assert_array_equal(original, doc.heights)
+        doc.export(self.root / "preview.xml")
+        self.assertEqual(ET.parse(self.root / "preview.xml").find("world").get("waterLevel"), "0")
+        doc.save(self.root / "lake.xml")
+        doc.load(self.root / "lake.xml")
+        self.assertEqual(doc.world.get("waterLevel"), "0")
+        self.assertTrue(doc.set_water_level(None))
+        self.assertIsNone(doc.world.get("waterLevel"))
+        self.assertTrue(doc.undo())
+        self.assertEqual(doc.world.get("waterLevel"), "0")
+
+    def test_shore_clearance_only_lifts_low_land_and_can_be_undone(self):
+        doc = SceneDocument(self.game)
+        doc.min_height = -159.149277
+        doc.max_height = 40
+        doc.heights[0, :6] = [-10, -.01, -.0000295, 0, .35, 8]
+        original = doc.heights.copy()
+        self.assertTrue(doc.set_water_level(0, clear_shore=True))
+        np.testing.assert_allclose(doc.heights[0, :6], [-10, -.01, .5, .5, .5, 8])
+        self.assertFalse(doc.set_water_level(0, clear_shore=True))
+        self.assertTrue(doc.undo())
+        np.testing.assert_array_equal(original, doc.heights)
+        self.assertIsNone(doc.world.get("waterLevel"))
+        self.assertTrue(doc.redo())
+        self.assertEqual(doc.world.get("waterLevel"), "0")
+        self.assertEqual(doc.heights[0, 2], .5)
+
     def test_brush_undo_redo_and_zero_height_round_trip(self):
         document = SceneDocument(self.game)
         self.assertEqual(document.heights.shape, (513, 513))

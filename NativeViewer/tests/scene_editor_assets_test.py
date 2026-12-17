@@ -39,11 +39,13 @@ $RAIL_CLASS_PROFILE MONORAIL
 $FORM_SUPPORT BRIDGE
 $MINIMUM_RADIUS 50
 $BRIDGE_MINIMUM_RADIUS 80
+$MIN_BRIDGE_HEIGHT 10
 $TRACK_WIDTH 2.4
 $RAIL_CLASS_PROFILE MAGLEV
 $FORM_SUPPORT BRIDGE
 $MINIMUM_RADIUS 70
 $BRIDGE_MINIMUM_RADIUS 90
+$MIN_BRIDGE_HEIGHT 10
 $TRACK_WIDTH 3.4
 '''
 
@@ -73,7 +75,7 @@ class SceneEditorAssetsTests(unittest.TestCase):
         guideway = self.config / "rail_bridges/custom/rail_bridge_monorail/definition.ini"
         write(guideway, '$INTERNAL_NAME monorail\n$NAME_STR "Monorail guideway"\n$FORM BRIDGE\n$RAIL_CLASS MONORAIL\n$PRIMARY_MODEL primary.nmf\n$PILLAR_MODEL pillar.nmf\n$PLACEMENT_CLEARANCE 0\n')
         maglev = self.config / "rail_bridges/custom/rail_bridge_maglev/definition.ini"
-        write(maglev, '$INTERNAL_NAME maglev\n$NAME_STR "Maglev guideway"\n$FORM BRIDGE\n$RAIL_CLASS MAGLEV\n$PRIMARY_MODEL primary.nmf\n$PILLAR_MODEL pillar.nmf\n$PLACEMENT_CLEARANCE 1.25\n')
+        write(maglev, '$INTERNAL_NAME maglev\n$NAME_STR "Maglev guideway"\n$FORM BRIDGE\n$RAIL_CLASS MAGLEV\n$PRIMARY_MODEL primary.nmf\n$PILLAR_MODEL pillar.nmf\n$PLACEMENT_CLEARANCE 1.25\n$MIN_HEIGHT 12\n$MAX_END_HEIGHT 22\n')
         write(self.config / "rail_bridges/custom/other/definition.ini", '$INTERNAL_NAME other\n$NAME_STR "Other bridge"\n$FORM BRIDGE\n$RAIL_CLASS CONVENTIONAL_CONCRETE\n$PRIMARY_MODEL p.nmf\n$PILLAR_MODEL q.nmf\n')
         write(self.config / "rails/profiles/rail_classes.ini", RAIL_PROFILE)
 
@@ -105,11 +107,13 @@ class SceneEditorAssetsTests(unittest.TestCase):
         self.assertEqual(mono.width, 4.0)
         self.assertEqual(mono.min_radius, 80)
         self.assertEqual(mono.parallel_spacing, 4.5)
+        self.assertEqual((mono.min_height, mono.max_height), (10, 35))
         maglev_asset = next(asset for asset in result["railway"] if asset.value == maglev.relative_to(self.game).as_posix())
         self.assertEqual(maglev_asset.height, 15)
         self.assertEqual(maglev_asset.width, 6.0)
         self.assertEqual(maglev_asset.min_radius, 90)
         self.assertEqual(maglev_asset.parallel_spacing, 7.25)
+        self.assertEqual((maglev_asset.min_height, maglev_asset.max_height), (12, 22))
         self.assertEqual(result["tree"][0].value, "pine2")
         self.assertEqual(result["tree"][0].label, "Pine 2")
         self.assertFalse(any("tunnel" in item.value for item in result["railway"]))

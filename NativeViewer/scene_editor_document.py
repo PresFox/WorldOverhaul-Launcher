@@ -5,13 +5,15 @@ from __future__ import annotations
 import copy
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
 
 import numpy as np
 from PIL import Image
+
+from scene_editor_assets import Asset
 
 
 _SAMPLES = 513
@@ -122,7 +124,7 @@ class SceneDocument:
             raise ValueError("World size must be between 64 and 4000 metres") from error
         minimum = self._xml_number(world, "minHeight", 0.0)
         maximum = self._xml_number(world, "maxHeight", 100.0)
-        if abs(self._xml_number(world, "waterLevel", 0.0)) > 500:
+        if abs(self._xml_number(world, "waterLevel", 0.0)) > _HEIGHT_LIMIT:
             raise ValueError("Water elevation must be within -500..500 metres")
         if not (-_HEIGHT_LIMIT <= minimum < maximum <= _HEIGHT_LIMIT) or maximum - minimum < .001:
             raise ValueError("Heightmap range must be within -500..500 metres and span at least 1 mm")
@@ -213,6 +215,40 @@ class SceneDocument:
 
     def _edited(self) -> None:
         self.dirty = True
+
+    @property
+    def shoreline_tolerance(self) -> float:
+        # A flat shore can round just below the waterline in a 16-bit PNG.
+        return (self.max_height - self.min_height) * .5 / 65535 + 1e-5
+
+    def set_water_level(self, level: float | None, *, clear_shore=False) -> bool:
+        """Enable or remove the water plane. Raising low land is opt-in and undoable."""
+        current = self.world.get("waterLevel")
+        low_land = None
+        if level is None:
+            if current is None:
+                return False
+        else:
+            level = _number(level, "Water level")
+            if abs(level) > _HEIGHT_LIMIT:
+                raise ValueError("Water level must be between -500 and 500 metres.")
+            if clear_shore:
+                if level + .5 > _HEIGHT_LIMIT:
+                    raise ValueError("Leave at least 0.5 m below the 500 m terrain limit.")
+                low_land = ((self.heights >= level - self.shoreline_tolerance)
+                            & (self.heights < level + .5))
+            if current is not None and float(current) == level and (low_land is None or not low_land.any()):
+                return False
+        self.checkpoint()
+        if level is None:
+            del self.world.attrib["waterLevel"]
+        else:
+            self.world.set("waterLevel", self._fmt(level))
+            if low_land is not None and low_land.any():
+                self.heights[low_land] = level + .5
+                self.max_height = max(self.max_height, level + .5)
+        self._edited()
+        return True
 
     def add_signal(self, railway: str, station: float, aspect: str = "red", reverse: bool = False,
                    *, checkpoint=False) -> ET.Element:
@@ -408,6 +444,96 @@ class SceneDocument:
             element.attrib.pop("green", None)
         self._edited()
 
+    def upgrade(self, element: ET.Element, kind: str, asset: Asset, widths: dict[str, float]) -> bool:
+        """Change one infrastructure definition, retaining its placement and references."""
+        from scene_editor_map import sweep
+
+        tags = {"road": ("road", "junction"), "railway": ("railway",)}.get(kind, ())
+        infrastructure = self.root.find("infrastructure")
+        if infrastructure is None or element not in infrastructure or element.tag not in tags:
+            raise ValueError("Select a road, junction or railway matching the upgrade type.")
+        if not asset.value.strip():
+            raise ValueError("A game-relative segment definition is required.")
+        previous = element.get("definition", "")
+        if PureWindowsPath(previous) == PureWindowsPath(asset.value):
+            return False
+
+        if kind == "railway":
+            height = self._railway_height(element, infrastructure)
+            if (height > 0) != (asset.height > 0):
+                form = "raised guideway" if height else "surface railway"
+                raise ValueError(f"Choose a {form} type for this element.")
+            if height and not asset.min_height <= height <= asset.max_height:
+                raise ValueError(f"This guideway requires a height of {asset.min_height:g}–{asset.max_height:g} m.")
+        elif asset.height:
+            raise ValueError("Choose a road type for this element.")
+
+        minimum = max(asset.min_radius, asset.width / 2)
+        turn = _number(sweep(element), "Curve")
+        if turn:
+            length = _number(element.get("length", "100"), "Segment length")
+            if length / abs(math.radians(turn)) + .001 < minimum:
+                raise ValueError(f"This type needs a curve radius of at least {minimum:g} m.")
+        self._check_upgrade_crossings(element, kind, asset, widths, infrastructure)
+        self.checkpoint()
+        element.set("definition", asset.value)
+        self._edited()
+        return True
+
+    @staticmethod
+    def _railway_height(element: ET.Element, infrastructure: ET.Element) -> float:
+        # Native chains inherit the root height and cannot change it at a joint.
+        rails = {rail.get("id"): rail for rail in infrastructure.findall("railway")}
+        visited = set()
+        authored = set()
+        while element not in visited:
+            visited.add(element)
+            if "height" in element.attrib:
+                height = _number(element.get("height"), "Railway height")
+                if not 1 <= height <= 100:
+                    raise ValueError("Raised railway height must be between 1 and 100 m.")
+                authored.add(height)
+            after = element.get("after")
+            if not after:
+                height = _number(element.get("height", "0"), "Railway height")
+                if authored - {height}:
+                    raise ValueError("A chained railway must keep the same height as its predecessor.")
+                return height
+            if after not in rails:
+                raise ValueError(f"Cannot find the preceding railway {after}.")
+            element = rails[after]
+        raise ValueError("Circular railway connection.")
+
+    def _check_upgrade_crossings(self, element, kind, asset, widths, infrastructure):
+        from scene_editor_map import Track, crossing_point
+
+        if element.tag == "junction" or not element.get("id"):
+            return
+        crossings = [crossing for crossing in infrastructure.findall("crossing")
+                     if crossing.get(kind) == element.get("id")]
+        if not crossings:
+            return
+        by_definition = {PureWindowsPath(definition): width for definition, width in widths.items()}
+
+        def width(definition, tag):
+            return by_definition.get(PureWindowsPath(definition or "")) or (3.0 if tag == "railway" else 9.2)
+
+        old_width = width(element.get("definition"), kind)
+        new_width = asset.width or width(asset.value, kind)
+        if old_width == new_width:
+            return
+        lines = {item.get("id"): (item, Track.from_path(item, ends))
+                 for item, ends in self.segments() if item.get("id")}
+        for crossing in crossings:
+            road = lines.get(crossing.get("road"))
+            rail = lines.get(crossing.get("railway"))
+            if road is None or road[0].tag != "road" or rail is None or rail[0].tag != "railway":
+                raise ValueError(f"Crossing {crossing.get('id', '')} needs an existing road and railway.")
+            road_width = new_width if kind == "road" else width(road[0].get("definition"), "road")
+            rail_width = new_width if kind == "railway" else width(rail[0].get("definition"), "railway")
+            if crossing_point(road[1], rail[1], road_width, rail_width) is None:
+                raise ValueError(f"Crossing {crossing.get('id', '')} needs more clearance for {asset.label}.")
+
     def _add_lines(self, kind, definition, segments, curve, height, *, checkpoint, widths):
         segments = tuple(segments)
         if not segments:
@@ -542,24 +668,29 @@ class SceneDocument:
         return attributes
 
     def remove(self, element: ET.Element, *, checkpoint=False) -> None:
-        if element is self.root or element is self.world:
+        self.remove_many((element,), checkpoint=checkpoint)
+
+    def remove_many(self, elements, *, checkpoint=False) -> None:
+        """Validate all links before removing a marker and its underlying XML records."""
+        targets = set(elements)
+        if self.root in targets or self.world in targets:
             raise ValueError("The scene root and world settings cannot be removed")
-        target_id = element.get("id")
-        if target_id:
-            for other in self.root.iter():
-                if other is element:
-                    continue
-                for key in ("after", "road", "railway", "from", "to", "target", "route"):
-                    if other.get(key, "").split(":", 1)[0] == target_id:
-                        raise ValueError(f"Cannot remove {target_id} while {other.tag} {other.get('id', '')} refers to it")
-        for parent in self.root.iter():
-            if element in list(parent):
-                if checkpoint:
-                    self.checkpoint()
-                parent.remove(element)
-                self._edited()
-                return
-        raise ValueError("Element is not part of this scene")
+        parents = {child: parent for parent in self.root.iter() for child in parent if child in targets}
+        if not targets or len(parents) != len(targets):
+            raise ValueError("Element is not part of this scene")
+        ids = {e.get("id") for e in targets if e.get("id")}
+        for other in self.root.iter():
+            if other in targets:
+                continue
+            for key in ("after", "road", "railway", "from", "to", "target", "route"):
+                target_id = other.get(key, "").split(":", 1)[0]
+                if target_id in ids:
+                    raise ValueError(f"Cannot remove {target_id} while {other.tag} {other.get('id', '')} refers to it")
+        if checkpoint:
+            self.checkpoint()
+        for child, parent in parents.items():
+            parent.remove(child)
+        self._edited()
 
     def segments(self):
         elements = [element for element in self.root.findall("./infrastructure/*")

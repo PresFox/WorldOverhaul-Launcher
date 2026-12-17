@@ -36,6 +36,37 @@ class SceneEditorTest(unittest.TestCase):
         u, v = self.app.view.screen(x, z)
         return SimpleNamespace(x=u, y=v, state=int(shift))
 
+    def test_zero_water_and_shore_controls_follow_history(self):
+        app = self.app
+        app.doc.min_height = -160
+        app.doc.heights[0, :2] = [-1, -.0000295]
+        app.select("water")
+        app.press(self.point(0, 0))
+        self.assertIsNone(app.stroke)
+        self.assertFalse(app.doc.undo_available)
+        app.water_level.set("bad")
+        app.apply_water()
+        self.assertFalse(app.doc.undo_available)
+        app.water_level.set("0")
+        app.apply_water()
+        self.assertEqual(app.doc.world.get("waterLevel"), "0")
+        self.assertEqual(app.terrain.getpixel((0, 0)), (85, 151, 174))
+        self.assertNotEqual(app.terrain.getpixel((1, 0)), (85, 151, 174))
+        app.clear_shore.set(True)
+        app.apply_water()
+        self.assertEqual(app.doc.heights[1, 1], .5)
+        app.history()
+        self.assertEqual(app.doc.heights[1, 1], 0)
+        app.water_level.set("-0,3")
+        app.apply_water()
+        self.assertEqual(app.doc.world.get("waterLevel"), "-0.3")
+        app.history()
+        self.assertEqual(app.water_level.get(), "0")
+        app.history(True)
+        self.assertEqual(app.water_level.get(), "-0.3")
+        app.apply_water(remove=True)
+        self.assertIsNone(app.doc.world.get("waterLevel"))
+
     def test_paired_rail_wheel_clamps_inner_track_and_continues(self):
         app = self.app
         app.select("railway")
@@ -185,6 +216,67 @@ class SceneEditorTest(unittest.TestCase):
         app.press(self.point(*track.at(0)[:2]))
         self.assertIsNone(app.doc.root.find("infrastructure/crossing"))
         self.assertEqual(len(list(paths(app.doc))), 2)
+
+    def test_double_track_crossing_has_one_marker_and_erases_in_one_step(self):
+        app = self.app
+        app.widths["rail.ini"] = 1.8
+        app.doc.add_run("road", "road.ini", [((-90, 0), (90, 0))], 0, 0, widths=app.widths)
+        app.doc.add_run("railway", "rail.ini", [((x, -100), (x, 100)) for x in (-2.9, 2.9)], 0, 0, widths=app.widths)
+        app.select("erase")
+        self.assertIn("Crossings 1", app.summary["text"])
+        self.assertEqual(len(app.crossing_markers), 1)
+        app.press(self.point(0, 0))
+        self.assertFalse(app.doc.root.findall("infrastructure/crossing"))
+        self.assertIn("Crossings 0", app.summary["text"])
+        app.history()
+        self.assertEqual(len(app.doc.root.findall("infrastructure/crossing")), 2)
+        self.assertIn("Crossings 1", app.summary["text"])
+
+    def test_upgrade_at_crossing_picks_only_selected_network_and_nearest_track(self):
+        app = self.app
+        app.assets["road"].append(Asset("Asphalt", "asphalt.ini", width=9))
+        app.assets["railway"].append(Asset("Wood", "wood.ini", width=3))
+        app.widths.update({"asphalt.ini": 9, "wood.ini": 3})
+        app.doc.add_run("road", "road.ini", [((-90, 0), (90, 0))], 0, 0, widths=app.widths)
+        app.doc.add_run("railway", "rail.ini", [((x, -100), (x, 100)) for x in (-2, 2)], 0, 0, widths=app.widths)
+        app.select("upgrade")
+        for kind in ("road", "railway"):
+            app.select_upgrade(kind)
+            app.upgrade_picker.current(1)
+            app.choose_upgrade()
+            app.hover(self.point(2, 0))
+            self.assertTrue(app.canvas.find_withtag("cursor"))
+            app.press(self.point(2, 0))
+        net = app.doc.root.find("infrastructure")
+        self.assertEqual(net.find("road").get("definition"), "asphalt.ini")
+        self.assertEqual([r.get("definition") for r in net.findall("railway")], ["rail.ini", "wood.ini"])
+        self.assertEqual(len(net.findall("crossing")), 2)
+        app.press(self.point(2, 0))
+        self.assertIn("already", app.message["text"])
+        app.history()
+        self.assertEqual([r.get("definition") for r in app.doc.root.findall("infrastructure/railway")],
+                         ["rail.ini", "rail.ini"])
+        self.assertEqual(app.doc.root.find("infrastructure/road").get("definition"), "asphalt.ini")
+
+    def test_upgrade_junction_and_tight_bend(self):
+        app = self.app
+        app.assets["road"].append(Asset("Asphalt", "asphalt.ini", width=9))
+        app.doc.add_run("road", "road.ini", [((0, -100), (0, 100))], 0, 0, widths=app.widths)
+        app.doc.add_run("road", "road.ini", [((-100, 0), (0, 0))], 0, 0, widths=app.widths)
+        app.doc.add_segment("railway", "narrow.ini", 50, 0, 80, 0, 90)
+        app.select("upgrade")
+        app.upgrade_picker.current(1)
+        app.choose_upgrade()
+        app.press(self.point(0, 0))
+        j = app.doc.root.find("infrastructure/junction")
+        self.assertEqual((j.get("definition"), j.get("green")), ("asphalt.ini", "main"))
+        self.assertFalse(any(isinstance(w, tk.Toplevel) for w in self.root.winfo_children()))
+        app.select_upgrade("railway")
+        app.press(self.point(*next(iter(app.tracks.values())).at(0)[:2]))
+        self.assertIn("radius", app.message["text"])
+        self.assertEqual(app.doc.root.find("infrastructure/railway").get("definition"), "narrow.ini")
+        app.press(self.point(140, 140))
+        self.assertIn("railway", app.message["text"])
 
     def test_draw_road_junction_and_edit_light_dialog(self):
         app = self.app

@@ -17,6 +17,8 @@ class Asset:
     width: float = 0.0
     min_radius: float = 0.0
     parallel_spacing: float = 0.0
+    min_height: float = 0.0
+    max_height: float = 35.0
 
 
 _TOKEN = re.compile(r'^\s*\$([A-Z0-9_]+)(?:\s+(.*?))?\s*(?:#.*)?$', re.IGNORECASE)
@@ -130,7 +132,7 @@ def _rail_class_profiles(game: Path) -> dict[str, dict[str, object]]:
         elif current:
             if key == "FORM_SUPPORT":
                 result[current]["forms"].update(value.upper().split())
-            elif key in {"MINIMUM_RADIUS", "BRIDGE_MINIMUM_RADIUS", "TRACK_WIDTH"}:
+            elif key in {"MINIMUM_RADIUS", "BRIDGE_MINIMUM_RADIUS", "MIN_BRIDGE_HEIGHT", "TRACK_WIDTH"}:
                 result[current][key] = value
     return result
 
@@ -200,8 +202,12 @@ def _ini_assets(game: Path, directory: str, kind: str) -> list[Asset]:
             height = 10.0 if rail_class == "MONORAIL" else 15.0
             width = 4.0 if rail_class == "MONORAIL" else 6.0
             minimum_radius = _number(profile.get("BRIDGE_MINIMUM_RADIUS")) or _number(profile.get("MINIMUM_RADIUS")) or 0.0
+            minimum_height = _nonnegative_number(_one(tokens, "MIN_HEIGHT", profile.get("MIN_BRIDGE_HEIGHT", "0")))
+            maximum_height = _nonnegative_number(_one(tokens, "MAX_END_HEIGHT", "35"))
+            if minimum_height is None or maximum_height is None or minimum_height > maximum_height:
+                continue
             found.append((relative.casefold(), Asset(_label(_one(tokens, "NAME_STR"), width), relative,
-                height, width, minimum_radius, _parallel_spacing(width, tokens))))
+                height, width, minimum_radius, _parallel_spacing(width, tokens), minimum_height, maximum_height)))
 
     found.sort(key=lambda pair: (pair[1].label.casefold(), pair[0]))
     return [asset for _, asset in found]

@@ -816,6 +816,12 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
 }
 static std::wstring configured_rail_signal_set(const std::filesystem::path& root);
 
+struct SceneRailAssets {
+    RailDescriptors descriptors;
+    reg::CatalogueAssetBuildResult catalogue;
+    reg::RegistryBuildResult profiles;
+};
+
 RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file,const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root,const std::wstring& era,float length,
@@ -828,11 +834,14 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     const std::lock_guard lock(prepare_mutex);
     reg::RegistryBuildPaths paths{std::filesystem::absolute(config_root),config_root.parent_path()/L"state",
         std::filesystem::absolute(vfx_root),std::filesystem::absolute(media_root),config_root.parent_path()/L"cache"};
-    RailDescriptors descriptors;
+    ScenePreviewAssets local;
+    auto& snapshot=scene_segment&&scene_segment->assets?scene_segment->assets->rail:local.rail;
+    if(!snapshot)snapshot=std::make_shared<SceneRailAssets>();
+    auto& [descriptors,catalogue,profiles]=*snapshot;
     reg::RegistryNativeAssetLoader loader{};loader.context=&descriptors;loader.loadDefinition=&RailDescriptors::load;
-    auto catalogue=reg::BuildCatalogueAssetRegistry(paths,loader,1,era);
+    if(!catalogue.registry)catalogue=reg::BuildCatalogueAssetRegistry(paths,loader,1,era);
     if (!catalogue.registry) throw std::runtime_error("Rail catalogue unavailable.");
-    auto profiles=reg::BuildInfrastructureRegistry(paths,false,&loader,catalogue.registry);
+    if(!profiles.registry)profiles=reg::BuildInfrastructureRegistry(paths,false,&loader,catalogue.registry);
     if (!profiles.registry) throw std::runtime_error("Rail profiles unavailable.");
     const auto definition=reg::ReadRailPreviewDefinition(paths,definition_file,source_definition,*catalogue.registry,*profiles.registry,loader);
     auto result = assemble_rail_preview(definition, config_root, *catalogue.registry, descriptors,

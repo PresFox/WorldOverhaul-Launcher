@@ -13,11 +13,14 @@
 
 namespace native_viewer {
 
+inline constexpr float crossing_stop_clearance=3.f;
+
 struct CrossingGroup {
     std::string id, set;
     bool closed{};
     ScenePlacement at;
     float road_width{}, rail_width{};
+    std::vector<std::size_t> pairs;
 };
 
 // Each XML crossing cuts one road/track pair. Nearby parallel pairs
@@ -49,7 +52,11 @@ inline std::vector<CrossingGroup> crossing_groups(
         const float yaw = (same_road ? a.rail_yaw : ca.at.yaw) * radians;
         const float separation = std::abs((cb.at.x-ca.at.x)*std::cos(yaw) - (cb.at.z-ca.at.z)*std::sin(yaw));
         const float span = same_road ? a.rail_width + b.rail_width : a.road_width + b.road_width;
-        return separation <= span * .5f + 3.f && std::hypot(cb.at.x-ca.at.x, cb.at.z-ca.at.z) <= span + 5.f;
+        // Two separate sites would need room for both opposing stop lines
+        // between the tracks. Narrow gauge can have a wide ballast gap even
+        // at ordinary double-track spacing.
+        const float gap = same_road ? 2*crossing_stop_clearance : 3.f;
+        return separation <= span * .5f + gap && std::hypot(cb.at.x-ca.at.x, cb.at.z-ca.at.z) <= span + 5.f;
     };
 
     std::vector<CrossingGroup> result;
@@ -84,7 +91,7 @@ inline std::vector<CrossingGroup> crossing_groups(
         }
         const float x = (left + right)*.5f, z = (low + high)*.5f;
         const ScenePlacement centre{base.at.x + x*c + z*s, base.at.z + z*c - x*s, base.at.yaw};
-        result.push_back({base.id, base.set, base.closed, centre, right-left, high-low});
+        result.push_back({base.id, base.set, base.closed, centre, right-left, high-low, std::move(group)});
     }
     return result;
 }

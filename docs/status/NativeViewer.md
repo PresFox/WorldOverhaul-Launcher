@@ -1,5 +1,22 @@
 # NativeViewer status
 
+## Longer rail scenes, shared crossings, upgrades and water (17 December 2026)
+
+The [Scene Editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) can
+replace a road, junction or railway in place. Water accepts 0 m, with an
+optional 0.5 m lift for low land. Each change has one undo step. Nearby
+parallel tracks share one marker, one set of barriers and one stop on each
+road approach. The XML keeps one pavement intersection per track.
+
+Scene loading reuses each era's road and rail catalogues within a load.
+Repeated sleepers have their own 16,384 instance limit. The limit on
+other models stays at 4,096. All 74 editor tests, five native scene tests
+and the mixed scene smoke test passed. The installed gameDev viewer
+(SHA-256 `0E060F3434E2E20CA6D79528AAA85113A37B4766671500ADE21D6D473D227C9E`)
+rendered a copy of the 3.86 km railway drawing with 4,624 sleepers,
+one crossing across both tracks and water at 0 m. Inspected the shoreline
+and dry crossing after applying the lift. No game launch.
+
 ## Road junctions in the Scene Editor (17 December 2026)
 
 The [map editor](../native-viewer-scenes.md#edit-a-scene-on-the-map)

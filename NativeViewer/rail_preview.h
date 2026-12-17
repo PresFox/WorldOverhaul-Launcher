@@ -18,6 +18,7 @@ struct SceneRailOptions {
     float first_length{};
     bool no_pillars{};
     std::span<const float> pillar_stations;
+    ScenePreviewAssets* assets{};
 };
 // An isolated finished rail segment, using the authored form by default.
 // Explicit ground/bridge/tunnel must match the definition; no invented assets.
