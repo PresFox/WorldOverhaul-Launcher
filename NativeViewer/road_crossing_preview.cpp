@@ -93,6 +93,8 @@ std::vector<RoadPreviewLayer> build_crossing_preview(const reg::RoadDefinitionDa
     if (crossing_texture.empty() || geometry.samples.size() < 2 ||
         !std::isfinite(geometry.declaredWidthMeters) || geometry.declaredWidthMeters <= 0)
         throw std::invalid_argument("Crossing preview requires a road and authored crossing texture.");
+    auto extension = crossing_texture.extension().wstring();
+    std::transform(extension.begin(), extension.end(), extension.begin(), ::towlower);
     auto content = std::make_shared<so::ManagedSegmentContent>();
     content->definitionIdentity = {geometry.identity.manager, geometry.identity.mainType, geometry.identity.subType};
     for (const auto& surface : geometry.layers) {
@@ -139,14 +141,14 @@ std::vector<RoadPreviewLayer> build_crossing_preview(const reg::RoadDefinitionDa
         const std::array<so::ManagedFloat3, 2> path{{{-half, 0, stations[crossing]}, {half, 0, stations[crossing]}}};
         std::vector<paint::Decal> decals;
         // The CPU geometry builder carries this opaque identity but never uses
-        // or dereferences a native material. Upload resolves the supplied DDS.
+        // or dereferences a native material. Upload resolves the supplied MTL or DDS.
         if (!paint::BuildCrossingPreview(snapshot, path, content.get(), decals))
             throw std::runtime_error("Production crosswalk geometry rejected the road preview.");
         for (const auto& decal : decals) {
             RoadPreviewLayer layer;
             layer.id = "road_crossing_" + std::to_string(crossing) + "_lane_" + std::to_string(decal.lane);
             layer.material_path = crossing_texture;
-            layer.material_is_texture = true;
+            layer.material_is_texture = extension == L".dds";
             layer.native_uv = true;
             for (const auto& v : decal.vertices)
                 layer.vertices.push_back({v.position[0], v.position[1], v.position[2],

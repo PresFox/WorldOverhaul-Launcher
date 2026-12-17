@@ -90,6 +90,10 @@ int main() {
     const std::array<float,2> stations{-100.f/3,100.f/3};
     const auto layers = native_viewer::build_crossing_preview(road,geometry,stations,L"pedestrian_crossing.dds");
     assert(layers.size()==4);
+    const auto material_layers = native_viewer::build_crossing_preview(road,geometry,stations,L"pedestrian_crossing.MTL");
+    assert(material_layers.size()==layers.size());
+    for (const auto& layer:material_layers)
+        assert(!layer.material_is_texture && layer.material_path==L"pedestrian_crossing.MTL");
     const float width=float(tuning.Get(constants::Key::ROAD_MARKING_CROSSING_WIDTH).value());
     const float repeat=float(tuning.Get(constants::Key::ROAD_MARKING_CROSSING_TEXTURE_REPEAT).value());
     const float height=float(tuning.Get(constants::Key::ROAD_MARKING_HEIGHT_OFFSET).value());

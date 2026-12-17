@@ -1141,21 +1141,22 @@ struct CatalogueRegistryBuilder
             if (entry.kind != Json::Kind::Object)
                 throw std::runtime_error("a markings entry must be an object");
             const auto *name = entry.Find(L"name");
-            const auto *texture = entry.Find(L"texture");
+            const auto *material = entry.Find(L"material");
+            const auto *resource = material ? material : entry.Find(L"texture");
             if (!name || name->kind != Json::Kind::String || name->text.empty() ||
-                !texture || texture->kind != Json::Kind::String || texture->text.empty())
-                throw std::runtime_error("a markings entry requires a name and a texture");
+                !resource || resource->kind != Json::Kind::String || resource->text.empty())
+                throw std::runtime_error("a markings entry requires a name and a material or texture");
             if (!names.insert(name->text).second)
                 throw std::runtime_error("markings repeats a name: " + Encode(name->text));
-            if (Lower(fs::path(texture->text).extension().wstring()) != L".dds")
-                throw std::runtime_error("a marking texture must be a DDS file: " + Encode(texture->text));
-            const fs::path relative(texture->text);
+            const fs::path relative(resource->text);
+            if (Lower(relative.extension().wstring()) != (material ? L".mtl" : L".dds"))
+                throw std::runtime_error("expected a marking material (.mtl) or texture (.dds): " + Encode(resource->text));
             if (relative.is_absolute() || relative.has_root_name())
-                throw std::runtime_error("a marking texture must be relative to the asset directory");
+                throw std::runtime_error("a marking path must be relative to the asset directory");
             const auto base = fs::weakly_canonical(directory);
             const auto path = fs::weakly_canonical(base / relative);
             if (!Within(base, path))
-                throw std::runtime_error("a marking texture escapes the asset directory: " + Encode(texture->text));
+                throw std::runtime_error("a marking path escapes the asset directory: " + Encode(resource->text));
             if (name->text != JunctionMarkingCrossing && name->text != JunctionMarkingStopLine &&
                 name->text != JunctionMarkingGiveWay)
             {
@@ -1165,11 +1166,11 @@ struct CatalogueRegistryBuilder
             }
             if (!fs::is_regular_file(path))
             {
-                Issue(path, L"junction marking " + name->text + L" texture missing; that marking is not painted",
+                Issue(path, L"junction marking " + name->text + L" file missing; that marking is not painted",
                       RegistryIssueSeverity::Warning);
                 continue;
             }
-            Surface(build, directory, Join(L"markings", name->text), texture->text, false);
+            Surface(build, directory, Join(L"markings", name->text), resource->text, false);
         }
     }
     void JunctionResources(EraBuild &build, CatalogueAssetEra &era,

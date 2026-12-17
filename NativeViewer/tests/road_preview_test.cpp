@@ -211,7 +211,7 @@ void check_traffic_preview() {
     // The selected junction entry now supplies the crossing material.
     fixture.Assets("vfx/content/junctions/native_1");
     fixture.Write("vfx/content/junctions/native_1/pedestrian_crossing.dds","CPU-only crossing texture");
-    fixture.Write("vfx/content/junctions/junctions.json",R"({"eraSupported":1,"junctions":[{
+    std::string junction_catalogue=R"({"eraSupported":1,"junctions":[{
         "id":1,"internal_name":"native","name":"fixture","asset_directory":"native_1","era":{"default":{
         "pole_model":"primary.nmf","pole_material":"mesh.mtl","light_model":"secondary.nmf","light_material":"mesh.mtl",
         "glow":1,"lights":[{"light":"wait","offset":[0,0,0],"emissive":"surface.dds"}],
@@ -220,7 +220,8 @@ void check_traffic_preview() {
         "priority_giveway":{"pole_model":"primary.nmf","pole_material":"mesh.mtl","model":"secondary.nmf",
             "material":"mesh.mtl","offset":[0,0,0],"rotation":[0,0,0]},
         "markings":[{"name":"pedestrian_crossing","texture":"pedestrian_crossing.dds"}],
-        "construction_phases":[]}}}]})");
+        "construction_phases":[]}}}]})";
+    fixture.Write("vfx/content/junctions/junctions.json",junction_catalogue);
     fixture.Write("config/core/settings.ini","eraOn=1\nold=BEFORE_1930\nmid=1930_1979\nlate=FROM_1980\n");
     auto mesh=preview_fixture_mesh();
     for(const auto* directory:{"vehicles/open_v3s","vehicles/gravel_t138","vehicles/open_avi","vehicles/bust_skd_14Tr","trains/russian_tram_t3"}) {
@@ -381,6 +382,13 @@ void check_traffic_preview() {
         }
         if(stopped!=4||crossers!=4||!across_left||!across_right)throw std::runtime_error("Both crossings require stopped traffic and citizens crossing in both directions.");
     }
+    const std::string legacy=R"("texture":"pedestrian_crossing.dds")";
+    junction_catalogue.replace(junction_catalogue.find(legacy),legacy.size(),R"("material":"mesh.mtl")");
+    fixture.Write("vfx/content/junctions/junctions.json",junction_catalogue);
+    const auto mtl_crossing=prepare(crossing_lanes("PEDESTRIANS"));
+    if(std::none_of(mtl_crossing.layers.begin(),mtl_crossing.layers.end(),[](const auto& layer){
+        return layer.id.starts_with("road_crossing_") && !layer.material_is_texture && layer.material_path.filename()==L"mesh.mtl";
+    }))throw std::runtime_error("The installed junction format must resolve the crossing MTL.");
     if(!prepare(crossing_lanes("NONE")).crossing_stations.empty())throw std::runtime_error("Sidewalk traversal overrode the road-wide crossing opt-out.");
     const auto narrow=prepare(lane("1","BOTH","PEDESTRIANS"));
     for(const auto& season:narrow.seasonal_citizens)if(!season.empty())

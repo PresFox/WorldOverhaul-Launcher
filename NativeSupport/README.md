@@ -58,6 +58,13 @@ the lifted course. Structural records and `$DECK_VERTICAL_OFFSET` pillar support
 depth are unchanged. The earlier fixed 0.10 m structure drop is removed.
 This launcher adaptation does not establish game-side support for the token.
 
+On 17 December 2026 the launcher adapted the offline junction reader to
+the installed junction catalogue. The three existing marking roles accept a
+relative `material` (.mtl) or legacy `texture` (.dds). The material takes
+precedence and uses the existing surface and texture dependency checks.
+The native road and crossing tests cover both formats. This change is local
+to the launcher and does not update Infrastructure.
+
 Game assets, the game DLL, `/vfx` and `/config` are runtime or explicitly supplied
 test inputs. They are not native source dependencies. Third-party CMake packages
 use pinned commits and NuGet packages retain their lockfiles.
