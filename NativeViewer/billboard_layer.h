@@ -44,6 +44,7 @@ public:
     void update(const BillboardState&);
     void remove(const std::string& id);
     std::vector<BillboardState> entries() const;
+    void draw_grass(std::span<const std::array<float,4>> clumps);
     void draw(void* native_camera, void* native_lighting = nullptr, float darkness = 1,
               const ParticleDepth& depth = {}, bool hide_static_vehicles = false,
               const std::vector<BillboardState>& indicators = {}, double scene_seconds = -1);

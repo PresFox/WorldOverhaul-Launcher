@@ -193,6 +193,13 @@ updater::Json scene_summary(const SceneFile& file,const TerrainScene& scene) {
     result.set("buildings",Json::Integer(file.buildings.size()));
     result.set("vehicles",Json::Integer(file.vehicles.size()));
     result.set("citizens",Json::Integer(file.citizens.size()));
+    unsigned trees=0,patches=0;
+    for(const auto& v:file.vegetation) {
+        if(v.kind==SceneVegetation::Kind::Grass)++patches;
+        else trees+=v.count;
+    }
+    result.set("trees",Json::Integer(trees));
+    result.set("grassPatches",Json::Integer(patches));
     return result;
 }
 }

@@ -55,6 +55,54 @@ and a steam locomotive along two 140 m curves each. The camera starts
   person reproducible when reordering the list. Changing the season reselects
   the outfit and mesh for that seed at the current point on the walk.
 
+## Place grass and trees
+
+The [wooded road example](../NativeViewer/tests/vegetation_scene.xml) opens
+beside a passing truck, nine seconds into the scene. From the launcher repo,
+run the following in PowerShell.
+
+```powershell
+$game = 'D:\projects\_WODEV\gameDev'
+$viewer = "$game\WorldOverhaul\include\WorldOverhaul.NativeViewer.exe"
+& $viewer --game-root $game --scene .\NativeViewer\tests\vegetation_scene.xml --startup .\NativeViewer\tests\vegetation_scene_camera.jsonl
+```
+
+Add a `vegetation` section alongside `world`. It also works in a scene with
+no buildings, vehicles or roads.
+
+```xml
+<scene version="1">
+  <world size="160" season="grow" timeOfDay="09:30"/>
+  <vegetation>
+    <tree id="landmark" type="pine1" x="6" z="7"/>
+    <grove id="pines" type="pine2" x="-26" z="10" width="36" length="55" count="18" seed="1701"/>
+    <grass id="meadow" x="0" z="6" radius="28" density="0.85" seed="41"/>
+  </vegetation>
+</scene>
+```
+
+- A `tree` stays at the exact X/Z position you give it, even on a road.
+  Use the internal `type` from `WorldOverhaul/vfx/core/trees/trees.json`.
+  Scenes with trees load the catalogue automatically. Send `listTreeTypes`
+  to see the choices. For an empty viewer, start it with `--trees` first.
+- A `grove` scatters `count` trees of one type. Combine groves for a mixed
+  forest. The scene can contain up to 4,096 trees in total. If there is too
+  little clear ground, enlarge the grove or lower its count.
+- A `grass` patch accepts `density` from 0 to 1, with 1 as the default.
+  The viewer draws grass close to the camera, fading it out at 50 m.
+  Harvest uses autumn grass and winter hides the blades.
+- For both areas, X and Z specify the centre in metres and default to zero.
+  Give either a `radius` or both `width` along X and `length` along Z.
+  Keep the whole area inside the world. The ID and integer `seed` (0 to
+  10,000,000, default 1) keep placement repeatable when reloading a scene.
+- Scattered trees and grass avoid road surfaces, junctions, tracks, ballast
+  and the rectangular bounds of ground-level buildings. Keep individual
+  trees clear of those areas yourself.
+
+For automation, `getState` reports the counts in `scene.trees` and
+`scene.grassPatches`. Its `roadTrees` array lists each tree's type and
+position. Grove members have IDs such as `pines:1` and `pines:2`.
+
 ## Lay out the network
 
 Put these items in one `infrastructure` section. Positions are in metres,

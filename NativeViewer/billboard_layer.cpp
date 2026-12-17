@@ -144,6 +144,28 @@ void BillboardLayer::update(const BillboardState& b){
 }
 void BillboardLayer::remove(const std::string& id){auto& states=impl_->states;auto it=std::find_if(states.begin(),states.end(),[&](const auto& e){return e.id==id;});if(it==states.end())throw std::invalid_argument("Billboard ID not found");states.erase(it);}
 std::vector<BillboardState> BillboardLayer::entries()const{return impl_->states;}
+void BillboardLayer::draw_grass(std::span<const std::array<float,4>> clumps) {
+    auto& s=*impl_;
+    if(!s.initialized||clumps.empty())return;
+    // C3D's grass billboard declaration is type 5. Both effect arrays have
+    // 50 entries. The flat scene has the same upward normal at every tuft.
+    constexpr size_t batch=50;
+    static constexpr auto normals=[] {
+        std::array<std::array<float,4>,batch> out{};
+        out.fill({0,1,0,1});
+        return out;
+    }();
+    const auto begin=s.fn<void(*)(void*,int)>("?RenderEffectBegin@C3D_BILLBOARD@@QEAAXW4BILLBOARD_TYPE_INDEX@@@Z");
+    const auto draw=s.fn<void(*)(void*,const float*,const float*,int)>("?RenderEffectContentGrass@C3D_BILLBOARD@@QEAAXPEAVC3DVECTOR4@@0H@Z");
+    const auto end=s.fn<void(*)(void*)>("?RenderEffectEnd@C3D_BILLBOARD@@QEAAXXZ");
+    begin(s.native.data(),5);
+    while(!clumps.empty()) {
+        const auto count=std::min(batch,clumps.size());
+        draw(s.native.data(),clumps.front().data(),normals.front().data(),int(count));
+        clumps=clumps.subspan(count);
+    }
+    end(s.native.data());
+}
 void BillboardLayer::draw(void* camera,void* lighting,float darkness,const ParticleDepth& particle_depth,bool hide_static_vehicles,
                           const std::vector<BillboardState>& indicators,double scene_seconds){
  auto& s=*impl_;if(!s.host||!camera)return;const auto rotation=s.camera_matrix(camera);

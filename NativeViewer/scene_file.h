@@ -49,6 +49,15 @@ struct SceneCrossing {
     ScenePlacement at;
     float road_station{}, rail_station{};
 };
+struct SceneVegetation {
+    enum class Kind { Tree, Grove, Grass };
+    Kind kind{};
+    std::string id,type;
+    float x{},z{},width{},length{},radius{},density{1};
+    unsigned count{1},seed{1};
+    float half_width() const { return radius>0?radius:width*.5f; }
+    float half_length() const { return radius>0?radius:length*.5f; }
+};
 struct SceneFile {
     std::filesystem::path file;
     float size{1000}, hour{12};
@@ -59,6 +68,7 @@ struct SceneFile {
     std::vector<SceneSignal> signals;
     std::vector<SceneVehicle> vehicles;
     std::vector<SceneCitizen> citizens;
+    std::vector<SceneVegetation> vegetation;
 };
 // XML input only. Resolves identifiers and intersections before loading any media.
 SceneFile read_scene_file(const std::filesystem::path& file,const std::filesystem::path& game);

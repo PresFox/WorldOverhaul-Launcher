@@ -7,6 +7,7 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 ## What the viewer owns
 
 - **XML scenes.** [Build and play a scene](native-viewer-scenes.md) with a world, roads, railway lines, buildings, junctions, level crossings, moving vehicles and walking citizens. [Join straight sections and bends](native-viewer-scenes.md#join-straight-sections-and-bends) by ID. The viewer reads the same scene from `--scene` and `loadScene`.
+- **Vegetation.** [Place grass and trees](native-viewer-scenes.md#place-grass-and-trees) in XML scenes. Set a tree's exact position or scatter a grove and grass across circular or rectangular areas. The viewer uses the installed tree catalogue and seasonal grass textures.
 - **Fixture lighting.** Named NMF parts, mounted lamps, live turns, group commands and simulated power share the existing world-light input. [Fixture example and commands](#fixture-lighting)
 - **Vehicle definitions.** [Open a vehicle script](native-viewer-playback.md#open-a-vehicle-script) with `--vehicle` or `loadVehicle`. The same loader assembles the trainset, trailer, resource loads and effects for playback and model sheets. Use `getVehicleScript` to inspect a definition without replacing the preview.
 - **Editor playback.** An optional frame clock drives trucks and trains along prepared lanes, tracks or explicit paths. Each scene vehicle has its own native movement clip, particle emitters, wheels, bogies and one live C3D sound event where the vehicle provides them. [Playback commands and moving examples](native-viewer-playback.md)

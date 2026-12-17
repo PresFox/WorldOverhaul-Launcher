@@ -18,6 +18,7 @@
 #include "preview_effects.h"
 #include "vehicle_motion.h"
 #include "scene_citizen.h"
+#include "scene_vegetation.h"
 #include "billboard_layer.h"
 #include "vehicle_trainset.h"
 #include "preview_running_gear.h"
@@ -133,6 +134,10 @@ struct TerrainScene::Impl {
     bool frame_timer_started{};
     Storage<0xc0> node;
     void* terrain_shader{};
+    void* grass_shader{};
+    void* grass_diffuse{};
+    void* grass_fall{};
+    void* grass_alpha{};
     const char* terrain_effect_name{};
     bool low_terrain_detail{};
     void* sky_shader{};
@@ -637,16 +642,16 @@ struct TerrainScene::Impl {
         if(status!=0&&status!=3)throw std::runtime_error("C3D could not load texture: "+path);
         return result;
     }
-    void no_caster_shadows() {
+    void no_caster_shadows(void* receiver) {
         // Neutral inputs for disabled shadows and the unused player projector.
-        virtual_call<void(*)(void*,unsigned,void*)>(unshadowed,0x70)(unshadowed,3,terrain_shader);
-        virtual_call<void(*)(void*,unsigned,void*)>(unshadowed,0x70)(unshadowed,4,terrain_shader);
+        virtual_call<void(*)(void*,unsigned,void*)>(unshadowed,0x70)(unshadowed,3,receiver);
+        virtual_call<void(*)(void*,unsigned,void*)>(unshadowed,0x70)(unshadowed,4,receiver);
         alignas(16) float matrices[4][16]{};
         for(auto& m:matrices)m[15]=1.0f;
         const float distances[4]{1000,2000,3000,4000};
         // Despite its historical char* signature, C3D's ShaderSet* receives
         // the opaque parameter handle returned by shader vslot 0x50.
-        const auto parameter=[this](const char* name){return virtual_call<const char*(*)(void*,const char*)>(terrain_shader,0x50)(terrain_shader,name);};
+        const auto parameter=[receiver](const char* name){return virtual_call<const char*(*)(void*,const char*)>(receiver,0x50)(receiver,name);};
         fn<void(*)(void*,const char*,const float*,unsigned)>("?ShaderSetMatrixArray@C3D_MIDDLEPOINT@@QEAAXPEBDPEBVC3DMATRIX@@I@Z")(host->middlepoint(),parameter("ShadowProjMatrixCascades"),matrices[0],4);
         fn<void(*)(void*,const char*,const float*)>("?ShaderSetMatrix@C3D_MIDDLEPOINT@@QEAAXPEBDPEBVC3DMATRIX@@@Z")(host->middlepoint(),parameter("PlayerShadowProjMatrix"),matrices[0]);
         fn<void(*)(void*,const char*,const float*,unsigned)>("?ShaderSetFloatArray@C3D_MIDDLEPOINT@@QEAAXPEBDPEBMI@Z")(host->middlepoint(),parameter("ShadowCascadesDistances"),distances,4);
@@ -773,7 +778,7 @@ struct TerrainScene::Impl {
         }
         shader(terrain_shader,technique);
         if(!reflection) {
-            no_caster_shadows();
+            no_caster_shadows(terrain_shader);
             if(environment.shadows&&!underground_enabled&&shadows.ready())shadows.bind_receiver(terrain_shader,3,.1f);
         }
         virtual_call<void(*)(void*,unsigned,void*)>(terrain_emission,0x70)(terrain_emission,18,terrain_shader);
@@ -1249,6 +1254,56 @@ void TerrainScene::render_model_plan(float world_width,std::uint32_t background)
     s.draw_model();
     s.draw_model(false,true);
 }
+void TerrainScene::prepare_grass() {
+    auto& s=*impl_;
+    if(s.grass_shader)return;
+    s.grass_diffuse=s.texture("grass/grassdiffuse.dds");
+    s.grass_fall=s.texture("grass/grassdiffusefall.dds");
+    s.grass_alpha=s.texture("grass/grassalpha.dds");
+    s.grass_shader=s.host->create_shader("default_grass.ini");
+}
+
+void TerrainScene::draw_grass(SceneGrass& grass,BillboardLayer& billboards) {
+    auto& s=*impl_;
+    if(s.season==SceneSeason::Winter||s.preset!=TerrainPreset::Scene||!s.environment.terrain||s.underground_enabled)return;
+    if(std::abs(s.position.y-preview_ground_elevation)>SceneGrass::draw_distance)return;
+    const auto clumps=grass.nearby(s.position.x,s.position.z);
+    if(clumps.empty())return;
+    prepare_grass(); // The managed textures are recreated after a device resize.
+    auto* effect=s.grass_shader;
+    s.shader(effect,"BillBoard");
+    // Same material constants as C3D_GRASS::Render. The diffuse and mask
+    // textures below override only the three slots used by the grass effect.
+    auto* material=s.fn<void*(*)(void*)>("?GetMaterial@C3D_TERRAIN@@QEAAPEAVC3D_MATERIAL@@XZ")(s.terrain);
+    if(!material)throw std::runtime_error("Grass requires a terrain material");
+    s.fn<void(*)(void*,void*,bool,bool,int,float)>("?UseThisMaterial@C3D_MATERIAL@@QEAAXPEAVC3DAPI_SHADERS@@_N1HM@Z")(
+        material,effect,false,false,0,-1.f);
+    s.no_caster_shadows(effect);
+    if(s.environment.shadows&&s.shadows.ready())s.shadows.bind_receiver(effect,3,.1f);
+    const auto bind=[&](void* t,unsigned index){virtual_call<void(*)(void*,unsigned,void*)>(t,0x70)(t,index,effect);};
+    bind(s.season==SceneSeason::Harvest?s.grass_fall:s.grass_diffuse,0);
+    bind(s.grass_alpha,1);
+    bind(s.terrain_masks.at(s.preset),2);
+    auto* mp=s.host->middlepoint();
+    const auto handle=[&](const char* key){return virtual_call<const char*(*)(void*,const char*)>(effect,0x50)(effect,key);};
+    const auto scalar=s.fn<void(*)(void*,const char*,float)>("?ShaderSetFloat@C3D_MIDDLEPOINT@@QEAAXPEBDM@Z");
+    constexpr float end=SceneGrass::draw_distance,start=.75f*end;
+    scalar(mp,handle("StartAlpha"),start);
+    scalar(mp,handle("EndAlpha"),end);
+    scalar(mp,handle("DiffAlpha"),1.f/(end-start));
+    scalar(mp,handle("HeightFactor"),.65f);
+    scalar(mp,handle("MinX"),-s.scene_size*.5f);scalar(mp,handle("MaxX"),s.scene_size*.5f);
+    scalar(mp,handle("MinZ"),-s.scene_size*.5f);scalar(mp,handle("MaxZ"),s.scene_size*.5f);
+    alignas(16) float vp[16]{},transposed[16]{},upright[16]{};
+    s.fn<void*(*)(void*,void*)>("?ViewProjGetMatrix@C3D_CAMERA@@QEAA?AVC3DMATRIX@@XZ")(s.camera,vp);
+    s.fn<void*(*)(void*,void*)>("?GetBillBoardMatrix2D@C3D_CAMERA@@QEAA?AVC3DMATRIX@@XZ")(s.camera,upright);
+    for(int r=0;r<4;++r)for(int c=0;c<4;++c)transposed[r*4+c]=vp[c*4+r];
+    const auto matrix=s.fn<void(*)(void*,const char*,const float*)>("?ShaderSetMatrix@C3D_MIDDLEPOINT@@QEAAXPEBDPEBVC3DMATRIX@@@Z");
+    matrix(mp,handle("WorldViewProjMatrix"),transposed);
+    matrix(mp,handle("ParticleMatrix"),upright);
+    billboards.draw_grass(clumps);
+}
+
 void TerrainScene::render(float,const std::function<void()>& draw_content,
                          const std::function<void()>& prepare_content,
                          const std::function<void(unsigned)>& draw_shadow,
@@ -1952,6 +2007,7 @@ void TerrainScene::shutdown() noexcept {
     s.transient_resources.clear();
     s.border={};s.border_stripe={};s.border_emblem={};
     s.original_terrain_mask=nullptr;
+    s.grass_shader=s.grass_diffuse=s.grass_fall=s.grass_alpha=nullptr;
     s.terrain_masks.clear();
     s.materials.clear();
     s.model=nullptr;s.endpoint_count=0;s.endpoint_files={};s.loaded_weather.clear();

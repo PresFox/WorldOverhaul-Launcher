@@ -153,8 +153,11 @@ void ForestLayer::shutdown() noexcept { auto& s=*impl_; if(!s.host)return; s.des
 void ForestLayer::replace_instances(const std::vector<TreeInstanceState>& items) {
     auto& s=*impl_; if(!s.host) throw std::runtime_error("Forest layer is not initialized");
     std::set<std::string> ids; std::set<std::string> types; for(const auto& t:s.prepared.types)types.insert(t.internal_name);
-    for(const auto& item:items) if(item.id.empty()||item.id.size()>128||!ids.insert(item.id).second||!types.contains(item.type)||!valid(item.position))
-        throw std::invalid_argument("Invalid or duplicate tree ID, unknown tree type, or non-finite/out-of-range position");
+    for(const auto& item:items) {
+        if(!types.contains(item.type))throw std::invalid_argument("Unknown tree type "+item.type+" for "+item.id);
+        if(item.id.empty()||item.id.size()>128||!ids.insert(item.id).second||!valid(item.position))
+            throw std::invalid_argument("Invalid or duplicate tree ID or non-finite/out-of-range position");
+    }
     const auto prior=s.states;
     try { s.import_instances(items); }
     catch(...) {

@@ -131,6 +131,8 @@ void resolve(SceneFile& scene) {
             throw std::invalid_argument(id+" lies outside the world. Check the centre, length and world size.");
     };
     for(const auto& b:scene.buildings)in_world(b.id,b.at.x,b.at.z);
+    for(const auto& v:scene.vegetation)
+        in_world(v.id,std::abs(v.x)+v.half_width(),std::abs(v.z)+v.half_length());
     for(const auto& p:scene.citizens) {
         in_world(p.id,p.x,p.z);in_world(p.id,p.to_x,p.to_z);
     }
@@ -209,6 +211,7 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
     check(reader->SetInput(stream.Get()));
     std::vector<std::string> parents;
     std::set<std::string> sections,ids;
+    unsigned tree_total=0;
     XmlNodeType node;
     try {
         HRESULT hr;
@@ -228,14 +231,47 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     else if(season=="harvest")result.season=SceneSeason::Harvest;
                     else if(season!="grow")throw std::invalid_argument("Season must be grow, harvest or winter");
                     result.hour=parse_time_of_day(e.get("timeOfDay","12"));
-                }else if(e.name!="infrastructure"&&e.name!="buildings"&&e.name!="vehicles"&&e.name!="citizens")
+                }else if(e.name!="infrastructure"&&e.name!="buildings"&&e.name!="vehicles"&&e.name!="citizens"&&e.name!="vegetation")
                     throw std::invalid_argument("Unknown scene section "+e.name);
             }else if(parents.size()==2&&parents.back()!="world") {
                 auto id=e.get("id");
                 if(id.size()>48||id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=std::string::npos||
                     !ids.insert(id).second)throw std::invalid_argument("Invalid or duplicate scene ID "+id);
                 if(ids.size()>512)throw std::invalid_argument("Scene exceeds 512 items");
-                if(parents.back()=="citizens") {
+                if(parents.back()=="vegetation") {
+                    if(e.name!="tree"&&e.name!="grove"&&e.name!="grass")
+                        throw std::invalid_argument("Expected tree, grove or grass in vegetation");
+                    SceneVegetation v;v.id=id;
+                    v.x=e.number("x",0,-2000,2000);v.z=e.number("z",0,-2000,2000);
+                    if(e.name!="tree") {
+                        v.kind=e.name=="grove"?SceneVegetation::Kind::Grove:SceneVegetation::Kind::Grass;
+                        const bool circle=e.attributes.contains("radius");
+                        const bool rectangle=e.attributes.contains("width")||e.attributes.contains("length");
+                        if(circle==rectangle)throw std::invalid_argument("Specify radius or both width and length for "+e.name);
+                        if(circle)v.radius=e.number("radius",0,.001f,4000);
+                        else {
+                            if(!e.attributes.contains("width")||!e.attributes.contains("length"))
+                                throw std::invalid_argument("Specify both width and length for "+e.name);
+                            v.width=e.number("width",0,.001f,4000);v.length=e.number("length",0,.001f,4000);
+                        }
+                        if(v.kind==SceneVegetation::Kind::Grove) {
+                            if(!e.attributes.contains("count"))throw std::invalid_argument("Grove count is required");
+                            const auto count=e.number("count",1,1,4096);
+                            if(count!=std::floor(count))throw std::invalid_argument("Grove count must be an integer");
+                            v.count=static_cast<unsigned>(count);
+                        } else v.density=e.number("density",1,0,1);
+                        const auto seed=e.number("seed",1,0,10000000);
+                        if(seed!=std::floor(seed))throw std::invalid_argument("Vegetation seed must be an integer");
+                        v.seed=static_cast<unsigned>(seed);
+                    }
+                    if(v.kind!=SceneVegetation::Kind::Grass) {
+                        v.type=e.get("type");
+                        if(v.type.size()>63)throw std::invalid_argument("Tree type is too long");
+                        tree_total+=v.count;
+                        if(tree_total>4096)throw std::invalid_argument("Vegetation exceeds 4096 trees");
+                    }
+                    result.vegetation.push_back(std::move(v));
+                }else if(parents.back()=="citizens") {
                     if(e.name!="citizen")throw std::invalid_argument("Expected a citizen in citizens");
                     if(result.citizens.size()>=64)throw std::invalid_argument("A scene supports up to 64 citizens");
                     SceneCitizen p;p.id=id;

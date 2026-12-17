@@ -23,6 +23,8 @@ inline constexpr float viewer_vertical_fov_radians=0.7853981633974483f;
 // Keep the preview above the native terrain shader's 0..2m shoreline band.
 inline constexpr float preview_ground_elevation=10.0f;
 class EngineHost;
+class BillboardLayer;
+class SceneGrass;
 class PreviewEffects;
 class VehicleMotion;
 struct PreviewBogieYaw;
@@ -113,6 +115,8 @@ public:
     // Caller controls the square target, camera position, lighting and matte colour.
     void render_model_plan(float world_width, std::uint32_t background);
     NativeShadow* native_shadows() noexcept;
+    void prepare_grass();
+    void draw_grass(SceneGrass&,BillboardLayer&);
     ID3D11Resource* frame_device_resource() const;
     // Read the just-composed frame on the render thread before another scene update.
     updater::Json capture_lighting() const;

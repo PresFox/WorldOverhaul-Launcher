@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scene version="1">
+  <world size="720" season="grow" timeOfDay="09:30"/>
+  <infrastructure>
+    <road id="road_in" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"
+          x="-20" z="0" yaw="0" length="140" curve="65" era="mid"/>
+    <road id="road_out" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"
+          after="road_in" length="140" curve="-65" era="mid"/>
+  </infrastructure>
+  <vehicles>
+    <vehicle id="road_kmz" from="road_in" to="road_out"
+             script="media_soviet/vehicles/covered_kmz_5320/script.ini" speedKmh="24" volume="0" particles="false"/>
+  </vehicles>
+  <vegetation>
+    <tree id="named_pine" type="pine1" x="-33" z="-16"/>
+    <grove id="pine_grove" type="pine2" x="-49" z="16" width="40" length="95" count="24" seed="1701"/>
+    <grove id="mixed_grove" type="strom" x="8" z="9" radius="24" count="21" seed="2026"/>
+    <tree id="named_topol" type="topol" x="-4" z="-19"/>
+    <grass id="foreground_grass" x="-17" z="10" width="122" length="145" density="1" seed="31415"/>
+  </vegetation>
+</scene>

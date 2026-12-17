@@ -1,0 +1,110 @@
+#include "scene_vegetation.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <map>
+#include <stdexcept>
+#include <string>
+
+using namespace native_viewer;
+
+namespace {
+SceneVegetation rectangle(SceneVegetation::Kind kind,std::string id,float x,float z,float width,float length) {
+    SceneVegetation v;v.kind=kind;v.id=std::move(id);v.type="synthetic_tree";
+    v.x=x;v.z=z;v.width=width;v.length=length;return v;
+}
+
+void bounds_and_repeatability() {
+    SceneFile file;file.size=200;
+    auto patch=rectangle(SceneVegetation::Kind::Grass,"meadow",0,0,40,30);
+    patch.seed=817;patch.density=.7f;file.vegetation.push_back(patch);
+    RoadPreviewData network;
+    auto grass=SceneGrass::plant(file,network);
+    assert(network.trees.empty()&&!grass.empty());
+    const auto first=grass.nearby(0,0);
+    std::map<std::pair<float,float>,float> initial;
+    for(const auto& c:first) {
+        assert(c[0]>=-20&&c[0]<=20&&c[2]>=-15&&c[2]<=15);
+        initial[{c[0],c[2]}]=c[3];
+    }
+    assert(!initial.empty());
+    (void)grass.nearby(70,50);
+    const auto returned=grass.nearby(0,0);
+    std::map<std::pair<float,float>,float> repeated;
+    for(const auto& c:returned)repeated[{c[0],c[2]}]=c[3];
+    assert(initial==repeated);
+    assert(grass.nearby(250,0).empty());
+}
+
+void grove_count_spacing_and_explicit_tree() {
+    SceneFile file;file.size=200;
+    SceneVegetation explicit_tree;explicit_tree.kind=SceneVegetation::Kind::Tree;
+    explicit_tree.id="fixed";explicit_tree.type="oak";explicit_tree.x=30;explicit_tree.z=-12;
+    file.vegetation.push_back(explicit_tree);
+    auto grove=rectangle(SceneVegetation::Kind::Grove,"grove",-25,5,50,40);
+    grove.count=24;grove.seed=19;file.vegetation.push_back(grove);
+    RoadPreviewData a,b;
+    auto grass_a=SceneGrass::plant(file,a);auto grass_b=SceneGrass::plant(file,b);
+    assert(grass_a.empty()&&grass_b.empty());
+    assert(a.trees.size()==25&&b.trees.size()==25);
+    assert(a.trees[0].id=="fixed"&&a.trees[0].x==30&&a.trees[0].z==-12);
+    const float spacing=std::min(3.f,.75f*std::sqrt(grove.half_width()*grove.half_length()/grove.count));
+    for(size_t i=1;i<a.trees.size();++i) {
+        const auto& t=a.trees[i];
+        assert(t.x>=-50&&t.x<=0&&t.z>=-15&&t.z<=25);
+        for(size_t j=0;j<i;++j) {
+            const float dx=t.x-a.trees[j].x,dz=t.z-a.trees[j].z;
+            assert(dx*dx+dz*dz>=spacing*spacing-1e-5f);
+        }
+        assert(t.id==b.trees[i].id&&t.x==b.trees[i].x&&t.z==b.trees[i].z);
+    }
+}
+
+void roads_clear_grass_and_grove_trees() {
+    SceneFile file;file.size=120;
+    auto lawn=rectangle(SceneVegetation::Kind::Grass,"lawn",0,0,50,50);
+    lawn.density=1;file.vegetation.push_back(lawn);
+    auto grove=rectangle(SceneVegetation::Kind::Grove,"grove",0,0,50,50);
+    grove.count=30;grove.seed=23;file.vegetation.push_back(grove);
+
+    RoadPreviewData network;
+    RoadPreviewLayer road;road.shader_profile=SurfaceShaderProfile::Road;
+    road.vertices={{-2,0,-30},{2,0,-30},{2,0,30},{-2,0,30}};
+    road.indices={0,1,2,0,2,3};network.layers.push_back(road);
+    const ModelBounds building{{6,10,6},{14,16,14}};
+    auto grass=SceneGrass::plant(file,network,std::span(&building,1));
+    assert(network.trees.size()==30);
+    const auto clear=[](float x,float z){return std::abs(x)>2.5f&&(x<6||x>14||z<6||z>14);};
+    for(const auto& c:grass.nearby(0,0))assert(clear(c[0],c[2]));
+    for(const auto& t:network.trees)assert(clear(t.x,t.z));
+}
+
+void zero_density_and_impossible_grove() {
+    SceneFile file;file.size=100;
+    auto zero=rectangle(SceneVegetation::Kind::Grass,"empty",0,0,30,30);zero.density=0;
+    file.vegetation.push_back(zero);
+    RoadPreviewData network;
+    auto grass=SceneGrass::plant(file,network);
+    assert(grass.empty()&&grass.nearby(0,0).empty());
+
+    SceneFile impossible;impossible.size=100;
+    auto crowded=rectangle(SceneVegetation::Kind::Grove,"crowded",0,0,2,2);
+    impossible.vegetation.push_back(crowded);
+    RoadPreviewData blocked;
+    RoadPreviewLayer road;
+    road.vertices={{-8,0,-8},{8,0,-8},{0,0,8}};
+    road.indices={0,1,2};
+    blocked.layers.push_back(road);
+    bool threw=false;
+    try {(void)SceneGrass::plant(impossible,blocked);}catch(const std::invalid_argument&){threw=true;}
+    assert(threw);
+}
+}
+
+int main() {
+    bounds_and_repeatability();
+    grove_count_spacing_and_explicit_tree();
+    roads_clear_grass_and_grove_trees();
+    zero_density_and_impossible_grove();
+}

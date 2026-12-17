@@ -1,5 +1,31 @@
 # NativeViewer status
 
+## Grass and trees in scenes (17 December 2026)
+
+[Scene guide](../native-viewer-scenes.md#place-grass-and-trees) ·
+[Wooded road](../../NativeViewer/tests/vegetation_scene.xml) ·
+[Roadside camera](../../NativeViewer/tests/vegetation_scene_camera.jsonl)
+
+XML scenes now place individual catalogue trees, seeded groves and grass
+patches. Scattered plants avoid the rendered road and track surfaces and
+the bounds of buildings at ground level. C3D draws the trees and grass.
+The viewer chooses the grass positions and batches the clumps for the
+engine's billboard pass. Grass fades out at 50 m and disappears in winter.
+
+The RelWithDebInfo build passed 18 focused CTests. The gameDev catalogue
+check found 42 tree types and 339 billboard files. Hidden viewer checks
+covered tree replacement and resize, a 47-tree scene, deterministic reload,
+all three seasons, invalid tree rollback, clearing, and a garden without
+roads. With the same frame and camera, adding grass changed 40,149 pixels
+in the lower quarter of the image. The mixed and curved scene checks passed.
+
+Evidence under `build/native-viewer/checks/scenes` is in
+`vegetation-scene-xsv2teuq`, `mixed-scene-ef2aff74` and `curved-scene-9qjpcl2i`.
+The installed gameDev viewer produced `installed-plants-59467544.png`.
+Only the viewer executable was installed. Its SHA-256 is
+`50767C5E742D1E2F517E8BB677D5122C026F57648BF2E1C655A6D0B21E08DA6D`.
+No game launch.
+
 ## Curved roads and railways (16 December 2026)
 
 [Scene guide](../native-viewer-scenes.md#join-straight-sections-and-bends) ·

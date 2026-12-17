@@ -830,8 +830,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::string road_path;std::filesystem::path road_source_path;std::vector<std::string> road_lights;
         std::vector<native_viewer::PreviewRoute> motion_routes;
         std::optional<native_viewer::SceneFile> active_scene;
+        native_viewer::SceneGrass scene_grass;
         const auto forget_network=[&](){
-            active_scene.reset();scene.clear_citizens();
+            active_scene.reset();scene_grass={};scene.clear_citizens();
             road_path.clear();road_source_path.clear();
             motion_routes.clear();scene.clear_vehicle_motion();
         };
@@ -1103,8 +1104,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             auto traffic=mixed?native_viewer::VehicleMotion::traffic(mixed->file.vehicles,root/"media_soviet",data.motion_routes,hidden):nullptr;
             for(auto& season:data.seasonal_citizens)for(auto& citizen:season)citizen.y+=ground_base;
             for(auto& light:data.lights)light.y+=ground_base;
-            std::vector<native_viewer::TreeInstanceState> next_trees;
-            for(const auto& tree:data.trees)next_trees.push_back({tree.id,tree.type,{tree.x,tree.y+ground_base,tree.z}});
             for(auto& target:data.edit_targets)target.y+=ground_base;
             native_viewer::ModelBounds surface_bounds{{std::numeric_limits<float>::max(),std::numeric_limits<float>::max(),std::numeric_limits<float>::max()},
                 {-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max(),-std::numeric_limits<float>::max()}};
@@ -1160,6 +1159,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             auto candidate=std::make_unique<native_viewer::RoadLayer>(terrain_cache.directory(),visuals);candidate->initialize(engine);candidate->replace(data.layers);
             std::vector<native_viewer::ModelInstanceState> base_instances;
             if(mixed)base_instances=std::move(mixed->buildings);
+            const auto building_count=base_instances.size();
             std::array<std::vector<native_viewer::ModelInstanceState>,3> citizen_instances;
             for(const auto& a:data.accessories)base_instances.push_back(road_model_instance(a));
             for(std::size_t season=0;season<citizen_instances.size();++season)
@@ -1170,12 +1170,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(!surface_vertices&&instances.empty()){
                 if(!class_preview&&!mixed)throw std::runtime_error("Preview has no renderable surfaces or models.");
                 main_surface_bounds=surface_bounds={{-2.f,ground_base,-8.f},{2.f,ground_base+.1f,8.f}};
-                if(mixed&&mixed->file.citizens.empty()) {
+                if(mixed&&mixed->file.citizens.empty()&&mixed->file.vegetation.empty()) {
                     const auto half=mixed->file.size*.5f;
                     main_surface_bounds=surface_bounds={{-half,ground_base,-half},{half,ground_base+.1f,half}};
-                }else if(mixed) {
+                }else if(mixed&&!mixed->file.citizens.empty()) {
                     const auto& p=mixed->file.citizens.front();
                     surface_bounds={{p.x,ground_base,p.z},{p.x,ground_base+2.f,p.z}};
+                }else if(mixed) {
+                    const auto& p=mixed->file.vegetation.front();
+                    surface_bounds={{p.x,ground_base,p.z},{p.x,ground_base+1.f,p.z}};
                 }
             }
             // The model/forest owners both stage and roll back their own loads.
@@ -1196,6 +1199,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 surface_bounds.minimum.z=std::min({surface_bounds.minimum.z,p.z-1.f,p.to_z-1.f});
                 surface_bounds.maximum.z=std::max({surface_bounds.maximum.z,p.z+1.f,p.to_z+1.f});
                 main_surface_bounds=surface_bounds;
+            }
+            if(mixed)for(const auto& v:mixed->file.vegetation) {
+                const bool trees=v.kind!=native_viewer::SceneVegetation::Kind::Grass;
+                const float dx=v.half_width()+(trees?3.f:0.f),dz=v.half_length()+(trees?3.f:0.f);
+                auto& b=surface_bounds;
+                b.minimum.x=std::min(b.minimum.x,v.x-dx);b.maximum.x=std::max(b.maximum.x,v.x+dx);
+                b.minimum.z=std::min(b.minimum.z,v.z-dz);b.maximum.z=std::max(b.maximum.z,v.z+dz);
+                b.maximum.y=std::max(b.maximum.y,ground_base+(trees?18.f:1.f));
+                main_surface_bounds=b;
             }
             if(class_preview) {
                 std::vector<std::string> signal_ids,tram_ids,sleeper_ids;
@@ -1218,7 +1230,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
             }
             const auto prior_rail_bridge_terrain=scene.rail_bridge_terrain();
+            std::vector<native_viewer::TreeInstanceState> next_trees;
             try {
+                if(mixed&&!mixed->file.vegetation.empty()) {
+                    // The native mesh bounds are available only after model loading.
+                    std::vector<native_viewer::ModelBounds> footprints;
+                    for(size_t i=0;i<building_count;++i)
+                        if(auto b=scene.model_instances_bounds(std::span(&base_instances[i].id,1)))footprints.push_back(*b);
+                    mixed->grass=native_viewer::SceneGrass::plant(mixed->file,data,footprints);
+                    if(!mixed->grass.empty())scene.prepare_grass();
+                }
+                for(const auto& tree:data.trees)next_trees.push_back({tree.id,tree.type,{tree.x,tree.y+ground_base,tree.z}});
                 scene.set_rail_bridge_terrain(data.rail_bridge_terrain);
                 if(forest||!next_trees.empty())replace_forest_instances(combined_trees(next_trees),!next_trees.empty());
             }catch(...) {
@@ -1235,7 +1257,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 surface_bounds.maximum.x-surface_bounds.minimum.x);
             roads.swap(candidate);scene.clear_model();
             scene.clear_vehicle_motion();
-            if(!mixed){active_scene.reset();scene.clear_citizens();}
+            if(!mixed){active_scene.reset();scene_grass={};scene.clear_citizens();}
             if(traffic)scene.set_vehicle_motion(std::move(traffic));
             motion_routes=std::move(data.motion_routes);
             for(const auto& b:asset_light_states)billboards.remove(b.id);asset_light_states.clear();asset_light_factor=-1;
@@ -1493,6 +1515,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             scene.set_time_of_day(mixed.file.hour);
             scene.playback().configure(scene.playback().state().fps);
             if(!stdio_mode)scene.playback().play(true);
+            scene_grass=std::move(mixed.grass);
             active_scene=std::move(mixed.file);
             reset_input();
         };
@@ -1503,6 +1526,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 [&](){
                     roads->draw_late(scene.native_shadows(),&scene);
                     if(visible_forest)visible_forest->draw(scene.native_shadows());
+                    if(active_scene&&!clean_photo&&!scene_grass.empty())scene.draw_grass(scene_grass,billboards);
                 },
                 [&](){if(visible_forest)visible_forest->refresh(scene.native_shadows());},
                 [&](unsigned cascade){if(visible_forest)visible_forest->draw_shadow(cascade);},

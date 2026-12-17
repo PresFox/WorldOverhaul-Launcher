@@ -36,6 +36,11 @@ int main() {
                      particles="false" animation="false" soundRole="off"/>
         </vehicles>
         <buildings><building id="b" renderConfig="one &amp; two/renderconfig.ini"/></buildings>
+        <vegetation>
+            <tree id="oak" type="oak_internal" x="2" z="3"/>
+            <grove id="birch" type="birch_internal" x="0" z="0" width="20" length="10" count="12" seed="42"/>
+            <grass id="field" x="0" z="0" radius="8" density="0.25" seed="7"/>
+        </vegetation>
     </scene>)");
     assert(s.size==550&&s.season==SceneSeason::Harvest&&s.hour==19.75f);
     const auto& a=s.vehicles.at(0);
@@ -46,6 +51,13 @@ int main() {
     assert(s.segments[1].definition==path.parent_path()/"street.ini"&&s.segments[2].traffic_lights);
     assert(s.segments[0].curve==0&&s.segments[1].curve==0&&s.segments[2].curve==0);
     assert(s.buildings[0].config==path.parent_path()/"one & two/renderconfig.ini");
+    assert(s.vegetation.size()==3);
+    assert(s.vegetation[0].kind==SceneVegetation::Kind::Tree&&s.vegetation[0].id=="oak"&&s.vegetation[0].type=="oak_internal");
+    assert(s.vegetation[1].kind==SceneVegetation::Kind::Grove&&s.vegetation[1].count==12&&s.vegetation[1].seed==42);
+    assert(s.vegetation[1].width==20&&s.vegetation[1].length==10);
+    assert(s.vegetation[2].kind==SceneVegetation::Kind::Grass&&s.vegetation[2].radius==8&&s.vegetation[2].density==.25f&&s.vegetation[2].seed==7);
+    auto defaults=parse("<scene><world/><vegetation><grove id='g' type='oak' x='0' z='0' width='2' length='4' count='1'/><grass id='f' x='0' z='0' width='2' length='4'/></vegetation></scene>");
+    assert(defaults.vegetation[0].count==1&&defaults.vegetation[0].seed==1&&defaults.vegetation[1].density==1&&defaults.vegetation[1].seed==1);
     auto& c=s.crossings.at(0);
     assert(c.closed&&std::abs(c.at.x+4)<.001f&&std::abs(c.at.z-2)<.001f&&c.at.yaw==90);
     assert(std::abs(c.road_station+10)<.001f&&std::abs(c.rail_station+9)<.001f);
@@ -102,6 +114,24 @@ int main() {
     reject("<scene><world size='nan'/></scene>");
     reject("<scene><world size='0'/></scene>");
     reject("<scene><world size='1000m'/></scene>");
+    for(auto invalid:{
+        "<tree id='t' x='0' z='0'/>",
+        "<tree id='t' type='oak' x='0' z='0' width='1'/>",
+        "<grove id='g' type='oak' x='0' z='0' width='2'/>",
+        "<grove id='g' type='oak' x='0' z='0' radius='2' width='2' length='2'/>",
+        "<grass id='g' x='0' z='0' radius='2' width='2' length='2'/>",
+        "<grove id='g' type='oak' x='0' z='0' width='2' length='2' count='1.5'/>",
+        "<grove id='g' type='oak' x='0' z='0' width='2' length='2'/>",
+        "<grove id='g' type='oak' x='0' z='0' width='2' length='2' count='4097'/>",
+        "<grass id='g' x='0' z='0' width='2' length='2' density='1.1'/>",
+        "<grass id='g' x='0' z='0' width='2' length='2' seed='-1'/>",
+        "<tree id='t' type='oak' x='2000' z='0'/>",
+        "<grove id='g' type='oak' x='0' z='0' radius='0'/>",
+        "<tree id='t' type='oak' x='0' z='0'/><grass id='t' x='0' z='0' width='2' length='2'/>"})
+        reject(std::string("<scene><world size='64'/><vegetation>")+invalid+"</vegetation></scene>");
+    reject("<scene><world size='64'/><vegetation><grove id='g' type='oak' x='31' z='0' width='4' length='2' count='1'/></vegetation></scene>");
+    reject("<scene><world/><vegetation><grove id='g' type='oak' radius='40' count='4096'/><tree id='t' type='oak'/></vegetation></scene>");
+    reject("<scene><world size='64'/><vegetation><grass id='g' x='0' z='0' radius='33'/></vegetation></scene>");
     reject("<scene><world/><citizens><citizen id='a' toZ='501'/></citizens></scene>");
     reject("<scene><world/><citizens><citizen id='a' seed='1.5'/></citizens></scene>");
     reject("<scene><world/><citizens><citizen id='a' era='future'/></citizens></scene>");
