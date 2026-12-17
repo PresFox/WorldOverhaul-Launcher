@@ -45,6 +45,8 @@ public static class BuildingEditorTests
             ("text.roundtrip", DocumentTests.Roundtrip),
             ("document.parse", DocumentTests.Parse),
             ("document.edit", DocumentTests.Edit),
+            ("worldlight.catalogue", WorldLightCatalogueTests.InstalledCatalogue),
+            ("worldlight.blocks", WorldLightBlockTests.Run),
             ("document.jsport", JavascriptPortTests.Ported),
             ("document.shipped", DocumentTests.Shipped),
             ("objects.spatial", ObjectSpatialTests.Spatial),

@@ -55,6 +55,9 @@ public sealed partial class EditorWindow : Window
     readonly Button _saveButton;
     readonly Grid _sidePanel;
     readonly Dictionary<WorkspaceMode, ToggleButton> _modeButtons = new();
+    readonly WorldLightCatalogue _lightCatalogue;
+    WorldLightPanel? _lights;
+    bool HasLampDraft => _lights?.Pending == true;
     readonly Control _viewTopRow;
     /// <summary>The Cut column over the top-left of the view; the transform panel sits right of it.</summary>
     Border _viewStrip = null!;
@@ -87,11 +90,12 @@ public sealed partial class EditorWindow : Window
     }
 
     internal EditorWindow(EditorEnvironment environment, BuildingLocation initial, bool startGameRenderer,
-        NativeViewerTerrainPreset island = NativeViewerTerrainPreset.BuildingPlain)
+        NativeViewerTerrainPreset island = NativeViewerTerrainPreset.BuildingPlain, WorldLightCatalogue? lights = null)
     {
         _environment = environment;
         _location = initial;
         _gameRoot = environment.GameRoot;
+        _lightCatalogue = lights ?? WorldLightCatalogue.Load(_gameRoot);
         _workshopCachePath = environment.WorkshopCachePath;
         if (environment.Log is { } sink) EditorLog.Sink = sink;
 
@@ -404,7 +408,7 @@ public sealed partial class EditorWindow : Window
 
     async Task<bool> OpenLocationAsync(BuildingLocation location, NativeViewerTerrainPreset? island)
     {
-        if (_session?.IsDirty == true || IsModelDirty)
+        if (_session?.IsDirty == true || IsModelDirty || HasLampDraft)
         {
             bool discard = ConfirmDiscard != null
                 ? await ConfirmDiscard()
@@ -432,6 +436,11 @@ public sealed partial class EditorWindow : Window
         int generation = ++_loadGeneration;
         CancelLegacyRoutingPlacement();
         _modeButtons[WorkspaceMode.Routing].IsEnabled = false;
+        if (_modeButtons.TryGetValue(WorkspaceMode.WorldLight, out var lightButton))
+        {
+            lightButton.IsEnabled = false;
+            _lights?.ClearBuilding();
+        }
         _routingFileError.IsVisible = false;
         SetBuildingGraph(null);
         Host.Viewport.Scene = null;
@@ -473,6 +482,8 @@ public sealed partial class EditorWindow : Window
             OnSessionChanged();
             SetBuildingGraph(graph);
             _modeButtons[WorkspaceMode.Routing].IsEnabled = true;
+            if (_modeButtons.TryGetValue(WorkspaceMode.WorldLight, out var lightButton))
+                lightButton.IsEnabled = true;
             if (graph.HasLegacyFile || graph.Graph != null && _editorMode == EditorMode.WorldOverhaul)
             {
                 SetMode(WorkspaceMode.Routing);
@@ -612,7 +623,7 @@ public sealed partial class EditorWindow : Window
 
     /// <summary>The dock floating over the bottom centre of the 3D view (the user's request of
     /// 2026-09-23 — "put the row of top buttons in the center of the viewer on the bottom"): the
-    /// Menu button, then the nine image mode toggles, on one <see cref="OverlayTheme"/> card named
+    /// Menu button, then the mode toggles, on one <see cref="OverlayTheme"/> card named
     /// ModeDock, horizontally centred on the viewport host and 12 px above its bottom edge. The card
     /// paints a background, so a click on it never reaches the viewport; everywhere else the view
     /// stays hit-testable. <see cref="BuildingViewportHost.AddControls"/> keeps it above the
@@ -642,6 +653,8 @@ public sealed partial class EditorWindow : Window
         _modeButtons[WorkspaceMode.Construction] = ImageButtons.Toggle("ModeConstruction", "topbar/construction.png", "Construction mode", ModeButtonSize, () => SetMode(WorkspaceMode.Construction), ModeButtonWidth);
         _modeButtons[WorkspaceMode.Storage] = ImageButtons.Toggle("ModeStorage", "topbar/storage.png", "Storage mode", ModeButtonSize, () => SetMode(WorkspaceMode.Storage), ModeButtonWidth);
         _modeButtons[WorkspaceMode.Effects] = ImageButtons.Toggle("ModeEffects", "topbar/effects.png", "Effects mode", ModeButtonSize, () => SetMode(WorkspaceMode.Effects), ModeButtonWidth);
+        if (_lightCatalogue.Installed)
+            _modeButtons[WorkspaceMode.WorldLight] = WorldLightPanel.ModeButton(() => SetMode(WorkspaceMode.WorldLight));
         _modeButtons[WorkspaceMode.EditIni] = ImageButtons.Toggle("ModeEditIni", "topbar/editini.png", "Edit ini mode", ModeButtonSize, () => SetMode(WorkspaceMode.EditIni), ModeButtonWidth);
         _modeButtons[WorkspaceMode.Routing] = ImageButtons.Toggle("ModeRouting", "topbar/routing.png", "Routing mode", ModeButtonSize, OpenRoutingFromToolbar, ModeButtonWidth);
         foreach (var button in _modeButtons.Values) modeBar.Children.Add(button);
@@ -662,7 +675,9 @@ public sealed partial class EditorWindow : Window
             Margin = new Thickness(0, 0, 0, 12),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Child = row,
+            Child = _lightCatalogue.Installed
+                ? new Viewbox { Child = row, StretchDirection = StretchDirection.DownOnly }
+                : row,
         };
         OverlayTheme.Apply(card);
         return card;
@@ -754,12 +769,24 @@ public sealed partial class EditorWindow : Window
     /// toggle keeps it checked.</summary>
     public void SetMode(WorkspaceMode mode)
     {
+        if (mode == WorkspaceMode.WorldLight && (_lights == null || _editorMode != EditorMode.WorldOverhaul))
+            return;
+        if (_workspaceMode == WorkspaceMode.EditIni && mode == WorkspaceMode.WorldLight && _textTimer != null)
+            FlushTextDebounce();
+        if (_workspaceMode == WorkspaceMode.WorldLight && mode != _workspaceMode && !_lights!.FinishEdits())
+        {
+            foreach (var (key, toggle) in _modeButtons) toggle.IsChecked = key == _workspaceMode;
+            return;
+        }
         if (_workspaceMode == WorkspaceMode.Routing && mode != WorkspaceMode.Routing)
             CancelLegacyRoutingPlacement();
         _workspaceMode = mode;
         foreach (var (m, button) in _modeButtons) button.IsChecked = m == mode;
 
         _toolState?.CancelTool();
+        Host.Viewport.PickModelOnly = mode == WorkspaceMode.WorldLight;
+        if (Host.Viewport.PickModelOnly) _digToggle.IsChecked = false;
+        _digToggle.IsEnabled = !Host.Viewport.PickModelOnly && _undergroundToggle.IsChecked != true;
         if (_toolState != null) _toolState.MeshMode = mode == WorkspaceMode.Mesh;
         if (mode != WorkspaceMode.Mesh) LeaveMeshMode();
 
@@ -772,6 +799,7 @@ public sealed partial class EditorWindow : Window
             case WorkspaceMode.Construction: ScrollOutlineToCategory("construction"); break;
             case WorkspaceMode.Storage: ScrollOutlineToCategory("storage"); break;
             case WorkspaceMode.Effects: ScrollOutlineToCategory("visualization"); break;
+            case WorkspaceMode.WorldLight: _lights!.Refresh(_session); break;
             case WorkspaceMode.Building: ScrollOutlineToTop(); break;
         }
     }
@@ -781,6 +809,13 @@ public sealed partial class EditorWindow : Window
     /// adjusts the available routing formats.</summary>
     public void SetEditorMode(EditorMode mode)
     {
+        if (mode != EditorMode.WorldOverhaul && _workspaceMode == WorkspaceMode.WorldLight)
+        {
+            SetMode(WorkspaceMode.Building);
+            if (_workspaceMode == WorkspaceMode.WorldLight) return;
+        }
+        if (_modeButtons.TryGetValue(WorkspaceMode.WorldLight, out var lightButton))
+            lightButton.IsVisible = mode == EditorMode.WorldOverhaul;
         _editorMode = mode;
         if (_session != null) _session.Mode = mode;
 
@@ -795,6 +830,7 @@ public sealed partial class EditorWindow : Window
     /// with it (<see cref="RestoreModel"/>), without re-framing the camera.</summary>
     internal void UndoEdit()
     {
+        if (HasLampDraft) { _lights!.Revert(); return; }
         if (_session is not { History.CanUndo: true } session) return;
         CancelLegacyRoutingPlacement();
         RestoreModel(session.Undo());
@@ -804,6 +840,7 @@ public sealed partial class EditorWindow : Window
     /// <see cref="UndoEdit"/>).</summary>
     internal void RedoEdit()
     {
+        if (HasLampDraft) return;
         if (_session is not { History.CanRedo: true } session) return;
         CancelLegacyRoutingPlacement();
         RestoreModel(session.Redo());
@@ -812,6 +849,7 @@ public sealed partial class EditorWindow : Window
     internal void SaveBuilding()
     {
         if (_session is not { } session) return;
+        if (_lights?.FinishEdits() == false) return;
         var result = session.Save(_gameRoot);
         if (!result.Saved && session.IsDirty)
         {
@@ -956,6 +994,7 @@ public sealed partial class EditorWindow : Window
         RefreshProblems();
         RefreshText();
         RefreshRoadsTab();
+        if (_workspaceMode == WorkspaceMode.WorldLight) _lights?.Refresh(_session);
         if (_workspaceMode == WorkspaceMode.Routing && _buildingGraph != null && _legacyRoutingPanel.IsVisible)
             RefreshLegacyRoutingPanel();
         UpdateChrome();
@@ -966,10 +1005,10 @@ public sealed partial class EditorWindow : Window
     {
         var session = _session;
         if (session == null) return;
-        bool dirty = session.IsDirty || IsModelDirty;
+        bool dirty = session.IsDirty || IsModelDirty || HasLampDraft;
         Title = dirty ? BaseTitle + " *" : BaseTitle;
-        _undoButton.IsEnabled = session.History.CanUndo;
-        _redoButton.IsEnabled = session.History.CanRedo;
+        _undoButton.IsEnabled = session.History.CanUndo || HasLampDraft;
+        _redoButton.IsEnabled = session.History.CanRedo && !HasLampDraft;
         _saveButton.IsEnabled = dirty && session.IsWritable
             && !session.Problems.Any(p => p.Level == ProblemLevel.Error);
         if (_saveTimer == null)
@@ -1054,7 +1093,7 @@ public sealed partial class EditorWindow : Window
     /// <summary>Closing a dirty session asks first; <see cref="ConfirmDiscard"/> answers for tests.</summary>
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        if (!_closingConfirmed && (_session?.IsDirty == true || IsModelDirty))
+        if (!_closingConfirmed && (_session?.IsDirty == true || IsModelDirty || HasLampDraft))
         {
             e.Cancel = true;
             _ = ConfirmDiscardAsync();
@@ -1093,7 +1132,7 @@ public sealed partial class EditorWindow : Window
     /// when the user keeps editing (the editor stays open). Used by the launcher's closing guard.</summary>
     public async Task<bool> TryCloseAsync()
     {
-        if (_session?.IsDirty != true && !IsModelDirty)
+        if (_session?.IsDirty != true && !IsModelDirty && !HasLampDraft)
         {
             await Host.StopGameRendererAsync();
             Close();
@@ -1150,7 +1189,7 @@ public sealed partial class EditorWindow : Window
         var save = EditorControls.PrimaryButton("Save", () =>
         {
             SaveBuilding();
-            dialog.Close(_session?.IsDirty != true && !IsModelDirty);
+            dialog.Close(_session?.IsDirty != true && !IsModelDirty && !HasLampDraft);
         });
         save.Name = "DiscardSave";
         save.IsEnabled = _saveButton.IsEnabled;
@@ -1169,6 +1208,8 @@ public sealed partial class EditorWindow : Window
 
     void OnPicked(PickResult? pick)
     {
+        if (_workspaceMode == WorkspaceMode.WorldLight && pick is { } mount)
+            _lights?.Pick(mount.Point);
         if (_workspaceMode == WorkspaceMode.Mesh)
             SelectPickedMesh(pick);
         if (pick is not { } picked)

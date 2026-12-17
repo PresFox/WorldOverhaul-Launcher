@@ -196,7 +196,7 @@ public sealed partial class EditorWindow
     void OpenRoutingFromToolbar()
     {
         SetMode(WorkspaceMode.Routing);
-        EnsureRoutingFile();
+        if (_workspaceMode == WorkspaceMode.Routing) EnsureRoutingFile();
     }
 
     void EnsureRoutingFile()

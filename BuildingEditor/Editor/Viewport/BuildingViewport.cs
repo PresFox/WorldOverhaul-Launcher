@@ -145,7 +145,8 @@ public sealed partial class BuildingViewport : Grid
     internal OverlayBatch? DisplayedOverlay => legacyRoutingGraph != null ? (showLegacyRouting ? legacyRoutingOverlay?.Guides : null) : routingGraph != null
         ? (showRoutingGraph ? routingOverlay?.Guides : null) : Overlay;
     internal Bounds3 RoutingBounds => legacyRoutingOverlay?.Bounds ?? routingOverview?.Bounds ?? Bounds3.Empty;
-    IViewportInputHandler? ActiveInputHandler => ViewingRoutingGraph || legacyPositionPick != null ? null : _inputHandler;
+    internal bool PickModelOnly { get; set; }
+    IViewportInputHandler? ActiveInputHandler => ViewingRoutingGraph || legacyPositionPick != null || PickModelOnly ? null : _inputHandler;
 
     internal void SetRoutingGraph(BuildingGraphSnapshot? graph, bool visible = true, RoutingLayers layers = RoutingLayers.All)
     {

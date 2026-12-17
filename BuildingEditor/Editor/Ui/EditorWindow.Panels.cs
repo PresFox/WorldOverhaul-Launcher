@@ -15,6 +15,7 @@ public sealed partial class EditorWindow
     Border _meshesCard = null!;
     Border _textCard = null!;
     Border _roadsCard = null!;
+    Border? _lightsCard;
     Panel _panelHost = null!;
 
     /// <summary>The side panel without the old tab strip (2026-09-23): one mode panel per workspace
@@ -50,6 +51,16 @@ public sealed partial class EditorWindow
         _panelHost.Children.Add(_meshesCard);
         _panelHost.Children.Add(_textCard);
         _panelHost.Children.Add(_roadsCard);
+        if (_lightCatalogue.Installed)
+        {
+            _lights = new WorldLightPanel(_lightCatalogue, UpdateChrome, point =>
+            {
+                Host.Overlay.LampMount = point;
+                Host.Overlay.Update(Host.Viewport);
+            });
+            _lightsCard = EditorControls.PanelCard(_lights);
+            _panelHost.Children.Add(_lightsCard);
+        }
 
         var grid = new Grid
         {
@@ -110,6 +121,11 @@ public sealed partial class EditorWindow
         Show(_meshesPanel, _meshesCard, mode == WorkspaceMode.Mesh);
         Show(_textPanel, _textCard, mode == WorkspaceMode.EditIni);
         Show(_roadsPanel, _roadsCard, mode == WorkspaceMode.Routing);
+        if (_lights != null && _lightsCard != null)
+        {
+            Show(_lights, _lightsCard, mode == WorkspaceMode.WorldLight);
+            _lights.ShowMount();
+        }
 
         static void Show(Control panel, Control card, bool visible)
         {

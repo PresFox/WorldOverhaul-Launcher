@@ -268,7 +268,7 @@ public sealed partial class EditorWindow
     void SetUndergroundView(bool on)
     {
         if (on) _digToggle.IsChecked = false;
-        _digToggle.IsEnabled = !on;
+        _digToggle.IsEnabled = !on && _workspaceMode != WorkspaceMode.WorldLight;
         if (_toolState != null) _toolState.UndergroundView = on;
         Host.Viewport.ShowUnderground = on;
         if (on) Host.Viewport.Fit();

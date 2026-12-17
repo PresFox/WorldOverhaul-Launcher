@@ -3,6 +3,26 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## WorldLight authoring (2026-12-17)
+
+**WorldLight** appears on the WorldOverhaul mode dock when the selected installation has
+`bin/wo_worldlight.dll`. The shared editor reads local settings and per-era fixture metadata,
+shows an image and a mount marker, and edits fixture-based lamp blocks in the building INI.
+The [editor guide](../building-editor.md#worldlight) covers placement, limits, drafts and saving.
+This feature does not render a mounted fixture or simulate illumination in NativeViewer.
+
+An isolated Windows x64 Release publication passed 47 offline checks, with 32 fixture skips.
+The headless editor read a copy of the gameDev catalogue and settings with 15 fixtures, 60 era
+variants and no warnings. The new UI check exercised component visibility, shape-specific fields,
+a mouse pick on a test mesh, era scaling, undo, redo, validation, Save, reopening and removal.
+The suite passed 27 of 44 checks. Its 17 failures matched the unchanged 304a843 run on the same
+isolated test data, including older control assumptions, unavailable game content and OBJ reload.
+Logs and screenshots are under `build/building-editor/worldlight-1217-01`.
+
+The `gameDev/WorldOverhaul` standalone EXE and hosted editor DLL match the publication by SHA-256
+(`D3827C5CF16A` and `8A97FE016659` prefixes). The viewer, component files and game content
+were unchanged. No interactive editor session or game launch was used for this check.
+
 ## Building lamp previews (2026-12-14)
 
 The editor supplies the saved building INI path alongside its temporary

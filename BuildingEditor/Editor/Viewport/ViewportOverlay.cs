@@ -34,6 +34,14 @@ public sealed class ViewportOverlay : Canvas
         IsVisible = false,
     };
     readonly Border _hudCard = NewCard();
+    readonly Border _mount = new()
+    {
+        Width = 14, Height = 14, CornerRadius = new CornerRadius(7),
+        BorderThickness = new Thickness(2), BorderBrush = Brushes.Black,
+        Background = Brush.Parse("#FFCE48"), IsHitTestVisible = false, IsVisible = false,
+        ZIndex = 5,
+    };
+    internal Vector3? LampMount { get; set; }
 
     readonly List<TextBlock> _labels = [];
     readonly List<Border> _labelCards = [];
@@ -46,6 +54,7 @@ public sealed class ViewportOverlay : Canvas
         IsHitTestVisible = false;
         Children.Add(_hud);
         Children.Add(_hudCard);
+        Children.Add(_mount);
         Canvas.SetLeft(_hud, 8);
         Canvas.SetTop(_hud, 8);
     }
@@ -86,6 +95,14 @@ public sealed class ViewportOverlay : Canvas
     public void Update(BuildingViewport viewport)
     {
         var scene = viewport.VisibleScene;
+        _mount.IsVisible = false;
+        if (LampMount is { } mount && scene != null && !viewport.ViewingRoutingGraph &&
+            viewport.ToScreen(mount) is { } atMount)
+        {
+            SetLeft(_mount, atMount.X - 7);
+            SetTop(_mount, atMount.Y - 7);
+            _mount.IsVisible = true;
+        }
         int count = ShowMeshLabels ? scene?.Meshes.Count ?? 0 : 0;
         if (!ShowLabels || scene == null || viewport.ViewingRoutingGraph)
         {

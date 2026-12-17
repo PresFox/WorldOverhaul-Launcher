@@ -30,10 +30,10 @@ namespace WorldOverhaul.BuildingEditor.Tests;
 /// <c>FAIL ui.*</c> line; the caller prints the tally. The session is headless but uses real Skia
 /// drawing (<c>UseHeadlessDrawing = false</c>), so the screenshots are a real rendering of the window.
 /// </summary>
-internal static class UiSmokeTests
+internal static partial class UiSmokeTests
 {
     const string BuildingRelative = @"workshop_wip\9000000042\two_floor_test";
-    const int TotalChecks = 43;
+    const int TotalChecks = 44;
 
     static readonly string[] NamedControls =
     {
@@ -97,6 +97,7 @@ internal static class UiSmokeTests
             Console.WriteLine("FAIL ui.routing.sidecar: editor unavailable");
             Console.WriteLine("FAIL ui.routing.bay-inspection: editor unavailable");
             Console.WriteLine("FAIL ui.routing.legacy-edit: editor unavailable");
+            Console.WriteLine("FAIL ui.worldlight: editor unavailable");
             foreach (var name in new[] { "ui.toggles", "ui.fit", "ui.layout", "ui.theme", "ui.modes", "ui.menu", "ui.mesh.select", "ui.mesh.transform", "ui.mesh.panel", "ui.screenshot", "ui.open.dialog", "ui.open.native", "ui.open.workshop", "ui.open.dirty", "ui.spatial.fixture", "ui.spatial.place", "ui.spatial.connection", "ui.spatial.assembly", "ui.spatial.save", "ui.spatial.underground", "ui.keys", "ui.edit.name", "ui.edit.add", "ui.edit.text", "ui.edit.problems", "ui.edit.save", "ui.edit.close", "ui.roads.tools", "ui.roads.draw", "ui.roads.curve", "ui.roads.snap", "ui.roads.edit", "ui.roads.panel", "ui.roads.remove", "ui.roads.save", "ui.import.obj", "ui.close" })
                 Console.WriteLine($"FAIL {name}: the editor never opened");
             Console.WriteLine($"0/{TotalChecks} checks, {TotalChecks} failed, 0 skipped");
@@ -163,6 +164,7 @@ internal static class UiSmokeTests
                 CheckBayInspection(routingFixture, gameRoot, outputDirectory);
             });
             Report("ui.routing.legacy-edit", () => CheckLegacyGraphEditing(realBuilding, gameRoot));
+            Report("ui.worldlight", () => CheckWorldLight(window, realRoot, realBuilding, gameRoot, outputDirectory));
         }
         finally
         {

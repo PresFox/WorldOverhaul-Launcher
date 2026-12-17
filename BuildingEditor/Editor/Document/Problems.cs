@@ -22,9 +22,30 @@ public static class Problems
         var problems = new List<Problem>();
         var firstLine = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var typeDirectives = document.Directives.Where(d => BuildingSchema.IsTypeToken(d.Name)).ToArray();
+        HashSet<int>? lampLines = null;
+        if (mode == EditorMode.WorldOverhaul && document.Directives.Any(d => d.UpperName is "$WORLDLIGHT.LAMP" or "$WORLDLIGHT.LAMP_ADD"))
+        {
+            lampLines = [];
+            var blocks = WorldLightBlocks.Read(document);
+            foreach (var block in blocks)
+            {
+                // Core strips the whole block before parsing native tokens. Never hide native
+                // directives following a malformed opener.
+                if (block.CanEdit && block.EndLine is int end)
+                    for (int i = block.StartLine; i <= end; ++i) lampLines.Add(i);
+                else lampLines.Add(block.StartLine);
+                for (int i = 0; i < block.Problems.Count; ++i)
+                    problems.Add(new Problem(!block.CanEdit && i == 0 ? ProblemLevel.Error : ProblemLevel.Warning,
+                        "worldlight", block.StartLine, block.Problems[i], "$WORLDLIGHT.LAMP"));
+            }
+            if (blocks.Count > WorldLightBlocks.MaximumLamps)
+                problems.Add(new Problem(ProblemLevel.Warning, "worldlight", blocks[WorldLightBlocks.MaximumLamps].StartLine,
+                    $"A building has only {WorldLightBlocks.MaximumLamps} part slots for lamps and other parts.", "$WORLDLIGHT.LAMP"));
+        }
 
         foreach (var directive in document.Directives)
         {
+            if (lampLines?.Contains(directive.Line) == true) continue;
             var token = document.Schema.Token(directive.Name);
             bool recognized = token != null && token.Recognized;
             if (recognized)

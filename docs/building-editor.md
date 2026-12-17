@@ -2,6 +2,17 @@
 
 Start the editor with `gameDev/WorldOverhaul/buildingEditor.exe`. The launcher currently displays **Building editor · Coming soon** as a disabled button. Its retained integration shares the standalone host's Avalonia editor library. That library owns the building document, selection, picking, undo and saving. NativeViewer renders the building through the selected game's C3D engine. [Editor guide](../BuildingEditor/README.md) · [Launcher navigation](../GuiInjector/MainWindow.cs)
 
+## WorldLight
+
+Open a building in WorldOverhaul mode and choose **WorldLight** between **Effects** and **Edit ini**. The button appears when the selected installation contains `WorldOverhaul/bin/wo_worldlight.dll`. The editor checks for the file without loading the component. It reads `config/worldlight/settings.ini` and `vfx/worldlight/content/lightfixtures/lightfixtures.json` under that installation’s `WorldOverhaul` directory. Missing settings use the component defaults. The panel reports catalogue errors.
+
+1. Select an existing lamp or choose **+ New lamp**. The first lamp starts in a blank building automatically as a draft. Pick a fixture and preview its Default, Old, Mid or Late model. The catalogue image and yellow position marker help with placement. The editor does not simulate the fixture’s light on the building.
+2. Click **Pick on model**, then click a surface. The editor rounds the hit to the nearest millimetre. You can also type model-space X, Y and Z in metres. Y is height. Yaw, pitch and roll orient the mount. A spot swivels and tilts, a flood only tilts, and a point fixture is fixed. Positive tilt aims down.
+3. Enter strength from 0 to 12000, RGB from 0 to 255, mode and an optional group of up to 63 ASCII letters, digits or underscores. Leave beam angles blank for the widest available beam. A spot takes one full angle and a flood takes horizontal and vertical angles. The panel shows the strength, reach and beam allowed by the preview era. The file keeps the authored values for every era. Lamps require power and follow mirrored buildings automatically.
+4. **Add lamp** or **Apply** puts the change in the building’s undo history. Switching panels or pressing **Save** also applies a valid draft. **Reset** or **Cancel** discards the draft. Only **Save** writes the building. A lamp occupies one of 64 shared part slots. Other components can use some of those slots.
+
+Each lamp uses one `$WORLDLIGHT.LAMP` to `$WORLDLIGHT.LAMP_ADD` block in the building INI. A missing fixture ID, position or strength makes WorldLight skip the lamp. Mistyped optional fields use their defaults. Repair unclosed or nested blocks in **Edit ini** before saving. Core rejects buildings with broken block structure. [Block reader and writer](../BuildingEditor/Editor/Document/WorldLightBlocks.cs) · [Settings and catalogue](../BuildingEditor/Editor/Document/WorldLightCatalogue.cs)
+
 ## What Routing opens
 
 | Source | What the editor can do |
