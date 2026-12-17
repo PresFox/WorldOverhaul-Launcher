@@ -92,6 +92,7 @@ struct ModelInstanceState {
     // The building editor stages meshes in a private folder, away from their INI.
     std::string building_definition;
     bool static_vehicle{};
+    bool guideway_slice{};
 };
 struct PickResult {
     std::string kind{"empty"}, id;

@@ -237,7 +237,7 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
             if(segment.kind==SceneSegmentKind::Footpath && !piece.footpath_scene)
                 throw std::invalid_argument("A footpath needs a definition from config/infrastructure/footpaths.");
         }
-        for(const auto& item:piece.accessories)budget.add_model(item.shader_profile);
+        for(const auto& item:piece.accessories)budget.add_model(item.shader_profile,item.guideway_slice);
         for(const auto& layer:piece.layers)budget.add_indices(layer.indices.size());
     }catch(const std::exception& e){throw std::runtime_error(segment.id+": "+e.what());}
     for(const auto& crossing:plan.crossings)try {

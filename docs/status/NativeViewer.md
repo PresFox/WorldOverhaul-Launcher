@@ -1,5 +1,20 @@
 # NativeViewer status
 
+## Train spotting map capacity (17 December 2026)
+
+The scene planner and renderer now count primary and secondary guideway
+deck slices separately from other models. The scene file test passed at
+each limit and rejected the first excess placement. The RelWithDebInfo
+viewer rendered the unchanged `late_design_pre.xml` in standalone C3D
+with gameDev assets, three footpaths and the saved opening camera.
+It used 5,170 of 16,384 guideway slices, 13,740 of 16,384 sleepers and
+799 of 4,096 other placements. The frame and counts are in
+`build/native-viewer/checks/guideway-budget-1217`.
+
+The installed gameDev viewer now matches this build (SHA-256
+`4AF12C9C3FA4FD32D52A75406A87AB39510B7FD2121B185BD255673A12AEB83C`).
+The development shortcut uses it too. No game launch or in-game test.
+
 ## Scene Editor opening view, footpaths and raised rail (17 December 2026)
 
 The [map editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) saves
@@ -13,10 +28,9 @@ The RelWithDebInfo viewer passed four focused native tests and the hidden
 guideway checks. All 122 Scene Editor tests passed. Standalone C3D runs
 using gameDev assets showed seven path types, lamps following bends and a
 124 m monorail climb from 10 to 21.75 m. Moving the camera and reloading
-restored the opening view. The game was running at deployment time. The
-new viewer runs from the Scene Editor shortcut in
-`build/native-viewer/checks/guideway-grade-1217`. The installed gameDev
-viewer is unchanged. No game launch or in-game test.
+restored the opening view. The samples are in
+`build/native-viewer/checks/guideway-grade-1217`. These features are
+included in the installed viewer above.
 
 ## Scene Editor building scale and station tracks (17 December 2026)
 

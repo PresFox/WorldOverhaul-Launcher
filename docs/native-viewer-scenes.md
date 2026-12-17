@@ -414,8 +414,9 @@ In `infrastructure`, use the installed bridge INIs with ordinary `railway` eleme
   is for a road and ground rail meeting at grade. Traffic respects the height
   difference. The viewer leaves building, vehicle and pillar clearance to the
   scene author. It does not enforce building connectors or construction span limits.
-  The scene allows 16,384 railway sleepers, 4,096 other placed models
-  (including beams, pillars and signals) and 3 million surface indices.
+  The scene allows 16,384 railway sleepers, 16,384 monorail and maglev
+  deck slices combined, and 4,096 other placed models including buildings,
+  pillars, masts, signals and lamps. The surface limit is 3 million indices.
 
 ## Route a vehicle
 

@@ -32,6 +32,7 @@ ModelInstanceState road_model_instance(const RoadPreviewAccessory& accessory) {
     ModelInstanceState instance;
     instance.id = accessory.id;
     instance.static_vehicle = accessory.static_vehicle;
+    instance.guideway_slice = accessory.guideway_slice;
     instance.model = utf8(accessory.mesh_path);
     instance.material = utf8(accessory.material_path);
     for (std::size_t i = 0; i < instance.seasonal_materials.size(); ++i)

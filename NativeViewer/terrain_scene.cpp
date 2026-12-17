@@ -1748,7 +1748,7 @@ void TerrainScene::replace_model_instances(const std::vector<ModelInstanceState>
     SceneGeometryBudget budget;
     std::set<std::string> ids;
     for(const auto& p:instances){
-        budget.add_model(p.shader_profile);
+        budget.add_model(p.shader_profile,p.guideway_slice);
         shader_profile_name(p.shader_profile);
         const auto scale=mul(p.axis_scale,p.scale);
         if(p.id.empty()||p.id.size()>128||!ids.insert(p.id).second||!finite(p.position)||!finite(p.rotation)||!std::isfinite(p.scale)||p.scale<=0||

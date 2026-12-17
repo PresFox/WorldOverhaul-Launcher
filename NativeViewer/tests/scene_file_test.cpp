@@ -16,6 +16,10 @@ int main() {
         SceneGeometryBudget budget;
         // A 3.86 km double-track drawing alone used 4,624 individual sleepers.
         for(std::size_t i=0;i<4624;++i)budget.add_model(ModelShaderProfile::Sleeper);
+        // The train-spotting map uses more than 4,096 deck slices. Pillars,
+        // masts and signals use the same shader but stay in the prop budget.
+        for(std::size_t i=0;i<SceneGeometryBudget::guideway_limit;++i)
+            budget.add_model(ModelShaderProfile::Infrastructure,true);
         for(std::size_t i=0;i<SceneGeometryBudget::model_limit;++i)budget.add_model(ModelShaderProfile::Infrastructure);
         for(std::size_t i=4624;i<SceneGeometryBudget::sleeper_limit;++i)budget.add_model(ModelShaderProfile::Sleeper);
         budget.add_indices(SceneGeometryBudget::index_limit);
@@ -24,6 +28,7 @@ int main() {
             catch(const std::invalid_argument& error){assert(std::string(error.what()).find(message)!=std::string::npos);}
         };
         limit([&]{budget.add_model(ModelShaderProfile::Sleeper);},"railway sleepers");
+        limit([&]{budget.add_model(ModelShaderProfile::Infrastructure,true);},"guideway slices");
         limit([&]{budget.add_model(ModelShaderProfile::Generic);},"placed models");
         limit([&]{budget.add_indices(1);},"surface indices");
     }

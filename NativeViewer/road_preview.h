@@ -50,6 +50,7 @@ struct RoadPreviewAccessory {
     std::array<float,3> axis_scale{1,1,1};
     bool static_vehicle{};
     float support_height{}; // Vertical distance from the foot to the fixed seat, for scene pillars.
+    bool guideway_slice{}; // Primary or secondary deck record from the scene rail planner.
 };
 struct RoadPreviewLight {
     float x{},y{},z{},radius{},strength{};

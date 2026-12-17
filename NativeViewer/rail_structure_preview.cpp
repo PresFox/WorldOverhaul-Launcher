@@ -155,6 +155,7 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
         auto instance = assets.model(mesh, prefix + std::to_string(index++),
             record.position.x, record.position.y - preview_ground_elevation, record.position.z, yaw);
         instance.axis_scale = {record.scale.x, record.scale.y, record.scale.z};
+        instance.guideway_slice = scene && (record.mesh == sr::Mesh::Primary || record.mesh == sr::Mesh::Secondary);
         // The maglev support ends below its mesh origin. Repeating it on the
         // planner's origin-to-foot step leaves an air gap and a second cap.
         // Keep the first cap at the planned elevation and fit one shaft to grade.
