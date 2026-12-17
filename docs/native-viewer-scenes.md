@@ -1,6 +1,6 @@
 # NativeViewer scenes
 
-[Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains) · [Raise a monorail or maglev](#raise-a-monorail-or-maglev)
+[Edit a scene](#edit-a-scene-on-the-map) · [Control the viewer from a script](#drive-a-scene-from-an-editor) · [Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains) · [Raise a monorail or maglev](#raise-a-monorail-or-maglev)
 
 ## Edit a scene on the map
 
@@ -511,8 +511,37 @@ python .\NativeViewer\render_film.py --game-root D:\projects\_WODEV\gameDev `
 
 ## Drive a scene from an editor
 
-With `--stdio`, loading a scene starts paused. Send one JSON object per line.
-Use absolute filenames when the current directory is uncertain.
+Start NativeViewer with `--stdio` and wait for its `ready` event. Use
+[protocol 1](../NativeViewer/README.md#embedding-and-commands-protocol-1)
+directly from a script or through an adapter. The viewer expects one UTF-8
+JSON object per line, with a numeric `id` and a `command`. An MCP client
+needs an adapter that translates tool calls into these commands and matches
+each response by `id`. Loading a scene starts playback paused.
+
+**To refresh an edited landscape**, save the scene first. Level writes its
+result into the heightmap PNG. The tree brush adds individual `<tree>`
+entries to the XML and the eraser removes them. There are no brush commands
+to replay. Keep the XML and PNG together and reload the XML by absolute
+path. For example, after editing a copy of the valley scene, substitute
+your saved path here.
+
+```jsonl
+{"id":20,"command":"loadScene","file":"D:/scenes/valley-edited.xml","preserveView":true}
+{"id":21,"command":"getState"}
+```
+
+Check `ok` on the reply to `loadScene`. Its `scene` object gives the tree
+count and heightmap path. Use `getState` for the individual `roadTrees`
+positions. Read replies continuously, as a forest can produce a large reply.
+
+| Input | Limit and behaviour |
+| --- | --- |
+| XML file passed to `loadScene` | Up to 16 MiB. The forest holds 50,000 trees including groves, individual trees and roadside trees. |
+| One incoming `--stdio` command | Up to 4 MiB of UTF-8 data. For a large forest, pass the XML path instead of sending a tree array. |
+| `replaceTrees` | Replaces the separate tree list and keeps the loaded road and scene trees. Both lists share the forest limit. |
+| `refreshTrees` | Loads a dedicated tree preview and clears the previous scene content. Use `loadScene` to keep roads, rails and buildings together with the trees. |
+
+**To play the traffic example**, send these commands in order.
 
 ```jsonl
 {"id":1,"command":"loadScene","file":"D:/projects/_WODEV/sourceCode/launcher/NativeViewer/tests/traffic_scene.xml"}

@@ -2,6 +2,8 @@
 
 [Quick guide for agents generating model and road sheets](native-viewer-sheets.md)
 
+[Scene XML and map editor](native-viewer-scenes.md) · [Live scene commands and limits](native-viewer-scenes.md#drive-a-scene-from-an-editor) · [Playback commands](native-viewer-playback.md#drive-an-editor-preview)
+
 The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer.exe`. The Windows x64 helper loads the selected game's `C3DDLL64.dll` and media. It can supply a live editor view or run a capture from the command line. Leon maintains the viewer and its Building Editor integration. [Viewer commands and examples](../NativeViewer/README.md)
 
 ## What the viewer owns

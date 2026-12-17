@@ -151,6 +151,9 @@ even for a muted sound test. Omit the sound command to preview visuals alone.
 
 ## Drive an editor preview
 
+For a complete XML scene, see [live scene commands and limits](native-viewer-scenes.md#drive-a-scene-from-an-editor).
+That section covers reloading a heightmap and planted trees while keeping the camera position.
+
 Send one JSON object per line over `--stdio`, with a numeric `id`. The same
 commands work in a UTF-8 `--startup` file. Relative media paths start at
 the game root. The viewer clock is separate from sky time and camera motion.
