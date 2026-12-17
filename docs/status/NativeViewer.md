@@ -1,5 +1,42 @@
 # NativeViewer status
 
+## Real-time train scenes (17 December 2026)
+
+The viewer batches compatible infrastructure meshes through C3D and
+checks placement bounds separately for the camera, reflections and each
+sun shadow band. Sleepers use the game's 135 m submission distance and
+shader fade. They receive shadows and stay out of shadow and reflection
+draws. Roads reuse uploaded materials. Trees follow the game's detail
+setting for switching to cards. The sun shadow maps still redraw each frame.
+
+Real-time XML playback uses a 120 Hz motion clock and skips the desktop
+VSync wait for presentation. This can cause tearing. Film export and
+the game's own settings are unchanged. The control pipe now reports
+`renderedFrames` in `ping`.
+
+Measured the hidden standalone viewer at 1920 × 1080 on an RTX 4070
+Laptop GPU with water and shadows enabled, tree detail 2, shadow detail 4
+and draw distance 7000. Each full map copy had two moving trains with
+five and four wagons on railway_21 and railway_22. Each train moved at
+least 55 m. The original maps were untouched.
+
+| Scene | Average FPS | Lowest one-second sample |
+| --- | ---: | ---: |
+| Old_design | 256.38 | 240.28 |
+| Mid_design_pre | 110.69 | 109.23 |
+| late_design_pre | 79.55 | 78.60 |
+
+Each run measured rendered frames over ten seconds after warm-up at
+the same fixed camera (205, 55, -90), yaw -0.67474094, pitch -0.36468236,
+60° field of view. Captures followed timing. These measurements cover
+that view only. The game was not started. Results and frames are under
+`build/native-viewer/checks/model-batch-1217/candidate` in the workspace.
+
+RelWithDebInfo built, the native camera and visibility tests passed and
+the scene editor Python source parsed. Verified the installed gameDev
+viewer against the measured executable by SHA-256
+`813283B0AAB4EF62F8B154E4B59092372C53C33697C9469F17F59CF2F5A3B94A`.
+
 ## Building windows and light points (17 December 2026)
 
 The [scene loader](../native-viewer-scenes.md#lay-out-the-network) pairs

@@ -39,7 +39,7 @@ struct EngineHost::Impl {
     void* device{};
     void (*set_default_target)(void*,int){};
     void (*clear_target)(void*,unsigned long,unsigned long,int){};
-    VoidMethod display{};
+    VoidMethod display{},destroy_mesh_batch{};
     unsigned initialized_managers{};
     bool device_ready{}, log_ready{}, com_ready{};
     std::filesystem::path private_log, published_log;
@@ -117,14 +117,23 @@ void EngineHost::initialize(HWND window, const std::filesystem::path& game_root,
             resolve<VoidMethod>(manager_export("Initialize",manager).c_str())(middlepoint());
             ++impl_->initialized_managers;
         }
+        const auto destroy_batch=resolve<VoidMethod>("?DestroyMeshBatchRender@C3D_MIDDLEPOINT@@QEAAXXZ");
+        resolve<VoidMethod>("?InitializeMeshBatchRender@C3D_MIDDLEPOINT@@QEAAXXZ")(middlepoint());
+        impl_->destroy_mesh_batch=destroy_batch;
     } catch (...) { shutdown(); throw; }
 }
 void EngineHost::begin_frame(std::uint32_t clear_color) {
     impl_->set_default_target(impl_->device,-1);
     impl_->clear_target(impl_->device,3,clear_color,-1);
 }
-void EngineHost::end_frame() {
+void EngineHost::end_frame(bool realtime_scene) {
+    // Display (1800153D0) reads the sync interval from the device for each
+    // Present. Real-time XML previews run on the playback clock. Waiting for
+    // the desktop here can add several refreshes when the editor has focus.
+    const bool unsync=realtime_scene&&impl_->graphics.vsync==1;
+    if(unsync)store(impl_->device,0x21,std::uint8_t{0});
     impl_->display(impl_->device);
+    if(unsync)store(impl_->device,0x21,std::uint8_t{1});
 }
 void EngineHost::capture_frame(const std::filesystem::path& filename, ID3D11Resource* device_resource) {
     if (!filename.is_absolute() || std::filesystem::exists(filename))
@@ -168,6 +177,10 @@ void* EngineHost::create_shader(const char* relative_name) {
 void EngineHost::shutdown() noexcept {
     if (!impl_ || !impl_->dll) return;
     impl_->lamps.reset();
+    if(impl_->destroy_mesh_batch){
+        impl_->destroy_mesh_batch(middlepoint());
+        impl_->destroy_mesh_batch=nullptr;
+    }
     // ModelViewer's native cleanup order: mesh, shaders, textures, vertex formats,
     // materials, fonts. Scene resources must already have been destroyed.
     constexpr unsigned order[] = {3,0,1,2,4,5};

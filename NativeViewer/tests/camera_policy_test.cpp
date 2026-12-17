@@ -1,4 +1,5 @@
 #include "camera_controller.h"
+#include "model_visibility.h"
 #include "rail_preview_course.h"
 #include <algorithm>
 #include <cassert>
@@ -8,6 +9,21 @@
 using namespace native_viewer;
 bool near(float a,float b){return std::abs(a-b)<.001f;}
 int main(){
+ const std::array<float,16> placed{0,0,-2,0, 0,1,0,0, -3,0,0,0, 10,20,30,1};
+ const auto bounds=placed_bounds({{-1,-2,-3},{2,3,4}},placed);
+ assert(near(bounds.minimum.x,-2.05f)&&near(bounds.maximum.x,19.05f));
+ assert(near(bounds.minimum.z,25.95f)&&near(bounds.maximum.z,32.05f));
+ const float clip[]{1,0,0,0, 0,1,0,0, 0,0,1,0, -10,0,0,1};
+ assert(shadow_intersects({{8,-3,200},{9,0,201}},clip));
+ assert(!shadow_intersects({{8,-3,200},{8.9f,0,201}},clip));
+ assert(!shadow_intersects({{9,2,0},{11,3,1}},clip));
+ assert(model_pass_enabled(ModelShaderProfile::Sleeper,false,-1));
+ assert(!model_pass_enabled(ModelShaderProfile::Sleeper,true,-1));
+ assert(!model_pass_enabled(ModelShaderProfile::Sleeper,false,0));
+ assert(model_pass_enabled(ModelShaderProfile::Infrastructure,false,2));
+ assert(!model_pass_enabled(ModelShaderProfile::Infrastructure,false,3));
+ assert(!model_pass_enabled(ModelShaderProfile::Vehicle,false,3));
+ assert(model_pass_enabled(ModelShaderProfile::Generic,false,3));
  // The vertical lens is part of camera state and survives manual movement,
  // orbit reconstruction, editor poses and framing changes.
  CameraController variable_fov;

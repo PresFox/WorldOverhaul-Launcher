@@ -24,7 +24,7 @@ public:
                     std::uint32_t width, std::uint32_t height);
     void shutdown() noexcept;
     void begin_frame(std::uint32_t clear_color = 0xff8099b3);
-    void end_frame();
+    void end_frame(bool realtime_scene=false);
     // Save the completed backbuffer as lossless RGB before presentation.
     void capture_frame(const std::filesystem::path& filename, ID3D11Resource* device_resource);
     void* middlepoint() const noexcept;

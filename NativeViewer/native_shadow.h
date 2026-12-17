@@ -29,6 +29,7 @@ public:
     // render existing model/forest geometry after begin_cascade(index).
     void begin();
     void begin_cascade(unsigned index);
+    const float* cascade_matrix(unsigned index) const;
     void set_caster_node(void* node);
     void end() noexcept;
     // Select the receiving shader first. Terrain/roads use slot3 and bias .1;

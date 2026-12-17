@@ -125,8 +125,16 @@ struct RoadLayer::Impl {
     std::filesystem::path staging_directory;
     const EnhancedVisuals& visuals;
     std::vector<RoadPreviewLayer> layers;
-    struct Resource { alignas(16) std::array<std::byte,0x58> buffer{}; bool constructed{}; void* material{}; unsigned triangles{}; };
+    struct Resource {
+        alignas(16) std::array<std::byte,0x58> buffer{};
+        bool constructed{};
+        void* material{};
+        unsigned triangles{};
+        ModelBounds bounds{};
+        float bias_scale{1.f};
+    };
     std::vector<std::unique_ptr<Resource>> resources;
+    std::array<std::vector<std::size_t>,6> visible_layers;
     std::map<std::filesystem::path,void*> guide_materials;
     void* format{}; void* shader{}; void* empty_shadow{}; void* noise{};
     std::vector<std::filesystem::path> material_copies;
@@ -199,10 +207,13 @@ struct RoadLayer::Impl {
         const int status=slot<int(*)(void*,const char*,int,int,unsigned,unsigned)>(t,0x10)(t,filename.c_str(),0,0,1,0);
         if(status!=0&&status!=3)throw std::runtime_error("Cannot load road texture");return t;
     }
+    static bool immutable_guide(const RoadPreviewLayer& layer){
+        return layer.material_is_texture&&layer.id.starts_with("building-editor-");
+    }
     void* make_material(const RoadPreviewLayer& layer, SheetLoad* sheet = nullptr) {
         // The building editor writes each colour/decal to its own immutable texture file.
         // A dragged guide needs a new vertex buffer but can continue using its C3D material.
-        const bool immutable = layer.material_is_texture && layer.id.starts_with("building-editor-");
+        const bool immutable = immutable_guide(layer);
         if (immutable) {
             auto existing = guide_materials.find(layer.material_path);
             if (existing != guide_materials.end()) return existing->second;
@@ -239,14 +250,22 @@ struct RoadLayer::Impl {
         if (immutable) guide_materials.emplace(layer.material_path, material);
         return material;
     }
-    std::unique_ptr<Resource> prepare(const RoadPreviewLayer& layer, void* loaded_material = nullptr){
+    std::unique_ptr<Resource> prepare(const RoadPreviewLayer& layer, void* material){
         auto r=std::make_unique<Resource>();
         try {
-            r->material=loaded_material ? loaded_material : make_material(layer);
+            r->material=material;
+            const auto& first=layer.vertices.at(layer.indices.front());
+            r->bounds.minimum=r->bounds.maximum={first.x,first.y,first.z};
+            auto& lo=r->bounds.minimum;
+            auto& hi=r->bounds.maximum;
             std::vector<Vertex> vertices;vertices.reserve(layer.indices.size());
             // The WorldOverhaul road shader derives its normal-map axes from these UVs.
             // A half turn reverses both axes, matching Infrastructure's baked slot-2 R/G inversion.
             for(auto index:layer.indices){const auto& v=layer.vertices.at(index);float u=layer.native_uv?v.u:v.v,w=layer.native_uv?v.v:v.u;
+                lo={std::min(lo.x,v.x),std::min(lo.y,v.y),std::min(lo.z,v.z)};
+                hi={std::max(hi.x,v.x),std::max(hi.y,v.y),std::max(hi.z,v.z)};
+                if(layer.shader_profile==SurfaceShaderProfile::Wire)
+                    r->bias_scale=std::max({r->bias_scale,std::abs(v.normal_x),std::abs(v.normal_y),std::abs(v.normal_z)});
                 if(layer.texture_rotation_degrees==90){const float old=u;u=w;w=1-old;}
                 else if(layer.texture_rotation_degrees==180){u=1-u;w=1-w;}
                 else if(layer.texture_rotation_degrees==270){const float old=u;u=1-w;w=old;}
@@ -259,6 +278,28 @@ struct RoadLayer::Impl {
             std::memcpy(mapped,vertices.data(),vertices.size()*sizeof(Vertex));slot<void(*)(void*)>(r->buffer.data(),16)(r->buffer.data());
             r->triangles=static_cast<unsigned>(vertices.size()/3);return r;
         }catch(...){std::vector<std::unique_ptr<Resource>> failed;failed.push_back(std::move(r));release(failed);throw;}
+    }
+    // Track pieces share the same small set of materials. Scope this cache to
+    // one upload. Sheet overrides and immutable editor guides keep their owners.
+    std::vector<std::unique_ptr<Resource>> prepare_layers(const std::vector<RoadPreviewLayer>& input,
+            const std::map<std::filesystem::path,void*>& loaded){
+        std::map<std::pair<std::filesystem::path,bool>,void*> materials;
+        std::vector<std::unique_ptr<Resource>> result;
+        result.reserve(input.size());
+        try {
+            for(const auto& layer:input){
+                const auto found=loaded.find(layer.material_path);
+                void* material=found!=loaded.end()?found->second:nullptr;
+                if(!material&&immutable_guide(layer))material=make_material(layer);
+                if(!material){
+                    auto& shared=materials[{layer.material_path,layer.material_is_texture}];
+                    if(!shared)shared=make_material(layer);
+                    material=shared;
+                }
+                result.push_back(prepare(layer,material));
+            }
+        }catch(...){release(result);throw;}
+        return result;
     }
 };
 RoadLayer::RoadLayer(const std::filesystem::path& staging_directory, const EnhancedVisuals& visuals)
@@ -316,7 +357,7 @@ void RoadLayer::initialize(EngineHost& host){
         }
         s.fn<void*(*)(void*)>("??0C3D_NODE@@QEAA@XZ")(s.node.data());const SceneVector zero{},one{1,1,1};
         s.fn<void(*)(void*,const SceneVector*,const SceneVector*,const SceneVector*)>("?CreateFromPositionRotationScale@C3D_NODE@@QEAAXVC3DVECTOR3@@00@Z")(s.node.data(),&zero,&zero,&one);
-        for(const auto& layer:s.layers)s.resources.push_back(s.prepare(layer));
+        s.resources=s.prepare_layers(s.layers,{});
     }catch(...){shutdown();throw;}
 }
 void RoadLayer::shutdown() noexcept {auto& s=*impl_;if(s.host)s.release(s.resources);s.host=nullptr;s.format=s.shader=s.empty_shadow=s.noise=nullptr;for(const auto& p:s.material_copies){std::error_code ec;std::filesystem::remove(p,ec);}s.material_copies.clear();s.staged_textures.clear();s.guide_materials.clear();}
@@ -336,12 +377,7 @@ void RoadLayer::replace(const std::vector<RoadPreviewLayer>& layers,
         }
     }
     auto copy=layers;auto& s=*impl_;std::vector<std::unique_ptr<Impl::Resource>> prepared;
-    try {
-        if (s.host) for (const auto& layer : layers) {
-            const auto found = loaded_materials.find(layer.material_path);
-            prepared.push_back(s.prepare(layer, found == loaded_materials.end() ? nullptr : found->second));
-        }
-    } catch (...) { s.release(prepared); throw; }
+    if(s.host)prepared=s.prepare_layers(layers,loaded_materials);
     if(s.host)s.release(s.resources);s.resources=std::move(prepared);s.layers=std::move(copy);
 }
 void RoadLayer::clear(){replace({});}
@@ -353,13 +389,37 @@ void RoadLayer::draw_pass(bool before_structures,NativeShadow* shadows,TerrainSc
     auto& s=*impl_;if(!s.host||s.resources.empty())return;
     auto mp=s.host->middlepoint();
     const bool winter=scene&&scene->season()==SceneSeason::Winter;
+    auto* camera=scene?scene->native_camera():nullptr;
+    // C3D_CAMERA::FrustumBox returns zero only for a fully disjoint C3DBBOX.
+    static_assert(sizeof(ModelBounds)==6*sizeof(float));
+    const auto test_box=camera?s.fn<int(*)(void*,const ModelBounds*)>("?FrustumBox@C3D_CAMERA@@QEAAHPEBVC3DBBOX@@@Z"):nullptr;
+    // The road shader moves vertices vertically (wires along their normals)
+    // by projected depth / DistanceYOffset. Cover even the far plane bias.
+    const float max_bias=camera?scene->far_clip()/10400.f+.1f:0.f;
+    const bool moving=scene&&scene->has_vehicle_motion();
     // Stable input order inside each native pass preserves layered road paint.
     // Biased roads precede structural meshes; bridge decks/ballast follow them.
-    for(int order=0;order<=5;++order){
-    auto first=s.layers.size();
-    for(std::size_t i=0;i<s.layers.size();++i){const auto policy=surface_shader_policy(s.layers[i].shader_profile);if(policy.before_structures==before_structures&&policy.order==order){first=i;break;}}
-    if(first==s.layers.size())continue;
-    const auto profile=s.layers[first].shader_profile;const auto policy=surface_shader_policy(profile);
+    for(auto& list:s.visible_layers)list.clear();
+    for(std::size_t i=0;i<s.resources.size();++i){
+        const auto& layer=s.layers[i];
+        const auto policy=surface_shader_policy(layer.shader_profile);
+        if(policy.before_structures!=before_structures||(moving&&layer.id.starts_with("road_direction_lane_")))continue;
+        if(test_box){
+            const auto& r=*s.resources[i];
+            const auto& lo=r.bounds.minimum;
+            const auto& hi=r.bounds.maximum;
+            const float pad=max_bias*r.bias_scale;
+            const ModelBounds box{{lo.x-pad,lo.y-pad,lo.z-pad},{hi.x+pad,hi.y+pad,hi.z+pad}};
+            if(!test_box(camera,&box))continue;
+        }
+        s.visible_layers[policy.order].push_back(i);
+    }
+    const auto use_buffer=s.fn<void(*)(void*,unsigned,unsigned,int)>("?UseForRendering@C3DAPI_D3D11_BUFFER@@UEAAXIIH@Z");
+    const auto use_material=s.fn<void(*)(void*,void*,bool,bool,int,float)>("?UseThisMaterial@C3D_MATERIAL@@QEAAXPEAVC3DAPI_SHADERS@@_N1HM@Z");
+    const auto draw_triangles=s.fn<void(*)(void*,int,unsigned,unsigned,int)>("?DrawPrimitive@C3DAPI_D3D11_DEVICE@@UEAAXW4_C3D_PRIMITIVE_TYPE@@IIH@Z");
+    for(const auto& visible:s.visible_layers){
+    if(visible.empty())continue;
+    const auto profile=s.layers[visible.front()].shader_profile;const auto policy=surface_shader_policy(profile);
     s.fn<void(*)(void*,void*,const char*)>("?RenderingSetShaderPair@C3D_MIDDLEPOINT@@QEAAXPEAVC3DAPI_SHADERS@@PEBD@Z")(mp,s.shader,surface_shader_technique(profile,winter));
     s.fn<void(*)(void*)>("?RenderingSetLightingConstants@C3D_MIDDLEPOINT@@QEAAXXZ")(mp);
     for(unsigned texture_slot:{3u,4u})slot<void(*)(void*,unsigned,void*)>(s.empty_shadow,0x70)(s.empty_shadow,texture_slot,s.shader);
@@ -381,15 +441,13 @@ void RoadLayer::draw_pass(bool before_structures,NativeShadow* shadows,TerrainSc
     s.fn<void(*)(void*,int)>("?UseThisVertexFormat@C3DAPI_D3D11_VERTFORMAT@@UEAAXH@Z")(s.format,-1);
     auto passes=slot<unsigned(*)(void*)>(s.shader,0x30)(s.shader);
     for(unsigned p=0;p<passes;++p){slot<void(*)(void*,unsigned,int)>(s.shader,0x40)(s.shader,p,-1);
-        for(std::size_t i=0;i<s.resources.size();++i){
-            const auto candidate=surface_shader_policy(s.layers[i].shader_profile);if(candidate.before_structures!=before_structures||candidate.order!=order)continue;
-            if(scene&&scene->has_vehicle_motion()&&s.layers[i].id.starts_with("road_direction_lane_"))continue;
+        for(const auto i:visible){
             const auto& r=s.resources[i];
-            s.fn<void(*)(void*,unsigned,unsigned,int)>("?UseForRendering@C3DAPI_D3D11_BUFFER@@UEAAXIIH@Z")(r->buffer.data(),0,sizeof(Vertex),-1);
-            s.fn<void(*)(void*,void*,bool,bool,int,float)>("?UseThisMaterial@C3D_MATERIAL@@QEAAXPEAVC3DAPI_SHADERS@@_N1HM@Z")(r->material,s.shader,true,false,0,-1);
+            use_buffer(r->buffer.data(),0,sizeof(Vertex),-1);
+            use_material(r->material,s.shader,true,false,0,-1);
             // Native road draw 14058ACE0 calls ShaderUploadChanges (+0x28) before draw.
             slot<void(*)(void*,int)>(s.shader,0x28)(s.shader,-1);
-            s.fn<void(*)(void*,int,unsigned,unsigned,int)>("?DrawPrimitive@C3DAPI_D3D11_DEVICE@@UEAAXW4_C3D_PRIMITIVE_TYPE@@IIH@Z")(*static_cast<void**>(mp),1,0,r->triangles,-1);
+            draw_triangles(*static_cast<void**>(mp),1,0,r->triangles,-1);
         }slot<void(*)(void*)>(s.shader,0x48)(s.shader);
     }slot<void(*)(void*)>(s.shader,0x38)(s.shader);
     }

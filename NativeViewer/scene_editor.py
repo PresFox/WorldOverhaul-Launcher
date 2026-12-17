@@ -74,6 +74,9 @@ class Preview:
             send("setInput", enabled=True)
             if camera:
                 send("setCamera", **camera)
+            # Use a finer real-time clock for smooth motion on fast displays.
+            # The separate offline film renderer chooses its own time base.
+            send("setPlaybackClock", fps=120)
             send("play")
             if visible:
                 send("setVisible", visible=True)

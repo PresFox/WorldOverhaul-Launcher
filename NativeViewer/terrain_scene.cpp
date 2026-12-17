@@ -21,6 +21,7 @@
 #include "scene_vegetation.h"
 #include "scene_camera.h"
 #include "scene_geometry_budget.h"
+#include "model_visibility.h"
 #include "billboard_layer.h"
 #include "vehicle_trainset.h"
 #include "preview_running_gear.h"
@@ -198,8 +199,44 @@ struct TerrainScene::Impl {
         ModelBounds bounds{};
         void* night_material{};
         void* night_mesh{};
+        Storage<0xc0> node;
+        ModelBounds world{};
+        void* format{};
+        bool mirrored() const { return state.mirror_x&&!resource.mirror_baked; }
+        void* material(SceneSeason season) const {
+            const auto seasonal=seasonal_materials[static_cast<std::size_t>(season)];
+            return seasonal?seasonal:resource.base_material;
+        }
     };
     std::vector<ModelInstance> instances;
+    std::vector<ModelInstance*> visible_models;
+    struct MeshApi {
+        Ctor construct{};
+        void (*transform)(void*,const float*,bool,bool,bool,const Vec3*){};
+        void* (*format)(void*){};
+        int (*test_box)(void*,const ModelBounds*){};
+        float (*depth)(void*,const Vec3*){};
+        Pair bind{}, begin{};
+        Void end{};
+        bool (*batch_enabled)(void*){};
+        void (*node)(void*,void*,bool,bool,bool,float){};
+        void (*reflection_node)(void*,void*,bool,bool){};
+        void (*render)(void*,int,bool,bool,int,int,void*,bool,void*,unsigned,unsigned,void*,unsigned,unsigned,float){};
+        void initialize(EngineHost& host) {
+            construct=host.resolve<Ctor>("??0C3D_NODE@@QEAA@XZ");
+            transform=host.resolve<decltype(transform)>("?CreateFromMatrix@C3D_NODE@@QEAAXVC3DMATRIX@@_N11VC3DVECTOR3@@@Z");
+            format=host.resolve<decltype(format)>("?GetVertFormat@C3D_MESH@@QEAAPEAVC3DAPI_VERTFORMAT@@XZ");
+            test_box=host.resolve<decltype(test_box)>("?FrustumBox@C3D_CAMERA@@QEAAHPEBVC3DBBOX@@@Z");
+            depth=host.resolve<decltype(depth)>("?GetZDistance@C3D_CAMERA@@QEAAMPEAVC3DVECTOR3@@@Z");
+            bind=host.resolve<Pair>("?SetMaterial@C3D_MESH@@QEAAXPEAVC3D_MATERIAL@@@Z");
+            begin=host.resolve<Pair>("?BeginMeshBatchRender@C3D_MIDDLEPOINT@@QEAAXPEAVC3DAPI_VERTFORMAT@@@Z");
+            end=host.resolve<Void>("?EndMeshBatchRender@C3D_MIDDLEPOINT@@QEAAXXZ");
+            batch_enabled=host.resolve<decltype(batch_enabled)>("?IsMeshBatchEnabled@C3D_MIDDLEPOINT@@QEAA_NXZ");
+            node=host.resolve<decltype(node)>("?RenderingSetNode@C3D_MIDDLEPOINT@@QEAAXPEAVC3D_NODE@@_N11M@Z");
+            reflection_node=host.resolve<decltype(reflection_node)>("?RenderingSetNodeReflection@C3D_MIDDLEPOINT@@QEAAXPEAVC3D_NODE@@_N1@Z");
+            render=host.resolve<decltype(render)>("?Render@C3D_MESH@@QEAAXH_N0HHPEAVC3DAPI_SHADERS@@0PEAVC3DAPI_BUFFER@@II2IIM@Z");
+        }
+    } mesh_api;
     void* model_material{};
     struct FixtureMesh {
         ModelResource resource;
@@ -221,6 +258,14 @@ struct TerrainScene::Impl {
         const auto scale=mul(p.axis_scale,p.scale);
         const auto x=rotate({mirrored?-scale.x:scale.x,0,0},p.rotation),y=rotate({0,scale.y,0},p.rotation),z=rotate({0,0,scale.z},p.rotation);
         return {x.x,x.y,x.z,0,y.x,y.y,y.z,0,z.x,z.y,z.z,0,p.position.x,p.position.y,p.position.z,1};
+    }
+    void prepare_instance(ModelInstance& instance) {
+        alignas(16) const auto matrix=instance_matrix(instance);
+        const Vec3 zero{};
+        mesh_api.construct(instance.node);
+        mesh_api.transform(instance.node,matrix.data(),true,true,true,&zero);
+        instance.world=placed_bounds(instance.bounds,matrix);
+        instance.format=mesh_api.format(instance.resource.mesh);
     }
     std::map<std::string,FixtureAnchor> fixture_anchors(std::string_view prefix) const {
         std::map<std::string,FixtureAnchor> anchors;
@@ -506,7 +551,7 @@ struct TerrainScene::Impl {
         fn<void(*)(void*,const char*,float)>("?ShaderSetFloat@C3D_MIDDLEPOINT@@QEAAXPEBDM@Z")(host->middlepoint(),parameter("g_fSnowAmount"),season==SceneSeason::Winter?1.f:0.f);
     }
     void draw_mesh(void* mesh,void* transform,ModelShaderProfile profile,bool caster=false,bool mirrored=false,bool reflection=false,int part=-1,
-                   const float* windows=nullptr){
+                   const float* windows=nullptr,std::span<ModelInstance*> batch={}){
         if(!mesh)return;
         const bool receives=environment.shadows&&!underground_enabled&&shadows.ready();
         auto effect=profile==ModelShaderProfile::Generic?model_shader:infrastructure_shader;
@@ -541,15 +586,22 @@ struct TerrainScene::Impl {
         }else {
             technique=receives?(mirrored?"BumpMirrorWShadow":"BumpWShadow"):(mirrored?"BumpMirror":"Bump");
         }
-        shader(effect,technique,roadside&&!caster);
-        if(reflection) {
-            fn<void(*)(void*,void*,bool,bool)>("?RenderingSetNodeReflection@C3D_MIDDLEPOINT@@QEAAXPEAVC3D_NODE@@_N1@Z")(host->middlepoint(),transform,true,false);
-        }else fn<void(*)(void*,void*,bool,bool,bool,float)>("?RenderingSetNode@C3D_MIDDLEPOINT@@QEAAXPEAVC3D_NODE@@_N11M@Z")(host->middlepoint(),transform,!caster,!roadside||shadow_receiver||winter,false,0);
+        const bool sleeper=profile==ModelShaderProfile::Sleeper;
+        shader(effect,technique,(roadside||sleeper)&&!caster);
+        auto* mp=host->middlepoint();
+        const auto place=[&](void* node){
+            if(reflection)mesh_api.reflection_node(mp,node,true,false);
+            else if(caster){
+                if(batch.empty())mesh_api.node(mp,node,false,!roadside||shadow_receiver||winter,false,0);
+                shadows.set_caster_node(node);
+            }
+            else mesh_api.node(mp,node,true,!roadside||shadow_receiver||winter,false,0);
+        };
+        if(batch.empty())place(transform);
         if(reflection) {
             // Ordinary models use BumpRefl; vehicles retain opaque window
             // shading. Neither receives main-pass shadows or winter overlays.
-        }else if(caster)shadows.set_caster_node(transform);
-        else {
+        }else if(!caster){
             if(shadow_receiver)shadows.bind_receiver(effect,6,(profile==ModelShaderProfile::Sleeper||roadside||vehicle)?.45f:.15f);
             if(winter)bind_winter_inputs(effect);
             if(profile==ModelShaderProfile::Sleeper) {
@@ -594,14 +646,29 @@ struct TerrainScene::Impl {
                 virtual_call<void(*)(void*,unsigned,void*)>(vehicle_environment,0x70)(vehicle_environment,7,effect);
                 virtual_call<void(*)(void*,unsigned,void*)>(vehicle_glass,0x70)(vehicle_glass,8,effect);
             }
-            fn<void(*)(void*,int,bool,bool,int,int,void*,bool,void*,unsigned,unsigned,void*,unsigned,unsigned,float)>("?Render@C3D_MESH@@QEAAXH_N0HHPEAVC3DAPI_SHADERS@@0PEAVC3DAPI_BUFFER@@II2IIM@Z")(mesh,0,!(roadside&&caster),false,part,-1,nullptr,true,nullptr,0,0,nullptr,0,0,-1);
+            if(batch.empty()){
+                mesh_api.render(mesh,0,!(roadside&&caster),false,part,-1,nullptr,true,nullptr,0,0,nullptr,0,0,-1);
+            }else{
+                // Native 1405AE140. One vertex format and technique per batch.
+                // C3D flushes its own 64-entry buffer and retains submission order.
+                mesh_api.begin(mp,batch.front()->format);
+                const bool textures_only=sleeper&&!mesh_api.batch_enabled(mp);
+                const bool use_material=!caster||mirrored;
+                for(auto* item:batch){
+                    const auto model=item->resource.mesh;
+                    if(use_material)mesh_api.bind(model,item->material(season));
+                    place(item->node);
+                    mesh_api.render(model,0,use_material,textures_only,item->state.mesh_part,-1,nullptr,true,nullptr,0,0,nullptr,0,0,-1);
+                }
+                mesh_api.end(mp);
+            }
             virtual_call<Void>(effect,0x48)(effect);
         }virtual_call<Void>(effect,0x38)(effect);
     }
-    void draw_model(bool caster=false,bool structures=false,bool reflection=false,bool footpath_icon=false,std::string_view instance_prefix={}){
+    void draw_model(bool caster=false,bool structures=false,bool reflection=false,bool footpath_icon=false,std::string_view instance_prefix={},int cascade=-1,void* reflected_camera=nullptr){
         const auto selected=[&](ModelShaderProfile profile){
-            // EmitCloned stages roadside models to 0x101 and shadow bucket 0x104 only.
-            if(reflection)return profile!=ModelShaderProfile::Roadside;
+            if(!model_pass_enabled(profile,reflection,cascade))return false;
+            if(reflection)return true;
             return caster||(profile==ModelShaderProfile::Infrastructure||profile==ModelShaderProfile::Roadside||profile==ModelShaderProfile::Vehicle)==structures;
         };
         if(instance_prefix.empty()&&model&&selected(model_profile)){
@@ -617,7 +684,8 @@ struct TerrainScene::Impl {
                 draw_mesh(model,placed,model_profile,caster,false,reflection,part.index);
             }
         }
-        if(selected(ModelShaderProfile::Vehicle) && !fixture_frame.draws.empty()){
+        // Fixtures belong to buildings, including in the fourth cascade.
+        if((cascade==3||selected(ModelShaderProfile::Vehicle)) && !fixture_frame.draws.empty()){
             Storage<0xc0> placed;
             fn<Ctor>("??0C3D_NODE@@QEAA@XZ")(placed);
             const Vec3 zero{};
@@ -650,33 +718,59 @@ struct TerrainScene::Impl {
         if(!caster&&!reflection&&!structures&&!underground_enabled)
             fn<void*(*)(void*,void*,const char*)>("?CustomVectorGet@C3D_LIGHTING@@QEAA?AVC3DVECTOR4@@PEBD@Z")(lighting,&windows,"EMISSIVE_Window");
         const bool illuminated=windows[0]>0||windows[1]>0||windows[2]>0;
-        for(const auto& instance:instances){
-            if(motion&&instance.state.static_vehicle)continue;
-            if(!selected(instance.state.shader_profile)||!instance.state.id.starts_with(instance_prefix))continue;
-            if(footpath_icon&&instance.state.id.starts_with("road_traffic_"))continue;
-            Storage<0xc0> transformed;
-            fn<Ctor>("??0C3D_NODE@@QEAA@XZ")(transformed);
+        const auto light=caster?shadows.cascade_matrix(cascade):nullptr;
+        auto* eye=reflection?reflected_camera:static_cast<void*>(camera);
+        visible_models.clear();
+        for(auto& instance:instances){
             const auto& p=instance.state;
-            const bool node_mirrored=p.mirror_x&&!instance.resource.mirror_baked;
-            alignas(16) const auto matrix=instance_matrix(instance);
-            const Vec3 zero{};
-            fn<void(*)(void*,const float*,bool,bool,bool,const Vec3*)>("?CreateFromMatrix@C3D_NODE@@QEAAXVC3DMATRIX@@_N11VC3DVECTOR3@@@Z")(transformed,matrix.data(),true,true,true,&zero);
-            // The C3D material is mesh-wide, not node-owned. Bind for every draw
-            // so shared mesh instances can use independent material sets safely.
-            const auto seasonal=instance.seasonal_materials[static_cast<std::size_t>(season)];
-            const auto bind=fn<Pair>("?SetMaterial@C3D_MESH@@QEAAXPEAVC3D_MATERIAL@@@Z");
-            const auto base=seasonal?seasonal:instance.resource.base_material;
+            if(!selected(p.shader_profile)||(motion&&p.static_vehicle))continue;
+            if(p.shader_profile==ModelShaderProfile::Sleeper &&
+               mesh_api.depth(camera,&p.position)>sleeper_queue_depth)continue;
+            if(!p.id.starts_with(instance_prefix)||(footpath_icon&&p.id.starts_with("road_traffic_")))continue;
+            if(light){
+                if(!shadow_intersects(instance.world,light))continue;
+            }else if(!instance.night_mesh&&!mesh_api.test_box(eye,&instance.world))continue;
+            visible_models.push_back(&instance);
+        }
+        // The native batch writes default_perpixel2's 256-byte constant layout.
+        // Keep building, emissive and vehicle shaders on their own bindings.
+        // Split on changes of vertex format or winding without reordering draws.
+        const auto eligible=[](const ModelInstance& item){
+            const auto profile=item.state.shader_profile;
+            return item.format && (profile==ModelShaderProfile::Sleeper ||
+                   profile==ModelShaderProfile::Infrastructure || profile==ModelShaderProfile::Roadside);
+        };
+        for(std::size_t i=0;i<visible_models.size();){
+            auto& instance=*visible_models[i];
+            const auto& p=instance.state;
+            const bool node_mirrored=instance.mirrored();
+            if(eligible(instance)){
+                std::size_t end=i+1;
+                while(end<visible_models.size()){
+                    const auto& next=*visible_models[end];
+                    if(next.format!=instance.format||next.state.shader_profile!=p.shader_profile||
+                       next.mirrored()!=node_mirrored||!eligible(next))break;
+                    ++end;
+                }
+                draw_mesh(instance.resource.mesh,instance.node,p.shader_profile,caster,node_mirrored,reflection,
+                          p.mesh_part,nullptr,{visible_models.data()+i,end-i});
+                i=end;
+                continue;
+            }
+            ++i;
+            const auto bind=mesh_api.bind;
+            const auto base=instance.material(season);
             const bool lit=illuminated&&instance.night_material;
             if(!lit||instance.night_mesh) {
                 bind(instance.resource.mesh,base);
-                draw_mesh(instance.resource.mesh,transformed,p.shader_profile,caster,node_mirrored,reflection,p.mesh_part);
+                draw_mesh(instance.resource.mesh,instance.node,p.shader_profile,caster,node_mirrored,reflection,p.mesh_part);
             }
             if(lit) {
                 // A separate window mesh overlays the building. A same-mesh
                 // skin replaces the daytime draw and must restore its material.
                 const auto mesh=instance.night_mesh?instance.night_mesh:instance.resource.mesh;
                 bind(mesh,instance.night_material);
-                draw_mesh(mesh,transformed,p.shader_profile,false,node_mirrored,false,p.mesh_part,windows.data());
+                draw_mesh(mesh,instance.node,p.shader_profile,false,node_mirrored,false,p.mesh_part,windows.data());
                 if(!instance.night_mesh)bind(mesh,base);
             }
         }
@@ -909,6 +1003,7 @@ void TerrainScene::initialize(EngineHost& host){
     // 14058ACE0 uses the decal/cascade pass for roadside nodes only at detail 4.
     s.roadside_cascades = graphics.shadow_detail == 4;
     s.host=&host;
+    s.mesh_api.initialize(host);
     s.fn<Ctor>("??0C3D_CAMERA@@QEAA@XZ")(s.camera);
     s.fn<Ctor>("??0C3D_TIMER@@QEAA@XZ")(s.timer);
     s.frame_timer_started=false;
@@ -1465,7 +1560,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
             // its position/direction. Keep the regular visibility list and let
             // native terrain.Render apply the reflection frustum, as the game does.
             s.draw_terrain(reflected_camera,true);
-            s.draw_model(false,false,true,footpath_icon,instance_prefix);
+            s.draw_model(false,false,true,footpath_icon,instance_prefix,-1,reflected_camera);
         },[&]{s.draw_terrain(nullptr,true,true);});
         // NativeWater retains the regular camera and restores the render target.
         s.bind_lighting(s.lighting);
@@ -1478,7 +1573,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         try{
             for(unsigned cascade=0;cascade<4;++cascade){
                 s.shadows.begin_cascade(cascade);
-                s.draw_model(true,false,false,footpath_icon,instance_prefix);
+                s.draw_model(true,false,false,footpath_icon,instance_prefix,static_cast<int>(cascade));
                 if(draw_shadow)draw_shadow(cascade);
             }
         }catch(...){s.shadows.end();throw;}
@@ -1760,6 +1855,7 @@ ModelBounds TerrainScene::place_material_preview_model(const std::filesystem::pa
         terrain_height(0,0)-bounds.minimum.y,-(bounds.minimum.z+bounds.maximum.z)*.5f};
     const auto position=instance.state.position;
     const ModelBounds world{add(bounds.minimum,position),add(bounds.maximum,position)};
+    s.prepare_instance(instance);
     s.instances.assign(1,instance);
     s.lamps_dirty=true;
     return world;
@@ -1817,6 +1913,7 @@ void TerrainScene::replace_model_instances(const std::vector<ModelInstanceState>
         for(std::size_t i=0;i<variants.size();++i)
             if(!p.seasonal_materials[i].empty())variants[i]=s.load_material(p.seasonal_materials[i]);
         candidate.push_back({p,resource,variants,s.selected_bounds(resource,p.mesh_part)});
+        s.prepare_instance(candidate.back());
         if(!p.emissive_material.empty()) {
             auto& target=candidate.back();
             if(p.emissive_model.empty()||p.emissive_model==p.model)

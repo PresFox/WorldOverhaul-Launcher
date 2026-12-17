@@ -154,6 +154,11 @@ void NativeShadow::begin_cascade(unsigned index) {
     s.set_shadow(s.host->middlepoint(),s.shadow.data(),static_cast<int>(index));
     s.cascade_active=true;
 }
+const float* NativeShadow::cascade_matrix(unsigned index) const {
+    auto& s=*impl_;
+    if(!s.rendering||!s.cascade_active||index>=4)throw std::invalid_argument("Invalid native shadow cascade");
+    return static_cast<const float*>(s.get_matrices(s.shadow.data()))+16*index;
+}
 void NativeShadow::set_caster_node(void* node) {
     auto& s=*impl_;
     if(!s.rendering||!s.cascade_active||!node)throw std::runtime_error("Native caster requires an active cascade and node");

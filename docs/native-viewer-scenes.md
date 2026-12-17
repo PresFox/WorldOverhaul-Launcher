@@ -126,6 +126,13 @@ a smaller area. A saved opening view takes priority, followed by any scripted
 camera. The camera and target heights are measured above terrain when you
 place them. Later terrain edits leave their world positions unchanged.
 
+Real-time previews sample motion on a 120 Hz clock and present each
+finished frame without waiting for desktop VSync. This can cause tearing.
+The game's settings and the frame rate chosen for film export stay unchanged.
+To measure actual rendering speed over the control pipe, send `ping` twice
+and divide the change in `renderedFrames` by elapsed seconds. The playback
+clock counts simulation steps and can advance several steps per frame.
+
 **Save** writes an XML scene and a 16-bit PNG beside it. Keep the pair
 together. The editor uses a 513 × 513 elevation grid and resamples imported
 maps to that size. The imported PNG stays intact. Use **Save as** with a new

@@ -1586,7 +1586,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             selected_season=mixed.file.season;
             if(forest)forest->set_season(selected_season);
             scene.set_time_of_day(mixed.file.hour);
-            scene.playback().configure(scene.playback().state().fps);
+            scene.playback().configure(stdio_mode?scene.playback().state().fps:120);
             if(!stdio_mode)scene.playback().play(true);
             scene_grass=std::move(mixed.grass);
             active_scene=std::move(mixed.file);
@@ -1905,7 +1905,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     throw std::runtime_error("id must be a nonnegative integer no greater than 2^53-1");
                 id=candidate;response.set("id",id);response.set("ok",Json::Bool(true));
                 const auto command=request.string_at("command");
-                if(command=="ping")response.set("protocol",Json::Integer(1));
+                if(command=="ping"){
+                    response.set("protocol",Json::Integer(1));
+                    response.set("renderedFrames",Json::Integer(rendered_frames));
+                }
                 else if(command=="setPlaybackClock"||command=="play"||command=="pause"||
                         command=="seek"||command=="step"||command=="resetPlaybackClock"){
                     auto& clock=scene.playback();
@@ -2901,11 +2904,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         engine.capture_frame(capture_frame_path,scene.frame_device_resource());
                     });
                 }
-                engine.end_frame();
+                const auto& clock=scene.playback().state();
+                engine.end_frame(active_scene&&clock.playing&&clock.realtime);
                 ++rendered_frames;if(requested_frames)--requested_frames;
                 if(frame_limit && ++frames>=frame_limit)break;
             }
-            Sleep(hidden?10:1);
+            // A timed wait can cost a complete refresh on a coarse Windows clock.
+            if(!active_scene||!scene.playback().state().playing||!scene.playback().state().realtime)
+                Sleep(hidden?10:1);
+            else if(hidden&&!frame_limit&&!requested_frames)Sleep(10);
+            else if(!hidden&&(IsIconic(window.value)||!IsWindowVisible(window.value)))Sleep(16);
+            else Sleep(0);
         }
         frame_stream.reset();roads->shutdown();if(forest)forest->shutdown();billboards.shutdown();scene.shutdown();engine.shutdown();if(commands)commands->flush();return 0;
     }catch(const std::exception& error){

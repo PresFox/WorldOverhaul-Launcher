@@ -50,6 +50,12 @@ struct ForestLayer::Impl {
     std::vector<TreeInstanceState> states;
     std::map<std::string,std::string> names_by_id;
     SceneSeason season{SceneSeason::Harvest};
+    // The game can keep its native visibility lists for four frames. Reuse
+    // only identical views here so camera cuts and film seeks update at once.
+    std::array<float,16> previous_view{};
+    SceneVector previous_sun{};
+    bool previous_shadows{};
+    unsigned frames_left{};
     template<class F> F fn(const char* name) const { return host->resolve<F>(name); }
     void create_native() {
         auto* terrain=scene->native_terrain(); auto* qt=scene->native_quadtree();
@@ -73,10 +79,13 @@ struct ForestLayer::Impl {
         if(status!=0&&status!=3) throw std::runtime_error("Could not load native forest noise.dds");
         fn<void*(*)(void*)>("??0C3D_FOREST@@QEAA@XZ")(forest.data()); forest_constructed=true;
         fn<void(*)(void*,void*,void*,void*,void*,void*,int,void*,int,void*,float)>("?Initialize@C3D_FOREST@@QEAAXPEAVC3D_MIDDLEPOINT@@PEAVC3D_TERRAIN@@PEAVC3DAPI_SHADERS@@PEAVC3D_BILLBOARD@@PEAVC3D_PATH@@HPEAVC3D_QUADTREE@@HPEAVC3DAPI_TEXTURE@@M@Z")(
-            forest.data(),host->middlepoint(),terrain,shader,billboard.data(),nullptr,0,qt,2,noise,1.f);
+            // World initialization (140005D60) scales each species' BILLBOARDDISTANCE.
+            forest.data(),host->middlepoint(),terrain,shader,billboard.data(),nullptr,0,qt,2,noise,
+            host->graphics_settings().tree_detail==2?2.f:1.2f);
         forest_initialized=true;
     }
     void destroy_native() noexcept {
+        frames_left=0;
         if(!host) return;
         host->world_lights().detach_forest(forest.data());
         try {
@@ -139,6 +148,7 @@ void ForestLayer::set_season(SceneSeason season){
         throw std::invalid_argument("Invalid forest season");
     if(impl_->season!=season && impl_->host && !impl_->states.empty())
         impl_->host->world_lights().set_forest(impl_->forest.data(),season);
+    if(impl_->season!=season)impl_->frames_left=0;
     impl_->season=season;
 }
 void ForestLayer::initialize(EngineHost& host,TerrainScene& scene,const PreparedTreeCatalogue& prepared) {
@@ -173,6 +183,15 @@ void ForestLayer::clear() { replace_instances({}); }
 void ForestLayer::refresh(NativeShadow* shadows) {
     auto& s=*impl_; if(!s.host||!s.scene||!s.scene->native_camera())return;
     auto* qt=s.scene->native_quadtree(); auto* camera=s.scene->native_camera(); if(!qt)return;
+    const bool shadowed=shadows&&shadows->ready();
+    alignas(16) std::array<float,16> view{};
+    s.fn<void*(*)(void*,void*)>("?ViewProjGetMatrix@C3D_CAMERA@@QEAA?AVC3DMATRIX@@XZ")(camera,view.data());
+    const auto sun=s.scene->sun_direction();
+    if(s.frames_left&&s.previous_view==view&&s.previous_shadows==shadowed&&
+       sun.x==s.previous_sun.x&&sun.y==s.previous_sun.y&&sun.z==s.previous_sun.z){
+        --s.frames_left;
+        return;
+    }
     std::uintptr_t begin_address{},end_address{};
     std::memcpy(&begin_address,static_cast<const std::byte*>(qt)+0x2f8,sizeof(begin_address));
     std::memcpy(&end_address,static_cast<const std::byte*>(qt)+0x300,sizeof(end_address));
@@ -184,13 +203,16 @@ void ForestLayer::refresh(NativeShadow* shadows) {
     // Native Refresh uses its fifth argument as the increment in the per-node
     // tree loop. The game passes 1 or 2; zero never advances when a node has trees.
     const auto& graphics=s.host->graphics_settings();
-    const bool shadowed=shadows&&shadows->ready();
     const bool high_model_shadows=shadowed&&graphics.tree_detail==2&&graphics.shadow_detail==4;
     // The final bool selects high-model versus billboard shadow lists. Native
     // game 140008F50 enables it when it also draws high-model shadow casters.
     s.fn<void(*)(void*,void*,void*,std::uint32_t,float,int,bool)>("?Refresh@C3D_FOREST@@QEAAXPEAVC3D_CAMERA@@PEAUENDNODEVISIBLE_LIST@@IMH_N@Z")(
         s.forest.data(),camera,begin,static_cast<std::uint32_t>(span/16),shadowed?shadows->far_distance():1.f,
         graphics.tree_detail==0?2:1,high_model_shadows);
+    s.previous_view=view;
+    s.previous_sun=sun;
+    s.previous_shadows=shadowed;
+    s.frames_left=3;
 }
 void ForestLayer::draw_shadow(unsigned cascade) {
     if(cascade>=4)throw std::invalid_argument("Forest shadow cascade must be 0..3");
