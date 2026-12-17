@@ -183,13 +183,32 @@ def divider_assets(root):
     return assets / asphalt["material"], assets / asphalt["diffuse"]
 
 
-def verify_road_layout(manifest, source, root, *, divided=True):
+def verify_road_lines(layout, enabled):
+    if not enabled:
+        assert "lines" not in layout, layout
+        return
+    lines = layout["lines"]
+    assert len(lines) == 3, lines
+    assert [line["style"] for line in lines] == ["solid", "dashed", "solid"], lines
+    edge = layout["widthMeters"] / 2 - 0.15
+    expected = ((0.15, -edge, 0, 0), (0.15, 0, 3, 6), (0.15, edge, 0, 0))
+    for line, (width, center, stripe, gap) in zip(lines, expected):
+        for key in ("widthMeters", "centerOffsetMeters", "stripeLengthMeters", "gapLengthMeters"):
+            assert math.isfinite(line[key]), (key, line)
+        assert math.isclose(line["widthMeters"], width, abs_tol=1e-5), line
+        assert math.isclose(line["centerOffsetMeters"], center, abs_tol=1e-5), line
+        assert math.isclose(line["stripeLengthMeters"], stripe, abs_tol=1e-5), line
+        assert math.isclose(line["gapLengthMeters"], gap, abs_tol=1e-5), line
+
+
+def verify_road_layout(manifest, source, root, *, divided=True, lines_enabled=False):
     frames = manifest["frames"]
     layout = frames[0]["roadLayout"]
     assert all(frame["roadLayout"] == layout for frame in frames), "Road layout changed between captures"
     half_width = ROAD_HALF_WIDTH if divided else LANE_WIDTH
     assert math.isclose(layout["widthMeters"], 2 * half_width, abs_tol=1e-5), layout
     assert layout["lengthMeters"] == 120, layout
+    verify_road_lines(layout, lines_enabled)
     strips = layout["lanes"]
     kinds = ["lane", "divider", "lane"] if divided else ["lane", "lane"]
     assert [strip["kind"] for strip in strips] == kinds, strips
@@ -213,7 +232,8 @@ def verify_road_layout(manifest, source, root, *, divided=True):
             assert math.isclose(strip[key], value, abs_tol=1e-5), (index, key, strip[key], value)
 
 
-def verify_sheet_metadata(image, poses, source, root, *, divided=True, lights_enabled=True, submaterials=1):
+def verify_sheet_metadata(image, poses, source, root, *, divided=True, lights_enabled=True,
+                          lines_enabled=False, heading_degrees=None, submaterials=1):
     manifest = read_metadata(image)
     assert manifest["schemaVersion"] == 1 and manifest["image"] == image.name, image
     verify_material(manifest["material"], source, submaterials,
@@ -221,13 +241,16 @@ def verify_sheet_metadata(image, poses, source, root, *, divided=True, lights_en
     frames = manifest["frames"]
     assert len(frames) == ROWS * COLUMNS, (image, len(frames))
     if poses == ROAD_POSES:
-        verify_road_layout(manifest, source, root, divided=divided)
+        verify_road_layout(manifest, source, root, divided=divided, lines_enabled=lines_enabled)
     pose_luminance_differences = set()
     for row, phase in enumerate(PHASES):
         for col, pose in enumerate(poses):
             frame = frames[row * COLUMNS + col]
             assert (frame["sheetRow"], frame["sheetColumn"], frame["pose"]) == (row + 1, col, pose), frame
             verify_frame_metadata(frame, phase)
+            if poses == ROAD_POSES and col == 0 and heading_degrees is not None:
+                expected_yaw = math.radians(heading_degrees - 90)
+                assert math.isclose(frame["camera"]["yawRadians"], expected_yaw, abs_tol=1e-4), frame["camera"]
             post = frame["post"]
             if poses == ROAD_POSES:
                 factor = post["adaptedLuminanceMultiplier"]
@@ -396,6 +419,34 @@ def run(viewer, root, output):
     reason = invoke(viewer, ["--surface-sheet", asphalt, "--output", ambiguous, "--game-root", root],
                     work, env, success=False)
     assert "--road" in reason and "--model" in reason and not ambiguous.exists(), reason
+
+    # Explicit profile markings use the native road-line registry while the
+    # adjoining-lane fixture, heading and streetlight omission stay independent.
+    enabled_output = work / "road-lines.png"
+    enabled = invoke(viewer, ["--road", asphalt, "--out", enabled_output.name, "--game-root", root,
+                             "--enable", "lines", "--no-divider", "--no-lights", "--road-heading", "37"],
+                    work, env)
+    verify_sheet_metadata(enabled, ROAD_POSES, asphalt, root, divided=False, lights_enabled=False,
+                          lines_enabled=True, heading_degrees=37)
+
+    for arguments, expected_text in (
+        (["--road", asphalt, "--enable", "--game-root", root], "--enable lines"),
+        (["--road", asphalt, "--enable", "arrows", "--game-root", root], "--enable lines"),
+        (["--model", work / "missing.nmf", asphalt, "--enable", "lines", "--game-root", root],
+         "requires --road"),
+    ):
+        reason = invoke(viewer, arguments, work, env, success=False)
+        assert expected_text in reason, (expected_text, reason)
+
+    # Named comparison mode publishes the same line records to its sheet JSON.
+    comparisons = root / "WorldOverhaul/comparison"
+    comparisons.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="surface-lines-", dir=comparisons) as folder:
+        comparison_sheet = invoke(viewer, ["--road", asphalt, "--name", Path(folder).name, "--game-root", root,
+                                           "--enable", "lines", "--no-divider", "--no-lights",
+                                           "--road-heading", "37"], work, env)
+        verify_sheet_metadata(comparison_sheet, ROAD_POSES, asphalt, root, divided=False, lights_enabled=False,
+                              lines_enabled=True, heading_degrees=37)
     print(f"PASS surface-sheet paths, exit, 3 angles x 4 lighting setups, visible native and external materials\n{first}\n{second}")
 
 

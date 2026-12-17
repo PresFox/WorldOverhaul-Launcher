@@ -1042,7 +1042,7 @@ RoadSheetFixture prepare_road_sheet_fixture(const std::filesystem::path& vfx_roo
     const std::filesystem::path& media_root, const std::wstring& era, float shoulder_offset, int length_meters,
     const RoadSheetOptions& options) {
     RoadSheetFixture fixture;
-    if (!options.include_divider && !options.include_streetlights) return fixture;
+    if (!options.include_divider && !options.include_streetlights && !options.include_lines) return fixture;
     if (length_meters <= 0) throw std::invalid_argument("Sheet road length must be positive.");
     if (!std::isfinite(shoulder_offset) || shoulder_offset <= 0.f)
         throw std::invalid_argument("Sheet streetlights require a positive distance from the road centre.");
@@ -1056,6 +1056,30 @@ RoadSheetFixture prepare_road_sheet_fixture(const std::filesystem::path& vfx_roo
     loader.loadDefinition = &Descriptors::load;
     const auto catalogue = reg::BuildCatalogueAssetRegistry(paths, loader, 1, era);
     if (!catalogue.registry) throw std::runtime_error("Road sheet catalogue unavailable.");
+    if (options.include_lines) {
+        const auto runtime = paths.vfxRoot.parent_path().parent_path();
+        paths.configRoot = runtime / L"config/infrastructure";
+        paths.stateRoot = runtime / L"state";
+        paths.cacheRoot = runtime / L"cache";
+        const auto profiles = reg::BuildInfrastructureRegistry(paths, false, &loader, catalogue.registry);
+        if (!profiles.registry) throw std::runtime_error("Road sheet line profiles unavailable.");
+        const auto add = [&](std::wstring_view name, std::wstring_view style, int side) {
+            for (const auto& record : catalogue.registry->Records()) {
+                if (record.family != L"markings" || record.internalName != name) continue;
+                const auto* line = profiles.registry->FindRoadLine(record.identifier);
+                if (!line || line->style != style || !line->materials.normal) break;
+                const auto& asset = descriptors.find(line->materials.normal);
+                // Match the registry's one-line-width inset at each outside boundary.
+                fixture.lines.push_back({asset.absolutePath, line->style, line->widthMeters,
+                    line->stripeLengthMeters, line->gapLengthMeters, side * (shoulder_offset - line->widthMeters)});
+                return;
+            }
+            throw std::runtime_error("Road sheet requires the " + reg::OfflineUtf8(std::wstring(name)) + " line profile.");
+        };
+        add(L"white_solid", L"SOLID", -1);
+        add(L"white_dashed", L"DASHED", 0);
+        add(L"white_solid", L"SOLID", 1);
+    }
     if (options.include_divider) {
         const reg::CatalogueAssetRecord* asphalt = nullptr;
         for (const auto& candidate : catalogue.registry->Records()) {

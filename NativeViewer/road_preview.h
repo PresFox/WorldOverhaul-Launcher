@@ -164,11 +164,18 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
 struct RoadSheetOptions {
     bool include_divider = true;
     bool include_streetlights = true;
+    bool include_lines = false;
+};
+struct RoadSheetLine {
+    std::filesystem::path texture;
+    std::wstring style;
+    float width, stripe, gap, offset;
 };
 struct RoadSheetFixture {
     // Opposing poles on 20 m centres, relative to the road axis and ground.
     RoadPreviewData streetlights;
     std::filesystem::path divider_material;
+    std::vector<RoadSheetLine> lines;
 };
 RoadSheetFixture prepare_road_sheet_fixture(const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root, const std::wstring& era, float shoulder_offset, int length_meters,

@@ -504,7 +504,8 @@ constexpr auto sheet_usage =
     "or --road <material.mtl> [--out <sheet.png>] or --model <file.nmf> <file.mtl> "
     "[--model-shader vehicle|generic] [--out <sheet.png or folder>] [--game-root <directory>]. "
     "--output is an alias for --out. Both sheets accept --world-lights <file.json>. "
-    "Road sheets accept --road-heading <degrees>, --no-divider for adjoining lanes, and --no-lights to omit streetlights.";
+    "Road sheets accept --road-heading <degrees>, --enable lines for solid edges and a dashed centre, "
+    "--no-divider for adjoining lanes, and --no-lights to omit streetlights.";
 }
 
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
@@ -559,7 +560,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             // The adjacent two-path form is a sheet. The explicit --material
             // option stays on the ordinary model/API path.
             const bool positional_model = arg==L"--model" && has_operand(i+1) && has_operand(i+2);
-            if(arg==L"--surface-sheet" || arg==L"--cube" || is_sheet_output(arg) || arg==L"--name" || arg==L"--road-heading" || arg==L"--no-divider" || arg==L"--no-lights" || road_mtl || positional_model)
+            if(arg==L"--surface-sheet" || arg==L"--cube" || is_sheet_output(arg) || arg==L"--name" || arg==L"--road-heading" || arg==L"--no-divider" || arg==L"--no-lights" || arg==L"--enable" || road_mtl || positional_model)
                 sheet_mode=automatic=hidden=true;
         }
         if(sheet_mode && stdio_mode)throw std::invalid_argument("A material sheet is a standalone command and cannot use --stdio");
@@ -591,6 +592,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     if(end!=value.size()||!std::isfinite(n))throw std::invalid_argument("Invalid vehicle number");
                     vehicle_options.set(key,Json::Number(n));
                 }else vehicle_options.set(key,Json::String({value.begin(),value.end()}));
+                continue;
+            }
+            if(sheet_mode && arg==L"--enable"){
+                if(road_sheet_options.include_lines || !has_operand(i+1) || std::wstring_view(argv[i+1])!=L"lines")
+                    throw std::invalid_argument("Use --enable lines once to add road markings.");
+                ++i;
+                road_sheet_options.include_lines=true;
                 continue;
             }
             if(sheet_mode && arg!=L"--road" && arg!=L"--model" && arg!=L"--model-shader" && !is_sheet_output(arg) && arg!=L"--name" && arg!=L"--road-heading" && arg!=L"--no-divider" && arg!=L"--no-lights" && arg!=L"--game-root" && arg!=L"--hidden" && arg!=L"--world-lights")
@@ -702,6 +710,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 throw std::invalid_argument("--no-lights requires --road <material.mtl>");
             if(!road_sheet_options.include_divider && !road_sheet)
                 throw std::invalid_argument("--no-divider requires --road <material.mtl>");
+            if(road_sheet_options.include_lines && !road_sheet)
+                throw std::invalid_argument("--enable lines requires --road <material.mtl>");
             if(road_sheet_heading && !road_sheet)
                 throw std::invalid_argument("--road-heading requires --road <material.mtl>");
             if(sheet_material.empty())throw std::invalid_argument(sheet_usage);

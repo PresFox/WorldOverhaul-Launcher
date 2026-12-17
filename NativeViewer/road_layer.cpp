@@ -263,6 +263,13 @@ struct RoadLayer::Impl {
 RoadLayer::RoadLayer(const std::filesystem::path& staging_directory, const EnhancedVisuals& visuals)
     : impl_(std::make_unique<Impl>(staging_directory, visuals)) {}
 RoadLayer::~RoadLayer(){shutdown();}
+void* RoadLayer::load_sheet_line(const std::filesystem::path& texture) {
+    if (!impl_->host) throw std::logic_error("Road layer must be initialized to load a marking");
+    RoadPreviewLayer source;
+    source.material_path = texture;
+    source.material_is_texture = true;
+    return impl_->make_material(source);
+}
 SheetMaterial RoadLayer::load_sheet_material(const std::filesystem::path& material, bool model_sheet) {
     // C3D can create a material and texture handle even when decoding failed.
     // A batch capture must report that failure before publishing the sheet.

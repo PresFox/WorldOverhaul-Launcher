@@ -6,6 +6,8 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 
 ## What the viewer owns
 
+- **Road lines.** [Add `--enable lines` to a road sheet](native-viewer-sheets.md) for solid white outside lines and a dashed centre line. The sheet uses the installed marking profiles, including their widths and dash spacing.
+
 - **Raised rail.** [Place monorail and maglev guideways](native-viewer-scenes.md#raise-a-monorail-or-maglev) over roads, buildings and rail lines. Set the beam height and choose support positions. The [example](../NativeViewer/tests/guideway_scene.xml) includes four moving trains and a truck.
 
 - **Films.** [Direct cameras and render a film with sound](native-viewer-scenes.md#render-a-film) from a scene. A camera can zoom, move between keys, aim at a moving vehicle or follow it. Trains can carry separate lists of wagons and use individual acceleration and braking rates.

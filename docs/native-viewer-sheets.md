@@ -28,7 +28,15 @@ $wagon = "$media\trains\russian_vagon_covered"
 
 # Road surface
 & $viewer --road "$media\paths\road1_nolines.mtl" --out "$out\road.png" | Write-Output
+
+# Solid white edges and a dashed centre line
+& $viewer --road "$media\paths\road1_nolines.mtl" --enable lines --out "$out\marked.png" | Write-Output
 ```
+
+Use `--enable lines` with either `--out` or `--name`. It reads the installed
+white solid and dashed markings. The middle line is centred on the divider
+or on the lane seam with `--no-divider`. Omit the switch to see the material
+without added paint. Each marked frame records its profiles in `roadLayout.lines`.
 
 **Check the result.** The viewer prints the completed PNG path and writes a matching
 JSON file. A model sheet has ten day views and one night view. A road sheet has

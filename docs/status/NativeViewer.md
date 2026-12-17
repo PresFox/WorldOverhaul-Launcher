@@ -1,5 +1,16 @@
 # NativeViewer status
 
+## Road sheet markings (17 December 2026)
+
+`--road <material.mtl> --enable lines` draws white catalogue markings through
+the road geometry builder. The outer lines follow both edges. The dashed
+line stays centred with or without the divider. Unmarked sheets keep their
+existing layout and metadata. [Examples](../native-viewer-sheets.md)
+
+Compared native C3D sheets of `road1_nolines.mtl` with and without paint.
+Checked all twelve frame records and inspected daylight plan and oblique
+views. Also checked a 37° heading without divider or lights.
+
 ## Raised monorail and maglev (17 December 2026)
 
 [Guideway guide](../native-viewer-scenes.md#raise-a-monorail-or-maglev) ·

@@ -50,7 +50,8 @@ struct RoadSheetSample {
 
 RoadSheetSample surface_sample(const std::filesystem::path& material, const SheetMaterial& sample,
     const std::filesystem::path& asphalt_path, const SheetMaterial& asphalt, float road_width,
-    const std::filesystem::path& builder_constants, const SheetRoadFrame& frame) {
+    const std::filesystem::path& builder_constants, const SheetRoadFrame& frame,
+    const std::vector<RoadSheetLine>& lines = {}, const std::map<std::filesystem::path, void*>& materials = {}) {
     registry::InfrastructureDefinition definition;
     auto& road = definition.domainData.emplace<registry::RoadDefinitionData>();
     road.layout.totalWidthMeters = road_width;
@@ -74,6 +75,15 @@ RoadSheetSample surface_sample(const std::filesystem::path& material, const Shee
     lane.direction = L"B_TO_A";
     lane.directionValue = registry::LaneDirection::BToA;
     road.layout.lanes.push_back(lane);
+    for (const auto& paint : lines) {
+        auto& line = road.roadLines.emplace_back();
+        line.style = paint.style;
+        line.widthMeters = paint.width;
+        line.stripeLengthMeters = paint.stripe;
+        line.gapLengthMeters = paint.gap;
+        line.centerOffsetMeters = paint.offset;
+        line.materials.normal = static_cast<C3D_MATERIAL*>(materials.at(paint.texture));
+    }
 
     std::vector<probe::RoadProbeSample> samples;
     const auto right = frame.world_point({1, 0, 0});
@@ -95,12 +105,31 @@ RoadSheetSample surface_sample(const std::filesystem::path& material, const Shee
             std::fprintf(stderr, "Builder constants %ls:%zu: %ls\n", issue.file.c_str(), issue.line, issue.message.c_str());
     constants::SetProvider([]() noexcept -> const constants::Table* { return &tuning; }, nullptr);
     struct Reset { ~Reset() { constants::SetProvider(nullptr, nullptr); } } reset;
-    if (!probe::BuildRoadGeometryProbeBatch(definition, samples, batch) || batch.layers.size() != road.layout.lanes.size())
+    if (!probe::BuildRoadGeometryProbeBatch(definition, samples, batch) ||
+        batch.layers.size() != road.layout.lanes.size() + lines.size() || batch.expectedLineLayers != lines.size())
         throw std::runtime_error("Could not generate the road surface sample");
 
     RoadSheetSample result;
     auto strips = updater::Json::Array();
+    auto markings = updater::Json::Array();
     for (auto& ribbon : batch.layers) {
+        if (ribbon.kind == probe::RoadProbeLayerKind::RoadLine) {
+            auto& layer = result.layers.emplace_back();
+            layer.id = "surface-sheet-line-" + std::to_string(ribbon.sourceIndex);
+            layer.material_path = lines.at(ribbon.sourceIndex).texture;
+            layer.material_is_texture = true;
+            layer.road_user_surface = true;
+            layer.indices = std::move(ribbon.indices);
+            layer.set_probe_vertices(ribbon);
+            auto info = updater::Json::Object();
+            info.set("style", updater::Json::String(ribbon.dashed ? "dashed" : "solid"));
+            info.set("widthMeters", updater::Json::Number(ribbon.widthMeters));
+            info.set("centerOffsetMeters", updater::Json::Number(ribbon.centerOffsetMeters));
+            info.set("stripeLengthMeters", updater::Json::Number(ribbon.stripeLengthMeters));
+            info.set("gapLengthMeters", updater::Json::Number(ribbon.gapLengthMeters));
+            markings.push(std::move(info));
+            continue;
+        }
         const bool is_divider = registry::IsDividerLaneKind(road.layout.lanes.at(ribbon.sourceIndex).kind);
         auto& layer = result.layers.emplace_back();
         layer.material_path = is_divider ? asphalt_path : material;
@@ -123,6 +152,7 @@ RoadSheetSample surface_sample(const std::filesystem::path& material, const Shee
         strips.push(std::move(info));
     }
     result.layout.set("lanes", std::move(strips));
+    if (!lines.empty()) result.layout.set("lines", std::move(markings));
     result.layout.set("widthMeters", updater::Json::Number(road_width));
     result.layout.set("lengthMeters", updater::Json::Number(2 * half_length));
     return result;
@@ -216,10 +246,12 @@ updater::Json capture_surface_sheet_road(const std::filesystem::path& material, 
     if (options.include_divider && !std::filesystem::equivalent(material, fixture.divider_material))
         divider_material = roads.load_sheet_material(fixture.divider_material);
     const auto& asphalt = divider_material ? *divider_material : prepared;
-    const auto sample = surface_sample(material, prepared, fixture.divider_material, asphalt, road_width,
-        runtime_root / L"config/infrastructure/builder_constants.ini", frame);
     std::map<std::filesystem::path, void*> materials{{material, prepared.native}};
     if (options.include_divider) materials.emplace(fixture.divider_material, asphalt.native);
+    for (const auto& line : fixture.lines)
+        if (!materials.contains(line.texture)) materials.emplace(line.texture, roads.load_sheet_line(line.texture));
+    const auto sample = surface_sample(material, prepared, fixture.divider_material, asphalt, road_width,
+        runtime_root / L"config/infrastructure/builder_constants.ini", frame, fixture.lines, materials);
     roads.replace(sample.layers, materials);
     // The power supply is available for the whole capture. The managed streetlight
     // draw uses the active native lighting to fade the glow and ground patch.
