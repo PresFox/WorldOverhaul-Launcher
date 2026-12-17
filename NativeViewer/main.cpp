@@ -31,6 +31,7 @@
 #include "terrain_preset.h"
 #include "tree_catalogue.h"
 #include "forest_layer.h"
+#include "forest_limits.h"
 #include "command_server.h"
 #include "orbit_cursor.h"
 #include "time_of_day.h"
@@ -2316,7 +2317,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 else if(command=="replaceTrees"){
                     if(!forest)throw std::runtime_error("Tree catalogue is not enabled; start with --trees or --tree-catalogue");
-                    const auto& values=request.at("trees");if(!values.is_array())throw std::runtime_error("trees must be an array");
+                    const auto& values=request.at("trees");
+                    if(!values.is_array()||values.items().size()>native_viewer::forest_instance_limit)
+                        throw std::runtime_error("trees must be an array of at most "+std::to_string(native_viewer::forest_instance_limit)+" entries");
                     std::vector<native_viewer::TreeInstanceState> candidate;candidate.reserve(values.items().size());
                     for(const auto& value:values.items()){
                         native_viewer::TreeInstanceState tree;tree.id=value.string_at("id");const auto& type=value.at("type");
@@ -2475,8 +2478,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     reset_input();
                 }
                 else if(command=="refreshTrees"){
-                    const auto& values=request.at("trees");if(!values.is_array()||values.items().size()>4096)throw std::runtime_error("trees must be an array of at most 4096 entries");
-                    std::vector<native_viewer::TreeInstanceState> candidate;
+                    const auto& values=request.at("trees");
+                    if(!values.is_array()||values.items().size()>native_viewer::forest_instance_limit)
+                        throw std::runtime_error("trees must be an array of at most "+std::to_string(native_viewer::forest_instance_limit)+" entries");
+                    std::vector<native_viewer::TreeInstanceState> candidate;candidate.reserve(values.items().size());
                     for(const auto& value:values.items()){native_viewer::TreeInstanceState tree;tree.id=value.string_at("id");tree.type=value.string_at("type");tree.position=vector_value(value.at("position"));candidate.push_back(std::move(tree));}
                     const bool preserve=request.find("preserveView")?request.at("preserveView").as_bool():true;
                     const auto previous_path=tree_catalogue_path;

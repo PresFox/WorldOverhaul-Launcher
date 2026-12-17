@@ -20,7 +20,8 @@ _SAMPLES = 513
 _RESOURCE_ATTRIBUTES = {"definition", "renderConfig", "script"}
 _HEIGHT_LIMIT = 500.0
 _ITEM_LIMIT = 512
-TREE_LIMIT = 4096
+TREE_LIMIT = 50_000
+SCENE_XML_LIMIT = 16 * 1024 * 1024
 
 
 def _number(value: float, label: str) -> float:
@@ -28,6 +29,17 @@ def _number(value: float, label: str) -> float:
     if not math.isfinite(result):
         raise ValueError(f"{label} must be a finite number")
     return result
+
+
+def stroke_mask(x, z, start, end, radius):
+    """Include the full circle swept between mouse events, even during a fast drag."""
+    dx, dz = end[0] - start[0], end[1] - start[1]
+    x, z = x - start[0], z - start[1]
+    length2 = dx*dx + dz*dz
+    if length2:
+        t = np.clip((x*dx + z*dz) / length2, 0, 1)
+        x, z = x - dx*t, z - dz*t
+    return x*x + z*z <= radius*radius
 
 
 def _local_resource(value: str) -> bool:
@@ -78,7 +90,11 @@ class SceneDocument:
         return bool(self._redo)
 
     def _snapshot(self) -> tuple[ET.Element, np.ndarray, float, float]:
-        return copy.deepcopy(self.root), self.heights.copy(), self.min_height, self.max_height
+        # Planting and erasing change the list, never the individual vegetation
+        # records. Share those immutable leaves across the 48 undo snapshots.
+        vegetation = self.root.find("vegetation")
+        memo = {id(vegetation): copy.copy(vegetation)} if vegetation is not None else {}
+        return copy.deepcopy(self.root, memo), self.heights.copy(), self.min_height, self.max_height
 
     def checkpoint(self) -> None:
         self._undo.append(self._snapshot())
@@ -105,8 +121,8 @@ class SceneDocument:
 
     def load(self, path: Path) -> None:
         path = Path(path).expanduser().resolve()
-        if path.stat().st_size > 1024 * 1024:
-            raise ValueError("A scene XML file can be at most 1 MiB")
+        if path.stat().st_size > SCENE_XML_LIMIT:
+            raise ValueError("A scene XML file can be at most 16 MiB")
         try:
             parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
             tree = ET.parse(path, parser=parser)
@@ -115,6 +131,7 @@ class SceneDocument:
             raise ValueError(f"Cannot load scene file {path}: {error}") from error
         if root.tag != "scene":
             raise ValueError("Scene XML must have a <scene> root element")
+        self._count_trees(root)
         world = root.find("world")
         if world is None:
             raise ValueError("Scene XML must contain a <world> element")
@@ -329,6 +346,45 @@ class SceneDocument:
         self._edited()
         return element
 
+    def height_at(self, x: float, z: float) -> float:
+        """Interpolate the four terrain samples under a world point, including map edges."""
+        last = _SAMPLES - 1
+        u = min(last, max(0., (.5 + x/self.size) * last))
+        v = min(last, max(0., (.5 - z/self.size) * last))
+        i, j = min(int(u), last - 1), min(int(v), last - 1)
+        fx, fz = u - i, v - j
+        h = self.heights
+        return ((1-fz) * ((1-fx)*float(h[j, i]) + fx*float(h[j, i+1])) +
+                fz * ((1-fx)*float(h[j+1, i]) + fx*float(h[j+1, i+1])))
+
+    def level(self, start, end, radius: float, height: float, *, checkpoint=True) -> bool:
+        """Flatten a swept circle to the height sampled at the beginning of the stroke."""
+        radius, height = _number(radius, "Brush radius"), _number(height, "Level height")
+        if not 0 < radius <= self.size or abs(height) > _HEIGHT_LIMIT:
+            raise ValueError("Invalid brush radius or terrain height")
+        if any(not math.isfinite(c) or abs(c) > self.size/2 + 1e-6 for p in (start, end) for c in p):
+            raise ValueError("Brush centre must be inside the world")
+        spacing = self.size / (_SAMPLES - 1)
+        half = self.size / 2
+        def bounds(a, b):
+            lo = max(0, math.floor((half + min(a, b) - radius) / spacing))
+            hi = min(_SAMPLES, math.ceil((half + max(a, b) + radius) / spacing) + 1)
+            return slice(lo, hi)
+        rows, cols = bounds(-start[1], -end[1]), bounds(start[0], end[0])
+        rr, cc = np.ogrid[rows, cols]
+        mask = stroke_mask(cc*spacing - half, half - rr*spacing, start, end, radius)
+        patch = self.heights[rows, cols]
+        height = np.float32(height)
+        if not np.any(mask & (patch != height)):
+            return False
+        if checkpoint:
+            self.checkpoint()
+        patch[mask] = height
+        self.min_height = min(self.min_height, float(height))
+        self.max_height = max(self.max_height, float(height))
+        self._edited()
+        return True
+
     def brush(self, x: float, z: float, radius: float, delta: float) -> None:
         x, z = _number(x, "X coordinate"), _number(z, "Z coordinate")
         radius, delta = _number(radius, "Brush radius"), _number(delta, "Height change")
@@ -394,12 +450,21 @@ class SceneDocument:
         return planned
 
     def tree_count(self) -> int:
-        total = len(self.root.findall("./vegetation/tree"))
-        for grove in self.root.findall("./vegetation/grove"):
-            count = self._xml_number(grove, "count", 1.0)
+        return self._count_trees(self.root)
+
+    @staticmethod
+    def _count_trees(root) -> int:
+        vegetation = root.find("vegetation")
+        if vegetation is None:
+            return 0
+        total = len(vegetation.findall("tree"))
+        for grove in vegetation.findall("grove"):
+            count = SceneDocument._xml_number(grove, "count", 1.0)
             if not 1 <= count <= TREE_LIMIT or not count.is_integer():
                 raise ValueError(f"Grove count must be an integer from 1 to {TREE_LIMIT}")
             total += int(count)
+        if total > TREE_LIMIT:
+            raise ValueError(f"Vegetation is limited to {TREE_LIMIT} trees")
         return total
 
     def add_segment(self, kind: str, definition: str, x1: float, z1: float, x2: float, z2: float,
@@ -716,8 +781,9 @@ class SceneDocument:
                     raise ValueError(f"Cannot remove {target_id} while {other.tag} {other.get('id', '')} refers to it")
         if checkpoint:
             self.checkpoint()
-        for child, parent in parents.items():
-            parent.remove(child)
+        # A broad brush can erase thousands of siblings in one stroke.
+        for parent in set(parents.values()):
+            parent[:] = [child for child in parent if child not in targets]
         self._edited()
 
     def segments(self):
@@ -854,8 +920,8 @@ class SceneDocument:
             Image.fromarray(pixels).save(staged_png, format="PNG")
             staged_xml = staging_root / xml_path.name
             ET.ElementTree(root).write(staged_xml, encoding="utf-8", xml_declaration=True)
-            if staged_xml.stat().st_size > 1024 * 1024:
-                raise ValueError("A scene XML file can be at most 1 MiB")
+            if staged_xml.stat().st_size > SCENE_XML_LIMIT:
+                raise ValueError("A scene XML file can be at most 16 MiB")
             backup = staging_root / "previous.png"
             if target.exists():
                 shutil.copyfile(target, backup)

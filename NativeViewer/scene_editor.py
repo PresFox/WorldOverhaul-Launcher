@@ -21,7 +21,7 @@ from scene_editor_junction_dialog import open_junction_dialog
 from scene_editor_junction_map import draw_junction, junction_arms
 from scene_editor_junctions import find_joins
 from scene_editor_map import Track, View, arc_points, paths, plan_line, terrain_image, visible_terrain
-from scene_editor_trees import PlantingGround, TreeBrush, row_points
+from scene_editor_trees import PlantingGround, TreeBrush, TreeMap, row_points
 
 INK, QUIET, PAPER, NAVY, MINT = "#172f32", "#496364", "#f7f9f6", "#162d31", "#9ae4bd"
 FONT = "Segoe UI"
@@ -29,6 +29,7 @@ TOOLS = {
     "tree": ("Trees", "#287551", "Click to plant one tree. Drag for a freehand row. Mix lets you pick multiple species."),
     "erase": ("Erase", "#ac4942", "Click an item to remove it. Erase crossings and signals before their lines."),
     "raise": ("Raise", "#986029", "Click for one lift or drag to build a ridge. Shift reverses the brush."),
+    "level": ("Level", "#587337", "Click to level the circle to its centre height. Drag to keep that height across the whole stroke."),
     "lower": ("Lower", "#316f94", "Click to dig or drag to cut a valley. Shift reverses the brush."),
     "road": ("Road", "#41565c", "Draw into or across a road to join. Click T or X to set traffic lights."),
     "railway": ("Rail", "#784b3b", "Click to start, scroll to bend, click to place. Right-click to finish."),
@@ -37,6 +38,7 @@ TOOLS = {
     "upgrade": ("Upgrade", "#285995", "Pick a replacement and click a highlighted section. Ctrl+Z undoes one change."),
     "water": ("Water", "#146b91", "Water fills the whole scene below this level. Waves can reach flat shores."),
 }
+TERRAIN_TOOLS = ("raise", "level", "lower")
 
 
 class Preview:
@@ -103,6 +105,10 @@ def emblem(canvas, kind, color):
     elif kind in ("raise", "lower"):
         line(11, 34, 20, 26, 29, 34, 35, 30, 40, 34)
         line(26, 23 if kind == "raise" else 10, 26, 10 if kind == "raise" else 23, arrow="last")
+    elif kind == "level":
+        line(10, 23, 40, 23)
+        line(25, 7, 25, 20, arrow="last")
+        line(25, 39, 25, 26, arrow="last")
     elif kind == "railway":
         for x in (19, 31):
             line(x, 10, x, 38)
@@ -153,6 +159,8 @@ class Editor:
         self.grid = tk.BooleanVar(value=True)
         self.snap = tk.BooleanVar(value=True)
         self.radius = tk.DoubleVar(value=24)
+        self.level_height = None
+        self.level_changed = False
         self.strength = tk.DoubleVar(value=2)
         self.spacing = tk.DoubleVar(value=8)
         self.tree_mode = "Single"
@@ -160,6 +168,9 @@ class Editor:
         self.tree_radius = tk.IntVar(value=35)
         self.tree_density = tk.IntVar(value=200)
         self.tree_brush = self.row_ground = None
+        self.erase_mode = "Single item"
+        self.tree_map = None
+        self.erase_count = 0
         self.row_offset = 0.
         self.turn = tk.DoubleVar(value=0)
         self.parallel = tk.BooleanVar(value=False)
@@ -207,12 +218,17 @@ class Editor:
         group = tk.Frame(side, bg=PAPER)
         group.pack(padx=14, fill="x")
         self.tiles = {}
-        for i, key in enumerate(TOOLS):
-            tile = tk.Canvas(group, height=36, width=130, highlightthickness=0, cursor="hand2")
-            tile.grid(row=i // 2, column=i % 2, padx=4, pady=2, sticky="ew")
-            group.columnconfigure(i % 2, weight=1)
-            tile.bind("<Button-1>", lambda _, k=key: self.select(k))
-            self.tiles[key] = tile
+        rows = (("tree", "erase"), TERRAIN_TOOLS, ("road", "railway"),
+                ("building", "signal"), ("upgrade", "water"))
+        for column in range(6):
+            group.columnconfigure(column, weight=1, uniform="tools")
+        for row, keys in enumerate(rows):
+            span = 6 // len(keys)
+            for i, key in enumerate(keys):
+                tile = tk.Canvas(group, height=36, width=1, highlightthickness=0, cursor="hand2")
+                tile.grid(row=row, column=i*span, columnspan=span, padx=4, pady=2, sticky="ew")
+                tile.bind("<Button-1>", lambda _, k=key: self.select(k))
+                self.tiles[key] = tile
         self.hint = label(side, "", 10, QUIET, wraplength=265)
         self.hint.pack(fill="x", padx=18, pady=6)
         tk.Frame(side, height=1, bg="#d9e3de").pack(fill="x", padx=18)
@@ -277,8 +293,10 @@ class Editor:
             tile.delete("all")
             tile.configure(bg=color if active else "#e6ede9")
             emblem(tile, key, "white" if active else color)
-            tile.scale("all", 25, 0, .84, .78)
-            tile.create_text(46, 18, text=name, font=(FONT, 10, "bold"), anchor="w", fill="white" if active else INK)
+            compact = key in TERRAIN_TOOLS
+            tile.scale("all", 0 if compact else 25, 0, .68 if compact else .84, .78)
+            tile.create_text(33 if compact else 46, 18, text=name, font=(FONT, 9 if compact else 10, "bold"),
+                             anchor="w", fill="white" if active else INK)
         self.hint.config(text=TOOLS[tool][2])
         for child in self.options.winfo_children():
             child.destroy()
@@ -301,9 +319,18 @@ class Editor:
             self.water_options()
         elif tool == "tree":
             self.tree_options()
-        elif tool in ("raise", "lower"):
-            self.slider("Brush radius (m)", self.radius, 3, min(100, self.doc.size / 2))
-            self.slider("Height per pass (m)", self.strength, .5, 10, .5)
+        elif tool == "erase":
+            self.erase_options()
+        elif tool in TERRAIN_TOOLS:
+            # Cover all four samples beneath the centre even on a large, coarse map.
+            cell = self.doc.size / (len(self.doc.heights) - 1)
+            self.radius_min = max(3, math.ceil(math.sqrt(2)*cell)) if tool == "level" else 3
+            self.radius_max = min(100, int(self.doc.size / 2))
+            self.slider("Brush radius (m)", self.radius, self.radius_min, self.radius_max)
+            if tool == "level":
+                label(self.options, "Wheel sizes the brush · Ctrl + wheel zooms", 9, QUIET).pack(fill="x")
+            else:
+                self.slider("Height per pass (m)", self.strength, .5, 10, .5)
         elif tool == "signal":
             label(self.options, "Rail signal", 10, bold=True).pack(fill="x")
             row = tk.Frame(self.options, bg=PAPER)
@@ -339,6 +366,27 @@ class Editor:
             button(row, "Straight", self.straight).pack(side="left")
             tk.Checkbutton(row, text="Snap ends", variable=self.snap, bg=PAPER, fg=INK,
                            font=(FONT, 10)).pack(side="right")
+
+    def select_erase_mode(self, mode):
+        self.erase_mode = mode
+        self.select("erase")
+
+    @property
+    def erasing_trees(self):
+        return self.tool == "erase" and self.erase_mode == "Tree brush"
+
+    def erase_options(self):
+        row = tk.Frame(self.options, bg=PAPER)
+        row.pack(fill="x", pady=(0, 5))
+        for mode in ("Single item", "Tree brush"):
+            active = self.erase_mode == mode
+            button(row, mode, lambda m=mode: self.select_erase_mode(m),
+                   TOOLS["erase"][1] if active else "#e4ece8", "white" if active else INK,
+                   width=10).pack(side="left", fill="x", expand=True, padx=1)
+        if self.erasing_trees:
+            self.hint.config(text="Click or drag to clear planted trees only. Ctrl+Z restores the whole stroke.")
+            self.slider("Eraser radius (m)", self.tree_radius, 5, 150, 1, self.refresh_cursor)
+            label(self.options, "Wheel sizes the brush · Ctrl + wheel zooms", 9, QUIET).pack(fill="x")
 
     def select_tree_mode(self, mode):
         self.tree_mode = mode
@@ -687,8 +735,11 @@ class Editor:
         steps = round(event.delta / 120) or (1 if event.delta > 0 else -1)
         if event.state & 4:
             self.zoom(1.2 ** steps, event)
-        elif self.tool == "tree" and self.tree_mode == "Brush":
-            if self.tree_brush is None:
+        elif self.tool == "level":
+            if self.stroke is None:
+                self.radius.set(max(self.radius_min, min(self.radius_max, self.radius.get() + steps * 2)))
+        elif self.erasing_trees or (self.tool == "tree" and self.tree_mode == "Brush"):
+            if self.stroke is None:
                 self.tree_radius.set(max(5, min(150, self.tree_radius.get() + steps * 2)))
         elif self.anchor is not None and self.tool in ("road", "railway"):
             bend = self.turn.get()
@@ -778,8 +829,10 @@ class Editor:
             for w, color, dash in styles:
                 item = c.create_line(coords, width=w, fill=color, dash=dash, joinstyle="round")
                 self.items[item] = element
-        for tree, x, z in self.doc.trees():
-            self.draw_tree(tree, x, z)
+        if self.tree_map is None or not self.tree_map.matches(self.doc):
+            self.tree_map = TreeMap(self.doc)
+        self.tree_layer = c.create_image(0, 0, anchor="nw")
+        self.refresh_tree_layer()
         self.draw_context()
         # Scale bar stays readable at any zoom.
         y = view.height - 44
@@ -804,9 +857,16 @@ class Editor:
         self.undo_btn.config(state="normal" if self.doc.undo_available else "disabled")
         self.redo_btn.config(state="normal" if self.doc.redo_available else "disabled")
 
+    def refresh_tree_layer(self):
+        if self.tree_map.elements:
+            self.tree_photo = ImageTk.PhotoImage(self.tree_map.image(self.view))
+            self.canvas.itemconfigure(self.tree_layer, image=self.tree_photo)
+        else:
+            self.tree_photo = None
+
     def draw_tree(self, tree, x, z):
         u, v = self.view.screen(x, z)
-        r = max(1.7, min(22, 2.8 * self.view.scale))
+        r = TreeMap.radius(self.view)
         if not (-r < u < self.view.width + r and -r < v < self.view.height + r):
             return
         layers = [(0, 0, r, "#23583c")]
@@ -871,7 +931,7 @@ class Editor:
             self.junction_buttons.append((u, v, plan.preview(), plan))
 
     def junction_at(self, event):
-        if self.anchor is not None or self.stroke is not None or self.tool in ("erase", "water", "tree"):
+        if self.anchor is not None or self.stroke is not None or self.tool in ("erase", "water", "tree", "level"):
             return None
         for u, v, element, pending in reversed(self.junction_buttons):
             if math.hypot(u-event.x, v-event.y) <= 15:
@@ -956,13 +1016,15 @@ class Editor:
             self.position.config(text="")
             return
         u, v = view.screen(x, z)
-        h = self.doc.heights
-        y = h[round((.5 - z/view.size)*(len(h)-1)), round((.5 + x/view.size)*(len(h)-1))]
+        y = self.doc.height_at(x, z)
         self.position.config(text=f"X {x:.1f}    Z {z:.1f}    Height {y:+.1f} m")
         if self.tool == "water":
             return
         r = 6
-        if self.tool == "tree" and self.tree_mode == "Brush":
+        if self.erasing_trees:
+            r = self.tree_radius.get() * view.scale
+            self.position.config(text=f"Tree eraser    Radius {self.tree_radius.get()} m")
+        elif self.tool == "tree" and self.tree_mode == "Brush":
             radius = self.tree_radius.get()
             r = radius * view.scale
             count = max(1, round(math.pi * radius**2 * self.tree_density.get() / 10000))
@@ -975,8 +1037,12 @@ class Editor:
                 a, b = view.screen(*spot)
                 c.create_oval(a-3, b-3, a+3, b+3, fill="#f3ffb3", outline=NAVY, tags="cursor")
             self.position.config(text=f"{math.dist(self.anchor, point):.1f} m    {len(points)} trees")
-        elif self.tool in ("raise", "lower"):
+        elif self.tool in TERRAIN_TOOLS:
             r = self.radius.get() * view.scale
+            if self.tool == "level":
+                target = f"Centre {y:+.2f} m" if self.level_height is None else f"Locked {self.level_height:+.2f} m"
+                self.position.config(text=f"{target}    Radius {self.radius.get():g} m")
+                c.create_oval(u-3, v-3, u+3, v+3, fill="#fff7d1", outline=INK, tags="cursor")
         elif self.tool == "building" and self.building:
             self.draw_building(x, z, self.rotation.get())
             return
@@ -1006,10 +1072,16 @@ class Editor:
                     info += "  (limit)"
             self.position.config(text=info)
         c.create_oval(u-r, v-r, u+r, v+r, outline=INK, width=3, tags="cursor")
-        c.create_oval(u-r, v-r, u+r, v+r, outline="#fff7d1", width=1, tags="cursor")
+        c.create_oval(u-r, v-r, u+r, v+r, outline="#ff8275" if self.erasing_trees else "#fff7d1",
+                      width=1, tags="cursor")
 
     def cancel(self, event=None):
+        if self.erase_count:
+            self.tree_map.erased.fill(False)
+            self.erase_count = 0
         self.anchor = self.stroke = None
+        self.level_height = None
+        self.level_changed = False
         self.tree_brush = self.row_ground = None
         self.row_offset = 0.
         self.start_yaw = self.last_pointer = None
@@ -1063,6 +1135,25 @@ class Editor:
         else:
             self.message.config(text="No open planting spots. Try clear land or a larger brush.")
 
+    def erase_trees(self, point):
+        count = self.tree_map.sweep(self.stroke or point, point, self.tree_radius.get())
+        self.stroke = point
+        if count != self.erase_count:
+            self.erase_count = count
+            self.refresh_tree_layer()
+        self.message.config(text=f"Clearing {count:,} trees. Release to apply or Esc to cancel.")
+
+    def level_to_centre(self, point):
+        if self.stroke is None:
+            self.level_height = self.doc.height_at(*point)
+            self.level_changed = False
+        if self.doc.level(self.stroke or point, point, self.radius.get(), self.level_height,
+                          checkpoint=not self.level_changed):
+            self.level_changed = True
+            self.terrain = None
+            self.draw()
+        self.stroke = point
+
     def press(self, event):
         self.canvas.focus_set()
         if self.tool == "water":
@@ -1087,10 +1178,18 @@ class Editor:
             self.message.config(text="Wheel to bend   ·   Ctrl + wheel to zoom   ·   Esc to finish")
             self.draw()
             return
+        if self.erasing_trees:
+            self.erase_trees(point)
+            self.hover(event)
+            return
         target = self.hit(event) if tool == "erase" else None
         if tool == "erase" and target is None:
             return
         try:
+            if tool == "level":
+                self.level_to_centre(point)
+                self.hover(event)
+                return
             if tool == "tree" and self.tree_mode == "Line":
                 self.plant_row(point)
                 return
@@ -1146,7 +1245,14 @@ class Editor:
         u, v = event.x, event.y
         for r in (0, 4):
             hits = self.canvas.find_overlapping(u-r, v-r, u+r, v+r)
-            targets = [self.items[i] for i in reversed(hits) if i in self.items]
+            targets = []
+            for item in reversed(hits):
+                if item == self.tree_layer:
+                    tree = self.tree_map.nearest(self.view, u, v, r)
+                    if tree is not None:
+                        targets.append(tree)
+                elif item in self.items:
+                    targets.append(self.items[item])
             if targets:
                 if targets[0].tag in ("road", "railway"):
                     lines = self.roads if targets[0].tag == "road" else self.tracks
@@ -1173,6 +1279,14 @@ class Editor:
             return
         step = self.spacing.get() if self.tool == "tree" else self.radius.get() * .28
         try:
+            if self.tool == "level":
+                self.level_to_centre(point)
+                self.hover(event)
+                return
+            if self.erasing_trees:
+                self.erase_trees(point)
+                self.hover(event)
+                return
             if self.tree_brush:
                 self.paint_trees(point)
                 self.hover(event)
@@ -1191,6 +1305,32 @@ class Editor:
         self.hover(event)
 
     def release(self, event):
+        if self.tool == "level" and self.stroke is not None:
+            if event is not None and self.inside(point := self.cursor_point(event)) and point != self.stroke:
+                self.level_to_centre(point)
+            if self.level_changed:
+                self.message.config(text=f"Levelled to {self.level_height:+.2f} m. Ctrl+Z undoes the stroke.")
+            else:
+                self.message.config(text="The ground is already level here.")
+            self.level_height = None
+            self.level_changed = False
+            if event is not None:
+                self.hover(event)
+        if self.erasing_trees and self.stroke is not None:
+            if event is not None and self.inside(point := self.cursor_point(event)) and point != self.stroke:
+                self.erase_trees(point)
+            count = self.erase_count
+            self.erase_count = 0
+            if count:
+                try:
+                    self.doc.remove_many(self.tree_map.targets(), checkpoint=True)
+                    self.message.config(text=f"Cleared {count:,} trees. Ctrl+Z restores them.")
+                except ValueError as exc:
+                    self.tree_map.erased.fill(False)
+                    self.message.config(text=str(exc))
+                self.draw()
+            else:
+                self.message.config(text="No planted trees under the brush.")
         self.stroke = None
         if self.tree_brush:
             self.tree_brush = None

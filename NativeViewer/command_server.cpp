@@ -63,7 +63,8 @@ CommandServer::~CommandServer(){
 void CommandServer::send(std::string json){
     auto& s=*impl_;json+='\n';
     std::lock_guard lock(s.mutex);
-    if(s.outgoing.size()>=128 || s.queued_bytes+json.size()>8*1024*1024){s.disconnected=true;return;}
+    // getState can carry 50,000 tree positions alongside the full rail network.
+    if(s.outgoing.size()>=128 || s.queued_bytes+json.size()>32*1024*1024){s.disconnected=true;return;}
     s.queued_bytes+=json.size();s.outgoing.push_back(std::move(json));s.wake.notify_one();
 }
 std::vector<std::string> CommandServer::poll(){

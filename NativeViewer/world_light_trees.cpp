@@ -1,4 +1,5 @@
 #include "world_light_trees.h"
+#include "forest_limits.h"
 
 #include "terrain_scene.h"
 
@@ -25,7 +26,7 @@ constexpr std::size_t type_instances = 0xd18;
 constexpr std::size_t type_clip = 0xe68;
 constexpr std::size_t mesh_bounds = 0x74;
 constexpr std::size_t max_types = 4096;
-constexpr std::size_t max_instances = 50000; // ForestLayer import limit.
+constexpr std::size_t max_instances = forest_instance_limit;
 constexpr float coordinate_limit = 1.0e6f;
 constexpr float min_tree_radius = 0.25f;
 

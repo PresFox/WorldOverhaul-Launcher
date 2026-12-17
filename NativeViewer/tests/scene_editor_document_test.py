@@ -59,6 +59,50 @@ class SceneDocumentTests(unittest.TestCase):
         self.assertEqual(doc.world.get("waterLevel"), "0")
         self.assertEqual(doc.heights[0, 2], .5)
 
+    def test_level_uses_interpolated_centre_and_only_sweeps_inside_the_radius(self):
+        doc = SceneDocument(self.game, 512)
+        rr, cc = np.ogrid[:513, :513]
+        doc.heights[:] = (rr + 2*cc) / 32
+        doc.world.set("waterLevel", "0")
+        doc.add_tree(0, 0, "pine1")
+        doc.add_segment("road", "road.ini", -70, 0, 70, 0)
+        original, xml = doc.heights.copy(), ET.tostring(doc.root)
+        start, end = (-45.25, 4.5), (86.75, 4.5)
+        height = doc.height_at(*start)
+        self.assertAlmostEqual(height, (251.5 + 2*210.75)/32)
+        self.assertTrue(doc.level(start, end, 6, height))
+        expected = original.copy()
+        distance = np.hypot(cc - np.clip(cc, 210.75, 342.75), rr - 251.5)
+        expected[distance <= 6] = height
+        np.testing.assert_array_equal(doc.heights, expected)
+        self.assertEqual(ET.tostring(doc.root), xml)
+        self.assertTrue(doc.undo())
+        np.testing.assert_array_equal(doc.heights, original)
+        self.assertTrue(doc.redo())
+        path = self.root / "level.xml"
+        doc.save(path)
+        reopened = SceneDocument(self.game)
+        reopened.load(path)
+        np.testing.assert_allclose(reopened.heights, expected, atol=doc.shoreline_tolerance)
+        self.assertEqual(reopened.world.get("waterLevel"), "0")
+
+    def test_level_clips_at_map_edges_and_skips_empty_history_steps(self):
+        doc = SceneDocument(self.game, 512)
+        corner = (256, -256)
+        self.assertFalse(doc.level(corner, corner, 8, 0))
+        self.assertFalse(doc.dirty or doc.undo_available)
+        doc.heights[-1, -1] = -4
+        self.assertEqual(doc.height_at(*corner), -4)
+        self.assertTrue(doc.level(corner, corner, 5, doc.height_at(*corner)))
+        self.assertEqual(doc.heights[-4, -5], -4)
+        self.assertEqual(doc.heights[-5, -5], 0)
+        self.assertEqual(doc.heights[0, 0], 0)
+        for end, radius, height in [((257, 0), 5, 0), (corner, 0, 0), (corner, 1, float("nan"))]:
+            with self.assertRaises(ValueError):
+                doc.level(corner, end, radius, height)
+        self.assertTrue(doc.undo())
+        self.assertFalse(doc.undo_available)
+
     def test_brush_undo_redo_and_zero_height_round_trip(self):
         document = SceneDocument(self.game)
         self.assertEqual(document.heights.shape, (513, 513))
@@ -204,19 +248,30 @@ class SceneDocumentTests(unittest.TestCase):
         self.assertEqual(len(trees), TREE_LIMIT - 3)
         self.assertEqual(document.tree_count(), TREE_LIMIT - 1)
         before = ET.tostring(document.root)
-        with self.assertRaisesRegex(ValueError, "4096 trees"):
+        with self.assertRaisesRegex(ValueError, "50000 trees"):
             document.add_trees([(1, 1, "oak"), (2, 2, "oak")])
         self.assertEqual(ET.tostring(document.root), before)
 
         document.add_tree(2, 2, "oak")
         self.assertEqual(document.tree_count(), TREE_LIMIT)
-        with self.assertRaisesRegex(ValueError, "4096 trees"):
+        with self.assertRaisesRegex(ValueError, "50000 trees"):
             document.add_tree(3, 3, "oak")
         saved = self.root / "forest.xml"
         document.save(saved)
+        self.assertGreater(saved.stat().st_size, 1024 * 1024)
         reopened = SceneDocument(self.game)
         reopened.load(saved)
         self.assertEqual(reopened.tree_count(), TREE_LIMIT)
+        overflow = self.root / "too-many.xml"
+        overflow.write_text(saved.read_text().replace('count="2.0"', 'count="3"'))
+        with self.assertRaisesRegex(ValueError, "50000 trees"):
+            reopened.load(overflow)
+        self.assertEqual(reopened.path, saved)
+        self.assertEqual(reopened.tree_count(), TREE_LIMIT)
+        with overflow.open("wb") as stream:
+            stream.truncate(16 * 1024 * 1024 + 1)
+        with self.assertRaisesRegex(ValueError, "16 MiB"):
+            reopened.load(overflow)
         self.assertTrue(document.undo())
         self.assertEqual(document.tree_count(), 2)
         self.assertFalse(document.undo_available)
@@ -248,6 +303,17 @@ class SceneDocumentTests(unittest.TestCase):
             document.add_segment("road", "road.ini", 60, 0, 90, 0)
         identifiers = [item.get("id") for item in document.root.iter() if item.get("id")]
         self.assertEqual(len(identifiers), len(set(identifiers)))
+
+    def test_oversize_scene_save_leaves_the_saved_pair_intact(self):
+        doc = SceneDocument(self.game)
+        path = self.root / "size.xml"
+        doc.save(path)
+        image = path.parent / doc.world.get("heightmap")
+        before = path.read_bytes(), image.read_bytes()
+        doc.root.append(ET.Comment("x" * (16 * 1024 * 1024)))
+        with self.assertRaisesRegex(ValueError, "16 MiB"):
+            doc.save(path)
+        self.assertEqual(before, (path.read_bytes(), image.read_bytes()))
 
     def test_junction_creation_excludes_trees_from_item_limit(self):
         document = SceneDocument(self.game)

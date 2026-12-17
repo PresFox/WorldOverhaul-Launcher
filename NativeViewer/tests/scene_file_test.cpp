@@ -140,10 +140,12 @@ int main() {
     auto defaults=parse("<scene><world/><vegetation><grove id='g' type='oak' x='0' z='0' width='2' length='4' count='1'/><grass id='f' x='0' z='0' width='2' length='4'/></vegetation></scene>");
     assert(defaults.vegetation[0].count==1&&defaults.vegetation[0].seed==1&&defaults.vegetation[1].density==1&&defaults.vegetation[1].seed==1);
     std::string many_trees="<scene><world/><vegetation>";
-    for(unsigned i=0;i<513;++i)
+    for(unsigned i=0;i<50000;++i)
         many_trees+="<tree id='tree"+std::to_string(i)+"' type='oak'/>";
     many_trees+="<grass id='grass' x='0' z='0' width='2' length='2'/></vegetation></scene>";
-    assert(parse(many_trees).vegetation.size()==514);
+    assert(many_trees.size()>1024*1024);
+    assert(parse(many_trees).vegetation.size()==50001);
+    reject("<scene><world/>"+std::string(16*1024*1024,' ')+"</scene>");
     std::string general_limit="<scene><world/><vegetation>";
     for(unsigned i=0;i<512;++i)
         general_limit+="<grass id='grass"+std::to_string(i)+"' x='0' z='0' width='2' length='2'/>";
@@ -154,9 +156,9 @@ int main() {
     assert(many_general.vegetation.size()==512);
     reject(general_limit.substr(0,general_limit.size()-std::string("</vegetation></scene>").size())+
         "<grass id='overflow' x='0' z='0' width='2' length='2'/></vegetation></scene>");
-    auto cumulative=parse("<scene><world/><vegetation><grove id='g' type='oak' x='0' z='0' width='2' length='2' count='4095'/><tree id='t' type='oak'/></vegetation></scene>");
+    auto cumulative=parse("<scene><world/><vegetation><grove id='g' type='oak' x='0' z='0' width='2' length='2' count='49999'/><tree id='t' type='oak'/></vegetation></scene>");
     assert(cumulative.vegetation.size()==2);
-    reject("<scene><world/><vegetation><grove id='g' type='oak' x='0' z='0' width='2' length='2' count='4095'/><tree id='t' type='oak'/><tree id='u' type='oak'/></vegetation></scene>");
+    reject("<scene><world/><vegetation><grove id='g' type='oak' x='0' z='0' width='2' length='2' count='49999'/><tree id='t' type='oak'/><tree id='u' type='oak'/></vegetation></scene>");
     reject("<scene><world/><vegetation><tree id='shared' type='oak'/><grove id='shared' type='oak' x='0' z='0' width='2' length='2' count='1'/></vegetation></scene>");
     auto& c=s.crossings.at(0);
     assert(c.closed&&std::abs(c.at.x+4)<.001f&&std::abs(c.at.z-2)<.001f&&c.at.yaw==90);
@@ -291,7 +293,7 @@ int main() {
         "<grass id='g' x='0' z='0' radius='2' width='2' length='2'/>",
         "<grove id='g' type='oak' x='0' z='0' width='2' length='2' count='1.5'/>",
         "<grove id='g' type='oak' x='0' z='0' width='2' length='2'/>",
-        "<grove id='g' type='oak' x='0' z='0' width='2' length='2' count='4097'/>",
+        "<grove id='g' type='oak' x='0' z='0' width='2' length='2' count='50001'/>",
         "<grass id='g' x='0' z='0' width='2' length='2' density='1.1'/>",
         "<grass id='g' x='0' z='0' width='2' length='2' seed='-1'/>",
         "<tree id='t' type='oak' x='2000' z='0'/>",
@@ -299,7 +301,7 @@ int main() {
         "<tree id='t' type='oak' x='0' z='0'/><grass id='t' x='0' z='0' width='2' length='2'/>"})
         reject(std::string("<scene><world size='64'/><vegetation>")+invalid+"</vegetation></scene>");
     reject("<scene><world size='64'/><vegetation><grove id='g' type='oak' x='31' z='0' width='4' length='2' count='1'/></vegetation></scene>");
-    reject("<scene><world/><vegetation><grove id='g' type='oak' radius='40' count='4096'/><tree id='t' type='oak'/></vegetation></scene>");
+    assert(parse("<scene><world/><vegetation><grove id='g' type='oak' radius='400' count='50000'/></vegetation></scene>").vegetation[0].count==50000);
     reject("<scene><world size='64'/><vegetation><grass id='g' x='0' z='0' radius='33'/></vegetation></scene>");
     reject("<scene><world/><citizens><citizen id='a' toZ='501'/></citizens></scene>");
     reject("<scene><world/><citizens><citizen id='a' seed='1.5'/></citizens></scene>");

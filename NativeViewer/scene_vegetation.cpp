@@ -1,8 +1,10 @@
 #include "scene_vegetation.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <random>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace native_viewer {
 namespace {
@@ -19,6 +21,9 @@ float unit(unsigned bits){return float(bits>>8)*(1.f/16777216.f);}
 bool contains(const SceneVegetation& v,float x,float z) {
     x-=v.x;z-=v.z;
     return v.radius>0?x*x+z*z<=v.radius*v.radius:std::abs(x)<=v.half_width()&&std::abs(z)<=v.half_length();
+}
+std::uint64_t tree_cell_key(int x,int z) {
+    return (std::uint64_t(std::uint32_t(x))<<32)|std::uint32_t(z);
 }
 }
 
@@ -89,15 +94,41 @@ SceneGrass SceneGrass::plant(const SceneFile& file,RoadPreviewData& network,std:
     for(const auto& v:file.vegetation)if(v.kind==Kind::Grove) {
         std::mt19937 rng(seed_of(v));
         const float spacing=std::min(3.f,.75f*std::sqrt(v.half_width()*v.half_length()/v.count));
+        const float spacing_squared=spacing*spacing;
+        // Use this grove's spacing so dense groves still have few trees per cell.
+        // A cell wider than the spacing confines the check to its eight neighbors.
+        const double cell_width=spacing>0?2.0*spacing:1.0;
+        const auto cell=[&](float coordinate){return int(std::floor(coordinate/cell_width));};
+        std::unordered_map<std::uint64_t,std::vector<size_t>> cells;
+        const auto& trees=network.trees;
+        const double left=double(v.x-v.half_width())-spacing,right=double(v.x+v.half_width())+spacing;
+        const double back=double(v.z-v.half_length())-spacing,front=double(v.z+v.half_length())+spacing;
+        for(size_t i=0;i<trees.size();++i) {
+            const auto& t=trees[i];
+            if(t.x>=left&&t.x<=right&&t.z>=back&&t.z<=front)
+                cells[tree_cell_key(cell(t.x),cell(t.z))].push_back(i);
+        }
+        const auto too_close=[&](float x,float z,int cx,int cz){
+            for(int j=cz-1;j<=cz+1;++j)for(int i=cx-1;i<=cx+1;++i) {
+                const auto bin=cells.find(tree_cell_key(i,j));
+                if(bin==cells.end())continue;
+                for(size_t index:bin->second) {
+                    const auto& tree=trees[index];
+                    const float dx=tree.x-x,dz=tree.z-z;
+                    if(dx*dx+dz*dz<spacing_squared)return true;
+                }
+            }
+            return false;
+        };
         unsigned placed=0;
         for(unsigned tries=0;placed<v.count&&tries<128*v.count;++tries) {
             const float x=v.x+(2*unit(rng())-1)*v.half_width();
             const float z=v.z+(2*unit(rng())-1)*v.half_length();
             if(!contains(v,x,z)||grass.blocked(x,z,3))continue;
             if(grass.water_&&grass.elevation(x,z)<=*grass.water_)continue;
-            if(std::ranges::any_of(network.trees,[&](const RoadPreviewTree& tree){
-                return (tree.x-x)*(tree.x-x)+(tree.z-z)*(tree.z-z)<spacing*spacing;
-            }))continue;
+            const int cx=cell(x),cz=cell(z);
+            if(too_close(x,z,cx,cz))continue;
+            cells[tree_cell_key(cx,cz)].push_back(trees.size());
             network.trees.push_back({v.id+":"+std::to_string(++placed),v.type,x,0,z});
         }
         if(placed<v.count)throw std::invalid_argument("Grove "+v.id+" has insufficient clear ground for "+std::to_string(v.count)+" trees");

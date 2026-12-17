@@ -4,8 +4,69 @@ from __future__ import annotations
 import math
 import random
 
+import numpy as np
+from PIL import Image, ImageDraw
+
+from scene_editor_document import stroke_mask
 from scene_editor_junction_map import junction_arms
 from scene_editor_map import Track, _track_bounds
+
+
+class TreeMap:
+    """One map layer for the planted trees, with a reversible erase preview."""
+
+    def __init__(self, doc):
+        self.source = doc.root.find("vegetation")
+        self.size = len(self.source) if self.source is not None else 0
+        self.elements = []
+        positions = []
+        for element, x, z in doc.trees():
+            self.elements.append(element)
+            positions.append((x, z))
+        self.positions = np.asarray(positions, dtype=float).reshape(-1, 2)
+        self.erased = np.zeros(len(positions), dtype=bool)
+
+    def matches(self, doc):
+        # Planting appends, erasing removes, and undo replaces the XML section.
+        source = doc.root.find("vegetation")
+        return source is self.source and (source is None or len(source) == self.size)
+
+    @staticmethod
+    def radius(view):
+        return max(1.7, min(22, 2.8 * view.scale))
+
+    def image(self, view):
+        image = Image.new("RGBA", (view.width, view.height))
+        draw = ImageDraw.Draw(image)
+        r = self.radius(view)
+        u = (self.positions[:, 0] - view.x) * view.scale + view.width / 2
+        v = (view.z - self.positions[:, 1]) * view.scale + view.height / 2
+        visible = (~self.erased & (u > -r) & (v > -r) & (u < view.width+r) & (v < view.height+r))
+        # One Tk image keeps the widget count independent of forest size.
+        for x, y in zip(u[visible].tolist(), v[visible].tolist()):
+            if r >= 3:
+                draw.ellipse((x-r+1.4, y-r+2, x+r+1.4, y+r+2), fill=(100, 128, 85))
+            draw.ellipse((x-r, y-r, x+r, y+r), fill=(35, 88, 60))
+            if r >= 3:
+                draw.ellipse((x-.8*r, y-.83*r, x+.5*r, y+.47*r), fill=(65, 131, 78))
+        return image
+
+    def nearest(self, view, u, v, margin):
+        if not self.elements:
+            return None
+        x, z = view.world(u, v)
+        distances = (self.positions[:, 0]-x)**2 + (self.positions[:, 1]-z)**2
+        index = distances.argmin()
+        if distances[index] <= ((self.radius(view)+margin)/view.scale)**2:
+            return self.elements[index]
+        return None
+
+    def sweep(self, start, end, radius):
+        self.erased |= stroke_mask(self.positions[:, 0], self.positions[:, 1], start, end, radius)
+        return int(self.erased.sum())
+
+    def targets(self):
+        return [self.elements[i] for i in np.flatnonzero(self.erased)]
 
 
 def row_points(start, end, spacing, offset=0.):
@@ -69,16 +130,8 @@ class PlantingGround:
         size = self.doc.size
         if max(abs(x), abs(z)) > size / 2:
             return False
-        if self.water != -math.inf:
-            # Interpolate the same four samples as the viewer at the shoreline.
-            h = self.doc.heights
-            u, v = (.5 + x/size) * (len(h)-1), (.5 - z/size) * (len(h)-1)
-            i, j = min(int(u), len(h)-2), min(int(v), len(h)-2)
-            fx, fz = u-i, v-j
-            height = ((1-fz) * ((1-fx)*h[j,i] + fx*h[j,i+1]) +
-                      fz * ((1-fx)*h[j+1,i] + fx*h[j+1,i+1]))
-            if height <= self.water:
-                return False
+        if self.water != -math.inf and self.doc.height_at(x, z) <= self.water:
+            return False
         for line, (x0, z0, x1, z1), margin in self.lines:
             if x0-margin <= x <= x1+margin and z0-margin <= z <= z1+margin:
                 if line.project(point, margin=0)[0] < margin:

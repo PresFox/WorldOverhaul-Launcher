@@ -1,5 +1,30 @@
 # NativeViewer status
 
+## Level terrain, erase trees and preview larger forests (17 December 2026)
+
+[Level](../native-viewer-scenes.md#edit-a-scene-on-the-map) samples the
+ground at the centre of the first click and holds that height throughout
+the drag. The entire circle is flat up to its edge. **Erase → Tree brush**
+clears planted trees with a preview until release. Each stroke takes one
+undo step. The scene XML limit is 16 MiB. The native forest holds 50,000
+trees including individual trees, groves and roadside trees. The map draws
+individual trees in one layer and grove generation checks nearby cells.
+
+The installed junction catalogue switched its three existing markings
+to MTL files. The offline reader and crossing preview accept those files
+and still support DDS textures. This restored the T-junction in the scene.
+
+All 92 editor tests and 10 focused native tests passed. The installed
+gameDev RelWithDebInfo viewer (SHA-256
+`89FD3058BFD031CE52EEEB203B9C9C8D95A08F7A6891896366D681DF3498E402`)
+rendered a levelled copy with 50,000 trees, 38 rail sections, a junction
+and one shared crossing. It reloaded the original 4,095-tree drawing.
+The original XML and heightmap hashes stayed unchanged. The separate
+tree eraser check removed 8,974 trees in one drag and checked cancel,
+undo, redo and reopening. The viewer reported that it disabled world
+lights because the installed Core shaders use contract 2 while the viewer
+still writes contract 1. These were daytime viewer checks. No game launch.
+
 ## Tree planting in the Scene Editor (17 December 2026)
 
 [Trees](../native-viewer-scenes.md#edit-a-scene-on-the-map) supports

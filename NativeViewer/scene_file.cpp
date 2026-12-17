@@ -1,4 +1,5 @@
 #include "scene_file.h"
+#include "forest_limits.h"
 #include "scene_curve.h"
 #include "time_of_day.h"
 #include <windows.h>
@@ -301,7 +302,7 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
     std::ifstream input(result.file,std::ios::binary|std::ios::ate);
     if(!input)throw std::runtime_error("Cannot open scene file");
     auto size=input.tellg();
-    if(size<=0||size>1024*1024)throw std::invalid_argument("Expected a nonempty scene file up to 1 MiB");
+    if(size<=0||size>16*1024*1024)throw std::invalid_argument("Expected a nonempty scene file up to 16 MiB");
     std::vector<BYTE> bytes(static_cast<size_t>(size));
     if(!input.seekg(0).read(reinterpret_cast<char*>(bytes.data()),size))throw std::runtime_error("Cannot read scene file");
     ComPtr<IStream> stream;
@@ -379,7 +380,7 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                         }
                         if(v.kind==SceneVegetation::Kind::Grove) {
                             if(!e.attributes.contains("count"))throw std::invalid_argument("Grove count is required");
-                            const auto count=e.number("count",1,1,4096);
+                            const auto count=e.number("count",1,1,forest_instance_limit);
                             if(count!=std::floor(count))throw std::invalid_argument("Grove count must be an integer");
                             v.count=static_cast<unsigned>(count);
                         } else v.density=e.number("density",1,0,1);
@@ -391,7 +392,8 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                         v.type=e.get("type");
                         if(v.type.size()>63)throw std::invalid_argument("Tree type is too long");
                         tree_total+=v.count;
-                        if(tree_total>4096)throw std::invalid_argument("Vegetation exceeds 4096 trees");
+                        if(tree_total>forest_instance_limit)
+                            throw std::invalid_argument("Vegetation exceeds "+std::to_string(forest_instance_limit)+" trees");
                     }
                     result.vegetation.push_back(std::move(v));
                 }else if(parents.back()=="citizens") {

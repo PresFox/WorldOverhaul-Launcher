@@ -1,4 +1,5 @@
 #include "forest_layer.h"
+#include "forest_limits.h"
 #include "engine_host.h"
 #include "world_light_renderer.h"
 #include "graphics_settings.h"
@@ -92,7 +93,6 @@ struct ForestLayer::Impl {
         billboard_constructed=false; shader=nullptr; noise=nullptr;
     }
     std::string instance_file(const std::vector<TreeInstanceState>& items) const {
-        if(items.size()>50000) throw std::invalid_argument("Forest instance limit reached");
         std::map<std::string,std::vector<const TreeInstanceState*>> grouped;
         for(const auto& item:items) grouped[item.type].push_back(&item);
         std::string bytes; append_u32(bytes,static_cast<std::uint32_t>(grouped.size()));
@@ -152,6 +152,8 @@ void ForestLayer::initialize(EngineHost& host,TerrainScene& scene,const Prepared
 void ForestLayer::shutdown() noexcept { auto& s=*impl_; if(!s.host)return; s.destroy_native(); s.host=nullptr; s.scene=nullptr; s.states.clear(); s.names_by_id.clear(); s.prepared={}; }
 void ForestLayer::replace_instances(const std::vector<TreeInstanceState>& items) {
     auto& s=*impl_; if(!s.host) throw std::runtime_error("Forest layer is not initialized");
+    if(items.size()>forest_instance_limit)
+        throw std::invalid_argument("Forest exceeds "+std::to_string(forest_instance_limit)+" trees including roadside trees");
     std::set<std::string> ids; std::set<std::string> types; for(const auto& t:s.prepared.types)types.insert(t.internal_name);
     for(const auto& item:items) {
         if(!types.contains(item.type))throw std::invalid_argument("Unknown tree type "+item.type+" for "+item.id);

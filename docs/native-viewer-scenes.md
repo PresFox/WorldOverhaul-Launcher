@@ -13,6 +13,7 @@ as a fresh draft. **New** lets you choose another world size.
 | --- | --- |
 | Trees | Use **Single** for precise placement, **Brush** for a patch of forest or **Line** for a straight row. Pick one species from the list or select several under **Mix…**. |
 | Raise and Lower | Adjust the radius and height per pass. Click or drag over the ground. Hold Shift to reverse the brush. |
+| Level | Place the centre dot at the height you want. Click to flatten the circle, or drag to keep that first height along the stroke. The bottom bar shows the centre height before you click and the locked height as you drag. Roll the wheel to size the brush. **Ctrl + wheel** zooms. **Ctrl+Z** undoes the stroke. |
 | Water | Enter the water level in metres and press **Apply level**. Use **0** for the scene datum. **Remove water** switches the water plane off. |
 | Road and Rail | Choose a definition, click the start, then roll the wheel to bend by 5° per step. Click to build. Keep clicking to extend. Shift aligns a free endpoint to 45° steps. Right-click or Esc ends the run. |
 | Upgrade | Pick **Road** or **Rail**, choose a replacement and click the highlighted section. Zoom in to target one track of a pair. Road mode also works on junctions. |
@@ -20,7 +21,8 @@ as a fresh draft. **New** lets you choose another world size.
 | Parallel pair | Enable this under Road or Rail and set the distance between centrelines. Draw down the middle. To continue, move the pointer to set the length and roll the wheel to steer. Both lines join the last pair. Finish the run to change the spacing. |
 | Buildings | Search installed buildings by name, source or Workshop ID, or browse to a `renderconfig.ini`. Roll the wheel to rotate in 15° steps or use the slider. Click to place the building on the terrain. |
 | Signals | Choose red or green. Hover over the track to check the train direction arrow. Reverse the direction to serve the opposite approach. Click to place the signal. Zoom in to choose between tracks. |
-| Erase | Click the item on the map. Erase signals and the gold crossing markers before deleting the lines they use. Other XML references such as vehicle routes must also be removed first. |
+| Erase → Single item | Click the item on the map. Erase signals and the gold crossing markers before deleting the lines they use. Other XML references such as vehicle routes must also be removed first. |
+| Erase → Tree brush | Click or drag to clear individual trees within the red circle. Roll the wheel to size it. Release to apply, or press **Esc** during the drag to cancel. **Ctrl+Z** restores the whole stroke. XML groves, grass and other objects stay in place. |
 | Import heightmap | Pick a grayscale PNG and enter the elevations represented by black and white. Undo restores the previous terrain. |
 
 Under **Trees**, each selected species has an equal chance at each spot.
@@ -229,10 +231,11 @@ no buildings, vehicles or roads.
   Scenes with trees load the catalogue automatically. Send `listTreeTypes`
   to see the choices. For an empty viewer, start it with `--trees` first.
 - A `grove` scatters `count` trees of one type. Combine groves for a mixed
-  forest. The scene can contain up to 4,096 trees in total, including
-  individual trees and trees in groves. Individual trees do not use any
-  of the 512 slots for other scene items. If there is too
-  little clear ground, enlarge the grove or lower its count.
+  forest. The viewer supports up to 50,000 trees in total, including
+  individual trees, groves and roadside trees. Each scene XML file can
+  be up to 16 MiB. Individual trees do not use any of the 512 slots
+  for other scene items. If there is too little clear ground, enlarge the
+  grove or lower its count.
 - A `grass` patch accepts `density` from 0 to 1, with 1 as the default.
   The viewer draws grass close to the camera, fading it out at 50 m.
   Harvest uses autumn grass and winter hides the blades.

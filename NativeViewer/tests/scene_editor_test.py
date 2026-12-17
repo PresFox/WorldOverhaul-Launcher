@@ -36,6 +36,52 @@ class SceneEditorTest(unittest.TestCase):
         u, v = self.app.view.screen(x, z)
         return SimpleNamespace(x=u, y=v, state=int(shift))
 
+    def test_level_locks_first_height_across_drag_release_and_resamples_next_stroke(self):
+        app = self.app
+        doc = app.doc
+        doc.heights[:] = [i/8 for i in range(513)]
+        original = doc.heights.copy()
+        app.select("level")
+        first = self.point(-60.25, 7)
+        first.delta = 120
+        app.wheel(first)
+        self.assertEqual(app.radius.get(), 26)
+        self.assertEqual(app.view.zoom, 1)
+        target = (256 - 60.25 * 512/300)/8
+        self.assertIn(f"Centre {target:+.2f}", app.position["text"])
+        app.press(first)
+        app.drag(self.point(-20, 7))
+        app.drag(self.point(35, 7))
+        self.assertIn(f"Locked {target:+.2f}", app.position["text"])
+        app.release(self.point(100, 7))
+        for x in range(-60, 101):
+            self.assertAlmostEqual(doc.height_at(x, 7), target, places=5)
+        self.assertIsNone(app.level_height)
+        self.assertIsNone(app.stroke)
+        app.history()
+        self.assertTrue((doc.heights == original).all())
+        self.assertFalse(doc.undo_available)
+        app.history(True)
+        app.press(self.point(0, -80))
+        app.release(self.point(60, -80))
+        self.assertEqual(doc.height_at(60, -80), 32)
+        self.assertAlmostEqual(doc.height_at(60, 7), target, places=5)
+
+    def test_level_from_flat_ground_can_cut_a_hill_without_a_second_click(self):
+        app = self.app
+        app.select("level")
+        app.doc.brush(50, 0, 14, 8)
+        original = app.doc.heights.copy()
+        self.assertGreater(original.max(), 7)
+        app.press(self.point(-50, 0))
+        self.assertFalse(app.doc.undo_available)
+        app.drag(self.point(50, 0))
+        app.release(None)
+        self.assertEqual(app.doc.heights.max(), 0)
+        app.history()
+        self.assertTrue((app.doc.heights == original).all())
+        self.assertFalse(app.doc.undo_available)
+
     def test_zero_water_and_shore_controls_follow_history(self):
         app = self.app
         app.doc.min_height = -160
@@ -397,6 +443,61 @@ class SceneEditorTest(unittest.TestCase):
         app.press(self.point(35, 40))
         app.cancel()
         self.assertEqual(app.doc.tree_count(), 0)
+
+    def test_erase_brush_sweeps_between_events_and_only_removes_planted_trees(self):
+        app = self.app
+        app.doc.add_segment("road", "road.ini", 0, -80, 0, 80)
+        app.doc.add_building("station.ini", 20, 0)
+        app.doc.add_trees([(-40, 0, "pine"), (0, 9.9, "oak"), (40, 0, "pine"),
+                           (0, 10.1, "oak"), (60, 0, "pine")], checkpoint=False)
+        app.select_erase_mode("Tree brush")
+        app.tree_radius.set(10)
+        start, end = self.point(-40, 0), self.point(40, 0)
+        app.press(start)
+        app.drag(end)
+        self.assertEqual(app.erase_count, 3)
+        app.cancel()
+        app.release(end)
+        self.assertEqual(app.doc.tree_count(), 5)
+        self.assertFalse(app.doc.undo_available)
+        # A quick flick can have only a press and a release.
+        app.press(start)
+        app.release(end)
+        self.assertEqual([(x, z) for _, x, z in app.doc.trees()], [(0, 10.1), (60, 0)])
+        self.assertEqual(len(app.roads), 1)
+        self.assertIsNotNone(app.doc.root.find("buildings/building"))
+        app.history()
+        self.assertEqual(app.doc.tree_count(), 5)
+        self.assertFalse(app.doc.undo_available)
+        app.history(True)
+        self.assertEqual(app.doc.tree_count(), 2)
+        app.select_erase_mode("Single item")
+        app.press(self.point(60, 0))
+        self.assertEqual(app.doc.tree_count(), 1)
+
+    def test_eraser_on_large_forest_preserves_groves_and_grass(self):
+        from xml.etree import ElementTree as ET
+        app = self.app
+        vegetation = ET.SubElement(app.doc.root, "vegetation")
+        ET.SubElement(vegetation, "grove", id="g", type="pine", radius="25", count="4")
+        ET.SubElement(vegetation, "grass", id="grass", radius="25")
+        app.doc.add_trees(((i%100-50, i//100-50, "pine") for i in range(10000)), checkpoint=False)
+        app.select_erase_mode("Tree brush")
+        self.assertLess(len(app.canvas.find_all()), 1000)
+        event = self.point(0, 0)
+        event.delta = 120
+        app.tree_radius.set(70)
+        app.wheel(event)
+        self.assertEqual(app.tree_radius.get(), 72)
+        app.press(event)
+        app.release(event)
+        self.assertEqual(app.doc.tree_count(), 4)
+        self.assertEqual([e.tag for e in vegetation], ["grove", "grass"])
+        app.press(event)
+        app.release(event)
+        app.history()
+        self.assertEqual(app.doc.tree_count(), 10004)
+        self.assertFalse(app.doc.undo_available)
 
     def test_draw_save_and_preview_draft(self):
         app = self.app
