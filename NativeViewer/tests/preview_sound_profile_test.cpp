@@ -67,6 +67,46 @@ int main(int argc, char** argv) {
         require(read(temp/"wo_audio_2.ini").find("wo_audio_2_0.wav")!=std::string::npos &&
             read(temp/"wo_audio_1.ini")==bank && read(temp/"wo_audio_1_0.wav")==staged,
             "staging a second event preserves the first bank and its cached sample name");
+
+        const auto pack=media/"workshop_wip"/"9000000046";
+        write(pack/"workshopconfig.ini",
+            "$ITEM_ID 9000000046\n$ADD_CUSTOM_SOUNDS3D sounds/missing_bank.ini\n"
+            "$ADD_CUSTOM_SOUNDS3D sounds/maglev_vehicle_bank.ini\n"
+            "$ADD_CUSTOM_SOUNDS3D ../outside.ini\n");
+        write(pack/"sounds/maglev_vehicle_bank.ini",
+            "$CURVE_NEW workshop_rolloff\n$CURVE_ADD_POINT workshop_rolloff 0 1\n"
+            "$CURVE_ADD_POINT workshop_rolloff 1 0\n$CURVE_SET_FOR_VOLUME workshop_rolloff\n"
+            "$ACTUAL_DOPPLER_SCALER 0.75\n"
+            "$EVENT3D cd71_transrapid_hum\nDISTANCE_HEAR 350\nVOLUME 0.10\nVARIATIONS 1\n"
+            "CAPACITY_PER_VARIATION 32\nsounds/maglev/hum.wav\n"
+            "$EVENT3D unrelated_event\nDISTANCE_HEAR 10\nVOLUME 1\nVARIATIONS 1\n"
+            "sounds/maglev/hum.wav\n$END\n");
+        write(pack/"sounds/maglev/hum.wav",wave);
+        const auto workshop_event="9000000046/cd71_transrapid_hum";
+        const auto resolved=native_viewer::preview_bank_detail::find_workshop_sound_event(media,workshop_event);
+        require(resolved&&resolved->local_event=="cd71_transrapid_hum"&&
+            resolved->bank_file==fs::canonical(pack/"sounds/maglev_vehicle_bank.ini"),
+            "numeric Workshop IDs resolve only declared banks");
+        require(!native_viewer::preview_bank_detail::find_workshop_sound_event(media,"9000000046/../outside"),
+            "Workshop event path traversal is rejected");
+        native_viewer::prepare_sound_bank(media,temp,workshop_event,"wo_workshop");
+        const auto workshop_bank=read(temp/"wo_workshop.ini");
+        require(workshop_bank.find("$EVENT3D 9000000046/cd71_transrapid_hum")!=std::string::npos&&
+            workshop_bank.find("$EVENT3D unrelated_event")==std::string::npos&&
+            workshop_bank.find("$CURVE_NEW workshop_rolloff")!=std::string::npos&&
+            workshop_bank.find("$ACTUAL_DOPPLER_SCALER 0.75")!=std::string::npos&&
+            read(temp/"wo_workshop_0.wav").size()==wave.size()+2&&
+            read(temp/"wo_workshop_0.wav").substr(38)==wave.substr(36),
+            "live staging preserves the full Workshop event name and stages only its sample");
+        require(!native_viewer::preview_bank_detail::find_workshop_sound_event(media,"9000000046/not_declared"),
+            "events absent from explicitly declared banks are not found");
+        write(pack/"sounds/maglev_vehicle_bank.ini",
+            "$EVENT3D cd71_transrapid_hum\nVARIATIONS 1\n../outside.wav\n$END\n");
+        write(pack.parent_path()/"outside.wav",wave);
+        bool escaped=false;
+        try { native_viewer::prepare_sound_bank(media,temp,workshop_event,"unsafe"); }
+        catch(const std::runtime_error&) { escaped=true; }
+        require(escaped&&!fs::exists(temp/"unsafe_0.wav"),"Workshop samples cannot escape the declared package");
         const auto script = temp / "Workshop vehicle" / "script.ini";
         write(media / "sounds/base profile.ini",
             "$TEXT sound_engine BaseEngine\n"

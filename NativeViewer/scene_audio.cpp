@@ -1,4 +1,5 @@
 #include "scene_audio.h"
+#include "preview_sound_bank.h"
 
 #include <algorithm>
 #include <array>
@@ -123,9 +124,10 @@ struct Event {
     std::vector<std::filesystem::path> paths;
 };
 using Bank = std::map<std::string,Event>;
-Bank read_bank(const std::filesystem::path& media) {
-    std::ifstream in(media / "sounds" / "script.ini");
-    if (!in) throw std::runtime_error("Cannot read installed sound bank: " + (media/"sounds"/"script.ini").string());
+Bank read_bank(const std::filesystem::path& media, const preview_bank_detail::WorkshopSoundEvent* workshop=nullptr) {
+    const auto file=workshop?workshop->bank_file:media/"sounds"/"script.ini";
+    std::ifstream in(file);
+    if (!in) throw std::runtime_error("Cannot read installed sound bank: " + file.string());
     Bank bank; Event* event=nullptr; unsigned variation_count=0; std::string line;
     std::map<std::string,Curve> curves;
     std::string attenuation,lowpass;
@@ -150,6 +152,7 @@ Bank read_bank(const std::filesystem::path& media) {
         }
         if (key=="$EVENT3D") {
             if (!(row>>arg) || arg.empty()) { event=nullptr; continue; }
+            if (workshop && arg!=workshop->local_event) continue;
             event=&bank[arg]; *event=Event{}; variation_count=0;
             event->attenuation=curves[attenuation];event->lowpass=curves[lowpass];event->doppler=doppler;
             continue;
@@ -167,7 +170,7 @@ Bank read_bank(const std::filesystem::path& media) {
             const std::filesystem::path relative(key);
             const auto normalized=relative.lexically_normal();
             if (relative.has_root_path() || normalized.empty() || *normalized.begin()=="..") continue;
-            event->paths.push_back(media / normalized);
+            event->paths.push_back(workshop ? preview_bank_detail::local_file(workshop->package_root,key) : media / normalized);
         }
     }
     for (auto it=bank.begin();it!=bank.end();) {
@@ -201,6 +204,7 @@ struct SceneAudio::Impl {
     std::ofstream out;
     Bank bank;
     std::map<std::filesystem::path,Sample> samples;
+    std::set<std::string> workshop_resolved;
     std::map<std::string,VoiceState> active;
     std::uint64_t frame{}, data_bytes{};
     Vec camera{};
@@ -270,7 +274,14 @@ void SceneAudio::append(float cx,float cy,float cz,float yaw,std::span<const Fil
         }
         state.position=pos; state.have_position=true;
         if(state.ended) continue;
-        const auto ev=s.bank.find(input.event);
+        auto ev=s.bank.find(input.event);
+        if(ev==s.bank.end()&&s.workshop_resolved.insert(input.event).second){
+            if(const auto workshop=preview_bank_detail::find_workshop_sound_event(s.media,input.event)){
+                auto custom=read_bank(s.media,&*workshop);
+                if(auto found=custom.find(workshop->local_event);found!=custom.end())
+                    ev=s.bank.emplace(input.event,std::move(found->second)).first;
+            }
+        }
         if(ev==s.bank.end() || ev->second.paths.empty()) continue;
         const auto& paths=ev->second.paths;
         const auto selection=hash_text(input.id,hash_text(input.event))%paths.size();

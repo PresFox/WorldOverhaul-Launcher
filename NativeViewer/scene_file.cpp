@@ -116,6 +116,9 @@ void resolve(SceneFile& scene) {
             throw std::invalid_argument(segment.id+" needs a matching road or railway after which to start");
         auto& previous=*it->second;
         self(self,previous);
+        if(!segment.height)segment.height=previous.height;
+        if(segment.height!=previous.height)
+            throw std::invalid_argument(segment.id+" must keep the height of "+previous.id+" (no ramps)");
         segment.chain_start=previous.chain_start+previous.length;
         segment.first_length=previous.first_length;
         const auto join=at_station(previous,previous.length*.5f);
@@ -138,6 +141,8 @@ void resolve(SceneFile& scene) {
         in_world(p.id,p.x,p.z);in_world(p.id,p.to_x,p.to_z);
     }
     for(const auto& s:scene.segments) {
+        if(!s.height&&(s.no_pillars||!s.pillar_stations.empty()))
+            throw std::invalid_argument(s.id+" needs a raised railway for pillars");
         const auto check_station=[&](float station) {
             const auto point=at_station(s,station);
             in_world(s.id,point.x,point.z);
@@ -178,6 +183,7 @@ void resolve(SceneFile& scene) {
         };
         const auto& road=find(c.road,SceneSegmentKind::Road);
         const auto& rail=find(c.railway,SceneSegmentKind::Railway);
+        if(rail.height)throw std::invalid_argument("Crossing "+c.id+" needs ground rail. Omit crossing for an overpass.");
         if(!used.emplace(c.road,c.railway).second)throw std::invalid_argument("Duplicate crossing "+c.id);
         // Dot products give signed distances from each midpoint for a right-angle intersection.
         const float a=road.at.yaw*radians,b=rail.at.yaw*radians;
@@ -324,7 +330,14 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                 }else{
                     SceneSegment s;
                     s.id=id;
-                    if(e.name=="railway")s.kind=SceneSegmentKind::Railway;
+                    if(e.name=="railway") {
+                        s.kind=SceneSegmentKind::Railway;
+                        s.height=e.number("height",0,1,100);
+                        const auto pillars=e.get("pillars","auto");
+                        if(pillars!="auto"&&pillars!="none")
+                            throw std::invalid_argument("Railway pillars must be auto or none");
+                        s.no_pillars=pillars=="none";
+                    }
                     else if(e.name=="junction") {
                         auto kind=e.get("type");
                         if(kind!="T"&&kind!="X")throw std::invalid_argument("Junction type must be T or X");
@@ -368,6 +381,16 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     s.era.assign(era.begin(),era.end());
                     result.segments.push_back(std::move(s));
                 }
+            }else if(parents.size()==3&&parents.back()=="railway") {
+                auto& s=result.segments.back();
+                if(e.name!="pillar"||!e.attributes.contains("station"))
+                    throw std::invalid_argument("Expected a pillar with a station in railway");
+                if(s.no_pillars)throw std::invalid_argument("Cannot add a pillar with pillars=none");
+                const float station=e.number("station",0,-s.length*.5f,s.length*.5f);
+                if(s.pillar_stations.size()>=256||std::ranges::any_of(s.pillar_stations,
+                    [station](float other){return std::abs(station-other)<.01f;}))
+                    throw std::invalid_argument(s.id+" accepts up to 256 distinct pillar stations");
+                s.pillar_stations.push_back(station);
             }else if(parents.size()==3&&parents.back()=="camera") {
                 auto& camera=result.cameras.back();
                 if(e.name!="key"||camera.keys.size()>=4096)

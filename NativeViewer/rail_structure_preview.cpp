@@ -1,4 +1,5 @@
 #include "rail_structure_preview.h"
+#include "rail_preview.h"
 #include "terrain_scene.h"
 
 #include "builder/families/rail/rail_structure.h"
@@ -85,7 +86,7 @@ sp::StructureInputs bridge_inputs(const reg::InfrastructureDefinition& definitio
 void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition& definition,
     const reg::RailBridgeDefinitionData& bridge, const reg::RailClassDefinition& rail_class,
     const RailPreviewAssetLookup& assets, float course_height, float length,
-    const RailPreviewCourse& course, TerrainPreset terrain_preset) {
+    const RailPreviewCourse& course, TerrainPreset terrain_preset, const SceneRailOptions* scene) {
     if (!bridge.primary) throw std::runtime_error("Rail bridge requires a primary model.");
     const auto inputs = bridge_inputs(definition, bridge, rail_class, assets);
     // Planner water level and pillar foot floor are world heights. Publish local
@@ -100,6 +101,22 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
     request.course.halfWidthMeters = rail_class.trackWidthMeters * .5f;
     for (const auto& point:course.samples)
         request.course.samples.push_back({point.x,world_course_height,point.z});
+    if (scene && (scene->no_pillars || !scene->pillar_stations.empty())) {
+        // Regenerate consumes exactly the supplied stations, without inventing
+        // end supports. Monorail uses separate power towers on open spans.
+        request.mode = sp::PlanMode::Regenerate;
+        if (!inputs.pillarsInsideBuildingsOnly) {
+            // XML measures arc length. The planner measures the sampled polyline.
+            float distance = 0;
+            for (std::size_t i=1; i<course.samples.size(); ++i) {
+                const auto& a=course.samples[i-1];
+                const auto& b=course.samples[i];
+                distance += std::hypot(b.x-a.x,b.z-a.z);
+            }
+            for (const float station:scene->pillar_stations)
+                request.storedStations.push_back(std::clamp(.5f+station/length,0.f,1.f)*distance);
+        }
+    }
     for (auto& end : request.ends) {
         end.kind = sp::EndKind::Free;
         end.groundSurfaceY = preview_ground_elevation;
@@ -125,11 +142,25 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
             : record.mesh == sr::Mesh::Secondary ? bridge.secondary : bridge.pillar;
         if (!mesh) throw std::runtime_error("Rail bridge plan references a missing structure model.");
         const float yaw = std::atan2(record.direction.x, record.direction.z) * 180.f / 3.14159265358979323846f;
-        const char* prefix = result.elevated_guideway && record.mesh != sr::Mesh::Pillar
+        const char* prefix = scene && record.mesh == sr::Mesh::Pillar ? "rail_structure_pillar_" :
+            (scene || result.elevated_guideway) && record.mesh != sr::Mesh::Pillar
             ? "rail_structure_beam_" : "rail_structure_";
         auto instance = assets.model(mesh, prefix + std::to_string(index++),
             record.position.x, record.position.y - preview_ground_elevation, record.position.z, yaw);
         instance.axis_scale = {record.scale.x, record.scale.y, record.scale.z};
+        // The maglev support ends below its mesh origin. Repeating it on the
+        // planner's origin-to-foot step leaves an air gap and a second cap.
+        // Keep the first cap at the planned elevation and fit one shaft to grade.
+        if (scene && record.mesh==sr::Mesh::Pillar && inputs.pillarBounds && inputs.pillarBounds->maximum.y<0) {
+            const auto& ref=plan.records.at(record.ref);
+            if (ref.piece) continue;
+            const auto& bounds=*inputs.pillarBounds;
+            const float top=instance.y+bounds.maximum.y;
+            const float span=bounds.maximum.y-bounds.minimum.y;
+            if (span<=0 || top<=0) throw std::runtime_error("Invalid raised guideway pillar bounds.");
+            instance.axis_scale[1]=top/span;
+            instance.y=top-bounds.maximum.y*instance.axis_scale[1];
+        }
         instance.pitch_degrees = -std::atan2(record.direction.y,
             std::hypot(record.direction.x, record.direction.z)) * 180.f / 3.14159265358979323846f;
         instance.shader_profile = ModelShaderProfile::Infrastructure;
@@ -159,9 +190,10 @@ void append_portals(RoadPreviewData& result, const reg::RailDefinitionData& rail
 
 void append_rail_structures(RoadPreviewData& result, const reg::InfrastructureDefinition& definition,
     const reg::RailClassDefinition& rail_class, const RailPreviewAssetLookup& assets,
-    float course_height, float length, const RailPreviewCourse& course, TerrainPreset terrain) {
+    float course_height, float length, const RailPreviewCourse& course, TerrainPreset terrain,
+    const SceneRailOptions* scene) {
     if (const auto* bridge = std::get_if<reg::RailBridgeDefinitionData>(&definition.domainData))
-        append_bridge(result, definition, *bridge, rail_class, assets, course_height, length, course, terrain);
+        append_bridge(result, definition, *bridge, rail_class, assets, course_height, length, course, terrain, scene);
     else if (const auto* rail = std::get_if<reg::RailDefinitionData>(&definition.domainData); rail && rail->tunnel)
         append_portals(result, *rail, assets, course_height, length);
 }

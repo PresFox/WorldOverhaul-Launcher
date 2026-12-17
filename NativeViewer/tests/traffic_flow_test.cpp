@@ -77,6 +77,28 @@ void independent_lanes() {
     }
 }
 
+void independent_levels() {
+    const auto ground_road = path({{0,0,-40},{0,0,40}});
+    for (const auto& raised : {path({{0,8,-40},{0,8,40}}),path({{-40,8,0},{40,8,0}})}) {
+        TrafficFlow flow({{"road",ground_road,2,2,10,2,3,0,false},
+                          {"rail",raised,3,4,12,1.5,2,0,true}});
+        for (double t = 0; t <= 20; t += 0.05)
+            require(flow.sample(0,t).waiting_for.empty() && flow.sample(1,t).waiting_for.empty(),
+                    "Vehicles on separated levels must not reserve or block each other");
+        near(flow.sample(0,20).distance,78,"Road vehicle reaches its endpoint");
+        near(flow.sample(1,20).distance,77,"Raised train reaches its endpoint");
+    }
+
+    // At-grade road/rail crossings still use the existing junction reservation.
+    const auto ground_rail = path({{-40,0,0},{40,0,0}});
+    TrafficFlow at_grade({{"road",ground_road,2,2,10,2,3,0,false},
+                          {"rail",ground_rail,3,4,12,1.5,2,0,true}});
+    bool yielded = false;
+    for (double t = 0; t <= 20; t += 0.05)
+        yielded |= !at_grade.sample(0,t).waiting_for.empty() || !at_grade.sample(1,t).waiting_for.empty();
+    require(yielded, "At-grade road/rail crossings must continue to reserve the shared crossing");
+}
+
 void junction_order() {
     const auto north = path({{0,0,-40},{0,0,40}});
     const auto east = path({{-40,0,0},{40,0,0}});
@@ -139,6 +161,7 @@ int main() {
         stopped_queue();
         train_consists();
         independent_lanes();
+        independent_levels();
         junction_order();
         merge_and_opposed_paths();
         input_and_horizon();

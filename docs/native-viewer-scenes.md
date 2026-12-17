@@ -1,6 +1,6 @@
 # NativeViewer scenes
 
-[Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains)
+[Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains) · [Raise a monorail or maglev](#raise-a-monorail-or-maglev)
 
 ## Play a scene
 
@@ -114,7 +114,7 @@ with `yaw` in degrees from +Z towards +X. Position and yaw default to zero.
 
 | Item | How to place it |
 | --- | --- |
-| `road`, `railway` | Use `definition` for the road or ground rail INI. Each segment has its own `era` and `length` (1–1,000 m, default 100). Position it by midpoint and heading or use `after`. Add `curve` or `radius` for a bend. |
+| `road`, `railway` | Use `definition` for the road, ground rail or raised guideway INI. Each segment has its own `era` and `length` (1–1,000 m, default 100). Position it by midpoint and heading or use `after`. Add `curve` or `radius` for a bend. |
 | `junction` | Set `type="T"` or `type="X"` and give one road definition for all arms. Length is the full through span, at least 40 m. Each arm ends half that length from the centre. The T's side arm points towards local −X. |
 | `crossing` | Reference a straight `road` and `railway` by ID. They must intersect at right angles. The viewer fits the pavement and places two posts and barriers. Use `set` for a crossing catalogue ID or omit it for the installed selection. `closed="true"` lowers the barriers, flashes the lamps and stops road traffic. |
 | `signal` | Reference a `railway` ID. Set `station` in metres from the midpoint along the track, negative towards the start. Use `aspect="red"` (default) or `green`. Set `reverse="true"` for traffic running towards the start. |
@@ -162,6 +162,59 @@ The same attributes work on `railway`.
   It rejects bends tight enough to fold the road or track surface over itself.
   Junction arms and the two segments forming a level crossing must be
   straight. Use short straight sections between bends at a crossing.
+
+## Raise a monorail or maglev
+
+[The guideway example](../NativeViewer/tests/guideway_scene.xml) runs the ALWEG,
+P30 and Transrapid with their script trainsets alongside freight and a truck.
+Try the `overpass`, `monorail` and `maglev` cameras around 12.5 seconds.
+From the launcher repo, record the pass with sound using
+
+```powershell
+python .\NativeViewer\render_film.py --game-root D:\projects\_WODEV\gameDev `
+  --scene .\NativeViewer\tests\guideway_scene.xml --camera overpass `
+  --start 9 --seconds 6 --fps 30 --width 1280 --height 720 --output .\guideways.mp4
+```
+
+In `infrastructure`, use the installed bridge INIs with ordinary `railway` elements.
+
+```xml
+<railway id="mono" height="10" x="-3" length="160"
+         definition="WorldOverhaul/config/infrastructure/rail_bridges/custom/rail_bridge_monorail/rail_bridge_monorail.ini">
+  <pillar station="-60"/>
+  <pillar station="60"/>
+</railway>
+<railway id="exit" after="mono" length="140" curve="12"
+         definition="WorldOverhaul/config/infrastructure/rail_bridges/custom/rail_bridge_monorail/rail_bridge_monorail.ini">
+  <pillar station="20"/>
+</railway>
+<railway id="express" height="15" x="-29" length="600" radius="-760"
+         definition="WorldOverhaul/config/infrastructure/rail_bridges/custom/rail_bridge_maglev_basic/rail_bridge_maglev_basic.ini"/>
+```
+
+- `height` measures metres from flat terrain to the beam top. Both installed
+  definitions accept 10–35 m. The first section needs a height. Each `after`
+  inherits it. A chain stays level throughout. Omit height on ground track.
+- Scripted trains follow the rail class's model origin. In `traffic[].position.y`
+  the 10 m terrain datum is already included. The P30 at a 10 m beam height
+  reads 18.66 m, and the Transrapid at a 15 m beam height reads 24.44 m.
+  Aim cameras by vehicle ID as usual. Set `from="mono" to="exit"` to run
+  over both sections.
+- Monorail spans have no automatic supports. Each `pillar` places a single
+  power tower from `media_soviet/workshop_wip/9000000045/mr_power_single_10`.
+  The viewer scales its height to put the seat 1.75 m below the beam top.
+  At `height="11.75"` the tower is at its original scale.
+- Maglev uses the bridge planner's supports by default. Supply `pillar`
+  children to replace that entire segment's automatic layout, or
+  `pillars="none"` for a clear span. Stations run from −length/2 to +length/2
+  along the arc. Zero is the midpoint. Use up to 256 distinct stations per
+  segment. Supports follow the tangent and extend down to the ground.
+- For an overpass, overlap lines in plan view and omit `crossing`. That element
+  is for a road and ground rail meeting at grade. Traffic respects the height
+  difference. The viewer leaves building, vehicle and pillar clearance to the
+  scene author. It does not enforce building connectors or construction span limits.
+  The whole scene shares a budget of 4,096 network models including beam pieces,
+  pillars, sleepers and signals, plus 3 million surface indices.
 
 ## Route a vehicle
 
@@ -299,6 +352,9 @@ python .\NativeViewer\render_film.py --game-root D:\projects\_WODEV\gameDev `
   approximate live C3D playback. Sample selection is repeatable per vehicle
   and event. Sample phase starts at the beginning of each exported take.
   Native particle variations can differ between passes.
+- For Workshop sounds such as `9000000046/cd71_transrapid_hum`, the viewer
+  reads the event banks declared by `$ADD_CUSTOM_SOUNDS3D` in that local
+  pack's `workshopconfig.ini`. Keep the bank and WAV files inside the pack.
 
 ## Drive a scene from an editor
 

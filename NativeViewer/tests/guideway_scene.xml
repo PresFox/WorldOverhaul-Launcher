@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scene version="1">
+  <world size="1000" season="grow" timeOfDay="15:20"/>
+  <infrastructure>
+    <!-- Heights above grade. Pillar stations measure signed metres from each segment's midpoint. -->
+    <railway id="west" definition="WorldOverhaul/config/infrastructure/rail_bridges/custom/rail_bridge_monorail/rail_bridge_monorail.ini"
+             x="-3" z="-100" height="10" length="200">
+      <pillar station="-98"/><pillar station="-45"/><pillar station="10"/><pillar station="63"/>
+    </railway>
+    <railway id="west_exit" definition="WorldOverhaul/config/infrastructure/rail_bridges/custom/rail_bridge_monorail/rail_bridge_monorail.ini"
+             after="west" length="200">
+      <pillar station="-63"/><pillar station="-10"/><pillar station="45"/><pillar station="98"/>
+    </railway>
+    <railway id="east" definition="WorldOverhaul/config/infrastructure/rail_bridges/custom/rail_bridge_monorail/rail_bridge_monorail.ini"
+             x="3" yaw="180" height="10" length="400">
+      <pillar station="-198"/><pillar station="-145"/><pillar station="-90"/><pillar station="-37"/>
+      <pillar station="37"/><pillar station="90"/><pillar station="145"/><pillar station="198"/>
+    </railway>
+    <!-- A broad arc west of the beams with a clear span over street and railway. -->
+    <railway id="sweep" definition="WorldOverhaul/config/infrastructure/rail_bridges/custom/rail_bridge_maglev_basic/rail_bridge_maglev_basic.ini"
+             x="-29" height="15" length="800" radius="-760">
+      <pillar station="-399"/><pillar station="-355"/><pillar station="-310"/><pillar station="-265"/>
+      <pillar station="-220"/><pillar station="-175"/><pillar station="-130"/><pillar station="-85"/>
+      <pillar station="-30"/><pillar station="32"/><pillar station="98"/><pillar station="140"/>
+      <pillar station="182"/><pillar station="224"/><pillar station="266"/><pillar station="308"/>
+      <pillar station="350"/><pillar station="399"/>
+    </railway>
+    <railway id="ground" definition="WorldOverhaul/config/infrastructure/rails/native/rail_concrete/rail_concrete.ini"
+             z="17" yaw="90" length="520"/>
+    <road id="street" definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"
+          z="-15" yaw="90" length="300" era="mid"/>
+  </infrastructure>
+  <buildings>
+    <building id="shop" renderConfig="media_soviet/cwc/buildings/kiosk_food_noheating/renderconfig.ini" x="-3" z="-5"/>
+    <building id="market" renderConfig="media_soviet/cwc/buildings/kiosk_food_noheating/renderconfig.ini" x="3" z="5" yaw="180"/>
+  </buildings>
+  <vehicles>
+    <vehicle id="alweg" from="west" to="west_exit" script="media_soviet/workshop_wip/9000000046/alweg_cologne_1957/script.ini"
+             speedKmh="76" acceleration="1.5" offset="68" volume="0.7"/>
+    <vehicle id="eps" from="east" script="media_soviet/workshop_wip/9000000046/intamin_p30_eps/script.ini"
+             speedKmh="72" acceleration="1.5" offset="54" volume="0.7"/>
+    <vehicle id="transrapid" from="sweep" script="media_soviet/workshop_wip/9000000046/transrapid_loco/script.ini"
+             speedKmh="175" acceleration="2.5" braking="2" offset="102" volume="1"/>
+    <vehicle id="freight" from="ground" script="media_soviet/trains/russian_loco_060da/script.ini"
+             speedKmh="74" acceleration="1.5" offset="84" volume="0.6">
+      <wagon script="media_soviet/trains/russian_vagon_box066/script.ini" count="4"/>
+    </vehicle>
+    <vehicle id="truck" from="street" script="media_soviet/vehicles/covered_kmz_5320/script.ini"
+             speedKmh="42" acceleration="2" offset="42" volume="0.35"/>
+  </vehicles>
+  <cameras active="overpass">
+    <camera id="overpass">
+      <key time="0" x="61" y="40" z="-37" lookX="-8" lookY="18" lookZ="0" fov="34"/>
+      <key time="9" ease="smooth"/>
+      <key time="16" x="45" y="21" z="-25" fov="36"/>
+    </camera>
+    <camera id="maglev" target="transrapid" follow="true">
+      <key time="0" x="28" y="10" z="38" lead="-9" height="1.5" fov="32"/>
+    </camera>
+    <camera id="monorail" target="eps" follow="true">
+      <key time="0" x="-17" y="3" z="19" lead="-5" height="1.8" fov="32"/>
+    </camera>
+  </cameras>
+  <vegetation>
+    <grove id="north" type="pine2" x="-95" z="70" width="74" length="76" count="205" seed="41"/>
+    <grove id="south" type="strom" x="-81" z="-77" width="58" length="82" count="152" seed="87"/>
+    <grove id="east_wood" type="pine1" x="35" z="94" width="42" length="104" count="112" seed="47"/>
+    <grass id="meadow" width="210" length="160" density="0.65" seed="23"/>
+  </vegetation>
+</scene>

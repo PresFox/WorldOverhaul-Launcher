@@ -43,9 +43,10 @@ std::uint32_t read32(const std::string& b,std::size_t p){
 }
 std::int16_t read16(const std::string& b,std::size_t p){return static_cast<std::int16_t>(
     static_cast<unsigned char>(b[p])|(std::uint16_t(static_cast<unsigned char>(b[p+1]))<<8));}
-void render(const fs::path& media,const fs::path& out,int fps,int frames,bool duplicate=false,float x=0) {
+void render(const fs::path& media,const fs::path& out,int fps,int frames,bool duplicate=false,float x=0,
+            const std::string& event="test_loop") {
     native_viewer::SceneAudio audio(media,out,fps);
-    const native_viewer::FilmVoice voice{"vehicle-1","test_loop",x,0,0,1.0f,1.0f,false};
+    const native_viewer::FilmVoice voice{"vehicle-1",event,x,0,0,1.0f,1.0f,false};
     for(int i=0;i<frames;++i) {
         if(duplicate) { const native_viewer::FilmVoice copies[]{voice,voice}; audio.append(0,0,0,0,copies); }
         else { const native_viewer::FilmVoice voices[]{voice}; audio.append(0,0,0,0,voices); }
@@ -60,12 +61,22 @@ int main() {
     struct Cleanup{fs::path p;~Cleanup(){std::error_code e;fs::remove_all(p,e);}} cleanup{temp};
     try {
         const auto media=temp/"media";fs::create_directories(temp);write_fixture(media);
-        const auto one=temp/"one.wav",two=temp/"two.wav",right=temp/"right.wav";
+        const auto one=temp/"one.wav",two=temp/"two.wav",right=temp/"right.wav",workshop=temp/"workshop.wav";
+        const auto package=media/"workshop_wip"/"9000000046";
+        fs::create_directories(package/"sounds"/"maglev");
+        { std::ofstream cfg(package/"workshopconfig.ini");cfg<<"$ADD_CUSTOM_SOUNDS3D sounds/maglev_vehicle_bank.ini\n"; }
+        { std::ofstream bank(package/"sounds"/"maglev_vehicle_bank.ini");
+          bank<<"$CURVE_NEW workshop_rolloff\n$CURVE_ADD_POINT workshop_rolloff 0 1\n"
+                "$CURVE_ADD_POINT workshop_rolloff 1 0\n$CURVE_SET_FOR_VOLUME workshop_rolloff\n"
+                "$EVENT3D cd71_transrapid_hum\nDISTANCE_HEAR 350\nVOLUME 0.1\nVARIATIONS 1\n"
+                "sounds/maglev/hum.wav\n$END\n"; }
+        fs::copy_file(media/"sounds"/"wav"/"constant.wav",package/"sounds"/"maglev"/"hum.wav");
         // Forty frames at 29 fps test rational boundaries and one-shot lifetime.
         render(media,one,29,40);
         render(media,two,29,40,true);
         render(media,right,30,1,false,10.0f);
-        const auto a=read_bytes(one),b=read_bytes(two),p=read_bytes(right);
+        render(media,workshop,30,1,false,35,"9000000046/cd71_transrapid_hum");
+        const auto a=read_bytes(one),b=read_bytes(two),p=read_bytes(right),w=read_bytes(workshop);
         const auto samples=std::uint64_t(40)*48000/29;
         require(a.size()==44+samples*4 && read32(a,4)==a.size()-8 && read32(a,40)==samples*4,
             "output uses exact rational frame sample counts and patched RIFF sizes");
@@ -75,6 +86,8 @@ int main() {
             require(read16(a,i)==0&&read16(a,i+2)==0,"non-looping voice ends once and stays silent");
         require(std::abs(read16(p,44+2))>std::abs(read16(p,44)),"right-side source is panned to the right channel");
         require(read16(p,46)==4096,"installed attenuation curve is interpolated at 10% of the hearing radius");
+        require(read16(w,46)>730&&read16(w,46)<745,
+            "film mixer resolves the Workshop sample, event gain, and authored attenuation curve");
         bool bad_fps=false;
         try { native_viewer::SceneAudio invalid(media,temp/"bad.wav",241); }
         catch(const std::invalid_argument&) { bad_fps=true; }

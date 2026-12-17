@@ -1,5 +1,30 @@
 # NativeViewer status
 
+## Raised monorail and maglev (17 December 2026)
+
+[Guideway guide](../native-viewer-scenes.md#raise-a-monorail-or-maglev) ·
+[Four trains and a truck](../../NativeViewer/tests/guideway_scene.xml)
+
+XML railways accept the two guideway bridge definitions and a constant
+beam-top height. Chained bends and straight sections carry complete trainsets.
+Use signed pillar stations to place monorail towers or replace automatic
+maglev supports. The viewer fits one maglev support to grade at each station
+because stacking the installed mesh leaves a gap below every repeat.
+The author checks clearance. The film mixer and live bank staging can now
+resolve declared local Workshop events including the Transrapid hum.
+
+RelWithDebInfo passed 29 focused CTests. Hidden native checks covered
+10 m monorail, 15 m maglev, explicit and automatic supports, isolated
+Transrapid audio, a raised red signal under a higher line, rejection of
+an 8 m height, curved ground rail and the two-train recording regression.
+Evidence under `build/native-viewer/checks/scenes` is in `guideways-g9uzcqwv`,
+`film-scene-sfs50pbd` and `curved-scene-ck3ofko7`.
+
+The installed gameDev viewer produced `guideway-film-1898e3f/guideways.mp4`
+with 180 frames at 1920 × 1080 and 30 fps plus six seconds of stereo AAC.
+Viewer SHA-256 `5C1E615E9B3A4B05ABA834A5DDFDDE0E33DC279DACD748956FC9B51C22357426`.
+No game launch or speaker test.
+
 ## Cameras, multiple trains and film sound (17 December 2026)
 
 [Scene and recording guide](../native-viewer-scenes.md#render-a-film) ·

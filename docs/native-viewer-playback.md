@@ -235,6 +235,13 @@ The viewer reads `$SOUND_PARAMS` relative to the selected media directory and
 `$SOUND_PARAMS_WORKSHOP` relative to the vehicle script. Later profiles override
 only the values they specify.
 
+For an event named `itemID/event`, live preview and film audio read the
+numeric pack under `media_soviet/workshop_wip`. The pack must register
+the bank in `workshopconfig.ini` with `$ADD_CUSTOM_SOUNDS3D`. The bank's
+`$EVENT3D` uses the local name. Bank and sample paths start at the pack root.
+The [guideway scene](native-viewer-scenes.md#raise-a-monorail-or-maglev)
+uses `9000000046/cd71_transrapid_hum` for the Transrapid.
+
 Select one role (default `sound_engine`) or pass an installed 3D bank event
 directly, for example `{"id":15,"command":"setSoundPreview","event":"horn_train1","loop":false,"volume":0.1}`.
 Horn, engine start, stop and gear-change roles default to one shot. Other

@@ -16,10 +16,12 @@ struct SceneRailOptions {
     float curve{};
     double chain_start{};
     float first_length{};
+    bool no_pillars{};
+    std::span<const float> pillar_stations;
 };
 // An isolated finished rail segment, using the authored form by default.
 // Explicit ground/bridge/tunnel must match the definition; no invented assets.
-// Scene segments use ground definitions and display only the requested signals.
+// Scene segments use ground or guideway definitions and only the requested signals.
 RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
     const std::filesystem::path& definition_file, const std::filesystem::path& vfx_root,
     const std::filesystem::path& media_root, const std::wstring& era = L"default",

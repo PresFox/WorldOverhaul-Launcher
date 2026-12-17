@@ -42,6 +42,7 @@ void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,c
     }
     for(auto& a:part.accessories) {
         const bool mast=part.rail_scene&&a.id.starts_with("rail_mast_");
+        const bool pillar=part.bridge_scene&&(a.id.starts_with("rail_structure_pillar_")||a.id.starts_with("monorail_tower_"));
         a.id=prefix+a.id;
         t.place(a.x,a.z);
         if(a.roll_degrees==0)a.yaw_degrees+=placement.yaw;
@@ -49,12 +50,13 @@ void append(RoadPreviewData& out,RoadPreviewData part,ScenePlacement placement,c
             auto angles=orientation::world_rotation(SceneVector{a.pitch_degrees,a.yaw_degrees,a.roll_degrees},placement.yaw*radians);
             a.pitch_degrees=angles.x;a.yaw_degrees=angles.y;a.roll_degrees=angles.z;
         }
-        // The rail planner puts a mast at both ends of each piece. A shared
-        // support must be drawn once, while both adjoining wire spans remain.
-        if(mast&&std::ranges::any_of(out.accessories,[&](const RoadPreviewAccessory& other) {
+        // A shared end support is drawn once. On bends, the two end chords
+        // differ slightly in yaw even when the tangents agree at the join.
+        if((mast||pillar)&&std::ranges::any_of(out.accessories,[&](const RoadPreviewAccessory& other) {
             return std::abs(a.x-other.x)<.001f&&std::abs(a.z-other.z)<.001f&&std::abs(a.y-other.y)<.001f&&
-                std::abs(std::remainder(a.yaw_degrees-other.yaw_degrees,360.f))<.01f&&
-                other.id.find(":rail_mast_")!=std::string::npos&&a.mesh_path==other.mesh_path&&a.material_path==other.material_path;
+                a.mesh_path==other.mesh_path&&a.material_path==other.material_path&&
+                (pillar||(std::abs(std::remainder(a.yaw_degrees-other.yaw_degrees,360.f))<.01f&&
+                          other.id.find(":rail_mast_")!=std::string::npos));
         }))continue;
         out.accessories.push_back(std::move(a));
     }
@@ -138,8 +140,10 @@ MixedScene prepare_mixed_scene(const fs::path& file,const fs::path& game,const f
             std::vector<SceneRailSignal> signals;
             for(const auto& light:plan.signals)if(light.railway==segment.id)
                 signals.push_back({light.id,light.station,light.red,light.reverse});
-            const SceneRailOptions options{signals,segment.curve,segment.chain_start,segment.first_length};
-            piece=prepare_rail_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},"ground",6.f,
+            const SceneRailOptions options{signals,segment.curve,segment.chain_start,segment.first_length,
+                                           segment.no_pillars,segment.pillar_stations};
+            piece=prepare_rail_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},
+                                       segment.height?"bridge":"ground",segment.height,
                                        TerrainPreset::Flat,&options);
         }else{
             const auto kind=segment.kind==SceneSegmentKind::Tee?RoadPreviewScene::Tee:
@@ -187,6 +191,7 @@ updater::Json scene_summary(const SceneFile& file,const TerrainScene& scene) {
     auto count=[&](auto kind){return std::ranges::count(file.segments,kind,&SceneSegment::kind);};
     result.set("roads",Json::Integer(count(SceneSegmentKind::Road)));
     result.set("railways",Json::Integer(count(SceneSegmentKind::Railway)));
+    result.set("raisedRailways",Json::Integer(std::ranges::count_if(file.segments,[](const auto& s){return s.height>0;})));
     result.set("junctions",Json::Integer(count(SceneSegmentKind::Tee)+count(SceneSegmentKind::Cross)));
     result.set("crossings",Json::Integer(file.crossings.size()));
     result.set("signals",Json::Integer(file.signals.size()));

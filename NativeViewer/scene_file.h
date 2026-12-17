@@ -24,6 +24,9 @@ struct SceneSegment {
     std::string after; // Start at the referenced segment's positive end.
     double chain_start{}; // Metres from the beginning of a connected run.
     float first_length{}; // Preserve the first section's sampling origin.
+    float height{}; // Above terrain. Zero selects ground rail.
+    bool no_pillars{};
+    std::vector<float> pillar_stations; // Signed metres from the segment midpoint.
 };
 struct SceneSignal {
     std::string id,railway;

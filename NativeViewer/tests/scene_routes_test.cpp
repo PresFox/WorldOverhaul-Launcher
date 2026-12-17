@@ -131,6 +131,23 @@ void test_search() {
     }
 }
 
+void test_separated_levels() {
+    const std::vector<PreviewRoute> routes{
+        {"lower:out", {{0, 0, -10}, {0, 0, 0}},true},
+        {"lower2:out", {{0, 0, 0}, {0, 0, 10}},true},
+        {"upper:out", {{0, 8, -10}, {0, 8, 0}},true},
+        {"upper2:out", {{0, 8, 0}, {0, 8, 10}},true},
+    };
+    const auto lower = find_scene_route(routes, "lower", "lower2");
+    check(lower.id == "lower:out->lower2:out", "same-level directed routes should still connect");
+    for (const auto& [from,to] : {std::pair{"lower", "upper2"}, std::pair{"upper", "lower2"}}) {
+        bool rejected = false;
+        try { (void)find_scene_route(routes, from, to); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        check(rejected, "route search connected endpoints on vertically separated levels");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -138,6 +155,7 @@ int main() {
         test_tee();
         test_cross();
         test_search();
+        test_separated_levels();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

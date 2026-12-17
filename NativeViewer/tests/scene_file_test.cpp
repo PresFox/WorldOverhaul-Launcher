@@ -21,6 +21,26 @@ int main() {
         try{parse(xml);}catch(const std::invalid_argument&){return;}
         assert(false);
     };
+    const auto elevated=parse(R"(<scene><world/><infrastructure>
+        <railway id="b" definition="beam" after="a" radius="400" pillars="none"/>
+        <railway id="a" definition="beam" height="10" length="120">
+            <pillar station="-60"/><pillar station="30"/>
+        </railway>
+        <road id="below" definition="road" yaw="90"/>
+    </infrastructure></scene>)");
+    assert(elevated.segments.front().height==10&&elevated.segments.front().no_pillars);
+    assert(elevated.segments[1].pillar_stations==std::vector<float>({-60,30}));
+    assert(!elevated.segments.back().height);
+    const auto invalid_rail=[&](const std::string& element){
+        reject("<scene><world/><infrastructure><railway id='a' definition='m' height='10'/>"+element+"</infrastructure></scene>");
+    };
+    invalid_rail("<railway id='b' definition='m' after='a' height='15'/>");
+    invalid_rail("<railway id='b' definition='m' height='-1'/>");
+    invalid_rail("<railway id='b' definition='m'><pillar station='0'/></railway>");
+    invalid_rail("<railway id='b' definition='m' after='a'><pillar station='51'/></railway>");
+    invalid_rail("<railway id='b' definition='m' after='a'><pillar station='0'/><pillar station='0'/></railway>");
+    invalid_rail("<railway id='b' definition='m' after='a' pillars='none'><pillar station='0'/></railway>");
+    invalid_rail("<road id='r' definition='road' yaw='90'/><crossing id='c' railway='a' road='r'/>");
     auto film=parse(R"(<scene><world/>
         <cameras active="follow">
           <camera id="pass" target="diesel">

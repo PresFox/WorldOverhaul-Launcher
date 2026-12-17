@@ -530,8 +530,14 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const auto form=bridge?geo::Form::Bridge:rail->tunnel?geo::Form::Tunnel:geo::Form::Ground;
     const std::string_view form_name=bridge?"bridge":rail->tunnel?"tunnel":"ground";
     if (requested_form=="surface") requested_form="ground";
+    if (scene_segment && bridge && requested_form=="ground")
+        throw std::invalid_argument("A raised railway needs height in metres on its first segment.");
+    if (scene_segment && !bridge && requested_form=="bridge")
+        throw std::invalid_argument("Use a monorail or maglev bridge definition for a railway with height.");
     if (requested_form!="auto"&&requested_form!=form_name) throw std::runtime_error("Requested rail form does not match the definition.");
-    if (scene_segment&&form!=geo::Form::Ground) throw std::runtime_error("Vehicle scene railway requires a ground rail definition.");
+    const auto class_id = reg::NormalizeCatalogueKey(profile.internalName);
+    if (scene_segment && form!=geo::Form::Ground && !(bridge && (class_id==L"monorail" || class_id==L"maglev")))
+        throw std::runtime_error("Scene railways support ground tracks, monorail and maglev guideways.");
     const auto supported=form==geo::Form::Bridge?reg::RailForm::Bridge:form==geo::Form::Tunnel?reg::RailForm::Tunnel:reg::RailForm::Surface;
     if (!class_preview && std::find(profile.formSupport.begin(),profile.formSupport.end(),supported)==profile.formSupport.end())
         throw std::runtime_error("Rail class does not support this form.");
@@ -544,13 +550,11 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const auto tuning=geo::LoadTuning("viewer.rail");
     if (!tuning) throw std::runtime_error("Rail builder constants are incomplete.");
     const float height_offset=profile.railBaseHeightMeters+profile.railProfileHeightMeters;
-    // Scene policy: raised bridge display over a flat plane; authored minimum
-    // and maximum still constrain the production structure planner.
+    // Both film scenes and editor specimens use the authored height limits.
     if (bridge && (!std::isfinite(requested_bridge_height) || requested_bridge_height <= 0 ||
         !std::isfinite(definition.structure.minHeight) || !std::isfinite(definition.structure.maximumEndHeightMeters) ||
         definition.structure.minHeight > definition.structure.maximumEndHeightMeters))
         throw std::runtime_error("Invalid rail bridge height or authored height limits.");
-    const auto class_id = reg::NormalizeCatalogueKey(profile.internalName);
     const bool elevated_guideway = bridge && !class_preview && terrain == TerrainPreset::ElectricityLine &&
         (class_id == L"monorail" || class_id == L"maglev");
     const bool monorail_specimen = elevated_guideway && class_id == L"monorail" && std::abs(length - 200.f) < .001f;
@@ -560,6 +564,9 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const auto tower = fits_towers ? monorail_endpoint_tower(media_root) : std::nullopt;
     const float preferred_height = tower ? monorail_tower_guideway_height : requested_bridge_height;
     const float bridge_height=bridge?std::clamp(preferred_height,definition.structure.minHeight,definition.structure.maximumEndHeightMeters):0;
+    if (scene_segment && bridge && bridge_height!=requested_bridge_height)
+        throw std::invalid_argument("Guideway height must be within the definition's limits of "+
+            std::to_string(definition.structure.minHeight)+".."+std::to_string(definition.structure.maximumEndHeightMeters)+" m.");
     const float course_height=height_offset+bridge_height;
     const float track_height=course_height+(bridge?bridge->trackOffset:0);
     const float half_width=profile.trackWidthMeters*.5f;
@@ -575,7 +582,7 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     if (scene_segment) stations.back()=length*.5f;
     // The track editor uses the level line terrain for a straight guideway
     // specimen. Keep curvedAlignment on the definition for the deck planner.
-    const bool curved=bridge&&bridge->curvedAlignment&&!class_preview&&terrain!=TerrainPreset::ElectricityLine;
+    const bool curved=bridge&&bridge->curvedAlignment&&!scene_segment&&!class_preview&&terrain!=TerrainPreset::ElectricityLine;
     const float minimum_radius=profile.bridgeMinimumCurveRadiusMeters.value_or(profile.minimumCurveRadiusMeters);
     if(curved&&(!std::isfinite(minimum_radius)||minimum_radius<=0))
         throw std::runtime_error("Invalid rail bridge minimum curve radius.");
@@ -737,7 +744,24 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     }
     // Structure meshes stay rigid: their planner receives the same curved samples,
     // rather than bending already-built decks or pillars after the fact.
-    append_rail_structures(result,definition,profile,descriptors,course_height,length,course,terrain);
+    append_rail_structures(result,definition,profile,descriptors,course_height,length,course,terrain,scene_segment);
+    if (scene_segment && bridge && class_id==L"monorail" && !scene_segment->pillar_stations.empty()) {
+        const auto support=monorail_endpoint_tower(media_root);
+        if (!support) throw std::runtime_error("Monorail pillars need workshop_wip/9000000045/mr_power_single_10 and its shared textures.");
+        std::size_t index=0;
+        for (const float station:scene_segment->pillar_stations) {
+            const auto frame=course.at(station);
+            auto pillar=*support;
+            pillar.id="monorail_tower_"+std::to_string(index++);
+            pillar.x=frame.x;
+            pillar.z=frame.z;
+            pillar.yaw_degrees=frame.yaw*180.f/pi;
+            // Scale only the upright, preserving the authored 1.75 m
+            // difference between the seat and the rail connector.
+            pillar.axis_scale[1]=(bridge_height-(monorail_tower_guideway_height-10.f))/10.f;
+            result.accessories.push_back(std::move(pillar));
+        }
+    }
     if (tower) {
         auto start_tower = *tower;
         start_tower.id = "monorail_endpoint_tower_start";
@@ -775,7 +799,9 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
             }
         }
     }
-    const float wheel_height = beam_top.value_or(track_height);
+    // Scripted guideway trains are authored about the class course datum.
+    // For example, the P30 tyre bottoms and the beam top are both at +1.34 m.
+    const float wheel_height = scene_segment ? track_height : beam_top.value_or(track_height);
     append_track_motion_route(result, course, 0, basic ? basic->track_offset : 0.f, wheel_height, result.rail_tunnel_scene);
     if (basic) append_track_motion_route(result, course, 1, -basic->track_offset, wheel_height, true);
     if (!scene_segment) {
@@ -831,14 +857,14 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
         if (scene_signals.empty()) return result;
         if (scene_signals.size()>4096-result.accessories.size())
             throw std::runtime_error("Rail model count exceeds the viewer limit.");
-        const auto& profile = *rail->railClass; // The scene segment is already restricted to ground rail.
+        const auto& profile = *(rail?rail->railClass:bridge->railClass);
         const auto signals = select_signals(profile);
         if (!signals || !signals->railSignal || !signals->railSignal->model)
             throw std::runtime_error("Regular signal unavailable for the scene railway.");
         const auto& model = *signals->railSignal;
         validate_preview_nmf(descriptors.asset(model.model).absolutePath);
         const float lateral = profile.signalPostLateralMeters.value_or(2.f);
-        const float hub_y = profile.railBaseHeightMeters + profile.railProfileHeightMeters;
+        const float hub_y = result.bridge_height + profile.railBaseHeightMeters + profile.railProfileHeightMeters;
         for (const auto& signal : scene_signals) {
             if (signal.id.empty() || std::any_of(result.accessories.begin(),result.accessories.end(),
                 [&](const auto& accessory) { return accessory.id == signal.id; }))
