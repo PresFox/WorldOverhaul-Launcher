@@ -201,7 +201,7 @@ def verify_road_lines(layout, enabled):
         assert math.isclose(line["gapLengthMeters"], gap, abs_tol=1e-5), line
 
 
-def verify_road_layout(manifest, source, root, *, divided=True, lines_enabled=False):
+def verify_road_layout(manifest, source, root, *, divided=True, lines_enabled=False, marker_source=None):
     frames = manifest["frames"]
     layout = frames[0]["roadLayout"]
     assert all(frame["roadLayout"] == layout for frame in frames), "Road layout changed between captures"
@@ -209,6 +209,11 @@ def verify_road_layout(manifest, source, root, *, divided=True, lines_enabled=Fa
     assert math.isclose(layout["widthMeters"], 2 * half_width, abs_tol=1e-5), layout
     assert layout["lengthMeters"] == 120, layout
     verify_road_lines(layout, lines_enabled)
+    if marker_source is None:
+        assert "markerMaterial" not in layout, layout
+    else:
+        assert lines_enabled, layout
+        verify_material(layout["markerMaterial"], marker_source, required_slots=(0, 1, 2))
     strips = layout["lanes"]
     kinds = ["lane", "divider", "lane"] if divided else ["lane", "lane"]
     assert [strip["kind"] for strip in strips] == kinds, strips
@@ -233,7 +238,7 @@ def verify_road_layout(manifest, source, root, *, divided=True, lines_enabled=Fa
 
 
 def verify_sheet_metadata(image, poses, source, root, *, divided=True, lights_enabled=True,
-                          lines_enabled=False, heading_degrees=None, submaterials=1):
+                          lines_enabled=False, heading_degrees=None, submaterials=1, marker_source=None):
     manifest = read_metadata(image)
     assert manifest["schemaVersion"] == 1 and manifest["image"] == image.name, image
     verify_material(manifest["material"], source, submaterials,
@@ -241,7 +246,8 @@ def verify_sheet_metadata(image, poses, source, root, *, divided=True, lights_en
     frames = manifest["frames"]
     assert len(frames) == ROWS * COLUMNS, (image, len(frames))
     if poses == ROAD_POSES:
-        verify_road_layout(manifest, source, root, divided=divided, lines_enabled=lines_enabled)
+        verify_road_layout(manifest, source, root, divided=divided, lines_enabled=lines_enabled,
+                           marker_source=marker_source)
     pose_luminance_differences = set()
     for row, phase in enumerate(PHASES):
         for col, pose in enumerate(poses):
@@ -413,6 +419,46 @@ def run(viewer, root, output):
     verify_sheet_metadata(enabled, ROAD_POSES, asphalt, root, divided=False, lights_enabled=False,
                           lines_enabled=True, heading_degrees=37)
 
+    # A separate marker material is independent of the road MTL in the
+    # manifest. Supplying it enables line rendering, both alone and alongside
+    # the explicit option in either order.
+    marker_cases = (
+        ("marker-auto-lines.png", ["--marker", timber]),
+        ("marker-before-enable.png", ["--marker", timber, "--enable", "lines"]),
+    )
+    for filename, marker_options in marker_cases:
+        marker_sheet = invoke(viewer, ["--road", asphalt, "--game-root", root, *marker_options,
+                                       "--out", filename], work, env)
+        assert marker_sheet == work / filename, marker_sheet
+        verify_sheet_metadata(marker_sheet, ROAD_POSES, asphalt, root, lines_enabled=True,
+                              marker_source=timber)
+
+    non_mtl_marker = work / "marker.png"
+    non_mtl_marker.write_bytes(b"not an MTL")
+    absent_marker = work / "missing-marker.mtl"
+    model = (root / "media_soviet/paths/lampa.nmf").resolve(strict=True)
+    marker_rejections = (
+        ("missing-operand", ["--marker"], "--marker"),
+        ("duplicate-marker", ["--marker", timber, "--marker", timber], "--marker"),
+        ("non-mtl-marker", ["--marker", non_mtl_marker], ".mtl"),
+        ("missing-marker-file", ["--marker", absent_marker], "marker"),
+        ("marker-on-model", ["--model", model, asphalt, "--marker", timber], "requires --road"),
+    )
+    for label, marker_options, expected_error in marker_rejections:
+        protected = work / f"{label}.png"
+        protected.write_bytes(b"preserve existing image")
+        source = [] if label == "marker-on-model" else ["--road", asphalt]
+        arguments = [*source, "--out", protected, "--game-root", root, *marker_options]
+        reason = invoke(viewer, arguments, work, env, success=False)
+        assert expected_error.lower() in reason.lower(), (label, expected_error, reason)
+        assert protected.read_bytes() == b"preserve existing image", label
+        assert not protected.with_suffix(".json").exists(), label
+
+    reason = invoke(viewer, ["--road", asphalt, "--marker", broken_mtl.name, "--out", broken_target,
+                             "--game-root", root], work, env, success=False)
+    assert "--marker" in reason and "diffuse" in reason.lower(), reason
+    assert not broken_target.exists() and not broken_target.with_suffix(".json").exists()
+
     for arguments, expected_text in (
         (["--road", asphalt, "--enable", "--game-root", root], "--enable lines"),
         (["--road", asphalt, "--enable", "arrows", "--game-root", root], "--enable lines"),
@@ -427,10 +473,10 @@ def run(viewer, root, output):
     comparisons.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="surface-lines-", dir=comparisons) as folder:
         comparison_sheet = invoke(viewer, ["--road", asphalt, "--name", Path(folder).name, "--game-root", root,
-                                           "--enable", "lines", "--no-divider", "--no-lights",
+                                           "--enable", "lines", "--marker", timber, "--no-divider", "--no-lights",
                                            "--road-heading", "37"], work, env)
         verify_sheet_metadata(comparison_sheet, ROAD_POSES, asphalt, root, divided=False, lights_enabled=False,
-                              lines_enabled=True, heading_degrees=37)
+                              lines_enabled=True, heading_degrees=37, marker_source=timber)
     print(f"PASS surface-sheet paths, exit, 3 angles x 4 lighting setups, visible native and external materials\n{first}\n{second}")
 
 

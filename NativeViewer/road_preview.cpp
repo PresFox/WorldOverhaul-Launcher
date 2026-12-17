@@ -1070,7 +1070,9 @@ RoadSheetFixture prepare_road_sheet_fixture(const std::filesystem::path& vfx_roo
                 if (!line || line->style != style || !line->materials.normal) break;
                 const auto& asset = descriptors.find(line->materials.normal);
                 // Match the registry's one-line-width inset at each outside boundary.
-                fixture.lines.push_back({asset.absolutePath, line->style, line->widthMeters,
+                const bool use_catalogue = options.marker_material.empty();
+                fixture.lines.push_back({use_catalogue ? asset.absolutePath : options.marker_material,
+                    use_catalogue && asset.kind == reg::AssetKind::Texture, line->style, line->widthMeters,
                     line->stripeLengthMeters, line->gapLengthMeters, side * (shoulder_offset - line->widthMeters)});
                 return;
             }

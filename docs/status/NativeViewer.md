@@ -2,6 +2,17 @@
 
 ## Road sheets (17 December 2026)
 
+`--road <pavement.mtl> --marker <marker.mtl>` enables both solid edges and
+the dashed centre. The override uses a separate C3D material with diffuse,
+specular and bump slots. `--enable lines` alone keeps the catalogue textures.
+The [guide](../native-viewer-sheets.md) includes an editable MTL example.
+
+The road sheet smoke test passed with and without the override, in either
+flag order, for standalone and named output. Checked invalid paths and
+broken textures. A separate yellow paint test confirmed all three authored
+maps bound in C3D and only the expected three stripes changed visibly in
+the daytime plan view.
+
 The [road sheet](../native-viewer-sheets.md) contains only the twelve
 camera views. Standalone sheets measure 1920 × 1600. Named comparisons
 use 1920 × 1920 centre-crop grids and keep the original individual shots.

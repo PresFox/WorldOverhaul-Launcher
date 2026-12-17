@@ -31,12 +31,32 @@ $wagon = "$media\trains\russian_vagon_covered"
 
 # Solid white edges and a dashed centre line
 & $viewer --road "$media\paths\road1_nolines.mtl" --enable lines --out "$out\marked.png" | Write-Output
+
+# Test a custom paint material on the same three lines
+& $viewer --road "$media\paths\road1_nolines.mtl" --marker .\marker.mtl --out "$out\paint.png" | Write-Output
 ```
 
 Use `--enable lines` with either `--out` or `--name`. It reads the installed
 white solid and dashed markings. The middle line is centred on the divider
-or on the lane seam with `--no-divider`. Omit the switch to see the material
-without added paint. Each marked frame records its profiles in `roadLayout.lines`.
+or on the lane seam with `--no-divider`. Omit both `--enable lines` and
+`--marker` for bare pavement. Each marked frame records its profiles in `roadLayout.lines`.
+
+**Try a different paint.** `--marker` enables the lines and applies the first
+submaterial to both edges and the centre dashes. Save this as `marker.mtl`
+beside your three textures. Check `frames[0].roadLayout.markerMaterial.slots`
+in the JSON to see which maps loaded.
+
+```text
+$SUBMATERIAL marker
+$TEXTURE_MTL 0 marker.dds
+$TEXTURE_MTL 1 marker_spec.dds
+$TEXTURE_MTL 2 marker_bump.dds
+$DIFFUSECOLOR 1 1 1 1
+$SPECULARCOLOR 0.6 0.6 0.6 1
+$AMBIENTCOLOR 1 1 1 1
+$SPECULARPOWER 22
+$END
+```
 
 **Check the result.** The viewer prints the completed PNG path and writes a matching
 JSON file. A model sheet has ten day views and one night view. Road sheets show

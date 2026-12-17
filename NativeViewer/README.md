@@ -33,6 +33,7 @@ $mtl = '.\media_soviet\paths\road1_nolines.mtl'
 & $viewer --road $mtl --name asphalt | Write-Output
 & $viewer --road $mtl | Write-Output
 & $viewer --road $mtl --enable lines --out .\marked.png | Write-Output
+& $viewer --road $mtl --marker .\marker.mtl --out .\custom-paint.png | Write-Output
 & $viewer --road $mtl --no-divider --name asphalt_undivided | Write-Output
 & $viewer --road $mtl --no-lights --out .\asphalt_without_lamps.png | Write-Output
 $building = '.\media_soviet\buildings'
@@ -47,6 +48,17 @@ An unnamed sheet is 1920 × 1600 with 640 × 400 views. Use `--enable lines`
 to add solid edges and a dashed centre. The viewer reads each marking's DDS
 directly from the installed markings catalogue and uses the road shader.
 The supplied MTL controls the lane surface.
+
+To test a paint material, use `--marker <file.mtl>` with `--road`. It enables
+the lines automatically and also works with `--enable lines` in either order.
+The first submaterial supplies all three painted strips. The catalogue still
+sets the width, offsets and dash spacing. The road shader uses slots 0, 1
+and 2 for diffuse, specular and bump. Missing specular or bump slots use the
+standard blank maps. Use `$TEXTURE_MTL` for files next to the MTL.
+
+Both standalone and named sheets record the loaded paint material and its
+actual texture bindings in `frames[].roadLayout.markerMaterial` when you supply
+an override. The top-level `material` still describes the pavement.
 
 For a named road comparison, the viewer saves twelve 2560 × 1600 lossless PNGs in
 `WorldOverhaul\comparison\<name>\` beneath the selected game installation.

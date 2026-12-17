@@ -166,9 +166,11 @@ struct RoadSheetOptions {
     bool include_divider = true;
     bool include_streetlights = true;
     bool include_lines = false;
+    std::filesystem::path marker_material;
 };
 struct RoadSheetLine {
-    std::filesystem::path texture;
+    std::filesystem::path material_path;
+    bool material_is_texture;
     std::wstring style;
     float width, stripe, gap, offset;
 };

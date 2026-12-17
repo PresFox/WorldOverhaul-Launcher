@@ -82,7 +82,7 @@ RoadSheetSample surface_sample(const std::filesystem::path& material, const Shee
         line.stripeLengthMeters = paint.stripe;
         line.gapLengthMeters = paint.gap;
         line.centerOffsetMeters = paint.offset;
-        line.materials.normal = static_cast<C3D_MATERIAL*>(materials.at(paint.texture));
+        line.materials.normal = static_cast<C3D_MATERIAL*>(materials.at(paint.material_path));
     }
 
     std::vector<probe::RoadProbeSample> samples;
@@ -116,8 +116,9 @@ RoadSheetSample surface_sample(const std::filesystem::path& material, const Shee
         if (ribbon.kind == probe::RoadProbeLayerKind::RoadLine) {
             auto& layer = result.layers.emplace_back();
             layer.id = "surface-sheet-line-" + std::to_string(ribbon.sourceIndex);
-            layer.material_path = lines.at(ribbon.sourceIndex).texture;
-            layer.material_is_texture = true;
+            const auto& paint = lines.at(ribbon.sourceIndex);
+            layer.material_path = paint.material_path;
+            layer.material_is_texture = paint.material_is_texture;
             layer.road_user_surface = true;
             layer.indices = std::move(ribbon.indices);
             layer.set_probe_vertices(ribbon);
@@ -248,10 +249,31 @@ updater::Json capture_surface_sheet_road(const std::filesystem::path& material, 
     const auto& asphalt = divider_material ? *divider_material : prepared;
     std::map<std::filesystem::path, void*> materials{{material, prepared.native}};
     if (options.include_divider) materials.emplace(fixture.divider_material, asphalt.native);
-    for (const auto& line : fixture.lines)
-        if (!materials.contains(line.texture)) materials.emplace(line.texture, roads.load_sheet_line(line.texture));
-    const auto sample = surface_sample(material, prepared, fixture.divider_material, asphalt, road_width,
+    // Both edges and every dash share one override. Keep the pavement and
+    // divider bindings intact, even if the caller reuses one of their MTLs.
+    std::optional<SheetMaterial> marker;
+    for (const auto& line : fixture.lines) {
+        const auto& path = line.material_path;
+        if (materials.contains(path)) continue;
+        if (line.material_is_texture) {
+            materials.emplace(path, roads.load_sheet_line(path));
+        } else if (path == options.marker_material) {
+            try {
+                marker = roads.load_sheet_material(path);
+            } catch (const std::exception& e) {
+                throw std::invalid_argument(std::string("Cannot load --marker material: ") + e.what());
+            }
+            materials.emplace(path, marker->native);
+        } else {
+            materials.emplace(path, roads.load_sheet_material(path).native);
+        }
+    }
+    auto sample = surface_sample(material, prepared, fixture.divider_material, asphalt, road_width,
         runtime_root / L"config/infrastructure/builder_constants.ini", frame, fixture.lines, materials);
+    if (!options.marker_material.empty()) {
+        const auto& active = marker ? *marker : options.marker_material == material ? prepared : asphalt;
+        sample.layout.set("markerMaterial", active.material_data);
+    }
     roads.replace(sample.layers, materials);
     // The power supply is available for the whole capture. The managed streetlight
     // draw uses the active native lighting to fade the glow and ground patch.
