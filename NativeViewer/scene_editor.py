@@ -14,13 +14,18 @@ from PIL import ImageTk
 
 from render_film import ViewerProcess
 from scene_editor_assets import catalogue
+from scene_editor_building_geometry import building_geometry
+from scene_editor_building_map import dimensions, draw_footprint, draw_socket
 from scene_editor_buildings import building_asset, installed_buildings
+from scene_editor_building_preview import load_building_preview
 from scene_editor_crossings import crossing_groups
 from scene_editor_document import SceneDocument, TREE_LIMIT
 from scene_editor_junction_dialog import open_junction_dialog
 from scene_editor_junction_map import draw_junction, junction_arms
 from scene_editor_junctions import find_joins
 from scene_editor_map import Track, View, arc_points, paths, plan_line, terrain_image, visible_terrain
+from scene_editor_station_map import station_targets, station_approach, connection_height
+from scene_editor_station_ports import station_ports
 from scene_editor_trees import PlantingGround, TreeBrush, TreeMap, row_points
 
 INK, QUIET, PAPER, NAVY, MINT = "#172f32", "#496364", "#f7f9f6", "#162d31", "#9ae4bd"
@@ -32,7 +37,7 @@ TOOLS = {
     "level": ("Level", "#587337", "Click to level the circle to its centre height. Drag to keep that height across the whole stroke."),
     "lower": ("Lower", "#316f94", "Click to dig or drag to cut a valley. Shift reverses the brush."),
     "road": ("Road", "#41565c", "Draw into or across a road to join. Click T or X to set traffic lights."),
-    "railway": ("Rail", "#784b3b", "Click to start, scroll to bend, click to place. Right-click to finish."),
+    "railway": ("Rail", "#784b3b", "Click a station socket to start or finish a track. Scroll to bend. Right-click to finish."),
     "building": ("Buildings", "#70557f", "Choose a building and click to place it. Scroll to rotate before placing."),
     "signal": ("Signals", "#176d69", "Click a rail to place a signal. The arrow shows train direction."),
     "upgrade": ("Upgrade", "#285995", "Pick a replacement and click a highlighted section. Ctrl+Z undoes one change."),
@@ -176,6 +181,8 @@ class Editor:
         self.parallel = tk.BooleanVar(value=False)
         self.separation = tk.StringVar()
         self.start_yaw = self.last_pointer = None
+        self.station_start = self.rail_level = None
+        self.sockets = []
         self.terrain = self.photo = None
         self.items = {}
         self.tracks = {}
@@ -283,6 +290,7 @@ class Editor:
                  activebackground="#5a9c8d", font=(FONT, 10)).pack(fill="x", pady=(0, 5))
 
     def select(self, tool):
+        previous = self.tool
         self.cancel()
         if tool == "upgrade" and self.tool in ("road", "railway"):
             self.upgrade_kind = self.tool
@@ -365,7 +373,9 @@ class Editor:
             row.pack(fill="x", pady=2)
             button(row, "Straight", self.straight).pack(side="left")
             tk.Checkbutton(row, text="Snap ends", variable=self.snap, bg=PAPER, fg=INK,
-                           font=(FONT, 10)).pack(side="right")
+                           command=self.toggle_snap, font=(FONT, 10)).pack(side="right")
+        if previous == "railway" and tool != "railway":
+            self.draw()
 
     def select_erase_mode(self, mode):
         self.erase_mode = mode
@@ -619,7 +629,10 @@ class Editor:
 
     def show_building(self):
         name = self.building.label.split(" [", 1)[0] if self.building else "No building selected"
-        self.building_label.config(text=name[:52] + ("…" if len(name) > 52 else ""))
+        text = name[:52] + ("…" if len(name) > 52 else "")
+        if self.building:
+            text += "\n" + dimensions(building_geometry(self.game, self.building.value))
+        self.building_label.config(text=text)
 
     def browse_building(self):
         path = filedialog.askopenfilename(parent=self.root, title="Choose a building render configuration",
@@ -645,13 +658,24 @@ class Editor:
         bar.pack(side="bottom", fill="x", pady=(10, 0))
         details = label(window, "", 9, QUIET, wraplength=630)
         details.pack(side="bottom", fill="x", pady=(6, 0))
-        scroll = ttk.Scrollbar(window)
+        content = tk.Frame(window, bg=PAPER)
+        content.pack(fill="both", expand=True)
+        preview_panel = tk.Frame(content, bg="white", width=340, height=250,
+                                  highlightthickness=1, highlightbackground="#d8e1dc")
+        preview_panel.pack(side="right", fill="y", padx=(12, 0))
+        preview_panel.pack_propagate(False)
+        preview_image = tk.Label(preview_panel, bg="white", fg=QUIET, wraplength=280, font=(FONT, 10))
+        size_label = tk.Label(preview_panel, bg="white", fg=INK, font=(FONT, 10, "bold"))
+        size_label.pack(side="bottom", pady=(0, 10))
+        preview_image.pack(fill="both", expand=True, padx=8, pady=8)
+        scroll = ttk.Scrollbar(content)
         scroll.pack(side="right", fill="y")
-        listing = tk.Listbox(window, width=76, height=15, bg="white", fg=INK, font=(FONT, 10),
+        listing = tk.Listbox(content, width=52, height=15, bg="white", fg=INK, font=(FONT, 10),
                              selectbackground="#366f67", exportselection=False, yscrollcommand=scroll.set)
-        listing.pack(fill="both", expand=True)
+        listing.pack(side="left", fill="both", expand=True)
         scroll.config(command=listing.yview)
         matches = []
+        preview_photo = None
 
         def selected():
             return matches[listing.curselection()[0]] if listing.curselection() else None
@@ -663,7 +687,17 @@ class Editor:
                 window.destroy()
 
         def show_path(event=None):
-            details.config(text=selected().value if selected() else "No matches. Try another name or browse for a file.")
+            nonlocal preview_photo
+            asset = selected()
+            details.config(text=asset.value if asset else "No matches. Try another name or browse for a file.")
+            image = load_building_preview(self.game, asset) if asset else None
+            size_label.config(text=dimensions(building_geometry(self.game, asset.value)) if asset else "")
+            if image is None:
+                preview_photo = None
+                preview_image.config(image="", text="Preview unavailable")
+            else:
+                preview_photo = ImageTk.PhotoImage(image)
+                preview_image.config(image=preview_photo, text="")
 
         def update(*_):
             words = query.get().casefold().split()
@@ -704,10 +738,19 @@ class Editor:
         self.line_info.config(text=title + (f"   ·   Min. radius {asset.min_radius:g} m" if asset.min_radius else ""))
         self.toggle_pair()
 
+    def toggle_snap(self):
+        if self.station_start:
+            self.cancel()
+        else:
+            self.draw()
+            self.refresh_cursor()
+
     def toggle_pair(self):
-        if self.start_yaw is not None:
+        if self.start_yaw is not None or self.rail_level is not None:
             self.cancel()
         self.spacing_box.config(state="normal" if self.parallel.get() else "disabled")
+        if self.tool == "railway":
+            self.draw()
         self.refresh_cursor()
 
     def straight(self):
@@ -728,8 +771,18 @@ class Editor:
                 distance = 0.
             if not 0 < distance <= self.doc.size:
                 raise ValueError("Choose a positive spacing within the map.")
+        if target := self.socket_at(point):
+            return station_approach(self.anchor, target, asset, self.station_start, self.start_yaw, distance)
         return plan_line(self.anchor, point, self.turn.get(), asset.width, asset.min_radius,
                          distance, self.start_yaw)
+
+    def plan_run(self, point):
+        """Check the same station alignment and height for the cursor and click."""
+        asset = self.assets[self.tool][self.asset_index[self.tool]]
+        plan = self.line_plan(point)
+        height, level = connection_height(self.doc, asset, plan, self.station_start,
+                                          self.socket_at(point), self.rail_level)
+        return plan, height, level
 
     def wheel(self, event):
         steps = round(event.delta / 120) or (1 if event.delta > 0 else -1)
@@ -808,6 +861,10 @@ class Editor:
         self.tracks.clear()
         self.roads.clear()
         self.junction_buttons.clear()
+        self.sockets.clear()
+        for element in self.doc.root.findall("buildings/building"):
+            self.draw_building(float(element.get("x", 0)), float(element.get("z", 0)),
+                               float(element.get("yaw", 0)), element)
         counts = {"road": 0, "railway": 0}
         for element, points in paths(self.doc):
             kind = element.tag
@@ -892,9 +949,12 @@ class Editor:
                 shape = c.create_rectangle
             shape(*view.screen(x-w, z+h), *view.screen(x+w, z-h), outline="#3d6445", width=2, dash=(5, 4))
         self.draw_junctions()
-        for element in self.doc.root.findall("buildings/building"):
-            self.draw_building(float(element.get("x", 0)), float(element.get("z", 0)),
-                               float(element.get("yaw", 0)), element)
+        c.tag_raise("roof")
+        if self.sockets:
+            rail_ends = [end for kind, end in self.ends if kind == "railway"]
+            for target in self.sockets:
+                connected = all(any(math.dist((p.x, p.z), end) < .02 for end in rail_ends) for p in target.ports)
+                draw_socket(c, view, target, connected)
         self.crossing_markers = {}
         for pairs, point in crossing_groups(self.doc, self.roads, self.tracks, self.widths):
             u, v = view.screen(*point)
@@ -946,18 +1006,21 @@ class Editor:
                 self.items[item] = element
 
     def draw_building(self, x, z, yaw, element=None):
-        c = self.canvas
-        u, v = self.view.screen(x, z)
-        a = math.radians(yaw)
-        dx, dy = math.sin(a), -math.cos(a)
-        corners = [(u + i*dx - j*dy, v + i*dy + j*dx) for i, j in
-                   ((-7, -10), (7, -10), (7, 10), (-7, 10))]
-        outline = "#ffe18b" if element is None else PAPER
-        self.marker([c.create_polygon(corners, fill=TOOLS["building"][1], outline=outline, width=2),
-                     c.create_line(u, v, u+15*dx, v+15*dy, arrow="last", width=2, fill=outline)], element)
-        if element is not None and self.view.scale > 2:
-            name = Path(element.get("renderConfig", "")).parent.name.replace("_", " ")
-            c.create_text(u+16, v, anchor="w", text=name or element.get("id"), fill=INK)
+        config = self.building.value if element is None else self.doc.building_config(element)
+        model = building_geometry(self.game, config)
+        self.marker(draw_footprint(self.canvas, self.view, model, config, x, z, yaw,
+                                   element is None, compact=self.tool == "railway"), element)
+        if element is None:
+            self.position.config(text=dimensions(model))
+        elif self.tool == "railway" and self.snap.get() and self.assets["railway"]:
+            asset = self.assets["railway"][self.asset_index["railway"]]
+            ports = station_ports(self.game, config, x, z, yaw)
+            base = self.doc.height_at(x, z) + float(element.get("y", 0))
+            self.sockets.extend(station_targets(ports, element.get("id"), base, asset, self.parallel.get()))
+
+    def socket_at(self, point):
+        if self.tool == "railway" and self.snap.get():
+            return next((s for s in self.sockets if s.point == point and s.point != self.anchor), None)
 
     def draw_signal(self, track, station, aspect, reverse, element=None):
         c = self.canvas
@@ -983,6 +1046,11 @@ class Editor:
 
     def cursor_point(self, event):
         x, z = self.view.world(event.x, event.y)
+        if self.tool == "railway" and self.snap.get():
+            nearest = min(self.sockets, key=lambda s: math.dist(s.point, (x, z)), default=None)
+            if nearest and math.dist(nearest.point, (x, z)) * self.view.scale <= 10:
+                # Don't jump to an adjacent platform while still over the starting socket.
+                return (x, z) if nearest.point == self.anchor else nearest.point
         if (self.tool in ("road", "railway") or self.tool == "tree" and self.tree_mode == "Line") and self.start_yaw is None:
             if self.tool != "tree" and self.snap.get():
                 nearest = min(((math.dist(point, (x, z)), point) for kind, point in self.ends
@@ -1018,6 +1086,14 @@ class Editor:
         u, v = view.screen(x, z)
         y = self.doc.height_at(x, z)
         self.position.config(text=f"X {x:.1f}    Z {z:.1f}    Height {y:+.1f} m")
+        target = self.socket_at(point)
+        if target:
+            draw_socket(c, view, target, False, active=True)
+            c.configure(cursor="hand2")
+            if self.anchor is None:
+                detail = f"Pair · {target.spacing:g} m apart" if target.spacing else f"Track {target.ports[0].number}"
+                self.position.config(text=f"{target.building}    {detail}")
+                return
         if self.tool == "water":
             return
         r = 6
@@ -1055,8 +1131,9 @@ class Editor:
                 return
         elif self.anchor:
             try:
-                plan = self.line_plan(point)
-            except ValueError:
+                plan, height, _ = self.plan_run(point)
+            except ValueError as exc:
+                self.position.config(text=str(exc))
                 return
             lines = [[view.screen(*p) for p in arc_points(a, b, plan.bend)] for a, b in plan.segments]
             for coords in lines:
@@ -1068,8 +1145,12 @@ class Editor:
             if plan.bend:
                 radius = "Inner R" if len(lines) == 2 else "R"
                 info += f"    {radius} {plan.inner_radius:.1f} m"
-                if not math.isclose(plan.bend, self.turn.get()):
+                if not target and not math.isclose(plan.bend, self.turn.get()):
                     info += "  (limit)"
+            if target:
+                info += "    Join station"
+            if height:
+                info += f"    Height {height:.1f} m"
             self.position.config(text=info)
         c.create_oval(u-r, v-r, u+r, v+r, outline=INK, width=3, tags="cursor")
         c.create_oval(u-r, v-r, u+r, v+r, outline="#ff8275" if self.erasing_trees else "#fff7d1",
@@ -1085,6 +1166,7 @@ class Editor:
         self.tree_brush = self.row_ground = None
         self.row_offset = 0.
         self.start_yaw = self.last_pointer = None
+        self.station_start = self.rail_level = None
         if hasattr(self, "spacing_box") and self.spacing_box.winfo_exists():
             self.spacing_box.config(state="normal" if self.parallel.get() else "disabled")
         self.canvas.delete("cursor")
@@ -1174,8 +1256,16 @@ class Editor:
             self.message.config(text="No matching assets in this installation.")
             return
         if tool in ("road", "railway") and self.anchor is None:
+            self.station_start = self.socket_at(point)
             self.anchor = point
-            self.message.config(text="Wheel to bend   ·   Ctrl + wheel to zoom   ·   Esc to finish")
+            if self.station_start:
+                self.start_yaw = self.station_start.heading
+                if self.station_start.spacing:
+                    self.separation.set(f"{self.station_start.spacing:.8g}")
+                    self.spacing_box.config(state="disabled")
+                self.message.config(text="Station aligned   ·   Move for length   ·   Wheel to steer")
+            else:
+                self.message.config(text="Wheel to bend   ·   Ctrl + wheel to zoom   ·   Esc to finish")
             self.draw()
             return
         if self.erasing_trees:
@@ -1202,8 +1292,17 @@ class Editor:
                 return
             if tool in ("road", "railway"):
                 asset = self.assets[tool][self.asset_index[tool]]
-                plan = self.line_plan(point)
-                added = self.doc.add_run(tool, asset.value, plan.segments, plan.bend, asset.height, widths=self.widths)
+                plan, height, level = self.plan_run(point)
+                arrival = self.socket_at(point)
+                added = self.doc.add_run(tool, asset.value, plan.segments, plan.bend, height, widths=self.widths)
+                if height and arrival and self.station_start and arrival.building == self.station_start.building:
+                    for span in added:
+                        span.set("pillars", "none")
+                self.station_start, self.rail_level = None, level
+                if arrival:
+                    self.cancel()
+                    self.message.config(text="Connected to station. Click another socket to continue.")
+                    return
                 if any(e.tag == "junction" for e in added):
                     self.cancel()
                     self.message.config(text="Joined roads. Click T or X to edit traffic lights.")
@@ -1214,6 +1313,7 @@ class Editor:
                     self.spacing_box.config(state="disabled")
                     self.message.config(text="Move to set length   ·   Wheel to steer   ·   Esc to finish")
                 else:
+                    self.start_yaw = None
                     self.message.config(text="Click to extend   ·   Wheel to bend   ·   Esc to finish")
             elif tool == "building":
                 if self.building is None:

@@ -19,7 +19,8 @@ as a fresh draft. **New** lets you choose another world size.
 | Upgrade | Pick **Road** or **Rail**, choose a replacement and click the highlighted section. Zoom in to target one track of a pair. Road mode also works on junctions. |
 | Road junctions | Draw into another road for a **T** or across it for an **X**. Click the round **T** or **X** marker to set the traffic lights. |
 | Parallel pair | Enable this under Road or Rail and set the distance between centrelines. Draw down the middle. To continue, move the pointer to set the length and roll the wheel to steer. Both lines join the last pair. Finish the run to change the spacing. |
-| Buildings | Search installed buildings by name, source or Workshop ID, or browse to a `renderconfig.ini`. Roll the wheel to rotate in 15° steps or use the slider. Click to place the building on the terrain. |
+| Buildings | Search by name, source or Workshop ID. Select a result to see its picture and dimensions, or browse to a `renderconfig.ini`. Roll the wheel to rotate in 15° steps or use the slider. Click to place the building. |
+| Station tracks | Choose **Rail**, leave **Snap ends** on and click a station dot to start or finish. Click two opposite dots on the same station to lay a through track. |
 | Signals | Choose red or green. Hover over the track to check the train direction arrow. Reverse the direction to serve the opposite approach. Click to place the signal. Zoom in to choose between tracks. |
 | Erase → Single item | Click the item on the map. Erase signals and the gold crossing markers before deleting the lines they use. Other XML references such as vehicle routes must also be removed first. |
 | Erase → Tree brush | Click or drag to clear individual trees within the red circle. Roll the wheel to size it. Release to apply, or press **Esc** during the drag to cancel. **Ctrl+Z** restores the whole stroke. XML groves, grass and other objects stay in place. |
@@ -46,6 +47,32 @@ The bottom bar shows the actual bend and radius. Rail curves stop at the
 class minimum, measured on the inside track for a pair. Raised guideways
 use the bridge radius. The initial spacing is the line width plus at least
 0.5 m of clearance. One undo removes the whole pair and its new crossings.
+
+The building chooser looks beside `renderconfig.ini` for `imgpreview`, then
+`imagegui` or `preview`. It accepts PNG, JPG, JPEG, DDS, TGA and BMP images.
+The map uses the outer convex outline of the full-size models, including
+overhangs, rotated about the building's own origin. The roof label gives the
+highest point in metres above that origin. Buried foundations add nothing
+to the height. A question mark means the model geometry could not be read.
+
+**Connecting a station**
+
+1. Place the station and select a compatible rail type. Pale dots mark the
+   track ends defined in its `building.ini`. A gold dot is under the pointer.
+   Mint means a railway endpoint is already there. Zoom in with **Ctrl + wheel**
+   to separate neighbouring platforms.
+2. Click a dot to leave the station in the direction of the short line.
+   Move to set the length, roll the wheel to steer and click to lay track.
+   To arrive, click a dot as the end of a run. The editor fits the curve to
+   the platform direction and checks the rail class's minimum radius.
+3. Use **Parallel pair** for two adjacent parallel platforms. Click the
+   middle dot to use their spacing. A continuing pair keeps its spacing.
+   For a through route, lay the section between opposite dots as well.
+   The editor saves ordinary `railway` sections that vehicles can use.
+4. If the entrance sits above or below the ground, use **Level** around
+   the building first. Monorail and maglev spans use the station elevation
+   within the guideway's height limits. A span through a station omits
+   automatic pillars. Underground station tracks are unsupported.
 
 An upgrade keeps the section's position, bend, ID, era and connections.
 The editor checks curve radius and crossing clearance. A raised guideway

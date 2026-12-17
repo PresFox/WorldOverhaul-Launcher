@@ -346,6 +346,13 @@ class SceneDocument:
         self._edited()
         return element
 
+    def building_config(self, element: ET.Element) -> str:
+        """Resolve local render configs beside the XML, as NativeViewer does."""
+        value = element.get("renderConfig", "")
+        if value and self.path and _local_resource(value):
+            return str(self.path.parent / value)
+        return value
+
     def height_at(self, x: float, z: float) -> float:
         """Interpolate the four terrain samples under a world point, including map edges."""
         last = _SAMPLES - 1

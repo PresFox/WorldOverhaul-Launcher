@@ -96,8 +96,8 @@ def plan_line(start, cursor, bend, width, minimum_radius, spacing=0., start_yaw=
     angle = math.copysign(min(abs(math.radians(bend)), max_turn), bend)
     yaw = math.atan2(cursor[0] - start[0], cursor[1] - start[1])
     end = cursor
-    if spacing and start_yaw is not None:
-        # Extending a pair keeps the previous end normal. The wheel steers
+    if start_yaw is not None:
+        # A station exit or a continuing pair fixes the start tangent. The wheel steers
         # the new section and the pointer sets its chord length.
         yaw = start_yaw + angle / 2
         end = start[0] + chord * math.sin(yaw), start[1] + chord * math.cos(yaw)

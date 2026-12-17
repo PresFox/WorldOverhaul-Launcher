@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scene_editor import Editor
 from scene_editor_assets import Asset
+from scene_editor_building_geometry_test import group, mesh
 from scene_editor_map import View, paths
 
 
@@ -183,6 +184,160 @@ class SceneEditorTest(unittest.TestCase):
         event.state = 0
         app.wheel(event)
         self.assertGreater(app.view.zoom, 1.2)
+
+    def station(self, rail="RAIL", height=0):
+        folder = Path(self.temp.name) / "media_soviet/cwc/buildings/station"
+        folder.mkdir(parents=True)
+        config = folder / "renderconfig.ini"
+        config.write_text("MODEL main.nmf\nMATERIAL main.mtl\n")
+        (folder / "main.mtl").touch()
+        (folder / "main.nmf").write_bytes(mesh(group(
+            [(-10, -2, -6), (10, 0, -6), (10, 8, 6), (-10, 5, 6)], [0, 1, 2, 0, 2, 3])))
+        lines = [f"$INFRASTRUCTURE.CONNECTIONS\n$TYPE {rail}"]
+        for side in (-1, 1):
+            for z in (-2, 2):
+                lines.append(f"$CONNECTION_ALLOWPASS {side*10} {height} {z} {side*8} {height} {z}")
+        (folder / "building.ini").write_text("\n".join(lines + ["$INFRASTRUCTURE.CONNECTIONS_ADD"]))
+        return config
+
+    def test_building_picker_thumbnail_rotated_placement_and_roof_scale(self):
+        from PIL import Image
+        from tkinter import ttk
+
+        app = self.app
+        config = self.station()
+        Image.new("RGB", (64, 64), "green").save(config.with_name("imgpreview.png"))
+        app.select("building")
+        app.choose_building()
+        def contents(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from contents(child)
+        dialog = next(c for c in self.root.winfo_children() if isinstance(c, tk.Toplevel))
+        entry = next(c for c in contents(dialog) if isinstance(c, ttk.Entry))
+        image = next(c for c in contents(dialog) if isinstance(c, tk.Label) and c["image"])
+        self.assertTrue(image["image"])
+        entry.insert(0, "missing")
+        self.assertFalse(image["image"])
+        entry.delete(0, "end")
+        self.assertTrue(image["image"])
+        next(c for c in contents(dialog) if isinstance(c, tk.Button) and c["text"] == "Select building").invoke()
+        self.assertIn("8.0 m high", app.building_label["text"])
+        app.rotation.set(90)
+        centre = self.point(9, -15)
+        app.hover(centre)
+        def polygon(items):
+            return app.canvas.coords(next(i for i in items if app.canvas.type(i) == "polygon"))
+        ghost = polygon(app.canvas.find_withtag("cursor"))
+        app.press(centre)
+        self.assertEqual(polygon(app.items), ghost)
+        for zoom in (1, 2):
+            app.view.zoom = zoom
+            app.draw()
+            coords = polygon(app.items)
+            self.assertAlmostEqual(max(coords[::2]) - min(coords[::2]), app.view.scale * 12)
+            self.assertAlmostEqual(max(coords[1::2]) - min(coords[1::2]), app.view.scale * 20)
+            label = next(i for i in app.canvas.find_withtag("roof") if app.canvas.type(i) == "text")
+            self.assertEqual(app.canvas.itemcget(label, "text"), "8 m")
+            self.assertLess(math.dist(app.canvas.coords(label), app.view.screen(9, -15)), 1e-6)
+
+    def test_station_departure_and_pair_through_rotated_platforms(self):
+        app = self.app
+        app.doc.add_building(str(self.station()), 9, -15, 90)
+        app.select("railway")
+        self.assertEqual(len(app.sockets), 4)
+        app.snap.set(False)
+        app.toggle_snap()
+        self.assertFalse(app.sockets)
+        app.snap.set(True)
+        app.toggle_snap()
+        app.press(self.point(7.1, -5))
+        self.assertLess(math.dist(app.anchor, (7, -5)), 1e-6)
+        self.assertIsNone(app.socket_at(app.cursor_point(self.point(7, -5))))
+        app.press(self.point(10, 40))
+        _, line = next(paths(app.doc))
+        self.assertAlmostEqual(line[-1][0], 7)
+        self.assertGreater(line[-1][1], 40)
+        app.history()
+        app.parallel.set(True)
+        app.toggle_pair()
+        self.assertEqual(len(app.sockets), 2)
+        app.press(self.point(9, -5))
+        self.assertEqual(float(app.separation.get()), 4)
+        app.press(self.point(9, -25))
+        self.assertIsNone(app.anchor)
+        self.assertEqual(len(list(paths(app.doc))), 2)
+        app.history()
+        self.assertFalse(list(paths(app.doc)))
+        app.history(True)
+        scene = Path(self.temp.name) / "through.xml"
+        app.doc.save(scene)
+        app.doc.load(scene)
+        for x, (_, points) in zip((7, 11), sorted(paths(app.doc), key=lambda row: row[1][0][0])):
+            self.assertLess(math.dist(points[0], (x, -5)), 1e-5)
+            self.assertLess(math.dist(points[-1], (x, -25)), 1e-5)
+
+    def test_approach_fits_platform_radius_and_free_pair_spacing(self):
+        app = self.app
+        app.doc.add_building(str(self.station()), 0, 0)
+        app.select("railway")
+        app.press(self.point(-20, 12))
+        app.press(self.point(-10, 2))
+        self.assertIn("too tight", app.message["text"])
+        self.assertFalse(list(paths(app.doc)))
+        app.cancel()
+        app.parallel.set(True)
+        app.toggle_pair()
+        app.press(self.point(-70, 60))
+        app.press(self.point(-10, 0))
+        self.assertIsNone(app.anchor)
+        rails = list(paths(app.doc))
+        self.assertEqual(len(rails), 2)
+        for z, (element, points) in zip((-2, 2), sorted(rails, key=lambda row: row[1][-1][1])):
+            self.assertAlmostEqual(abs(float(element.get("curve"))), 90)
+            self.assertLess(math.dist(points[-1], (-10, z)), 1e-4)
+
+    def test_raised_station_compatibility_and_clear_span(self):
+        app = self.app
+        app.doc.add_building(str(self.station("MONORAIL", 12)), 0, 0, y=1)
+        app.select("railway")
+        self.assertFalse(app.sockets)
+        app.assets["railway"].append(Asset("Beam", "beam.ini", 10, 4, 50, 5, 10, 35, ("MONORAIL",)))
+        app.choose_asset(1)
+        self.assertEqual(len(app.sockets), 4)
+        app.press(self.point(-10, 2))
+        app.press(self.point(10, 2))
+        beam, _ = next(paths(app.doc))
+        self.assertEqual(float(beam.get("height")), 13)
+        self.assertEqual(beam.get("pillars"), "none")
+        # A free run at 10 m cannot suddenly jump to 13 m on its last span.
+        app.press(self.point(-100, 2))
+        app.press(self.point(-60, 2))
+        app.hover(self.point(-10, 2))
+        self.assertIn("same elevation", app.position["text"])
+        app.press(self.point(-10, 2))
+        self.assertIn("same elevation", app.message["text"])
+        self.assertEqual(len(list(paths(app.doc))), 2)
+
+    def test_station_approach_needs_level_ground_and_skips_tunnels(self):
+        app = self.app
+        app.doc.add_building(str(self.station()), 0, 0)
+        app.doc.brush(-10, 2, 5, 3)
+        app.select("railway")
+        app.press(self.point(-10, 2))
+        app.press(self.point(-80, 2))
+        self.assertIn("Level the ground", app.message["text"])
+        self.assertFalse(list(paths(app.doc)))
+        app.cancel()
+        app.doc.level((-10, 2), (-10, 2), 5, 0)
+        app.press(self.point(-10, 2))
+        app.press(self.point(-80, 2))
+        self.assertEqual(len(list(paths(app.doc))), 1)
+        app.cancel()
+        config = Path(app.doc.root.find("buildings/building").get("renderConfig"))
+        config.with_name("building.ini").write_text("$CONNECTION_RAIL -10 -12 2 -8 -12 2\n")
+        app.draw()
+        self.assertFalse(app.sockets)
 
     def test_building_and_signals_on_curved_track_save_reopen_and_erase(self):
         app = self.app

@@ -32,6 +32,7 @@ $PLACEMENT_CLEARANCE 0
 RAIL_PROFILE = '''
 $RAIL_CLASS_PROFILE CONVENTIONAL_CONCRETE
 $FORM_SUPPORT SURFACE BRIDGE TUNNEL
+$COMPATIBLE_CONNECTION RAIL CUSTOM
 $MINIMUM_RADIUS 40
 $BRIDGE_MINIMUM_RADIUS 60
 $TRACK_WIDTH 3.2
@@ -101,9 +102,11 @@ class SceneEditorAssetsTests(unittest.TestCase):
         self.assertEqual(result["railway"][0].value, concrete.relative_to(self.game).as_posix())
         self.assertEqual(result["railway"][0].width, 3.2)
         self.assertEqual(result["railway"][0].min_radius, 40)
+        self.assertEqual(result["railway"][0].connections, ("RAIL", "CUSTOM"))
         self.assertEqual(result["railway"][0].parallel_spacing, 4.45)
         mono = next(asset for asset in result["railway"] if "rail_bridge_monorail" in asset.value)
         self.assertEqual(mono.height, 10)
+        self.assertEqual(mono.connections, ("MONORAIL",))
         self.assertEqual(mono.width, 4.0)
         self.assertEqual(mono.min_radius, 80)
         self.assertEqual(mono.parallel_spacing, 4.5)

@@ -19,6 +19,7 @@ class Asset:
     parallel_spacing: float = 0.0
     min_height: float = 0.0
     max_height: float = 35.0
+    connections: tuple[str, ...] = ("RAIL",)
 
 
 _TOKEN = re.compile(r'^\s*\$([A-Z0-9_]+)(?:\s+(.*?))?\s*(?:#.*)?$', re.IGNORECASE)
@@ -128,10 +129,14 @@ def _rail_class_profiles(game: Path) -> dict[str, dict[str, object]]:
         key, value = match.group(1).upper(), (match.group(2) or "").strip()
         if key == "RAIL_CLASS_PROFILE":
             current = value.upper()
-            result[current] = {"forms": set()}
+            result[current] = {"forms": set(), "connections": []}
+        elif key == "RAIL_CLASS_PROFILE_ADD":
+            current = None
         elif current:
             if key == "FORM_SUPPORT":
                 result[current]["forms"].update(value.upper().split())
+            elif key == "COMPATIBLE_CONNECTION":
+                result[current]["connections"].extend(value.upper().split())
             elif key in {"MINIMUM_RADIUS", "BRIDGE_MINIMUM_RADIUS", "MIN_BRIDGE_HEIGHT", "TRACK_WIDTH"}:
                 result[current][key] = value
     return result
@@ -178,7 +183,8 @@ def _ini_assets(game: Path, directory: str, kind: str) -> list[Asset]:
                 width = _number(profile.get("TRACK_WIDTH")) or 0.0
                 minimum_radius = _number(profile.get("MINIMUM_RADIUS")) or 0.0
                 found.append((relative.casefold(), Asset(display, relative, 0.0, width,
-                    minimum_radius, _parallel_spacing(width, tokens) if width else 0.0)))
+                    minimum_radius, _parallel_spacing(width, tokens) if width else 0.0,
+                    connections=tuple(profile["connections"]) or ("RAIL",))))
 
     # The two elevated guideways are bridge definitions stored separately from
     # surface rail. Match their rail classes explicitly so unsupported bridges
@@ -207,7 +213,8 @@ def _ini_assets(game: Path, directory: str, kind: str) -> list[Asset]:
             if minimum_height is None or maximum_height is None or minimum_height > maximum_height:
                 continue
             found.append((relative.casefold(), Asset(_label(_one(tokens, "NAME_STR"), width), relative,
-                height, width, minimum_radius, _parallel_spacing(width, tokens), minimum_height, maximum_height)))
+                height, width, minimum_radius, _parallel_spacing(width, tokens), minimum_height, maximum_height,
+                tuple(profile["connections"]) or (rail_class,))))
 
     found.sort(key=lambda pair: (pair[1].label.casefold(), pair[0]))
     return [asset for _, asset in found]

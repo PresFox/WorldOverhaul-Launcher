@@ -1,5 +1,23 @@
 # NativeViewer status
 
+## Scene Editor building scale and station tracks (17 December 2026)
+
+The [map editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) shows
+the selected building's preview and dimensions. Placed buildings and the
+placement cursor use the model's convex footprint and height above its
+origin. Rail reads compatible station connections, aligns single tracks
+and parallel pairs and saves ordinary railway sections. Ground approaches
+need level entrances. Raised through spans omit automatic pillars. There
+is no tunnel placement or station service simulation.
+
+All 107 Scene Editor tests passed offline. The chooser listed 650 buildings
+from gameDev. Hidden editor checks placed a conventional passenger station,
+a rotated narrow-gauge Kleinbahnhof, Eyzenshteyna monorail and a maglev
+terminal. The installed gameDev NativeViewer rendered each saved scene
+with six track sections. Screens and samples are under
+`build/native-viewer/checks/station-map-1217`. The Python editor runs
+directly from the checkout. No binary installation or game launch.
+
 ## Mounted building lights and Core contract 2 (17 December 2026)
 
 NativeViewer uses the installed Core contract 2 effects. It derives reach
