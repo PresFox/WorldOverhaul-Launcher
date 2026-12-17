@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scene version="1">
+  <world size="1120" season="grow" timeOfDay="14:30"/>
+  <infrastructure>
+    <railway id="west" definition="WorldOverhaul/config/infrastructure/rails/native/rail_concrete/rail_concrete.ini"
+             x="-4" z="-130" length="740" yaw="180" era="mid"/>
+    <railway id="east" definition="WorldOverhaul/config/infrastructure/rails/native/rail_concrete/rail_concrete.ini"
+             x="4" z="130" length="740" era="mid"/>
+  </infrastructure>
+  <vehicles>
+    <vehicle id="freight" from="west" script="media_soviet/trains/russian_loco_060da/script.ini"
+             speedKmh="78" acceleration="1.2" braking="1.1" offset="68" gap="0.05" volume="0.85">
+      <wagon script="media_soviet/trains/russian_vagon_box066/script.ini" count="3"/>
+      <wagon script="media_soviet/trains/russian_vagon_gravel/script.ini" count="2"/>
+    </vehicle>
+    <vehicle id="passenger" from="east" script="media_soviet/trains/russian_loco_m62/script.ini"
+             speedKmh="95" acceleration="1.5" braking="1.25" offset="33" volume="0.85">
+      <wagon script="media_soviet/trains/russian_vagon_passanger/script.ini" count="4"/>
+    </vehicle>
+  </vehicles>
+  <cameras active="pass">
+    <camera id="pass" target="freight">
+      <key time="0" x="-29" y="13.8" z="-36" lead="-7" height="2" fov="18"/>
+      <key time="8" ease="smooth"/>
+      <key time="16" x="-39" y="21" z="-18" fov="42" lead="-5"/>
+    </camera>
+    <camera id="chase" target="passenger" follow="true">
+      <key time="0" x="19" y="6" z="28" height="2" fov="30"/>
+      <key time="8" ease="smooth"/>
+      <key time="16" x="24" y="11" z="4" lead="-4" fov="46"/>
+    </camera>
+    <camera id="wide">
+      <key time="0" x="42" y="27" z="48" lookX="0" lookY="12" lookZ="0" fov="50"/>
+      <key time="16" x="27" y="17" z="19" fov="38"/>
+    </camera>
+  </cameras>
+  <vegetation>
+    <grove id="ridge" type="pine2" x="68" z="0" width="56" length="460" count="480" seed="41"/>
+    <grove id="west_ridge" type="pine1" x="-76" z="-30" width="54" length="550" count="540" seed="79"/>
+    <grove id="west_fringe" type="strom" x="-61" z="0" width="20" length="420" count="100" seed="183"/>
+    <grove id="fringe" type="strom" x="43" z="0" width="20" length="430" count="92" seed="277"/>
+    <grove id="north" type="pine1" x="-33" z="122" width="41" length="118" count="120" seed="21"/>
+    <grove id="south" type="pine2" x="-29" z="-136" width="34" length="94" count="91" seed="15"/>
+    <grass id="meadow" x="0" z="0" width="150" length="430" density="0.68" seed="13"/>
+  </vegetation>
+</scene>

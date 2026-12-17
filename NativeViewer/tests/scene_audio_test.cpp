@@ -1,0 +1,87 @@
+#include "../scene_audio.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+namespace {
+void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
+void put16(std::ostream& out,std::uint16_t v){out.put(static_cast<char>(v));out.put(static_cast<char>(v>>8));}
+void put32(std::ostream& out,std::uint32_t v){for(int i=0;i<4;++i)out.put(static_cast<char>(v>>(8*i)));}
+void write_fixture(const fs::path& media) {
+    fs::create_directories(media/"sounds"/"wav");
+    {
+        std::ofstream bank(media/"sounds"/"script.ini");
+        bank << "$CURVE_NEW rolloff\n$CURVE_ADD_POINT rolloff 0 1\n$CURVE_ADD_POINT rolloff 0.2 0\n"
+                "$CURVE_SET_FOR_VOLUME rolloff\n"
+                "$EVENT3D test_loop\n DISTANCE_HEAR 100\n VOLUME 1\n VARIATIONS 1\n"
+                " CAPACITY_PER_VARIATION 2\n sounds/wav/constant.wav\n$END\n";
+    }
+    constexpr std::uint32_t frames=48000;
+    std::ofstream wav(media/"sounds"/"wav"/"constant.wav",std::ios::binary);
+    wav.write("RIFF",4);put32(wav,36+frames*2);wav.write("WAVEfmt ",8);put32(wav,16);
+    put16(wav,1);put16(wav,1);put32(wav,48000);put32(wav,96000);put16(wav,2);put16(wav,16);
+    wav.write("data",4);put32(wav,frames*2);
+    for(std::uint32_t i=0;i<frames;++i)put16(wav,8192);
+}
+std::string read_bytes(const fs::path& path) {
+    std::ifstream in(path,std::ios::binary|std::ios::ate);const auto n=in.tellg();
+    if(n<0)throw std::runtime_error("cannot read output");
+    std::string b(static_cast<std::size_t>(n),'\0');in.seekg(0);in.read(b.data(),n);return b;
+}
+std::uint32_t read32(const std::string& b,std::size_t p){
+    return static_cast<unsigned char>(b[p])|(std::uint32_t(static_cast<unsigned char>(b[p+1]))<<8)|
+        (std::uint32_t(static_cast<unsigned char>(b[p+2]))<<16)|(std::uint32_t(static_cast<unsigned char>(b[p+3]))<<24);
+}
+std::int16_t read16(const std::string& b,std::size_t p){return static_cast<std::int16_t>(
+    static_cast<unsigned char>(b[p])|(std::uint16_t(static_cast<unsigned char>(b[p+1]))<<8));}
+void render(const fs::path& media,const fs::path& out,int fps,int frames,bool duplicate=false,float x=0) {
+    native_viewer::SceneAudio audio(media,out,fps);
+    const native_viewer::FilmVoice voice{"vehicle-1","test_loop",x,0,0,1.0f,1.0f,false};
+    for(int i=0;i<frames;++i) {
+        if(duplicate) { const native_viewer::FilmVoice copies[]{voice,voice}; audio.append(0,0,0,0,copies); }
+        else { const native_viewer::FilmVoice voices[]{voice}; audio.append(0,0,0,0,voices); }
+    }
+    audio.finish();
+}
+}
+
+int main() {
+    const auto temp=fs::temp_directory_path()/("wo_scene_audio_"+
+        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct Cleanup{fs::path p;~Cleanup(){std::error_code e;fs::remove_all(p,e);}} cleanup{temp};
+    try {
+        const auto media=temp/"media";fs::create_directories(temp);write_fixture(media);
+        const auto one=temp/"one.wav",two=temp/"two.wav",right=temp/"right.wav";
+        // Forty frames at 29 fps test rational boundaries and one-shot lifetime.
+        render(media,one,29,40);
+        render(media,two,29,40,true);
+        render(media,right,30,1,false,10.0f);
+        const auto a=read_bytes(one),b=read_bytes(two),p=read_bytes(right);
+        const auto samples=std::uint64_t(40)*48000/29;
+        require(a.size()==44+samples*4 && read32(a,4)==a.size()-8 && read32(a,40)==samples*4,
+            "output uses exact rational frame sample counts and patched RIFF sizes");
+        require(a==b,"duplicate vehicle IDs do not start a voice twice");
+        require(std::abs(read16(a,44))>1000,"nearby one-shot audio is mixed");
+        for(std::size_t i=44+48000*4;i<a.size();i+=4)
+            require(read16(a,i)==0&&read16(a,i+2)==0,"non-looping voice ends once and stays silent");
+        require(std::abs(read16(p,44+2))>std::abs(read16(p,44)),"right-side source is panned to the right channel");
+        require(read16(p,46)==4096,"installed attenuation curve is interpolated at 10% of the hearing radius");
+        bool bad_fps=false;
+        try { native_viewer::SceneAudio invalid(media,temp/"bad.wav",241); }
+        catch(const std::invalid_argument&) { bad_fps=true; }
+        require(bad_fps,"invalid frame rates fail clearly");
+        std::cout << "scene audio mixer tests passed\n";
+        return 0;
+    } catch(const std::exception& e) {
+        std::cerr << e.what() << '\n';return 1;
+    }
+}

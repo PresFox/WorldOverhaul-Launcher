@@ -5,6 +5,7 @@
 #include "preview_sound_profile.h"
 #include "road_preview.h"
 #include "traffic_flow.h"
+#include "scene_audio.h"
 
 namespace native_viewer {
 struct SceneVehicle;
@@ -53,6 +54,7 @@ public:
     void indicators(std::vector<BillboardState>& lights) const;
     updater::Json traffic_status(const PreviewEffects& effects,const PreviewTime& time) const;
     VehicleMotion& actor(std::string_view id);
+    std::vector<FilmVoice> film_voices() const;
     std::size_t user_index() const { return user_index_; }
     void bind(PreviewEffects& effects);
     void select_sound(const std::string& role,std::optional<float> volume);
@@ -82,6 +84,8 @@ private:
     PreviewSoundProfile profile_;
     std::vector<std::string> diagnostics_;
     bool rail_{},sound_{},particles_{},automatic_{};
+    bool mute_live_{},live_failed_{};
+    std::optional<FilmVoice> film_voice_;
     float volume_{},pitch_{1},gain_{};
     double travel_{},last_time_{-1};
 };

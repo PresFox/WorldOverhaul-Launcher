@@ -8,6 +8,27 @@
 using namespace native_viewer;
 bool near(float a,float b){return std::abs(a-b)<.001f;}
 int main(){
+ // The vertical lens is part of camera state and survives manual movement,
+ // orbit reconstruction, editor poses and framing changes.
+ CameraController variable_fov;
+ variable_fov.set_camera({0,20,0,0,-.4f,80.f});
+ assert(near(variable_fov.camera().fov,80.f));
+ variable_fov.update(1,0,.1f);variable_fov.wheel(1);variable_fov.drag(5,3);
+ assert(near(variable_fov.camera().fov,80.f));
+ variable_fov.set_mode("Off");
+ variable_fov.set_editor_camera({0,-8,0,1.f,-.3f,120.f});
+ assert(near(variable_fov.camera().fov,120.f));
+ variable_fov.set_top_view();assert(near(variable_fov.camera().fov,120.f));
+ variable_fov.set_camera({0,20,0,0,-.4f,5.f});
+ float fov_lo[]{-2,0,-2},fov_hi[]{2,4,2};
+ variable_fov.set_mode("Orbit");variable_fov.set_model_bounds(fov_lo,fov_hi,1,true);
+ assert(near(variable_fov.camera().fov,5.f));
+ bool bad_fov=false;try{variable_fov.set_camera({0,20,0,0,-.4f,4.99f});}catch(...){bad_fov=true;}assert(bad_fov);
+ bad_fov=false;try{variable_fov.set_camera({0,20,0,0,-.4f,120.01f});}catch(...){bad_fov=true;}assert(bad_fov);
+ const ModelBounds fov_bounds{{-2,0,-2},{2,4,2}};
+ const auto narrow= bounds_fit_inset(fov_bounds,{0,20,0,0,-.4f,20.f},1.f,1.f,0.f);
+ const auto wide= bounds_fit_inset(fov_bounds,{0,20,0,0,-.4f,100.f},1.f,1.f,0.f);
+ assert(narrow<wide);
  CameraController c; c.set_camera({0,10,0,0,-.5f});
  c.update(1,0,.1f); assert(near(c.camera().y,10)&&near(c.camera().z,1));
  c.wheel(1); assert(c.camera().y<10); c.drag(100,100); assert(c.camera().yaw>.49f);

@@ -7,6 +7,7 @@
 #include "surface_sheet_model.h"
 #include "terrain_scene.h"
 #include "mixed_scene.h"
+#include "scene_audio.h"
 #include "fixture_scene.h"
 #include "preview_effects.h"
 #include "vehicle_motion.h"
@@ -292,7 +293,8 @@ float preview_site_elevation(native_viewer::TerrainPreset preset) {
 Json camera_json(const native_viewer::CameraState& value){
     auto result=Json::Object();
     result.set("x",Json::Number(value.x));result.set("y",Json::Number(value.y));result.set("z",Json::Number(value.z));
-    result.set("yaw",Json::Number(value.yaw));result.set("pitch",Json::Number(value.pitch));return result;
+    result.set("yaw",Json::Number(value.yaw));result.set("pitch",Json::Number(value.pitch));
+    result.set("fov",Json::Number(value.fov));return result;
 }
 Json environment_json(const native_viewer::EnvironmentState& value){
     auto result=Json::Object();result.set("terrain",Json::Bool(value.terrain));result.set("sky",Json::Bool(value.sky));
@@ -832,7 +834,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::optional<native_viewer::SceneFile> active_scene;
         native_viewer::SceneGrass scene_grass;
         const auto forget_network=[&](){
-            active_scene.reset();scene_grass={};scene.clear_citizens();
+            active_scene.reset();scene_grass={};scene.clear_citizens();scene.set_scene_camera(nullptr);
             road_path.clear();road_source_path.clear();
             motion_routes.clear();scene.clear_vehicle_motion();
         };
@@ -1257,7 +1259,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 surface_bounds.maximum.x-surface_bounds.minimum.x);
             roads.swap(candidate);scene.clear_model();
             scene.clear_vehicle_motion();
-            if(!mixed){active_scene.reset();scene_grass={};scene.clear_citizens();}
+            if(!mixed){active_scene.reset();scene_grass={};scene.clear_citizens();scene.set_scene_camera(nullptr);}
             if(traffic)scene.set_vehicle_motion(std::move(traffic));
             motion_routes=std::move(data.motion_routes);
             for(const auto& b:asset_light_states)billboards.remove(b.id);asset_light_states.clear();asset_light_factor=-1;
@@ -1490,7 +1492,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 std::rethrow_exception(failure);
             }
         };
+        const auto select_camera=[&](const std::string& id) {
+            if(id.empty()){scene.set_scene_camera(nullptr);return;}
+            if(!active_scene)throw std::invalid_argument("Open an XML scene before selecting a camera");
+            auto it=std::ranges::find(active_scene->cameras,id,&native_viewer::SceneCamera::id);
+            if(it==active_scene->cameras.end())throw std::invalid_argument("Unknown scene camera "+id);
+            scene.set_scene_camera(&*it);
+        };
         const auto load_scene=[&](const std::filesystem::path& path,bool preserve) {
+            const auto prior_camera=scene.camera();
             auto mixed=native_viewer::prepare_mixed_scene(path,root,content_root);
             const auto prior=scene.terrain_preset();
             const auto extent=scene.terrain_extent();
@@ -1517,6 +1527,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(!stdio_mode)scene.playback().play(true);
             scene_grass=std::move(mixed.grass);
             active_scene=std::move(mixed.file);
+            select_camera(preserve?"":active_scene->default_camera);
+            if(preserve)scene.set_camera(prior_camera);
             reset_input();
         };
         if(!scene_file.empty())load_scene(scene_file,false);
@@ -1805,6 +1817,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 element=="traffic_light"?JunctionSignalElement::TrafficLight:JunctionSignalElement::PedestrianCrossing,
                 family=="vehicle"?JunctionSignalFamily::Vehicle:JunctionSignalFamily::Pedestrian,active};
         };
+        std::unique_ptr<native_viewer::SceneAudio> film_audio;
+        std::int64_t audio_next_frame{},audio_frames{};
+        int audio_fps{};
         const auto execute=[&](const std::string& line,bool startup_command){
             auto id=Json::Null();auto response=Json::Object();
             try{
@@ -1827,8 +1842,27 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     else if(command=="step")clock.step(request.find("frames")?request.at("frames").as_int64():1);
                     else {clock.reset();scene.clear_vehicle_motion();scene.effects().clear();scene.clear_running_gear();}
                     if(!clock.state().playing||!clock.state().realtime)scene.effects().pause();
-                    if(scene.has_vehicle_motion())scene.sync_vehicle_motion();
+                    scene.sync_vehicle_motion();
                     response.set("playback",playback_state(clock.state()));
+                    response.set("camera",camera_json(scene.camera()));
+                }
+                else if(command=="startSceneAudio"){
+                    if(film_audio)throw std::invalid_argument("Finish the current soundtrack first");
+                    const auto& t=scene.playback().state();
+                    if(!t.controlled||t.playing)throw std::invalid_argument("Pause at the first film frame before starting audio");
+                    const auto output=std::filesystem::u8path(request.string_at("file"));
+                    if(!output.is_absolute()||_wcsicmp(output.extension().c_str(),L".wav")!=0||std::filesystem::exists(output))
+                        throw std::invalid_argument("Use an absolute, new .wav file for the soundtrack");
+                    film_audio=std::make_unique<native_viewer::SceneAudio>(root/L"media_soviet",output,t.fps);
+                    audio_next_frame=t.frame;audio_frames=0;audio_fps=t.fps;
+                }
+                else if(command=="finishSceneAudio"){
+                    if(!film_audio)throw std::invalid_argument("No active soundtrack");
+                    auto audio=std::move(film_audio);
+                    audio->finish();
+                    response.set("frames",Json::Integer(audio_frames));
+                    response.set("samples",Json::Integer(audio_frames*48000/audio_fps));
+                    response.set("sampleRate",Json::Integer(48000));
                 }
                 else if(command=="setVehicleMotion"||command=="loadVehicle"||
                         (command=="loadModel"&&request.has("vehicleScript"))){
@@ -2000,12 +2034,23 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     response.set("roadTreeCount",Json::Integer(road_trees.size()));
                     auto tree_states=Json::Array();for(const auto& tree:road_trees){auto value=Json::Object();value.set("id",Json::String(tree.id));value.set("type",Json::String(tree.type));value.set("position",vector_json(tree.position));tree_states.push(std::move(value));}response.set("roadTrees",std::move(tree_states));
                     response.set("treeTypeCount",Json::Integer(tree_catalogue?tree_catalogue->types.size():0));response.set("hidden",Json::Bool(hidden));response.set("renderedFrames",Json::Integer(rendered_frames));
+                }else if(command=="setSceneCamera"){
+                    select_camera(request.string_at("camera"));
+                    response.set("camera",camera_json(scene.camera()));
+                    response.set("sceneCamera",Json::String(scene.scene_camera_id()));
                 }else if(command=="setCamera"||command=="setEditorCamera"){
-                    const native_viewer::CameraState camera{number(request,"x"),number(request,"y"),number(request,"z"),number(request,"yaw"),number(request,"pitch")};
+                    auto camera=scene.camera();
+                    if(request.has("fov"))camera.fov=number(request,"fov");
+                    if(!request.has("fov")||request.has("x")||request.has("y")||request.has("z")||request.has("yaw")||request.has("pitch")){
+                        camera.x=number(request,"x");camera.y=number(request,"y");camera.z=number(request,"z");
+                        camera.yaw=number(request,"yaw");camera.pitch=number(request,"pitch");
+                    }
                     if(command=="setEditorCamera")controller.set_editor_camera(camera);
                     else controller.set_camera(camera);
+                    scene.set_scene_camera(nullptr);
                     scene.set_camera(controller.camera());
                     explicit_camera=true;
+                    response.set("camera",camera_json(scene.camera()));
                 }
                 else if(command=="setCameraMode"){
                     change_camera_mode(request.string_at("mode"));
@@ -2178,6 +2223,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     load_road(std::filesystem::u8path(road_path),std::wstring(era.begin(),era.end()),bridge_length,true,road_source_path,false,false,"auto",true,bridge_height);response.set("roadSceneRevision",Json::Integer(road_scene_revision));reset_input();
                 }
                 else if(command=="resetView"){
+                    scene.set_scene_camera(nullptr);
                     if(junction_asset_active())set_junction_overview();
                     else if(rail_loaded&&rail_class_preview_revision!=road_scene_revision&&road_surface_bounds){
                         if(ground_mode||editor_mode)change_camera_mode("center-orbit");
@@ -2487,6 +2533,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 else if(command=="captureEditorFrame"){
                     if(!frame_stream)throw std::runtime_error("Set an editor frame mapping before capturing");
+                    const auto& t=scene.playback().state();
+                    if(film_audio&&(!t.controlled||t.playing||t.fps!=audio_fps||t.frame!=audio_next_frame))
+                        throw std::invalid_argument("Audio expects paused frame "+std::to_string(audio_next_frame)+" at "+std::to_string(audio_fps)+" fps");
                     const auto* include_lighting=request.find("includeLighting");
                     const bool capture_metadata=include_lighting && include_lighting->as_bool();
                     draw_scene(0.f);
@@ -2497,6 +2546,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     if(capture_metadata)response.set("captureMetadata",native_viewer::capture_frame_metadata(scene));
                     engine.end_frame();
                     ++rendered_frames;
+                    if(film_audio){
+                        scene.append_scene_audio(*film_audio);
+                        ++audio_next_frame;++audio_frames;
+                    }
                     response.set("frameSequence",Json::Integer(sequence));
                 }
                 else if(command=="renderFrame"){
@@ -2509,7 +2562,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 else if(command=="removeBillboard"){const auto id=request.string_at("objectId");billboards.remove(id);std::erase_if(asset_light_states,[&](const auto& b){return b.id==id;});}
                 else if(command=="updatePrimitive")scene.update_primitive(primitive_value(request.at("primitive")));
                 else if(command=="removePrimitive")scene.remove_primitive(request.string_at("objectId"));
-                else if(command=="moveCamera"){scene.move_camera(number(request,"forward",true),number(request,"right",true),number(request,"up",true),number(request,"yaw",true),number(request,"pitch",true));controller.set_camera(scene.camera());scene.set_camera(controller.camera());explicit_camera=true;}
+                else if(command=="moveCamera"){scene.move_camera(number(request,"forward",true),number(request,"right",true),number(request,"up",true),number(request,"yaw",true),number(request,"pitch",true));scene.set_scene_camera(nullptr);controller.set_camera(scene.camera());scene.set_camera(controller.camera());explicit_camera=true;}
                 else if(command=="setEnvironment"){
                     auto environment=scene.environment();
                     if(auto v=request.find("terrain"))environment.terrain=v->as_bool();
@@ -2598,6 +2651,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }else if(command=="shutdown")running=false;
                 else throw std::runtime_error("Unknown command: "+command);
                 if(command=="getState"||command=="loadScene"||command=="captureEditorFrame"||command=="setVehicleSound") {
+                    if(command!="getState")response.set("camera",camera_json(scene.camera()));
+                    response.set("sceneCamera",Json::String(scene.scene_camera_id()));
                     if(active_scene)response.set("scene",native_viewer::scene_summary(*active_scene,scene));
                     response.set("traffic",scene.traffic_status());
                     response.set("citizens",scene.citizen_status());
@@ -2635,6 +2690,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             for(const auto* name:{"replaceWorldLights","setFixtureTurn","setWorldLightGroup","setWorldLightPower"})
                 capabilities.push(Json::String(name));
             capabilities.push(Json::String("setEditorCamera"));
+            for(auto name:{"setSceneCamera","startSceneAudio","finishSceneAudio"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setFrameStream"));
             capabilities.push(Json::String("digTerrain"));
             capabilities.push(Json::String("resetTerrainEdits"));

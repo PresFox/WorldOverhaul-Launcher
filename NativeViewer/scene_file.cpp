@@ -11,6 +11,7 @@
 #include <fstream>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 
@@ -231,14 +232,23 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     else if(season=="harvest")result.season=SceneSeason::Harvest;
                     else if(season!="grow")throw std::invalid_argument("Season must be grow, harvest or winter");
                     result.hour=parse_time_of_day(e.get("timeOfDay","12"));
-                }else if(e.name!="infrastructure"&&e.name!="buildings"&&e.name!="vehicles"&&e.name!="citizens"&&e.name!="vegetation")
+                }else if(e.name=="cameras")result.default_camera=e.get("active","");
+                else if(e.name!="infrastructure"&&e.name!="buildings"&&e.name!="vehicles"&&e.name!="citizens"&&e.name!="vegetation")
                     throw std::invalid_argument("Unknown scene section "+e.name);
             }else if(parents.size()==2&&parents.back()!="world") {
                 auto id=e.get("id");
                 if(id.size()>48||id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=std::string::npos||
                     !ids.insert(id).second)throw std::invalid_argument("Invalid or duplicate scene ID "+id);
                 if(ids.size()>512)throw std::invalid_argument("Scene exceeds 512 items");
-                if(parents.back()=="vegetation") {
+                if(parents.back()=="cameras") {
+                    if(e.name!="camera")throw std::invalid_argument("Expected camera in cameras");
+                    auto& camera=result.cameras.emplace_back();
+                    camera.id=id;
+                    camera.target=e.get("target","");
+                    camera.follow=e.flag("follow");
+                    if(camera.follow&&camera.target.empty())throw std::invalid_argument("A following camera needs a target vehicle");
+                    if(result.default_camera.empty())result.default_camera=id;
+                }else if(parents.back()=="vegetation") {
                     if(e.name!="tree"&&e.name!="grove"&&e.name!="grass")
                         throw std::invalid_argument("Expected tree, grove or grass in vegetation");
                     SceneVegetation v;v.id=id;
@@ -289,10 +299,19 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                 }else if(parents.back()=="vehicles") {
                     if(e.name!="vehicle")throw std::invalid_argument("Expected a vehicle in vehicles");
                     if(result.vehicles.size()>=24)throw std::invalid_argument("A scene supports up to 24 vehicles");
-                    result.vehicles.push_back({id,e.get("from"),e.get("to",""),resource(result,game,e.get("script")),
-                        e.number("speedKmh",35,1,600),e.number("offset",0,0,50000),
-                        e.number("volume",.15f,0,1),e.get("soundRole","auto"),
-                        e.flag("particles",true),e.flag("animation",true)});
+                    SceneVehicle vehicle;
+                    vehicle.id=id;vehicle.from=e.get("from");vehicle.to=e.get("to","");
+                    vehicle.script=resource(result,game,e.get("script"));
+                    vehicle.speed=e.number("speedKmh",35,1,600);
+                    vehicle.offset=e.number("offset",0,0,50000);
+                    vehicle.gap=e.number("gap",0,0,25);
+                    vehicle.acceleration=e.number("acceleration",0,0,1000);
+                    vehicle.braking=e.number("braking",0,0,1000);
+                    vehicle.volume=e.number("volume",.15f,0,1);
+                    vehicle.sound_role=e.get("soundRole","auto");
+                    vehicle.particles=e.flag("particles",true);
+                    vehicle.animation=e.flag("animation",true);
+                    result.vehicles.push_back(std::move(vehicle));
                 }else if(parents.back()=="buildings") {
                     if(e.name!="building")throw std::invalid_argument("Expected a building in buildings");
                     result.buildings.push_back({id,resource(result,game,e.get("renderConfig")),e.placement(),e.number("y",0,-500,500)});
@@ -349,6 +368,49 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     s.era.assign(era.begin(),era.end());
                     result.segments.push_back(std::move(s));
                 }
+            }else if(parents.size()==3&&parents.back()=="camera") {
+                auto& camera=result.cameras.back();
+                if(e.name!="key"||camera.keys.size()>=4096)
+                    throw std::invalid_argument("Expected up to 4096 camera keys");
+                if(!e.attributes.contains("time"))throw std::invalid_argument("Missing camera key time");
+                SceneCameraKey k=camera.keys.empty()?SceneCameraKey{}:camera.keys.back();
+                k.time=e.number("time",0,0,86400);
+                if(!camera.keys.empty()&&k.time<=camera.keys.back().time)
+                    throw std::invalid_argument("Camera key times must increase");
+                if(camera.keys.empty()) {
+                    for(auto attr:{"x","y","z"})if(!e.attributes.contains(attr))
+                        throw std::invalid_argument("The first camera key needs x, y and z");
+                    if(camera.target.empty()) {
+                        for(auto attr:{"lookX","lookY","lookZ"})if(!e.attributes.contains(attr))
+                            throw std::invalid_argument("Supply a target vehicle or lookX, lookY and lookZ");
+                    }else k.aim.y=2;
+                }
+                k.eye={e.number("x",k.eye.x,-10000,10000),e.number("y",k.eye.y,-10000,10000),e.number("z",k.eye.z,-10000,10000)};
+                if(camera.target.empty()) {
+                    k.aim={e.number("lookX",k.aim.x,-10000,10000),e.number("lookY",k.aim.y,-10000,10000),e.number("lookZ",k.aim.z,-10000,10000)};
+                }else {
+                    k.aim={e.number("side",k.aim.x,-4000,4000),e.number("height",k.aim.y,-4000,4000),e.number("lead",k.aim.z,-4000,4000)};
+                }
+                if((camera.target.empty()||camera.follow)&&k.eye.x==k.aim.x&&k.eye.y==k.aim.y&&k.eye.z==k.aim.z)
+                    throw std::invalid_argument("Camera eye and aim coincide");
+                k.fov=e.number("fov",k.fov,camera_min_fov_degrees,camera_max_fov_degrees);
+                auto ease=e.get("ease","linear");
+                if(ease=="smooth")k.ease=SceneCameraKey::Ease::Smooth;
+                else if(ease=="hold")k.ease=SceneCameraKey::Ease::Hold;
+                else if(ease=="linear")k.ease=SceneCameraKey::Ease::Linear;
+                else throw std::invalid_argument("Camera ease must be linear, smooth or hold");
+                camera.keys.push_back(k);
+            }else if(parents.size()==3&&parents.back()=="vehicle") {
+                if(e.name!="wagon"||result.vehicles.empty())
+                    throw std::invalid_argument("Expected a wagon in vehicle");
+                auto& vehicle=result.vehicles.back();
+                const auto count=e.number("count",1,1,31);
+                if(count!=std::floor(count))throw std::invalid_argument("Wagon count must be an integer");
+                const auto total=std::accumulate(vehicle.wagons.begin(),vehicle.wagons.end(),0u,
+                    [](unsigned sum,const auto& wagon){return sum+wagon.count;});
+                if(total+static_cast<unsigned>(count)>31)
+                    throw std::invalid_argument("A vehicle can have up to 31 trailing wagons");
+                vehicle.wagons.push_back({resource(result,game,e.get("script")),static_cast<unsigned>(count)});
             }else throw std::invalid_argument("Unexpected child element "+e.name);
             e.finish();
             if(!reader->IsEmptyElement())parents.push_back(e.name);
@@ -359,6 +421,13 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
         throw std::invalid_argument("Scene XML line "+std::to_string(line)+": "+error.what());
     }
     if(!sections.contains("world"))throw std::invalid_argument("Scene requires a world section");
+    for(const auto& camera:result.cameras) {
+        if(camera.keys.empty())throw std::invalid_argument("Camera "+camera.id+" has no keys");
+        if(!camera.target.empty()&&std::ranges::find(result.vehicles,camera.target,&SceneVehicle::id)==result.vehicles.end())
+            throw std::invalid_argument("Unknown target vehicle "+camera.target+" for "+camera.id);
+    }
+    if(!result.default_camera.empty()&&std::ranges::find(result.cameras,result.default_camera,&SceneCamera::id)==result.cameras.end())
+        throw std::invalid_argument("Unknown active camera "+result.default_camera);
     resolve(result);
     return result;
 }

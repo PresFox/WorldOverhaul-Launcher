@@ -18,13 +18,20 @@
 struct ID3D11Resource;
 namespace updater { class Json; }
 namespace native_viewer {
-// Shared vertical camera field of view for projection and road-width fitting.
+// Default vertical camera field of view. CameraState::fov is expressed in degrees.
 inline constexpr float viewer_vertical_fov_radians=0.7853981633974483f;
+inline constexpr float camera_min_fov_degrees=5.f;
+inline constexpr float camera_max_fov_degrees=120.f;
+inline constexpr float camera_fov_radians(float degrees) noexcept {
+    return degrees*0.01745329251994329577f;
+}
 // Keep the preview above the native terrain shader's 0..2m shoreline band.
 inline constexpr float preview_ground_elevation=10.0f;
 class EngineHost;
 class BillboardLayer;
 class SceneGrass;
+class SceneAudio;
+struct SceneCamera;
 class PreviewEffects;
 class VehicleMotion;
 struct PreviewBogieYaw;
@@ -37,6 +44,7 @@ enum class GamePhase;
 struct NativeClockLighting;
 struct CameraState {
     float x{-15}, y{10}, z{15}, yaw{2.35619449f}, pitch{-0.12f};
+    float fov{45.f};
 };
 struct EnvironmentState {
     bool terrain{true}, sky{true}, shadows{true};
@@ -129,6 +137,9 @@ public:
     void clear_vehicle_motion() noexcept;
     bool has_vehicle_motion() const noexcept;
     void sync_vehicle_motion();
+    void set_scene_camera(const SceneCamera* camera);
+    std::string scene_camera_id() const;
+    void append_scene_audio(SceneAudio& audio) const;
     void set_vehicle_sound(const std::string& role,std::optional<float> volume,const std::string& vehicle);
     updater::Json vehicle_motion_status() const;
     updater::Json traffic_status() const;
@@ -212,6 +223,7 @@ public:
     SceneVector sun_direction() const;
     void shutdown() noexcept;
 private:
+    void sample_scene_camera(double seconds);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

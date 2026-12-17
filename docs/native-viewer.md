@@ -6,6 +6,8 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 
 ## What the viewer owns
 
+- **Films.** [Direct cameras and render a film with sound](native-viewer-scenes.md#render-a-film) from a scene. A camera can zoom, move between keys, aim at a moving vehicle or follow it. Trains can carry separate lists of wagons and use individual acceleration and braking rates.
+
 - **XML scenes.** [Build and play a scene](native-viewer-scenes.md) with a world, roads, railway lines, buildings, junctions, level crossings, moving vehicles and walking citizens. [Join straight sections and bends](native-viewer-scenes.md#join-straight-sections-and-bends) by ID. The viewer reads the same scene from `--scene` and `loadScene`.
 - **Vegetation.** [Place grass and trees](native-viewer-scenes.md#place-grass-and-trees) in XML scenes. Set a tree's exact position or scatter a grove and grass across circular or rectangular areas. The viewer uses the installed tree catalogue and seasonal grass textures.
 - **Fixture lighting.** Named NMF parts, mounted lamps, live turns, group commands and simulated power share the existing world-light input. [Fixture example and commands](#fixture-lighting)

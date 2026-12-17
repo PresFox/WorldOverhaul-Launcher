@@ -21,6 +21,37 @@ int main() {
         try{parse(xml);}catch(const std::invalid_argument&){return;}
         assert(false);
     };
+    auto film=parse(R"(<scene><world/>
+        <cameras active="follow">
+          <camera id="pass" target="diesel">
+            <key time="0" x="20" y="12" z="0" fov="20" ease="smooth"/>
+            <key time="4" x="4" fov="40"/>
+          </camera>
+          <camera id="follow" target="diesel" follow="true">
+            <key time="0" x="3" y="2" z="-10" lead="4" fov="15"/>
+          </camera>
+          <camera id="static">
+            <key time="0" x="1" y="12" z="4" lookX="1" lookY="12" lookZ="6" ease="hold"/>
+            <key time="1" y="40"/>
+          </camera>
+        </cameras>
+        <vehicles><vehicle id="diesel" from="track" script="script.ini"/></vehicles>
+        <infrastructure><railway id="track" definition="track.ini"/></infrastructure>
+    </scene>)");
+    assert(film.default_camera=="follow"&&film.cameras.size()==3);
+    auto view=film.cameras[0].sample(1,{0,10,0});
+    assert(view.x==17.5f&&view.y==12&&view.pitch==0&&view.fov==23.125f);
+    assert(film.cameras[0].sample(10).fov==40);
+    assert(film.cameras[0].sample(0).fov==20);
+    view=film.cameras[1].sample(3,{10,10,5},1.570796327f);
+    assert(std::abs(view.x)<.001f&&std::abs(view.z-2)<.001f&&view.y==12&&view.fov==15);
+    assert(film.cameras[2].sample(.9).y==12&&film.cameras[2].sample(1).y==40);
+    reject("<scene><world/><cameras><camera id='bad'/></cameras></scene>");
+    reject("<scene><world/><cameras active='bad'/></scene>");
+    reject("<scene><world/><cameras><camera id='c' target='missing'><key time='0' x='0' y='11' z='5'/></camera></cameras></scene>");
+    const std::string first="<scene><world/><cameras><camera id='c'><key time='0' x='0' y='11' z='5' lookX='0' lookY='11' lookZ='0'/>";
+    for(auto invalid:{"time='0'","time='1' fov='0'","time='1' fov='121'","time='1' ease='bad'"})
+        reject(first+"<key "+invalid+"/></camera></cameras></scene>");
     auto s=parse(R"(<scene version="1">
         <!-- forward reference and rotated road -->
         <infrastructure>
@@ -31,7 +62,10 @@ int main() {
         </infrastructure>
         <world size="550" timeOfDay="19:45" season="harvest"/>
         <vehicles>
-            <vehicle id="a" from="r" script="script.ini"/>
+            <vehicle id="a" from="r" script="script.ini" gap="0.35" acceleration="0.8" braking="1.7">
+                <wagon script="WorldOverhaul/wagons/covered/script.ini" count="2"/>
+                <wagon script="local-wagon.ini"/>
+            </vehicle>
             <vehicle id="other" from="r" script="script.ini" volume="0.4"
                      particles="false" animation="false" soundRole="off"/>
         </vehicles>
@@ -46,7 +80,12 @@ int main() {
     const auto& a=s.vehicles.at(0);
     const auto& other=s.vehicles.at(1);
     assert(a.particles&&a.animation&&a.volume==.15f&&a.sound_role=="auto");
+    assert(a.gap==.35f&&a.acceleration==.8f&&a.braking==1.7f);
+    assert(a.wagons.size()==2&&a.wagons[0].count==2&&a.wagons[1].count==1);
+    assert(a.wagons[0].script==game/"WorldOverhaul/wagons/covered/script.ini");
+    assert(a.wagons[1].script==path.parent_path()/"local-wagon.ini");
     assert(!other.particles&&!other.animation&&other.volume==.4f&&other.sound_role=="off");
+    assert(other.gap==0&&other.acceleration==0&&other.braking==0&&other.wagons.empty());
     assert(s.segments.size()==3&&s.segments[0].definition==game/"WorldOverhaul/rail.ini");
     assert(s.segments[1].definition==path.parent_path()/"street.ini"&&s.segments[2].traffic_lights);
     assert(s.segments[0].curve==0&&s.segments[1].curve==0&&s.segments[2].curve==0);
@@ -136,6 +175,17 @@ int main() {
     reject("<scene><world/><citizens><citizen id='a' seed='1.5'/></citizens></scene>");
     reject("<scene><world/><citizens><citizen id='a' era='future'/></citizens></scene>");
     reject("<scene><world/><vehicles><vehicle id='a' from='r' script='script.ini' offset='-1'/></vehicles></scene>");
+    assert(parse("<scene><world/><vehicles><vehicle id='a' from='r' script='head.ini'><wagon script='w.ini' count='31'/></vehicle></vehicles></scene>").vehicles[0].wagons[0].count==31);
+    for(auto invalid:{
+        "<wagon script='w.ini' count='0'/>",
+        "<wagon script='w.ini' count='1.5'/>",
+        "<wagon script='w.ini' count='32'/>",
+        "<wagon script='w.ini'/><wagon script='x.ini' count='31'/>",
+        "<wagon script='w.ini' count='-1'/>",
+        "<wagon script='w.ini' bogus='1'/>",
+    })reject(std::string("<scene><world/><vehicles><vehicle id='a' from='r' script='head.ini'>")+invalid+"</vehicle></vehicles></scene>");
+    for(auto invalid:{"gap='-1'","gap='26'","acceleration='-1'","braking='-1'","acceleration='nan'"})
+        reject(std::string("<scene><world/><vehicles><vehicle id='a' from='r' script='script.ini' ")+invalid+"/></vehicles></scene>");
     for(auto invalid:{"particles='maybe'","animation='0'","volume='-1'","volume='1.1'"})
         reject(std::string("<scene><world/><vehicles><vehicle id='a' from='r' script='script.ini' ")+invalid+"/></vehicles></scene>");
     reject("<!DOCTYPE scene [<!ENTITY x '42'>]><scene><world size='&x;'/></scene>");

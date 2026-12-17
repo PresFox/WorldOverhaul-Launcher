@@ -1,6 +1,7 @@
 #pragma once
 #include "terrain_scene.h"
 #include "scene_citizen.h"
+#include "scene_camera.h"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -32,10 +33,12 @@ struct SceneSignal {
 struct SceneVehicle {
     std::string id,from,to;
     std::filesystem::path script;
-    float speed{},offset{};
+    float speed{},offset{},gap{},acceleration{},braking{};
     float volume{.15f};
     std::string sound_role{"auto"};
     bool particles{true},animation{true};
+    struct Wagon { std::filesystem::path script; unsigned count{1}; };
+    std::vector<Wagon> wagons;
 };
 struct SceneBuilding {
     std::string id;
@@ -69,6 +72,8 @@ struct SceneFile {
     std::vector<SceneVehicle> vehicles;
     std::vector<SceneCitizen> citizens;
     std::vector<SceneVegetation> vegetation;
+    std::vector<SceneCamera> cameras;
+    std::string default_camera;
 };
 // XML input only. Resolves identifiers and intersections before loading any media.
 SceneFile read_scene_file(const std::filesystem::path& file,const std::filesystem::path& game);

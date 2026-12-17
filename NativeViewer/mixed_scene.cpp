@@ -200,6 +200,9 @@ updater::Json scene_summary(const SceneFile& file,const TerrainScene& scene) {
     }
     result.set("trees",Json::Integer(trees));
     result.set("grassPatches",Json::Integer(patches));
+    auto cameras=Json::Array();
+    for(const auto& camera:file.cameras)cameras.push(Json::String(camera.id));
+    result.set("cameras",std::move(cameras));
     return result;
 }
 }

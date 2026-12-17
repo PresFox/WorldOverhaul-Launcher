@@ -88,7 +88,7 @@ set(RAIL_PREVIEW_SOURCES rail_preview.cpp rail_structure_preview.cpp bridge_prev
 add_executable(WorldOverhaulNativeViewer WIN32 main.cpp frame_stream.cpp footpath_photo.cpp road_layer.cpp orbit_cursor.cpp ${ROAD_PREVIEW_SOURCES} ${RAIL_PREVIEW_SOURCES} ${TREE_CATALOGUE_SOURCES} billboard_layer.cpp camera_controller.cpp engine_host.cpp native_shadow.cpp native_water.cpp terrain_cache.cpp terrain_preset.cpp terrain_scene.cpp command_server.cpp ../InjectorUpdater/src/json.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE ${ENHANCED_VISUALS_SOURCES} terrain_border.cpp road_comparison.cpp surface_sheet_capture.cpp surface_sheet_model.cpp surface_sheet_image.cpp surface_sheet_texture.cpp capture_png.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE scene_file.cpp scene_building.cpp scene_crossing.cpp
-  scene_crossing_surface.cpp scene_routes.cpp mixed_scene.cpp scene_vegetation.cpp traffic_flow.cpp scene_citizen.cpp)
+  scene_crossing_surface.cpp scene_routes.cpp mixed_scene.cpp scene_vegetation.cpp scene_audio.cpp traffic_flow.cpp scene_citizen.cpp)
 target_link_libraries(WorldOverhaulNativeViewer PRIVATE xmllite)
 target_sources(WorldOverhaulNativeViewer PRIVATE preview_effects.cpp native_preview_animation.cpp
   native_preview_particles.cpp native_preview_audio.cpp preview_sound_profile.cpp
@@ -111,7 +111,7 @@ target_link_libraries(WorldOverhaulNativeViewer PRIVATE user32 shell32 ole32 gdi
 
 include(CTest)
 if(BUILD_TESTING)
-  foreach(part IN ITEMS scene_file scene_building scene_crossing scene_crossing_surface scene_routes scene_vegetation traffic_flow)
+  foreach(part IN ITEMS scene_file scene_audio scene_building scene_crossing scene_crossing_surface scene_routes scene_vegetation traffic_flow)
     set(target native_viewer_${part}_tests)
     add_executable(${target} tests/${part}_test.cpp ${part}.cpp)
     target_include_directories(${target} PRIVATE .)

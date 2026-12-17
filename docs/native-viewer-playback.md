@@ -249,7 +249,8 @@ restarts the sample on the next play. C3D reads a temporary bank with the
 selected event, its variations and stock curves. For ordinary 16-byte WAV
 format chunks, the private copy supplies the two zero extension-size bytes
 that C3D expects. The original WAV and sample data stay intact.
-This is a live audition without sample-accurate seeking or soundtrack export.
+For silent frame stepping with a synchronized soundtrack written to disk,
+use [the scene film recorder](native-viewer-scenes.md#render-a-film).
 `queued` is the C3D voice buffer state. It cannot verify speaker output.
 
 ## Check the integration

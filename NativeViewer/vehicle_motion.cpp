@@ -235,13 +235,23 @@ std::unique_ptr<VehicleMotion> VehicleMotion::traffic(std::span<const SceneVehic
         options.set("route",Json::String(user.from));
         if(!user.to.empty())options.set("destination",Json::String(user.to));
         options.set("speedKmh",Json::Number(user.speed));
+        options.set("gap",Json::Number(user.gap));
+        options.set("acceleration",Json::Number(user.acceleration));
+        options.set("braking",Json::Number(user.braking));
+        if(!user.wagons.empty()) {
+            auto wagons=Json::Array();
+            for(const auto& wagon:user.wagons)
+                for(unsigned i=0;i<wagon.count;++i)wagons.push(Json::String(utf8(wagon.script)));
+            options.set("wagons",std::move(wagons));
+        }
         options.set("soundRole",Json::String(user.sound_role));
-        options.set("volume",Json::Number(mute?0:user.volume));
+        options.set("volume",Json::Number(user.volume));
         options.set("animation",Json::Bool(user.animation));
         options.set("particles",Json::Bool(user.particles));
         auto motion=std::make_unique<VehicleMotion>(options,media,routes,false);
         const auto& cfg=motion->settings_;
         motion->id_=user.id;
+        motion->mute_live_=mute;
         motion->user_index_=drivers.size();
         drivers.push_back({user.id,motion->path_,cfg.front_allowance,cfg.rear_allowance,
                            cfg.speed_kmh/3.6,cfg.acceleration_mps2,cfg.braking_mps2,user.offset,motion->rail_});
@@ -288,6 +298,11 @@ Json VehicleMotion::traffic_status(const PreviewEffects& effects,const PreviewTi
         item.set("id",Json::String(actor.id_));
         item.set("route",Json::String(actor.route_));
         item.set("position",coordinates(pose.position));
+        item.set("rotation",coordinates(pose.rotation));
+        item.set("velocity",coordinates(pose.velocity));
+        const auto body_count=std::ranges::count_if(actor.bodies_,
+            [](const MotionBody& body){return static_cast<bool>(body.definition);});
+        item.set("bodyCount",Json::Integer(body_count));
         item.set("distance",Json::Number(pose.distance));
         if(actor.flow_)item.set("duration",Json::Number(actor.flow_->duration(actor.user_index_)));
         item.set("front",Json::Number(actor.settings_.front_allowance));
@@ -329,6 +344,8 @@ void VehicleMotion::select_sound(const std::string& role,std::optional<float> vo
         throw std::invalid_argument("Vehicle has no sound for "+role);
     }
     automatic_=role=="auto";
+    live_failed_=false;
+    film_voice_.reset();
     role_=std::move(selected);
     sound_=role_!="off";
     if(volume)volume_=*volume;
@@ -494,6 +511,13 @@ void VehicleMotion::bind_actor(PreviewEffects& effects) {
     catch(const std::exception& e){diagnostics_.push_back(e.what());}
 }
 
+std::vector<FilmVoice> VehicleMotion::film_voices() const {
+    std::vector<FilmVoice> result;
+    if(film_voice_)result.push_back(*film_voice_);
+    for(const auto& other:others_)if(other->film_voice_)result.push_back(*other->film_voice_);
+    return result;
+}
+
 void VehicleMotion::update_sound(PreviewEffects& effects,const PreviewTime& time) {
     if(!sound_)return;
     const auto& pose=bodies_.front().pose;
@@ -510,14 +534,20 @@ void VehicleMotion::update_sound(PreviewEffects& effects,const PreviewTime& time
         drive=preview_underlay_sound(profile_,std::string_view(role).substr(15),speed);
     pitch_=drive.pitch;
     gain_=drive.gain;
+    // Hidden captures silence the speakers only. Keep the same authored
+    // event, drive curve and gain for the frame-indexed offline soundtrack.
+    if(active&&volume_>0)film_voice_=FilmVoice{id_.empty()?"single":id_,profile_.events.at(role),
+        pose.position.x,pose.position.y,pose.position.z,pitch_,volume_*gain_,loop};
+    else film_voice_.reset();
+    if(live_failed_)return;
     try {
         if(active_role_!=role||(!loop&&time.seconds()<last_time_)){
-            effects.sound({profile_.events.at(role),pose.position,volume_,loop,pitch_});
+            effects.sound({profile_.events.at(role),pose.position,mute_live_?0.f:volume_,loop,pitch_});
             active_role_=role;
         }
         effects.move_sound(pose.position,pose.velocity,pitch_,gain_,active);
     }catch(const std::exception& e){
-        effects.sound({});active_role_.clear();sound_=false;diagnostics_.push_back(e.what());
+        effects.sound({});active_role_.clear();live_failed_=true;diagnostics_.push_back(e.what());
     }
 }
 

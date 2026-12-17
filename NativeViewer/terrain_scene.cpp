@@ -19,6 +19,7 @@
 #include "vehicle_motion.h"
 #include "scene_citizen.h"
 #include "scene_vegetation.h"
+#include "scene_camera.h"
 #include "billboard_layer.h"
 #include "vehicle_trainset.h"
 #include "preview_running_gear.h"
@@ -158,7 +159,7 @@ struct TerrainScene::Impl {
     std::uint32_t width{1280}, height{800};
     bool clouds_enabled{};
     Vec3 position{-15,10,15};
-    float yaw{2.35619449f}, pitch{-0.12f};
+    float yaw{2.35619449f}, pitch{-0.12f}, fov{45.f};
     EnvironmentState environment;
     PreviewFogState preview_fog;
     std::optional<PreviewFogParameters> rendered_preview_fog;
@@ -278,6 +279,7 @@ struct TerrainScene::Impl {
     std::map<std::tuple<std::string,std::string,bool>,ModelResource> instance_resources;
     std::vector<ModelResource> transient_resources;
     std::unique_ptr<VehicleMotion> motion;
+    std::optional<SceneCamera> shot;
     std::vector<ModelResource> motion_models;
     struct Citizen {
         SceneCitizen person;
@@ -806,7 +808,7 @@ struct TerrainScene::Impl {
         const Vec3 up{ -std::sin(yaw)*std::sin(pitch),std::cos(pitch),-std::cos(yaw)*std::sin(pitch)};
         fn<void(*)(void*,const Vec3*)>("?ViewSetUpVector@C3D_CAMERA@@QEAAXVC3DVECTOR3@@@Z")(camera,&up);
         fn<void(*)(void*,void*,void*)>("?CalculateView@C3D_CAMERA@@QEAAXPEAVC3DMATRIX@@0@Z")(camera,nullptr,nullptr);
-        const float y=1.0f/std::tan(viewer_vertical_fov_radians/2.0f), x=y*static_cast<float>(height)/static_cast<float>(width);
+        const float y=1.0f/std::tan(camera_fov_radians(fov)/2.0f), x=y*static_cast<float>(height)/static_cast<float>(width);
         // D3D left-handed perspective with a one-metre near plane.
         const float depth=far_clip()/(far_clip()-1.f);
         alignas(16) float projection[16]{x,0,0,0, 0,y,0,0, 0,0,depth,1, 0,0,-depth,0};
@@ -968,16 +970,17 @@ void TerrainScene::move_camera(float forward,float right,float up,float yaw_delt
     s.position.z+=std::cos(s.yaw)*forward-std::sin(s.yaw)*right;s.position.y+=up;
 }
 CameraState TerrainScene::camera() const noexcept {
-    const auto& s=*impl_;return {s.position.x,s.position.y,s.position.z,s.yaw,s.pitch};
+    const auto& s=*impl_;return {s.position.x,s.position.y,s.position.z,s.yaw,s.pitch,s.fov};
 }
 float TerrainScene::far_clip() const noexcept {return impl_->far_clip();}
 void TerrainScene::set_camera(const CameraState& state) {
     if(!std::isfinite(state.x)||!std::isfinite(state.y)||!std::isfinite(state.z)||
        std::abs(state.x)>1000000||std::abs(state.y)>1000000||std::abs(state.z)>1000000||
-       !std::isfinite(state.yaw)||!std::isfinite(state.pitch)||std::abs(state.pitch)>1.570796327f)
-        throw std::invalid_argument("Camera values must be finite; coordinates within +/-1000000; pitch between -1.5 and 1.5 radians");
+       !std::isfinite(state.yaw)||!std::isfinite(state.pitch)||std::abs(state.pitch)>1.570796327f||
+       !std::isfinite(state.fov)||state.fov<camera_min_fov_degrees||state.fov>camera_max_fov_degrees)
+        throw std::invalid_argument("Camera values must be finite; coordinates within +/-1000000; pitch between -1.5 and 1.5 radians; vertical FOV between 5 and 120 degrees");
     auto& s=*impl_;s.position={state.x,state.y,state.z};
-    s.yaw=std::remainder(state.yaw,6.28318530718f);s.pitch=state.pitch;
+    s.yaw=std::remainder(state.yaw,6.28318530718f);s.pitch=state.pitch;s.fov=state.fov;
 }
 EnvironmentState TerrainScene::environment() const {return impl_->environment;}
 void TerrainScene::set_preview_fog(const PreviewFogState& state) {
@@ -1116,6 +1119,7 @@ void TerrainScene::set_vehicle_motion(std::unique_ptr<VehicleMotion> motion){
     auto resources=s.prepare_motion(*motion);
     clear_model();
     s.motion_models=std::move(resources);
+    if(s.shot&&!s.shot->target.empty())s.shot.reset();
     s.motion=std::move(motion);
     s.playback.configure(s.playback.state().fps);
     s.motion->bind(s.effects);
@@ -1123,6 +1127,7 @@ void TerrainScene::set_vehicle_motion(std::unique_ptr<VehicleMotion> motion){
 }
 void TerrainScene::clear_vehicle_motion() noexcept{
     auto& s=*impl_;
+    if(s.shot&&!s.shot->target.empty())s.shot.reset();
     if(!s.motion)return;
     s.effects.clear();
     s.motion.reset();
@@ -1133,6 +1138,34 @@ bool TerrainScene::has_vehicle_motion() const noexcept{return bool(impl_->motion
 void TerrainScene::sync_vehicle_motion(){
     auto& s=*impl_;
     if(s.motion)s.motion->update(s.playback.state(),s.effects);
+    sample_scene_camera(s.playback.state().seconds());
+}
+void TerrainScene::sample_scene_camera(double seconds){
+    auto& s=*impl_;
+    if(!s.shot)return;
+    if(s.shot->target.empty())set_camera(s.shot->sample(seconds));
+    else {
+        const auto& pose=s.motion->actor(s.shot->target).bodies().front().pose;
+        set_camera(s.shot->sample(seconds,pose.position,pose.rotation.y));
+    }
+}
+void TerrainScene::set_scene_camera(const SceneCamera* camera){
+    auto& s=*impl_;
+    if(!camera){s.shot.reset();return;}
+    if(!camera->target.empty()) {
+        if(!s.motion)throw std::invalid_argument("No vehicle for tracking camera "+camera->id);
+        s.motion->actor(camera->target);
+    }
+    s.shot=*camera;
+    sample_scene_camera(s.playback.state().seconds());
+}
+std::string TerrainScene::scene_camera_id()const{
+    return impl_->shot?impl_->shot->id:"";
+}
+void TerrainScene::append_scene_audio(SceneAudio& audio)const{
+    const auto& s=*impl_;
+    auto voices=s.motion?s.motion->film_voices():std::vector<FilmVoice>{};
+    audio.append(s.position.x,s.position.y,s.position.z,s.yaw,voices);
 }
 void TerrainScene::set_vehicle_sound(const std::string& role,std::optional<float> volume,const std::string& vehicle){
     auto& s=*impl_;
@@ -1314,6 +1347,12 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
     s.rendered_capture_bloom={};
     s.rendered_preview_fog.reset();
     if(!s.host)return;
+    // Sample motion and lens on the same frame before visibility, fog,
+    // sound, reflections and both shadow passes evaluate the camera.
+    const bool was_controlled=s.preview_time.controlled;
+    s.preview_time=s.playback.sample();
+    if(s.motion)s.motion->update(s.preview_time,s.effects);
+    if(!footpath_icon)sample_scene_camera(s.preview_time.seconds());
     // C3D_LIGHTING's exported setters feed both shader constants and
     // BeginNormal's native post-processing snapshot. Keep the weather colour,
     // POST_SkyBoxFactor and every material/light constant untouched. Restore
@@ -1334,8 +1373,6 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         restore_fog.density=density_get(s.lighting);restore_fog.power=power_get(s.lighting);
         density_set(s.lighting,fog.density);power_set(s.lighting,fog.power);
     }
-    const bool was_controlled=s.preview_time.controlled;
-    s.preview_time=s.playback.sample();
     s.gear.sample(s.preview_time.seconds());
     if(s.preview_time.controlled){
         s.frame_timer_started=false;
@@ -1350,7 +1387,6 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
     }
     s.bind_lighting(s.lighting);
     s.update_camera();
-    if(s.motion)s.motion->update(s.preview_time,s.effects);
     if(!footpath_icon)s.effects.update(s.preview_time,camera(),s.camera);
     const auto sun = sun_direction();
     if(s.environment.terrain) {
@@ -1904,7 +1940,7 @@ SceneVector TerrainScene::view_ray(float x,float y,RayClipRange* clip)const{
     const auto& s=*impl_;
     if(clip)*clip={};
     if(!std::isfinite(x)||!std::isfinite(y)||x<0||y<0||x>=s.width||y>=s.height)return {};
-    const float tan_y=std::tan(viewer_vertical_fov_radians*.5f);
+    const float tan_y=std::tan(camera_fov_radians(s.fov)*.5f);
     const float nx=(2*x/s.width-1)*tan_y*s.width/s.height,ny=(1-2*y/s.height)*tan_y;
     Vec3 f{std::sin(s.yaw)*std::cos(s.pitch),std::sin(s.pitch),std::cos(s.yaw)*std::cos(s.pitch)},r{std::cos(s.yaw),0,-std::sin(s.yaw)},u{-std::sin(s.yaw)*std::sin(s.pitch),std::cos(s.pitch),-std::cos(s.yaw)*std::sin(s.pitch)};
     const Vec3 dir=add(f,add(mul(r,nx),mul(u,ny)));

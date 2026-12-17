@@ -1,5 +1,9 @@
 # NativeViewer scenes
 
+[Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains)
+
+## Play a scene
+
 Open [the traffic example](../NativeViewer/tests/traffic_scene.xml) from the launcher repo.
 It uses the development installation's asphalt road, concrete rail, KmZ trucks,
 DLC 3 BR 80, CWC kiosk and installed citizen catalogue.
@@ -202,11 +206,99 @@ trailers follow those bodies. Each vehicle supports up to 16 emitters.
 - `soundRole` defaults to `auto`. Each vehicle plays one event at a time,
   switching between engine or rolling noise and braking where available.
   Choose a profile role such as `sound_horn` or use `off` to skip audio.
-- `volume` runs from 0 to 1 and defaults to 0.15. Hidden scene loads set it
-  to zero. Sound plays during real-time playback. Pausing and stepping are silent.
+- `volume` runs from 0 to 1 and defaults to 0.15. Hidden XML previews mute
+  the speakers and preserve the authored volume for film export. Set it
+  above zero to hear the vehicle in the film. Live sound plays in real time.
 - `particles="false"` skips the vehicle's emitters. `animation="false"`
   skips the movement clip. Neither setting stops wheels or bogies from
   following the route.
+
+## Assemble trains
+
+The [two-train example](../NativeViewer/tests/two_trains.xml) sends a freight
+train and a passenger train along parallel tracks in opposite directions.
+Each train has its own entry in `vehicles`. They share one clock.
+
+```xml
+<vehicle id="freight" from="west" script="media_soviet/trains/russian_loco_060da/script.ini"
+         speedKmh="78" acceleration="1.2" braking="1.1" offset="68" gap="0.05" volume="0.85">
+  <wagon script="media_soviet/trains/russian_vagon_box066/script.ini" count="3"/>
+  <wagon script="media_soviet/trains/russian_vagon_gravel/script.ini" count="2"/>
+</vehicle>
+```
+
+Wagons appear in the order written. `count` defaults to 1. Adding any wagons
+replaces the locomotive script's built-in trainset. Omit them to keep the
+script's own formation and reversed members. Use up to 31 trailing wagons
+per train and allow enough track for every car. `gap` adds 0–25 metres
+between cars. Each complete train occupies one of 24 vehicle slots.
+
+`acceleration` and `braking` are positive rates in m/s². Zero or omitted
+rates use 0.6 and 0.9 for trains, 2 and 3 for road vehicles. Use `speedKmh`
+for the target speed. The solver limits speed to leave stopping room.
+
+## Direct the camera
+
+Place `cameras` alongside `world`. The first camera runs by default, or
+set `active` to a camera ID. Times are seconds from the start of playback.
+The first key needs X, Y and Z. Later keys inherit omitted coordinates,
+aim and vertical field of view. Keys must have increasing times.
+
+```xml
+<cameras active="pass">
+  <camera id="pass" target="freight">
+    <key time="0" x="-29" y="13.8" z="-36" lead="-7" height="2" fov="18" ease="smooth"/>
+    <key time="8" x="-39" y="21" z="-18" fov="42"/>
+  </camera>
+  <camera id="chase" target="freight" follow="true">
+    <key time="0" x="19" y="6" z="28" height="2" fov="30"/>
+  </camera>
+  <camera id="fixed">
+    <key time="0" x="42" y="27" z="48" lookX="0" lookY="12" lookZ="0"/>
+  </camera>
+</cameras>
+```
+
+- A camera with `target` aims at the named vehicle every frame. Aim offsets
+  in metres are `lead` forward, `side` to the right and `height` up from the
+  vehicle origin. Defaults are 0, 0 and 2. Negative lead aims down the train.
+- With `follow="true"`, the eye also travels with the vehicle. X, Y and Z
+  then mean right, up and forward relative to its heading. Otherwise they
+  specify a world position. In this world the ground is at Y = 10.
+- Without a target give a world point in `lookX`, `lookY` and `lookZ`.
+  Animate that point to pan across a scene.
+- `fov` is the vertical angle from 5° to 120°, default 45°. Smaller angles
+  zoom in. Each key sets the transition to the next key. `ease="linear"`
+  is the default, `smooth` eases in and out, and `hold` cuts on the next key.
+  The first and last key values persist outside the keyed interval.
+
+## Render a film
+
+From the launcher repo on Windows, use Python 3 and FFmpeg on PATH.
+The [film helper](../NativeViewer/render_film.py) runs the installed
+NativeViewer offline, waits for each frame and encodes H.264 with stereo AAC.
+Choose fresh output names. This take starts just before the trains meet.
+
+```powershell
+python .\NativeViewer\render_film.py --game-root D:\projects\_WODEV\gameDev `
+  --scene .\NativeViewer\tests\two_trains.xml --camera pass `
+  --start 8.5 --seconds 9 --fps 30 --width 1920 --height 1080 `
+  --output "$env:TEMP\two-trains.mp4" --gain-db 12 --wav "$env:TEMP\two-trains.wav"
+```
+
+- Try `--camera chase` or `--camera wide` with a different output filename.
+  Omit `--camera` to use the scene's default view. Use even dimensions.
+  The start and duration round to the nearest frame. The helper takes
+  four discarded exposures on the first frame before writing the film.
+- The optional `--wav` keeps a separate stereo PCM mix at 48 kHz. The
+  optional `--gain-db` adjusts only the MP4 track, default 0. Use
+  `--silent` to skip audio entirely.
+- Each moving vehicle contributes one selected sound event. The offline
+  mixer uses the installed WAV samples, profile pitch and gain, bank curves,
+  camera position, stereo panning and relative motion. Filtering and Doppler
+  approximate live C3D playback. Sample selection is repeatable per vehicle
+  and event. Sample phase starts at the beginning of each exported take.
+  Native particle variations can differ between passes.
 
 ## Drive a scene from an editor
 
@@ -230,6 +322,28 @@ model, material, animation, frame and position. Reload with `preserveView:true`
 to keep the camera. [Single vehicle playback](native-viewer-playback.md)
 also accepts `route` and `destination` on this network. Calling
 `setVehicleMotion` replaces the group with that one vehicle.
+
+`getState` lists camera IDs in `scene.cameras`, the current name in
+`sceneCamera`, and the sampled pose and vertical FOV in `camera`. Traffic
+entries include lead rotation, velocity and `bodyCount`. Pick a shot at the
+current clock time with `setSceneCamera`. Manual camera commands release
+the shot. Both `setCamera` and `setEditorCamera` accept `fov` alone or with
+the usual position and angles. Yaw and pitch remain in radians.
+
+```jsonl
+{"id":10,"command":"setSceneCamera","camera":"pass"}
+{"id":11,"command":"seek","frame":360}
+{"id":12,"command":"setCamera","fov":20}
+{"id":13,"command":"setSceneCamera","camera":"chase"}
+```
+
+For a custom recorder, set a frame stream, pause on the first wanted frame
+and finish any exposure warm-up first. Send `startSceneAudio` with `file`
+set to a new absolute WAV path. Each `captureEditorFrame` writes one frame
+of sound. Send `step` once between captures. The viewer rejects duplicate
+or skipped frames and frame-rate changes during recording. End with
+`finishSceneAudio` to close the WAV and read `frames`, `samples` and
+`sampleRate`. The WAV data limit is 1 GiB.
 
 To change one vehicle's sound without restarting the scene, use its XML ID.
 Omitting `vehicle` targets the first entry. Reloading restores the XML settings.

@@ -1,5 +1,38 @@
 # NativeViewer status
 
+## Cameras, multiple trains and film sound (17 December 2026)
+
+[Scene and recording guide](../native-viewer-scenes.md#render-a-film) ·
+[Two trains](../../NativeViewer/tests/two_trains.xml) ·
+[Film helper](../../NativeViewer/render_film.py)
+
+Named XML camera keys control position, zoom and aim on the vehicle clock.
+Target a scene vehicle from trackside or follow its heading. Both camera
+commands accept vertical FOV in degrees. Custom wagons, gaps, acceleration
+and braking apply independently to each scene vehicle. The XML trainset
+override accepts up to 31 trailing wagons in each of 24 traffic slots.
+
+The viewer writes stereo WAV samples as the recorder captures frames.
+FFmpeg encodes the MP4. Hidden rendering keeps the speakers muted.
+The offline mix follows one selected event per vehicle and uses installed
+WAVs, drive curves, attenuation and camera-relative motion. Low-pass
+filtering and Doppler approximate live C3D. A new take starts sample phase
+at zero. The recorder discards four initial exposures.
+
+RelWithDebInfo passed 26 focused CTests. Hidden native checks covered
+camera and train controls, the mix of two independently muted vehicles,
+repeatability, skipped or duplicate capture protection, 24 simultaneous
+muted voices, resize, mixed scenes, crossings, traffic, curves and motion.
+Under `build/native-viewer/checks/scenes`, see `actor-effects-pyrhiyq7`,
+`traffic-sbp0_9ka`, `mixed-scene-yph4bu0n`, `curved-scene-7se4e2fb`,
+`motion-z7sstpnz` and `two-train-film-01271c8/film-scene-56dzdlui`.
+
+The installed gameDev viewer produced `two-train-film-01271c8/pass.mp4`
+and `chase.mp4`. Both have 270 frames at 1920 × 1080 and 30 fps, with
+9 seconds of 48 kHz stereo AAC. Only the viewer executable was installed,
+SHA-256 `C024E5FC5EE656477D60B69A22B89BBC7719306C3A41CE4F948D62D8B4D786B9`.
+No game launch.
+
 ## Grass and trees in scenes (17 December 2026)
 
 [Scene guide](../native-viewer-scenes.md#place-grass-and-trees) ·
