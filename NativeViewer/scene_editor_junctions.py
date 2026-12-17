@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import math
 import xml.etree.ElementTree as ET
 
+from scene_editor_document import _ITEM_LIMIT
 from scene_editor_junction_map import junction_arms
 from scene_editor_map import Track, crossing_point, intersections
 
@@ -263,6 +264,6 @@ def fit_join(doc, widths, plan, changed, others):
     for element in removed.values():
         net.remove(element)
     _remap_crossings(doc, widths, removed, leftovers)
-    if sum(1 for item in doc.root.iter() if item.get("id")) > 512:
-        raise ValueError("Scene supports at most 512 identified items, including junctions.")
+    if doc._identified_item_count() > _ITEM_LIMIT:
+        raise ValueError(f"Scene supports at most {_ITEM_LIMIT} identified items, including junctions.")
     return junction

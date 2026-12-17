@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scene_editor_document import SceneDocument
+from scene_editor_document import SceneDocument, TREE_LIMIT
 
 
 class SceneDocumentTests(unittest.TestCase):
@@ -166,6 +166,96 @@ class SceneDocumentTests(unittest.TestCase):
             document.remove(curved)
         document.remove(tree)
         document.remove(following)
+
+    def test_bulk_tree_validation_and_history(self):
+        document = SceneDocument(self.game)
+        document.world.set("id", "tree_1")
+        before = ET.tostring(document.root)
+        self.assertEqual(document.add_trees(iter(())), [])
+        for invalid in [(float("nan"), 0, "oak"), (0, 301, "oak"), (0, 0, " "), (0, 0, "x" * 64)]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                document.add_trees([(1, 2, "birch"), invalid])
+        self.assertEqual(ET.tostring(document.root), before)
+        self.assertFalse(document.dirty)
+        self.assertFalse(document.undo_available)
+
+        trees = document.add_trees(iter([(1, 2, "oak"), (3, 4, "birch")]))
+        self.assertEqual([(tree.get("id"), x, z) for tree, x, z in document.trees()],
+                         [("tree_2", 1, 2), ("tree_3", 3, 4)])
+        self.assertEqual(trees, document.root.findall("vegetation/tree"))
+        self.assertTrue(document.undo())
+        self.assertEqual(ET.tostring(document.root), before)
+        self.assertFalse(document.undo_available)
+        self.assertTrue(document.redo())
+        self.assertEqual(document.tree_count(), 2)
+        self.assertTrue(document.undo())
+        self.assertEqual(document.add_trees([], checkpoint=True), [])
+        self.assertTrue(document.redo_available)
+        new_tree, = document.add_trees([(5, 6, "oak")], checkpoint=False)
+        self.assertEqual(new_tree.get("id"), "tree_4")
+        self.assertFalse(document.undo_available)
+
+    def test_tree_limit_counts_groves_and_excludes_grass(self):
+        document = SceneDocument(self.game)
+        vegetation = ET.SubElement(document.root, "vegetation")
+        ET.SubElement(vegetation, "grove", id="grove", radius="4", count="2.0", type="oak")
+        ET.SubElement(vegetation, "grass", id="grass", radius="4")
+        trees = document.add_trees(((i % 200, i // 200, "oak") for i in range(TREE_LIMIT - 3)))
+        self.assertEqual(len(trees), TREE_LIMIT - 3)
+        self.assertEqual(document.tree_count(), TREE_LIMIT - 1)
+        before = ET.tostring(document.root)
+        with self.assertRaisesRegex(ValueError, "4096 trees"):
+            document.add_trees([(1, 1, "oak"), (2, 2, "oak")])
+        self.assertEqual(ET.tostring(document.root), before)
+
+        document.add_tree(2, 2, "oak")
+        self.assertEqual(document.tree_count(), TREE_LIMIT)
+        with self.assertRaisesRegex(ValueError, "4096 trees"):
+            document.add_tree(3, 3, "oak")
+        saved = self.root / "forest.xml"
+        document.save(saved)
+        reopened = SceneDocument(self.game)
+        reopened.load(saved)
+        self.assertEqual(reopened.tree_count(), TREE_LIMIT)
+        self.assertTrue(document.undo())
+        self.assertEqual(document.tree_count(), 2)
+        self.assertFalse(document.undo_available)
+
+    def test_trees_share_identifiers_and_have_a_separate_capacity(self):
+        document = SceneDocument(self.game)
+        trees = document.add_trees(((i % 200, i // 200, "oak") for i in range(520)), checkpoint=False)
+        for tree, identifier in zip(trees, ("road_1", "crossing_1", "building_1", "signal_1")):
+            tree.set("id", identifier)
+        vegetation = document.root.find("vegetation")
+        ET.SubElement(vegetation, "grove", id="grove", radius="4", count="2", type="oak")
+        ET.SubElement(vegetation, "grass", id="grass", radius="4")
+        road = document.add_segment("road", "road.ini", -60, 0, 60, 0)
+        rail, = document.add_run("railway", "rail.ini", [((0, -60), (0, 60))], 0, 0,
+                                 checkpoint=False, widths={})
+        crossing = document.root.find("infrastructure/crossing")
+        building = document.add_building("render.ini", 80, 80)
+        signal = document.add_signal(rail.get("id"), 10)
+        self.assertEqual([item.get("id") for item in (road, crossing, building, signal)],
+                         ["road_2", "crossing_2", "building_2", "signal_2"])
+        for index in range(505):
+            ET.SubElement(document.root.find("buildings"), "building", id=f"item_{index}")
+        document.add_tree(2, 2, "birch")
+        with self.assertRaisesRegex(ValueError, "512 identified"):
+            document.add_building("render.ini", 90, 90)
+        with self.assertRaisesRegex(ValueError, "512 identified"):
+            document.add_signal(rail.get("id"), 20)
+        with self.assertRaisesRegex(ValueError, "512 identified"):
+            document.add_segment("road", "road.ini", 60, 0, 90, 0)
+        identifiers = [item.get("id") for item in document.root.iter() if item.get("id")]
+        self.assertEqual(len(identifiers), len(set(identifiers)))
+
+    def test_junction_creation_excludes_trees_from_item_limit(self):
+        document = SceneDocument(self.game)
+        document.add_trees(((i % 200, i // 200, "oak") for i in range(520)), checkpoint=False)
+        document.add_segment("road", "road.ini", -80, 0, 80, 0)
+        document.add_run("road", "road.ini", [((0, -80), (0, 80))], 0, 0, widths={"road.ini": 9.2})
+        self.assertEqual(len(document.root.findall("infrastructure/junction")), 1)
+        self.assertEqual(document.tree_count(), 520)
 
     def test_negative_curve_endpoint_match_and_validation(self):
         document = SceneDocument(self.game)

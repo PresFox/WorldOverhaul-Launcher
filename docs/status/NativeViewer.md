@@ -1,5 +1,22 @@
 # NativeViewer status
 
+## Tree planting in the Scene Editor (17 December 2026)
+
+[Trees](../native-viewer-scenes.md#edit-a-scene-on-the-map) supports
+individual placement, a circular brush with density in trees per hectare
+and straight rows with adjustable spacing. All three can use a mix of
+installed species. Each stroke or line section is one undo step. The map
+and viewer count individual trees against the combined 4,096-tree limit
+without using up the 512 slots for other scene items.
+
+All 85 editor tests and five native scene tests passed. The RelWithDebInfo
+viewer rendered a test forest of 662 trees and a row of 33 in a copy of
+the 28-section railway scene. Reloading the cleared copy reported zero
+trees and retained the infrastructure and heightmap. Verified 4,096 tree
+placements in the installed gameDev viewer (SHA-256
+`F4248231C3CD5C09A7E4545EA887BDC6A510802C2692D605753F18C0163084E3`).
+No game launch.
+
 ## Longer rail scenes, shared crossings, upgrades and water (17 December 2026)
 
 The [Scene Editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) can

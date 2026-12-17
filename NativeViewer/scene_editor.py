@@ -5,6 +5,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import math
 from pathlib import Path
+import random
 import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -15,16 +16,17 @@ from render_film import ViewerProcess
 from scene_editor_assets import catalogue
 from scene_editor_buildings import building_asset, installed_buildings
 from scene_editor_crossings import crossing_groups
-from scene_editor_document import SceneDocument
+from scene_editor_document import SceneDocument, TREE_LIMIT
 from scene_editor_junction_dialog import open_junction_dialog
 from scene_editor_junction_map import draw_junction, junction_arms
 from scene_editor_junctions import find_joins
 from scene_editor_map import Track, View, arc_points, paths, plan_line, terrain_image, visible_terrain
+from scene_editor_trees import PlantingGround, TreeBrush, row_points
 
 INK, QUIET, PAPER, NAVY, MINT = "#172f32", "#496364", "#f7f9f6", "#162d31", "#9ae4bd"
 FONT = "Segoe UI"
 TOOLS = {
-    "tree": ("Trees", "#287551", "Click to plant one tree. Drag to plant a row."),
+    "tree": ("Trees", "#287551", "Click to plant one tree. Drag for a freehand row. Mix lets you pick multiple species."),
     "erase": ("Erase", "#ac4942", "Click an item to remove it. Erase crossings and signals before their lines."),
     "raise": ("Raise", "#986029", "Click for one lift or drag to build a ridge. Shift reverses the brush."),
     "lower": ("Lower", "#316f94", "Click to dig or drag to cut a valley. Shift reverses the brush."),
@@ -153,6 +155,12 @@ class Editor:
         self.radius = tk.DoubleVar(value=24)
         self.strength = tk.DoubleVar(value=2)
         self.spacing = tk.DoubleVar(value=8)
+        self.tree_mode = "Single"
+        self.tree_mix = ()
+        self.tree_radius = tk.IntVar(value=35)
+        self.tree_density = tk.IntVar(value=200)
+        self.tree_brush = self.row_ground = None
+        self.row_offset = 0.
         self.turn = tk.DoubleVar(value=0)
         self.parallel = tk.BooleanVar(value=False)
         self.separation = tk.StringVar()
@@ -274,9 +282,9 @@ class Editor:
         self.hint.config(text=TOOLS[tool][2])
         for child in self.options.winfo_children():
             child.destroy()
-        if tool in self.assets:
+        if tool in ("road", "railway"):
             choices = self.assets[tool]
-            title = {"tree": "Tree species", "road": "Road type", "railway": "Rail type"}[tool]
+            title = "Road type" if tool == "road" else "Rail type"
             self.line_info = label(self.options, title, 10, bold=True)
             self.line_info.pack(fill="x", pady=(0, 4))
             picker = ttk.Combobox(self.options, state="readonly", font=(FONT, 10), height=14,
@@ -292,7 +300,7 @@ class Editor:
         elif tool == "water":
             self.water_options()
         elif tool == "tree":
-            self.slider("Row spacing (m)", self.spacing, 3, 35)
+            self.tree_options()
         elif tool in ("raise", "lower"):
             self.slider("Brush radius (m)", self.radius, 3, min(100, self.doc.size / 2))
             self.slider("Height per pass (m)", self.strength, .5, 10, .5)
@@ -331,6 +339,105 @@ class Editor:
             button(row, "Straight", self.straight).pack(side="left")
             tk.Checkbutton(row, text="Snap ends", variable=self.snap, bg=PAPER, fg=INK,
                            font=(FONT, 10)).pack(side="right")
+
+    def select_tree_mode(self, mode):
+        self.tree_mode = mode
+        self.select("tree")
+
+    def tree_species(self):
+        return self.tree_mix or (self.assets["tree"][self.asset_index["tree"]].value,)
+
+    def tree_options(self):
+        choices = self.assets["tree"]
+        if not choices:
+            label(self.options, "No installed trees found.", color="#a43c31").pack(fill="x")
+            return
+        row = tk.Frame(self.options, bg=PAPER)
+        row.pack(fill="x")
+        for mode in ("Single", "Brush", "Line"):
+            active = self.tree_mode == mode
+            button(row, mode, lambda m=mode: self.select_tree_mode(m),
+                   TOOLS["tree"][1] if active else "#e4ece8", "white" if active else INK,
+                   width=6).pack(side="left", fill="x", expand=True, padx=1)
+        picker_row = tk.Frame(self.options, bg=PAPER)
+        picker_row.pack(fill="x", pady=6)
+        button(picker_row, "Mix…", self.choose_tree_mix, "#d1e8dc").pack(side="right", padx=(5, 0))
+        picker = ttk.Combobox(picker_row, state="readonly", font=(FONT, 10), height=15,
+                              values=[a.label for a in choices])
+        picker.pack(side="left", fill="x", expand=True, ipady=4)
+        if self.tree_mix:
+            picker.set(f"Mixed · {len(self.tree_mix)} species")
+        else:
+            picker.current(self.asset_index["tree"])
+        picker.bind("<<ComboboxSelected>>", lambda _: self.choose_asset(picker.current()))
+        if self.tree_mode == "Brush":
+            self.hint.config(text="Click for one circle or drag to paint. Density is measured in trees per hectare.")
+            settings = (("Radius (m)", self.tree_radius, 5, 150, 1),
+                        ("Trees / ha", self.tree_density, 10, 1000, 10))
+        else:
+            if self.tree_mode == "Line":
+                self.hint.config(text="Click the start and end. Keep clicking to extend. Shift snaps to 45°. Esc finishes.")
+            settings = (("Spacing (m)", self.spacing, 2, 40, 1),)
+        for title, variable, lo, hi, step in settings:
+            row = tk.Frame(self.options, bg=PAPER)
+            row.pack(fill="x", pady=2)
+            label(row, title, 9, bold=True, width=12).pack(side="left")
+            label(row, "", 10, width=5, textvariable=variable).pack(side="right")
+            tk.Scale(row, variable=variable, from_=lo, to=hi, resolution=step, orient="horizontal",
+                     showvalue=False, command=self.refresh_cursor, bg=PAPER, troughcolor="#d6e5df",
+                     highlightthickness=0, bd=0, sliderlength=18, length=120).pack(fill="x", expand=True)
+        if self.tree_mode == "Brush":
+            label(self.options, "Wheel sizes the brush · Ctrl + wheel zooms", 9, QUIET).pack(fill="x", pady=3)
+
+    def choose_tree_mix(self):
+        window = tk.Toplevel(self.root, bg=PAPER, padx=16, pady=14)
+        window.title("Choose tree species")
+        window.transient(self.root)
+        label(window, "Tree mix", 13, bold=True).pack(fill="x")
+        label(window, "Tick one or more species. Each has an equal chance at every planting spot.",
+              color=QUIET).pack(fill="x", pady=(2, 10))
+        bar = tk.Frame(window, bg=PAPER)
+        bar.pack(side="bottom", fill="x", pady=(12, 0))
+        choices = self.assets["tree"]
+        selected = self.tree_species()
+        flags = [tk.BooleanVar(window, value=a.value in selected) for a in choices]
+
+        def accept():
+            indices = [i for i, flag in enumerate(flags) if flag.get()]
+            if not indices:
+                return
+            self.asset_index["tree"] = indices[0]
+            self.tree_mix = tuple(choices[i].value for i in indices) if len(indices) > 1 else ()
+            window.destroy()
+            self.select("tree")
+
+        def refresh():
+            count = sum(flag.get() for flag in flags)
+            confirm.config(text=f"Use selected ({count})", state="normal" if count else "disabled")
+
+        button(bar, "Cancel", window.destroy).pack(side="left")
+        confirm = button(bar, "Use selected", accept, MINT)
+        confirm.pack(side="right")
+        panel = tk.Frame(window, bg=PAPER)
+        panel.pack(fill="both", expand=True)
+        tabs = ttk.Notebook(panel) if len(choices) > 36 else None
+        if tabs:
+            tabs.pack(fill="both", expand=True)
+        for i, (asset, flag) in enumerate(zip(choices, flags)):
+            if i % 36 == 0:
+                grid = tk.Frame(tabs or panel, bg=PAPER)
+                if tabs:
+                    tabs.add(grid, text=f"{i+1}–{min(i+36, len(choices))}")
+                else:
+                    grid.pack(fill="both", expand=True)
+            tk.Checkbutton(grid, text=asset.label, variable=flag, command=refresh, anchor="w",
+                           bg=PAPER, fg=INK, font=(FONT, 10), activebackground="#e0ede5").grid(
+                               row=i % 12, column=i % 36 // 12, sticky="ew", padx=(0, 14), pady=1)
+        refresh()
+        window.bind("<Return>", lambda _: accept())
+        window.bind("<Escape>", lambda _: window.destroy())
+        window.grab_set()
+        window.focus_set()
 
     def water_options(self):
         level = self.doc.world.get("waterLevel")
@@ -537,6 +644,9 @@ class Editor:
 
     def choose_asset(self, index):
         self.asset_index[self.tool] = index
+        if self.tool == "tree":
+            self.tree_mix = ()
+            return
         if self.tool not in ("railway", "road"):
             return
         asset = self.assets[self.tool][index]
@@ -577,7 +687,10 @@ class Editor:
         steps = round(event.delta / 120) or (1 if event.delta > 0 else -1)
         if event.state & 4:
             self.zoom(1.2 ** steps, event)
-        elif self.anchor is not None:
+        elif self.tool == "tree" and self.tree_mode == "Brush":
+            if self.tree_brush is None:
+                self.tree_radius.set(max(5, min(150, self.tree_radius.get() + steps * 2)))
+        elif self.anchor is not None and self.tool in ("road", "railway"):
             bend = self.turn.get()
             try:
                 effective = self.line_plan(self.cursor_point(event)).bend
@@ -665,17 +778,8 @@ class Editor:
             for w, color, dash in styles:
                 item = c.create_line(coords, width=w, fill=color, dash=dash, joinstyle="round")
                 self.items[item] = element
-        trees = 0
         for tree, x, z in self.doc.trees():
-            u, v = view.screen(x, z)
-            trees += 1
-            r = max(3.5, min(22, 2.8 * view.scale))
-            if not (-r < u < view.width + r and -r < v < view.height + r):
-                continue
-            for du, dv, size, color in [(1.4, 2, r, "#648055"), (0, 0, r, "#23583c"),
-                                         (-.15*r, -.18*r, r*.65, "#41834e")]:
-                self.items[c.create_oval(u+du-size, v+dv-size, u+du+size, v+dv+size,
-                                         fill=color, outline="")] = tree
+            self.draw_tree(tree, x, z)
         self.draw_context()
         # Scale bar stays readable at any zoom.
         y = view.height - 44
@@ -691,7 +795,7 @@ class Editor:
         signals = len(self.doc.root.findall("./infrastructure/signal"))
         crossings = len(self.crossing_markers)
         junctions = len(self.doc.root.findall("./infrastructure/junction"))
-        self.summary.config(text=f"Trees {trees}   Roads {counts['road']}   Rails {counts['railway']}   T/X {junctions}\n"
+        self.summary.config(text=f"Trees {self.doc.tree_count()}   Roads {counts['road']}   Rails {counts['railway']}   T/X {junctions}\n"
                                  f"Buildings {buildings}    Signals {signals}    Crossings {crossings}")
         self.zoom_label.config(text=f"{view.zoom:.0%}")
         title = self.doc.path.name if self.doc.path else "Untitled scene"
@@ -699,6 +803,19 @@ class Editor:
         self.filename.config(text=title[:30] + ("  •" if self.doc.dirty else ""))
         self.undo_btn.config(state="normal" if self.doc.undo_available else "disabled")
         self.redo_btn.config(state="normal" if self.doc.redo_available else "disabled")
+
+    def draw_tree(self, tree, x, z):
+        u, v = self.view.screen(x, z)
+        r = max(1.7, min(22, 2.8 * self.view.scale))
+        if not (-r < u < self.view.width + r and -r < v < self.view.height + r):
+            return
+        layers = [(0, 0, r, "#23583c")]
+        if r >= 3:
+            layers.insert(0, (1.4, 2, r, "#648055"))
+            layers.append((-.15*r, -.18*r, r*.65, "#41834e"))
+        for du, dv, size, color in layers:
+            item = self.canvas.create_oval(u+du-size, v+dv-size, u+du+size, v+dv+size, fill=color, outline="")
+            self.items[item] = tree
 
     def draw_context(self):
         # Groves and grass are read-only context.
@@ -754,7 +871,7 @@ class Editor:
             self.junction_buttons.append((u, v, plan.preview(), plan))
 
     def junction_at(self, event):
-        if self.anchor is not None or self.stroke is not None or self.tool in ("erase", "water"):
+        if self.anchor is not None or self.stroke is not None or self.tool in ("erase", "water", "tree"):
             return None
         for u, v, element, pending in reversed(self.junction_buttons):
             if math.hypot(u-event.x, v-event.y) <= 15:
@@ -806,8 +923,8 @@ class Editor:
 
     def cursor_point(self, event):
         x, z = self.view.world(event.x, event.y)
-        if self.tool in ("road", "railway") and self.start_yaw is None:
-            if self.snap.get():
+        if (self.tool in ("road", "railway") or self.tool == "tree" and self.tree_mode == "Line") and self.start_yaw is None:
+            if self.tool != "tree" and self.snap.get():
                 nearest = min(((math.dist(point, (x, z)), point) for kind, point in self.ends
                                if kind == self.tool and point != self.anchor), default=None)
                 if nearest and nearest[0] * self.view.scale < 11:
@@ -845,7 +962,20 @@ class Editor:
         if self.tool == "water":
             return
         r = 6
-        if self.tool in ("raise", "lower"):
+        if self.tool == "tree" and self.tree_mode == "Brush":
+            radius = self.tree_radius.get()
+            r = radius * view.scale
+            count = max(1, round(math.pi * radius**2 * self.tree_density.get() / 10000))
+            self.position.config(text=f"Radius {radius} m    ≈ {count} trees on clear land")
+        elif self.tool == "tree" and self.anchor:
+            points, _ = self.tree_row(point)
+            c.create_line(*view.screen(*self.anchor), u, v, fill=NAVY, width=3, tags="cursor")
+            c.create_line(*view.screen(*self.anchor), u, v, fill="#ffe18b", width=1, tags="cursor")
+            for spot in points:
+                a, b = view.screen(*spot)
+                c.create_oval(a-3, b-3, a+3, b+3, fill="#f3ffb3", outline=NAVY, tags="cursor")
+            self.position.config(text=f"{math.dist(self.anchor, point):.1f} m    {len(points)} trees")
+        elif self.tool in ("raise", "lower"):
             r = self.radius.get() * view.scale
         elif self.tool == "building" and self.building:
             self.draw_building(x, z, self.rotation.get())
@@ -880,12 +1010,58 @@ class Editor:
 
     def cancel(self, event=None):
         self.anchor = self.stroke = None
+        self.tree_brush = self.row_ground = None
+        self.row_offset = 0.
         self.start_yaw = self.last_pointer = None
         if hasattr(self, "spacing_box") and self.spacing_box.winfo_exists():
             self.spacing_box.config(state="normal" if self.parallel.get() else "disabled")
         self.canvas.delete("cursor")
         self.message.config(text="Wheel to zoom   ·   Middle-drag to pan   ·   Esc to finish")
         self.draw()
+
+    def tree_row(self, point):
+        points, offset = row_points(self.anchor, point, self.spacing.get(), self.row_offset)
+        ground = self.row_ground
+        return [p for p in points if ground.clear(p) and not ground.crowded(p)], offset
+
+    def plant_row(self, point):
+        if self.anchor is None:
+            self.row_ground = PlantingGround(self.doc, self.widths)
+            self.anchor = point
+            self.message.config(text="Click the end of the row. Shift snaps to 45°.")
+            self.draw()
+            return
+        points, offset = self.tree_row(point)
+        if not points:
+            self.message.config(text="No open planting spots here. Try a longer row or move to clear land.")
+            return
+        species = self.tree_species()
+        self.doc.add_trees((*p, random.choice(species)) for p in points)
+        for spot in points:
+            self.row_ground.occupy(spot)
+        self.anchor, self.row_offset = point, offset
+        self.draw()
+        self.message.config(text=f"Planted {len(points)} trees. Click to extend or Esc to finish.")
+
+    def paint_trees(self, point):
+        brush = self.tree_brush
+        remaining = TREE_LIMIT - self.doc.tree_count()
+        first = not brush.planted
+        placements = brush.paint(point, remaining)
+        if placements:
+            added = self.doc.add_trees(placements, checkpoint=first)
+            if first:
+                self.draw()
+            else:
+                # Only paint new dots during a stroke. Refresh the full count on release.
+                for tree, (x, z, _) in zip(added, placements):
+                    self.draw_tree(tree, x, z)
+        if len(placements) >= remaining:
+            self.message.config(text=f"Tree limit reached ({TREE_LIMIT:,}). Erase trees or undo the stroke.")
+        elif brush.planted:
+            self.message.config(text=f"Planted {brush.planted} trees. Ctrl+Z undoes the stroke.")
+        else:
+            self.message.config(text="No open planting spots. Try clear land or a larger brush.")
 
     def press(self, event):
         self.canvas.focus_set()
@@ -915,6 +1091,16 @@ class Editor:
         if tool == "erase" and target is None:
             return
         try:
+            if tool == "tree" and self.tree_mode == "Line":
+                self.plant_row(point)
+                return
+            if tool == "tree" and self.tree_mode == "Brush":
+                self.tree_brush = TreeBrush(self.doc, self.widths, self.tree_radius.get(),
+                                            self.tree_density.get(), self.tree_species())
+                self.stroke = point
+                self.paint_trees(point)
+                self.hover(event)
+                return
             if tool in ("road", "railway"):
                 asset = self.assets[tool][self.asset_index[tool]]
                 plan = self.line_plan(point)
@@ -972,7 +1158,7 @@ class Editor:
 
     def stamp(self, point, reverse):
         if self.tool == "tree":
-            self.doc.add_tree(*point, self.assets["tree"][self.asset_index["tree"]].value)
+            self.doc.add_tree(*point, random.choice(self.tree_species()))
         elif self.tool in ("raise", "lower"):
             sign = 1 if self.tool == "raise" else -1
             self.doc.brush(*point, self.radius.get(), self.strength.get() * sign * (-1 if reverse else 1))
@@ -987,6 +1173,10 @@ class Editor:
             return
         step = self.spacing.get() if self.tool == "tree" else self.radius.get() * .28
         try:
+            if self.tree_brush:
+                self.paint_trees(point)
+                self.hover(event)
+                return
             distance = math.dist(point, self.stroke)
             if distance >= step:
                 start = self.stroke
@@ -1002,6 +1192,11 @@ class Editor:
 
     def release(self, event):
         self.stroke = None
+        if self.tree_brush:
+            self.tree_brush = None
+            self.draw()
+            if event is not None:
+                self.hover(event)
 
     def history(self, redo=False):
         changed = self.doc.redo() if redo else self.doc.undo()

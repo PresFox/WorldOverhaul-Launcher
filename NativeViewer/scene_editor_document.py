@@ -19,6 +19,8 @@ from scene_editor_assets import Asset
 _SAMPLES = 513
 _RESOURCE_ATTRIBUTES = {"definition", "renderConfig", "script"}
 _HEIGHT_LIMIT = 500.0
+_ITEM_LIMIT = 512
+TREE_LIMIT = 4096
 
 
 def _number(value: float, label: str) -> float:
@@ -207,11 +209,17 @@ class SceneDocument:
         return value
 
     def _next_id(self, prefix: str) -> int:
-        used = {item.get("id") for item in self.root.iter() if item.get("id")}
+        used = self._identifiers()
         index = 1
         while f"{prefix}_{index}" in used:
             index += 1
         return index
+
+    def _identifiers(self) -> set[str]:
+        return {item.get("id") for item in self.root.iter() if item.get("id")}
+
+    def _identified_item_count(self) -> int:
+        return sum(1 for item in self.root.iter() if item.tag != "tree" and item.get("id"))
 
     def _edited(self) -> None:
         self.dirty = True
@@ -277,8 +285,8 @@ class SceneDocument:
             if (existing.get("railway") == railway and existing_reverse == reverse
                     and abs(float(existing.get("station", 0)) - station) < .01):
                 raise ValueError("A signal already exists in this direction at that station")
-        if sum(1 for item in self.root.iter() if item.get("id")) >= 512:
-            raise ValueError("Scene supports at most 512 identified items")
+        if self._identified_item_count() >= _ITEM_LIMIT:
+            raise ValueError(f"Scene supports at most {_ITEM_LIMIT} identified items")
         if checkpoint:
             self.checkpoint()
         element = ET.SubElement(infrastructure, "signal", {
@@ -303,8 +311,8 @@ class SceneDocument:
             raise ValueError("Building yaw must be within -360..360 degrees")
         if not -500 <= y <= 500:
             raise ValueError("Building height must be within -500..500 metres")
-        if sum(1 for item in self.root.iter() if item.get("id")) >= 512:
-            raise ValueError("Scene supports at most 512 identified items")
+        if self._identified_item_count() >= _ITEM_LIMIT:
+            raise ValueError(f"Scene supports at most {_ITEM_LIMIT} identified items")
         if checkpoint:
             self.checkpoint()
         section = self.root.find("buildings")
@@ -348,31 +356,51 @@ class SceneDocument:
         self._edited()
 
     def add_tree(self, x: float, z: float, tree_type: str) -> ET.Element:
-        x, z = _number(x, "Tree X coordinate"), _number(z, "Tree Z coordinate")
-        if not tree_type or not tree_type.strip():
-            raise ValueError("Tree type is required")
-        if len(tree_type) > 63:
-            raise ValueError("Tree type cannot exceed 63 characters")
-        if abs(x) > self.size / 2 or abs(z) > self.size / 2:
-            raise ValueError("Tree position must be inside the world")
-        identifiers = [item.get("id") for item in self.root.iter() if item.get("id")]
-        if len(identifiers) >= 512:
-            raise ValueError("Scene supports at most 512 identified items")
-        total_trees = sum(int(item.get("count", "1")) for item in self.root.findall("./vegetation/*"))
-        if total_trees >= 4096:
-            raise ValueError("Vegetation is limited to 4096 trees")
+        return self.add_trees(((x, z, tree_type),), checkpoint=False)[0]
+
+    def add_trees(self, placements, *, checkpoint=True) -> list[ET.Element]:
+        """Insert an iterable of (x, z, tree type) placements as one edit."""
+        remaining = TREE_LIMIT - self.tree_count()
+        identifiers = self._identifiers()
+        next_tree_id = self._tree_id
+        planned = []
+        for x, z, tree_type in placements:
+            x, z = _number(x, "Tree X coordinate"), _number(z, "Tree Z coordinate")
+            if not isinstance(tree_type, str) or not tree_type.strip():
+                raise ValueError("Tree type is required")
+            if len(tree_type) > 63:
+                raise ValueError("Tree type cannot exceed 63 characters")
+            if max(abs(x), abs(z)) > self.size / 2:
+                raise ValueError("Tree position must be inside the world")
+            if len(planned) >= remaining:
+                raise ValueError(f"Vegetation is limited to {TREE_LIMIT} trees")
+            while f"tree_{next_tree_id}" in identifiers:
+                next_tree_id += 1
+            planned.append(ET.Element("tree", {
+                "id": f"tree_{next_tree_id}", "type": tree_type, "x": self._fmt(x), "z": self._fmt(z),
+            }))
+            next_tree_id += 1
+
+        if not planned:
+            return planned
+        if checkpoint:
+            self.checkpoint()
         vegetation = self.root.find("vegetation")
         if vegetation is None:
             vegetation = ET.SubElement(self.root, "vegetation")
-        while self.root.find(f".//*[@id='tree_{self._tree_id}']") is not None:
-            self._tree_id += 1
-        element = ET.SubElement(vegetation, "tree", {
-            "id": f"tree_{self._tree_id}", "type": tree_type,
-            "x": self._fmt(x), "z": self._fmt(z),
-        })
-        self._tree_id += 1
+        vegetation.extend(planned)
+        self._tree_id = next_tree_id
         self._edited()
-        return element
+        return planned
+
+    def tree_count(self) -> int:
+        total = len(self.root.findall("./vegetation/tree"))
+        for grove in self.root.findall("./vegetation/grove"):
+            count = self._xml_number(grove, "count", 1.0)
+            if not 1 <= count <= TREE_LIMIT or not count.is_integer():
+                raise ValueError(f"Grove count must be an integer from 1 to {TREE_LIMIT}")
+            total += int(count)
+        return total
 
     def add_segment(self, kind: str, definition: str, x1: float, z1: float, x2: float, z2: float,
                     curve: float = 0, height: float = 0) -> ET.Element:
@@ -540,7 +568,7 @@ class SceneDocument:
             raise ValueError("A run needs at least one segment")
         rows = [self._segment_attributes(kind, definition, *start, *end, curve, height)
                 for start, end in segments]
-        identified = {item.get("id") for item in self.root.iter() if item.get("id")}
+        identified = self._identifiers()
         next_segment_id = self._segment_id
         planned = []
         for attributes in rows:
@@ -580,8 +608,8 @@ class SceneDocument:
                         ids = element.get("id"), other.get("id")
                         new_crossings.append(ids if kind == "road" else ids[::-1])
 
-        if len(identified) + len(new_crossings) > 512:
-            raise ValueError("Scene supports at most 512 identified items, including crossings")
+        if self._identified_item_count() + len(planned) + len(new_crossings) > _ITEM_LIMIT:
+            raise ValueError(f"Scene supports at most {_ITEM_LIMIT} identified items, including crossings")
         if checkpoint:
             self.checkpoint()
         infrastructure = self.root.find("infrastructure")

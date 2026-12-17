@@ -314,6 +314,7 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
     check(reader->SetInput(stream.Get()));
     std::vector<std::string> parents;
     std::set<std::string> sections,ids;
+    unsigned general_items=0;
     unsigned tree_total=0;
     XmlNodeType node;
     try {
@@ -350,7 +351,8 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                 auto id=e.get("id");
                 if(id.size()>48||id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=std::string::npos||
                     !ids.insert(id).second)throw std::invalid_argument("Invalid or duplicate scene ID "+id);
-                if(ids.size()>512)throw std::invalid_argument("Scene exceeds 512 items");
+                if(!(parents.back()=="vegetation"&&e.name=="tree")&&++general_items>512)
+                    throw std::invalid_argument("Scene exceeds 512 items");
                 if(parents.back()=="cameras") {
                     if(e.name!="camera")throw std::invalid_argument("Expected camera in cameras");
                     auto& camera=result.cameras.emplace_back();

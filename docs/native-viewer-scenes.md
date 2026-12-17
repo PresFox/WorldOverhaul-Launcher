@@ -11,7 +11,7 @@ as a fresh draft. **New** lets you choose another world size.
 
 | Tool | How to use it |
 | --- | --- |
-| Trees | Pick an installed species. Click for one tree or drag to plant a row at the chosen spacing. |
+| Trees | Use **Single** for precise placement, **Brush** for a patch of forest or **Line** for a straight row. Pick one species from the list or select several under **Mix…**. |
 | Raise and Lower | Adjust the radius and height per pass. Click or drag over the ground. Hold Shift to reverse the brush. |
 | Water | Enter the water level in metres and press **Apply level**. Use **0** for the scene datum. **Remove water** switches the water plane off. |
 | Road and Rail | Choose a definition, click the start, then roll the wheel to bend by 5° per step. Click to build. Keep clicking to extend. Shift aligns a free endpoint to 45° steps. Right-click or Esc ends the run. |
@@ -22,6 +22,23 @@ as a fresh draft. **New** lets you choose another world size.
 | Signals | Choose red or green. Hover over the track to check the train direction arrow. Reverse the direction to serve the opposite approach. Click to place the signal. Zoom in to choose between tracks. |
 | Erase | Click the item on the map. Erase signals and the gold crossing markers before deleting the lines they use. Other XML references such as vehicle routes must also be removed first. |
 | Import heightmap | Pick a grayscale PNG and enter the elevations represented by black and white. Undo restores the previous terrain. |
+
+Under **Trees**, each selected species has an equal chance at each spot.
+To return to one species, pick it from the list. The scene stores each
+tree's species and coordinates so that refreshing the preview, redoing a
+stroke or reopening a save keeps exactly the same arrangement.
+
+- **Brush** paints a circle. Roll the wheel to change its radius or use
+  the slider. **Ctrl + wheel** zooms. Set **Trees / ha** to the target
+  number per 10,000 m². Click once or drag. Retracing a stroke while
+  holding the mouse button avoids planting the same ground twice.
+- **Line** previews a row between the first click and the pointer. Set
+  the spacing in metres, click the end and keep clicking to extend.
+  Hold **Shift** to snap to 45° steps. Right-click or **Esc** finishes.
+- Both skip water, roads, tracks and nearby trunks. They also leave 6 m
+  around building origins. Check the edges of larger buildings yourself.
+  **Single** places a tree at the chosen point or draws a freehand row
+  when dragged. **Ctrl+Z** removes one stroke or line section.
 
 The bottom bar shows the actual bend and radius. Rail curves stop at the
 class minimum, measured on the inside track for a pair. Raised guideways
@@ -212,7 +229,9 @@ no buildings, vehicles or roads.
   Scenes with trees load the catalogue automatically. Send `listTreeTypes`
   to see the choices. For an empty viewer, start it with `--trees` first.
 - A `grove` scatters `count` trees of one type. Combine groves for a mixed
-  forest. The scene can contain up to 4,096 trees in total. If there is too
+  forest. The scene can contain up to 4,096 trees in total, including
+  individual trees and trees in groves. Individual trees do not use any
+  of the 512 slots for other scene items. If there is too
   little clear ground, enlarge the grove or lower its count.
 - A `grass` patch accepts `density` from 0 to 1, with 1 as the default.
   The viewer draws grass close to the camera, fading it out at 50 m.

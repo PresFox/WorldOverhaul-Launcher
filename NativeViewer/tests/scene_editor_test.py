@@ -335,6 +335,69 @@ class SceneEditorTest(unittest.TestCase):
         app.history()
         self.assertEqual(len(app.suggestions), 1)
 
+    def test_mixed_brush_selection_wheel_and_grouped_undo(self):
+        app = self.app
+        app.assets["tree"].append(Asset("Poplar", "topol"))
+        app.select_tree_mode("Brush")
+        app.choose_tree_mix()
+        window = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
+
+        def descendants(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from descendants(child)
+
+        checkboxes = [w for w in descendants(window) if isinstance(w, tk.Checkbutton)]
+        accept = next(w for w in descendants(window) if isinstance(w, tk.Button) and w["text"].startswith("Use"))
+        checkboxes[0].invoke()
+        self.assertEqual(accept["state"], "disabled")
+        for box in checkboxes:
+            box.invoke()
+        accept.invoke()
+        self.assertEqual(app.tree_species(), ("pine2", "topol"))
+        event = self.point(0, 0)
+        event.delta = 120
+        app.wheel(event)
+        self.assertEqual(app.tree_radius.get(), 37)
+        self.assertEqual(app.view.zoom, 1)
+        event.state = 4
+        app.wheel(event)
+        self.assertGreater(app.view.zoom, 1)
+        app.press(self.point(-60, 0))
+        app.drag(self.point(60, 0))
+        app.release(None)
+        before = [(e.get("type"), x, z) for e, x, z in app.doc.trees()]
+        self.assertGreater(len(before), 200)
+        self.assertEqual({name for name, x, z in before}, {"pine2", "topol"})
+        app.history()
+        self.assertFalse(app.doc.tree_count())
+        app.history(True)
+        self.assertEqual(before, [(e.get("type"), x, z) for e, x, z in app.doc.trees()])
+        app.choose_asset(0)
+        self.assertEqual(app.tree_species(), ("pine2",))
+
+    def test_tree_line_two_clicks_extend_shift_snap_and_undo(self):
+        app = self.app
+        app.select_tree_mode("Line")
+        app.press(self.point(0, 0))
+        app.hover(self.point(24, 2, shift=True))
+        self.assertIn("4 trees", app.position["text"])
+        self.assertFalse(app.doc.undo_available)
+        app.press(self.point(24, 2, shift=True))
+        trees = list(app.doc.trees())
+        self.assertEqual(len(trees), 4)
+        self.assertTrue(all(abs(z) < .001 for _, x, z in trees))
+        app.press(self.point(48, 0))
+        self.assertEqual([x for _, x, _ in app.doc.trees()], [0, 8, 16, 24, 32, 40, 48])
+        app.cancel()
+        app.history()
+        self.assertEqual(app.doc.tree_count(), 4)
+        app.history()
+        self.assertEqual(app.doc.tree_count(), 0)
+        app.press(self.point(35, 40))
+        app.cancel()
+        self.assertEqual(app.doc.tree_count(), 0)
+
     def test_draw_save_and_preview_draft(self):
         app = self.app
         app.select("tree")

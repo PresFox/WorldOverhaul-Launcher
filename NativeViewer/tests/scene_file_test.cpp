@@ -139,6 +139,25 @@ int main() {
     assert(s.vegetation[2].kind==SceneVegetation::Kind::Grass&&s.vegetation[2].radius==8&&s.vegetation[2].density==.25f&&s.vegetation[2].seed==7);
     auto defaults=parse("<scene><world/><vegetation><grove id='g' type='oak' x='0' z='0' width='2' length='4' count='1'/><grass id='f' x='0' z='0' width='2' length='4'/></vegetation></scene>");
     assert(defaults.vegetation[0].count==1&&defaults.vegetation[0].seed==1&&defaults.vegetation[1].density==1&&defaults.vegetation[1].seed==1);
+    std::string many_trees="<scene><world/><vegetation>";
+    for(unsigned i=0;i<513;++i)
+        many_trees+="<tree id='tree"+std::to_string(i)+"' type='oak'/>";
+    many_trees+="<grass id='grass' x='0' z='0' width='2' length='2'/></vegetation></scene>";
+    assert(parse(many_trees).vegetation.size()==514);
+    std::string general_limit="<scene><world/><vegetation>";
+    for(unsigned i=0;i<512;++i)
+        general_limit+="<grass id='grass"+std::to_string(i)+"' x='0' z='0' width='2' length='2'/>";
+    general_limit+="</vegetation></scene>";
+    // Keep the 512-item allowance for groves and grass while explicit trees
+    // remain subject to the separate combined tree limit.
+    auto many_general=parse(general_limit);
+    assert(many_general.vegetation.size()==512);
+    reject(general_limit.substr(0,general_limit.size()-std::string("</vegetation></scene>").size())+
+        "<grass id='overflow' x='0' z='0' width='2' length='2'/></vegetation></scene>");
+    auto cumulative=parse("<scene><world/><vegetation><grove id='g' type='oak' x='0' z='0' width='2' length='2' count='4095'/><tree id='t' type='oak'/></vegetation></scene>");
+    assert(cumulative.vegetation.size()==2);
+    reject("<scene><world/><vegetation><grove id='g' type='oak' x='0' z='0' width='2' length='2' count='4095'/><tree id='t' type='oak'/><tree id='u' type='oak'/></vegetation></scene>");
+    reject("<scene><world/><vegetation><tree id='shared' type='oak'/><grove id='shared' type='oak' x='0' z='0' width='2' length='2' count='1'/></vegetation></scene>");
     auto& c=s.crossings.at(0);
     assert(c.closed&&std::abs(c.at.x+4)<.001f&&std::abs(c.at.z-2)<.001f&&c.at.yaw==90);
     assert(std::abs(c.road_station+10)<.001f&&std::abs(c.rail_station+9)<.001f);
