@@ -186,6 +186,63 @@ class SceneEditorTest(unittest.TestCase):
         self.assertIsNone(app.doc.root.find("infrastructure/crossing"))
         self.assertEqual(len(list(paths(app.doc))), 2)
 
+    def test_draw_road_junction_and_edit_light_dialog(self):
+        app = self.app
+        app.select("road")
+        for start, end in [((0, -100), (0, 100)), ((-80, 0), (-3, 0))]:
+            app.press(self.point(*start))
+            app.press(self.point(*end))
+            app.cancel()
+        j, = app.doc.root.findall("infrastructure/junction")
+        self.assertEqual(j.get("type"), "T")
+        self.assertFalse(app.suggestions)
+        self.assertEqual(len(app.junction_buttons), 1)
+
+        def find(parent, title):
+            for w in parent.winfo_children():
+                if w.winfo_class() in ("Button", "Radiobutton", "Checkbutton") and w["text"] == title:
+                    return w
+                if (found := find(w, title)) is not None:
+                    return found
+
+        app.press(self.point(0, 0))
+        find(self.root, "Side road green").invoke()
+        find(self.root, "Cancel").invoke()
+        self.assertEqual(j.get("green"), "main")
+        app.press(self.point(0, 0))
+        find(self.root, "Side road green").invoke()
+        find(self.root, "Apply").invoke()
+        self.assertEqual(j.get("green"), "side")
+        app.press(self.point(0, 0))
+        find(self.root, "Traffic lights").invoke()
+        self.assertEqual(str(find(self.root, "All red")["state"]), "disabled")
+        find(self.root, "Apply").invoke()
+        self.assertNotIn("green", j.attrib)
+        self.assertEqual(j.get("trafficLights"), "false")
+        app.history()
+        self.assertEqual(app.doc.root.find("infrastructure/junction").get("green"), "side")
+        app.select("erase")
+        app.press(self.point(0, 0))
+        self.assertIsNone(app.doc.root.find("infrastructure/junction"))
+
+    def test_legacy_marker_cancel_then_create(self):
+        app = self.app
+        app.doc.add_segment("road", "road.ini", 0, -100, 0, 100)
+        app.doc.add_segment("road", "road.ini", -100, 0, 100, 0)
+        app.select("road")
+        self.assertEqual(len(app.suggestions), 1)
+        for title in ("Cancel", "Create junction"):
+            self.assertIsNone(app.doc.root.find("infrastructure/junction"))
+            app.press(self.point(0, 0))
+            window = next(w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel))
+            panel = window.winfo_children()[0]
+            row = panel.winfo_children()[-1]
+            next(w for w in row.winfo_children() if w["text"] == title).invoke()
+        self.assertEqual(app.doc.root.find("infrastructure/junction").get("type"), "X")
+        self.assertFalse(app.suggestions)
+        app.history()
+        self.assertEqual(len(app.suggestions), 1)
+
     def test_draw_save_and_preview_draft(self):
         app = self.app
         app.select("tree")

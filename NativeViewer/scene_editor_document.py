@@ -344,6 +344,71 @@ class SceneDocument:
 
     def add_run(self, kind, definition, segments, curve, height, *, checkpoint=True, widths=None):
         """Validate both sides before changing the document or its undo history."""
+        if kind == "road" and widths is not None and (self.root.find("infrastructure/road") is not None
+                                                     or self.root.find("infrastructure/junction") is not None):
+            from scene_editor_junctions import find_joins, fit_join
+            draft = self._road_draft()
+            added = draft._add_lines(kind, definition, segments, curve, height, checkpoint=False, widths=widths)
+            changed = {element.get("id") for element in added}
+            joins = []
+            # Re-evaluate the remaining stroke after each split. The next
+            # junction may be on either of the two new approach pieces.
+            while True:
+                plans = find_joins(draft, widths, changed)
+                plan = next(plans, None)
+                if plan is None:
+                    break
+                joins.append(fit_join(draft, widths, plan, changed, plans))
+            self._accept_roads(draft, checkpoint)
+            return [e for e in self.root.findall("infrastructure/road") if e.get("id") in changed] + joins
+        return self._add_lines(kind, definition, segments, curve, height, checkpoint=checkpoint, widths=widths)
+
+    def _road_draft(self):
+        # Terrain is unchanged. Stage the XML separately so a rejected
+        # junction also rolls back the new line, crossings and road IDs.
+        draft = copy.copy(self)
+        draft.root = copy.deepcopy(self.root)
+        draft.world = draft.root.find("world")
+        return draft
+
+    def _accept_roads(self, draft, checkpoint):
+        if checkpoint:
+            self.checkpoint()
+        self.root, self.world = draft.root, draft.world
+        self._segment_id = draft._segment_id
+        self._edited()
+
+    def make_junction(self, point, widths, enabled=True, green="main"):
+        """Convert an existing map contact only when the user chooses its marker."""
+        from scene_editor_junctions import find_joins, fit_join
+        draft = self._road_draft()
+        plans = list(find_joins(draft, widths))
+        plan = next((p for p in plans if math.dist(p.centre, point) < .1), None)
+        if plan is None:
+            raise ValueError("These roads no longer meet here.")
+        element = fit_join(draft, widths, plan, set(), plans)
+        draft.set_junction_lights(element, enabled, green, checkpoint=False)
+        self._accept_roads(draft, True)
+        return element
+
+    def set_junction_lights(self, element, enabled, green, *, checkpoint=True):
+        if element not in self.root.findall("infrastructure/junction"):
+            raise ValueError("Select a junction in this scene.")
+        if green not in ("main", "side", "none"):
+            raise ValueError("Choose main road green, side road green or all red.")
+        equal_phase = element.get("green", "main") == green if enabled else "green" not in element.attrib
+        if (element.get("trafficLights") == "true") == enabled and equal_phase:
+            return
+        if checkpoint:
+            self.checkpoint()
+        element.set("trafficLights", "true" if enabled else "false")
+        if enabled:
+            element.set("green", green)
+        else:
+            element.attrib.pop("green", None)
+        self._edited()
+
+    def _add_lines(self, kind, definition, segments, curve, height, *, checkpoint, widths):
         segments = tuple(segments)
         if not segments:
             raise ValueError("A run needs at least one segment")

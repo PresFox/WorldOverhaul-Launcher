@@ -1,5 +1,20 @@
 # NativeViewer status
 
+## Road junctions in the Scene Editor (17 December 2026)
+
+The [map editor](../native-viewer-scenes.md#edit-a-scene-on-the-map)
+fits T and X junctions to new road strokes and offers existing contacts
+as optional conversions. A fourth approach converts a T to an X while
+keeping the lights. Click a junction to enable or disable signals and
+choose main green, side green or all red. The phase stays fixed in playback.
+The editor stages approach cuts and crossing references as one undoable edit.
+
+All 56 editor tests passed. Checked Tk button actions and rendered copies
+of a gravel T and an asphalt X in the installed NativeViewer. Inspected
+the phase changes and confirmed that disabling lights removes the signal
+models. The original drawing and installed viewer stayed unchanged.
+No game launch.
+
 ## Map placement and level crossings (17 December 2026)
 
 [Scene Editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) draws
@@ -48,8 +63,8 @@ viewer sends contract 1, so those effects stayed disabled during the checks.
 
 [Scene Editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) is a
 standalone Python tool in the checkout. It writes XML and a 16-bit PNG.
-The editor stages separate drafts for the native preview. Junctions,
-animated traffic and cameras remain XML controls.
+The editor stages separate drafts for the native preview. Animated
+traffic and cameras remain XML controls.
 
 NativeViewer samples 8-bit and 16-bit grayscale PNGs into its private C3D
 terrain and regenerates collision and normals. Ground networks, routes

@@ -15,6 +15,9 @@ from render_film import ViewerProcess
 from scene_editor_assets import catalogue
 from scene_editor_buildings import building_asset, installed_buildings
 from scene_editor_document import SceneDocument
+from scene_editor_junction_dialog import open_junction_dialog
+from scene_editor_junction_map import draw_junction, junction_arms
+from scene_editor_junctions import find_joins
 from scene_editor_map import Track, View, arc_points, crossing_point, paths, plan_line, terrain_image, visible_terrain
 
 INK, QUIET, PAPER, NAVY, MINT = "#172f32", "#496364", "#f7f9f6", "#162d31", "#9ae4bd"
@@ -24,7 +27,7 @@ TOOLS = {
     "erase": ("Erase", "#ac4942", "Click an item to remove it. Erase crossings and signals before their lines."),
     "raise": ("Raise", "#986029", "Click for one lift or drag to build a ridge. Shift reverses the brush."),
     "lower": ("Lower", "#316f94", "Click to dig or drag to cut a valley. Shift reverses the brush."),
-    "road": ("Road", "#41565c", "Click to start, scroll to bend, click to place. Right-click to finish."),
+    "road": ("Road", "#41565c", "Draw into or across a road to join. Click T or X to set traffic lights."),
     "railway": ("Rail", "#784b3b", "Click to start, scroll to bend, click to place. Right-click to finish."),
     "building": ("Buildings", "#70557f", "Choose a building and click to place it. Scroll to rotate before placing."),
     "signal": ("Signals", "#176d69", "Click a rail to place a signal. The arrow shows train direction."),
@@ -148,6 +151,8 @@ class Editor:
         self.items = {}
         self.tracks = {}
         self.roads = {}
+        self.junction_buttons = []
+        self.join_cache = None
         self.ends = []
         root.geometry("1220x820")
         root.minsize(910, 680)
@@ -491,6 +496,7 @@ class Editor:
         self.ends = []
         self.tracks.clear()
         self.roads.clear()
+        self.junction_buttons.clear()
         counts = {"road": 0, "railway": 0}
         for element, points in paths(self.doc):
             kind = element.tag
@@ -537,7 +543,8 @@ class Editor:
         buildings = len(self.doc.root.findall("./buildings/building"))
         signals = len(self.doc.root.findall("./infrastructure/signal"))
         crossings = len(self.doc.root.findall("./infrastructure/crossing"))
-        self.summary.config(text=f"Trees {trees}    Roads {counts['road']}    Rails {counts['railway']}\n"
+        junctions = len(self.doc.root.findall("./infrastructure/junction"))
+        self.summary.config(text=f"Trees {trees}   Roads {counts['road']}   Rails {counts['railway']}   T/X {junctions}\n"
                                  f"Buildings {buildings}    Signals {signals}    Crossings {crossings}")
         self.zoom_label.config(text=f"{view.zoom:.0%}")
         title = self.doc.path.name if self.doc.path else "Untitled scene"
@@ -547,7 +554,7 @@ class Editor:
         self.redo_btn.config(state="normal" if self.doc.redo_available else "disabled")
 
     def draw_context(self):
-        # Groves, grass and junctions are read-only context.
+        # Groves and grass are read-only context.
         c, view = self.canvas, self.view
         for element in self.doc.root.findall("./vegetation/*"):
             if element.tag not in ("grass", "grove"):
@@ -560,10 +567,7 @@ class Editor:
                 w, h = float(element.get("width", 0))/2, float(element.get("length", 0))/2
                 shape = c.create_rectangle
             shape(*view.screen(x-w, z+h), *view.screen(x+w, z-h), outline="#3d6445", width=2, dash=(5, 4))
-        for element in self.doc.root.findall("infrastructure/junction"):
-            u, v = view.screen(float(element.get("x", 0)), float(element.get("z", 0)))
-            c.create_rectangle(u-5, v-5, u+5, v+5, fill="#a87d45", outline=PAPER)
-            c.create_text(u+8, v, anchor="w", text=element.get("id"), fill=INK)
+        self.draw_junctions()
         for element in self.doc.root.findall("buildings/building"):
             self.draw_building(float(element.get("x", 0)), float(element.get("z", 0)),
                                float(element.get("yaw", 0)), element)
@@ -581,6 +585,36 @@ class Editor:
             if track:
                 self.draw_signal(track, float(element.get("station", 0)), element.get("aspect", "red"),
                                  element.get("reverse") in ("true", "1"), element)
+
+    def draw_junctions(self):
+        c, view = self.canvas, self.view
+        junctions = self.doc.root.findall("infrastructure/junction")
+        for element in junctions:
+            width = self.widths.get(element.get("definition")) or 9.2
+            self.marker(draw_junction(c, view, element, width), element)
+            self.ends.extend(("road", end) for end in junction_arms(element))
+            u, v = view.screen(float(element.get("x", 0)), float(element.get("z", 0)))
+            self.junction_buttons.append((u, v, element, None))
+
+        # Reopening an older drawing must never silently rebuild its roads.
+        # Offer each unconverted contact as a one-click editable suggestion.
+        network = (tuple(self.roads.items()), tuple(junctions))
+        if self.join_cache != network:
+            self.suggestions = list(find_joins(self.doc, self.widths))
+            self.join_cache = network
+        for plan in self.suggestions:
+            u, v = view.screen(*plan.centre)
+            c.create_oval(u-15, v-15, u+15, v+15, fill="#ffdb8d", outline=NAVY, width=2, dash=(4, 2))
+            c.create_text(u, v, text=plan.kind+"+", fill=NAVY, font=(FONT, 10, "bold"))
+            self.junction_buttons.append((u, v, plan.preview(), plan))
+
+    def junction_at(self, event):
+        if self.anchor is not None or self.stroke is not None or self.tool == "erase":
+            return None
+        for u, v, element, pending in reversed(self.junction_buttons):
+            if math.hypot(u-event.x, v-event.y) <= 15:
+                return element, pending
+        return None
 
     def marker(self, items, element):
         for item in items:
@@ -647,6 +681,11 @@ class Editor:
         self.last_pointer = event
         c, view = self.canvas, self.view
         c.delete("cursor")
+        junction = self.junction_at(event)
+        c.configure(cursor="hand2" if junction else "crosshair")
+        if junction:
+            self.position.config(text="Create junction" if junction[1] else "Edit traffic lights")
+            return
         point = x, z = self.cursor_point(event)
         if not self.inside(point):
             self.position.config(text="")
@@ -700,6 +739,11 @@ class Editor:
 
     def press(self, event):
         self.canvas.focus_set()
+        junction = self.junction_at(event)
+        if junction:
+            self.last_pointer = None
+            open_junction_dialog(self, *junction)
+            return
         point = self.cursor_point(event)
         if not self.inside(point):
             return
@@ -719,7 +763,11 @@ class Editor:
             if tool in ("road", "railway"):
                 asset = self.assets[tool][self.asset_index[tool]]
                 plan = self.line_plan(point)
-                self.doc.add_run(tool, asset.value, plan.segments, plan.bend, asset.height, widths=self.widths)
+                added = self.doc.add_run(tool, asset.value, plan.segments, plan.bend, asset.height, widths=self.widths)
+                if any(e.tag == "junction" for e in added):
+                    self.cancel()
+                    self.message.config(text="Joined roads. Click T or X to edit traffic lights.")
+                    return
                 self.anchor = plan.end
                 if self.parallel.get():
                     self.start_yaw = plan.end_yaw
@@ -838,10 +886,14 @@ class Editor:
             doc.load(Path(path))
             list(paths(doc))
             list(doc.trees())
+            for junction in doc.root.findall("infrastructure/junction"):
+                junction_arms(junction)
             if doc.path == Path(__file__).resolve().with_name("tests") / "valley_scene.xml":
                 # Examples are editable drafts. The first save always asks for a new file.
                 doc.path = None
             self.replace(doc)
+            if getattr(self, "suggestions", None):
+                self.message.config(text="Click T+ or X+ to join existing roads and set traffic lights.")
         except (OSError, ValueError) as error:
             messagebox.showerror("Could not open scene", str(error), parent=self.root)
 

@@ -207,7 +207,8 @@ def _track_bounds(track):
             max(point[0] for point in points), max(point[1] for point in points))
 
 
-def _intersections(road, rail):
+def intersections(road, rail):
+    """Intersections of the supporting lines or circles, before clipping to the two segments."""
     road_center, rail_center = _track_center(road), _track_center(rail)
     road_is_line, rail_is_line = road_center is None, rail_center is None
     if road_is_line and rail_is_line:
@@ -274,7 +275,7 @@ def crossing_point(road: Track, rail: Track, road_width: float, rail_width: floa
         return None
 
     interior = []
-    for point in _intersections(road, rail):
+    for point in intersections(road, rail):
         road_error, road_station = road.project(point, margin=0)
         rail_error, rail_station = rail.project(point, margin=0)
         if road_error > 1e-5 or rail_error > 1e-5:

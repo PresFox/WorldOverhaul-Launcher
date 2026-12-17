@@ -14,6 +14,7 @@ as a fresh draft. **New** lets you choose another world size.
 | Trees | Pick an installed species. Click for one tree or drag to plant a row at the chosen spacing. |
 | Raise and Lower | Adjust the radius and height per pass. Click or drag over the ground. Hold Shift to reverse the brush. |
 | Road and Rail | Choose a definition, click the start, then roll the wheel to bend by 5° per step. Click to build. Keep clicking to extend. Shift aligns a free endpoint to 45° steps. Right-click or Esc ends the run. |
+| Road junctions | Draw into another road for a **T** or across it for an **X**. Click the round **T** or **X** marker to set the traffic lights. |
 | Parallel pair | Enable this under Road or Rail and set the distance between centrelines. Draw down the middle. To continue, move the pointer to set the length and roll the wheel to steer. Both lines join the last pair. Finish the run to change the spacing. |
 | Buildings | Search installed buildings by name, source or Workshop ID, or browse to a `renderconfig.ini`. Roll the wheel to rotate in 15° steps or use the slider. Click to place the building on the terrain. |
 | Signals | Choose red or green. Hover over the track to check the train direction arrow. Reverse the direction to serve the opposite approach. Click to place the signal. Zoom in to choose between tracks. |
@@ -24,6 +25,26 @@ The bottom bar shows the actual bend and radius. Rail curves stop at the
 class minimum, measured on the inside track for a pair. Raised guideways
 use the bridge radius. The initial spacing is the line width plus at least
 0.5 m of clearance. One undo removes the whole pair and its new crossings.
+
+For a road junction, finish the through road with **Esc**. Start the side
+road and click on the through road for a T, or continue past it for an X.
+To turn a T into an X, draw from the open side to the T marker. The editor
+finishes the run at a junction. Click the marker to switch **Traffic lights**
+on or off and choose **Main road green**, **Side road green** or **All red**.
+New junctions start with the main road green. The preview holds the chosen
+phase throughout playback. Press **F5** to preview a change.
+
+Existing drawings can show gold **T+** or **X+** markers where roads already
+meet. Click one, choose the lights and press **Create junction**. Opening
+the scene leaves the roads untouched. **Ctrl+Z** restores the original
+approaches in one step.
+
+Meet at 45° or more and leave at least 20 m of road on each arm. The
+viewer uses a right-angle junction with the through road's definition
+and era. The editor fits the approaches to its ends. Nearby level crossings
+stay on the appropriate road section. Leave room for both junctions when
+drawing across multiple roads. Move any vehicle routes or chained sections
+that refer to a road before splitting it.
 
 Drawing a ground railway across a road, or a road across a ground railway,
 adds a level crossing automatically. Look for a gold X on each track.
@@ -45,8 +66,8 @@ maps to that size. The imported PNG stays intact. Use **Save as** with a new
 filename for a separate copy. A local definition or model referenced by
 an existing scene stays in its own folder when you save elsewhere.
 
-Vehicles, groves, junctions and camera keys pass through when saving.
-Add junctions and traffic routes in XML as described below.
+Vehicles, groves and camera keys pass through when saving.
+Add traffic routes in XML as described below.
 
 The editor uses Python 3.10+ with Tk, Pillow and NumPy. It finds the workspace
 `gameDev` installation by default. To use another installation or viewer build,
@@ -205,7 +226,8 @@ with `yaw` in degrees from +Z towards +X. Position and yaw default to zero.
 | `crossing` | Reference a `road` and ground `railway` by ID. The viewer fits the pavement to the running rails and positions the barriers outside the tracks. Use `set` for a crossing catalogue ID or omit it for the installed selection. `closed="true"` lowers the barriers, flashes the lamps and stops road traffic. |
 | `signal` | Reference a `railway` ID. Set `station` in metres from the midpoint along the track, negative towards the start. Use `aspect="red"` (default) or `green`. Set `reverse="true"` for traffic running towards the start. |
 
-Junctions start without traffic lights. With `trafficLights="true"`, set
+In hand-written XML, omitting `trafficLights` leaves a junction unsignalled.
+With `trafficLights="true"`, set
 `green="main"` for the through approaches, `side` for the side approaches,
 or `none` for all red. Signals and barriers keep the authored state until
 the scene is reloaded. Trains do not operate the barriers automatically.
