@@ -1,5 +1,28 @@
 # NativeViewer status
 
+## Mounted building lights and Core contract 2 (17 December 2026)
+
+NativeViewer uses the installed Core contract 2 effects. It derives reach
+from strength, converts sRGB bytes to linear colour and uses the lens position
+for falloff, grid coverage and light obstruction. An incompatible receiver
+stays unlit. [Fixture lighting](../native-viewer.md#fixture-lighting) describes
+the input and the Building Editor connection. The cache and shader sources
+remain under Core and Infrastructure ownership.
+
+Six focused CTest checks and the installed Core effect selection check passed.
+Hidden C3D frames accepted all 60 gameDev catalogue models from the editor,
+with zero missing bindings. The separate articulated fixture check passed all
+27 reference variants, power, mirroring, blocker exclusion and resize. The
+world light checks passed for buildings, trees, day and night, terrain
+occlusion and water glints. The terrain check now aims a spot across the cut
+so exposure in the near pit cannot mask the far floor. Its original sample
+area and thresholds are unchanged. Evidence is under
+`build/native-viewer/checks/fixture-live-1217`.
+
+The RelWithDebInfo executable in gameDev matched the tested SHA-256
+`6139E9D7072BA64A23BDFEFD6DB2689161DA102A153107F7A44E3C5DC2983B51`.
+No game launch.
+
 ## Distant trees in film frames (17 December 2026)
 
 The final tree billboard fade now scales the 0.93 and 1.05 factors by

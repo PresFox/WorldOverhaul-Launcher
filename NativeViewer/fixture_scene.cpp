@@ -23,6 +23,19 @@ float number(const Json& object, const char* field) {
 Vector xyz(const Json& v) { return {number(v,"x"),number(v,"y"),number(v,"z")}; }
 Vector rgb(const Json& v) { return {number(v,"r"),number(v,"g"),number(v,"b")}; }
 
+Vector lamp_color(const Json& item) {
+    const auto* srgb = item.find("colorSrgb");
+    if (!srgb) return rgb(item.at("color"));
+    if (item.has("color")) throw std::invalid_argument("Choose either colorSrgb or linear color");
+    const auto channel = [&](const char* key) {
+        const auto& value = srgb->at(key);
+        if (!value.is_integer() || value.as_int64() < 0 || value.as_int64() > 255)
+            throw std::invalid_argument("colorSrgb channels must be integers from 0 to 255");
+        return world_light_srgb_to_linear(static_cast<std::uint8_t>(value.as_int64()));
+    };
+    return {channel("r"),channel("g"),channel("b")};
+}
+
 Vector angles(const Json& v) {
     if (!v.is_object() || v.members().empty()) throw std::invalid_argument("Expected yaw, pitch or roll in degrees");
     for (const auto& [key, _] : v.members())
@@ -83,8 +96,14 @@ PreviewLamp read_lamp(const Json& item, bool mounted) {
     } else if (shape != "point") throw std::invalid_argument("World light shape must be point, spot or rect");
     if (shape != "point") light.direction = xyz(item.at("direction"));
     light.position = xyz(item.at("position"));
-    light.color = rgb(item.at("color"));
-    light.range = number(item,"range");
+    light.color = lamp_color(item);
+    if (item.has("range")) {
+        light.range = number(item,"range");
+        if (light.range <= 0) throw std::invalid_argument("Legacy light range must be positive");
+    }
+    if (item.has("apertureRadius")) light.aperture_radius = number(item,"apertureRadius");
+    if (item.has("apertureWidth")) light.aperture_width = number(item,"apertureWidth");
+    if (item.has("apertureHeight")) light.aperture_height = number(item,"apertureHeight");
     light.strength = number(item,"strength");
     if (item.has("mode")) set_mode(lamp,item.string_at("mode"));
     if (item.has("group")) lamp.group = group_name(item);
@@ -137,8 +156,10 @@ FixtureScene read_fixture_scene(const Json& input, const fs::path& directory) {
         read_pose(fixture.placement,item);
         if (auto v = item.find("lights")) fixture.lamps = lamps(*v,true);
         const auto& parts = item.at("parts").items();
-        if (parts.empty() || (counts[fixture.building] += parts.size()) > 64 || scene.part_count + parts.size() > 4096)
-            throw std::invalid_argument("Expected 1 to 64 parts per building and at most 4096 in the scene");
+        // Core adds one building part per fixture. Articulated mesh nodes
+        // within that part do not consume additional building slots.
+        if (parts.empty() || parts.size() > 64 || ++counts[fixture.building] > 64 || scene.part_count + parts.size() > 4096)
+            throw std::invalid_argument("Expected up to 64 fixtures per building, 1 to 64 nodes each and at most 4096 nodes in the scene");
         std::map<std::string,int> indices;
         for (const auto& data : parts) {
             FixturePart p;
@@ -233,15 +254,18 @@ std::size_t FixtureScene::edit(const Json& request) {
     }
     if (command != "setWorldLightGroup") throw std::invalid_argument("Unknown world light command");
     const auto group = group_name(request);
-    if (group.empty() || !(request.has("mode") || request.has("color") || request.has("strength") || request.has("needsPower")))
+    if (group.empty() || !(request.has("mode") || request.has("color") || request.has("colorSrgb") || request.has("strength") || request.has("needsPower")))
         throw std::invalid_argument("Specify a group and at least one lamp setting");
     std::vector<std::pair<PreviewLamp*,PreviewLamp>> changes;
     const auto collect = [&](auto& lamps) {
         for (auto& lamp : lamps) if (lamp.group == group) {
             auto& next = changes.emplace_back(&lamp,lamp).second;
             if (request.has("mode")) set_mode(next,request.string_at("mode"));
-            if (auto v = request.find("color")) next.light.color = rgb(*v);
-            if (request.has("strength")) next.light.strength = number(request,"strength");
+            if (request.has("color") || request.has("colorSrgb")) next.light.color = lamp_color(request);
+            if (request.has("strength")) {
+                next.light.strength = number(request,"strength");
+                next.light.range = 0; // A group edit replaces the migrated legacy reach.
+            }
             if (auto v = request.find("needsPower")) next.needs_power = v->as_bool();
             validate_world_light(next.light);
         }

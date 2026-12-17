@@ -76,6 +76,13 @@ public sealed partial class BuildingViewport : Grid
         public override void Render(DrawingContext context) => owner.DrawNativeFrame(context);
     }
     internal BuildingGameView? GameRenderer { get; set; }
+    internal string? LampPreview { get; private set; }
+    internal void SetLampPreview(string? value)
+    {
+        if (LampPreview == value) return;
+        LampPreview = value;
+        GameRenderer?.Invalidate();
+    }
     internal bool UsesGameRenderer { get; }
 
     public BuildingViewport() : this(false) { }

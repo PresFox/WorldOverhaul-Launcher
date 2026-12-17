@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
 
@@ -24,7 +25,17 @@ public readonly record struct WorldLightTurnLimit(float Min, float Max, float De
 public sealed record WorldLightVariant(
     WorldLightEra Era, string ModelPath, string MaterialPath, string? PreviewPath,
     IReadOnlyList<string> TexturePaths, float? HorizontalAngle, float? VerticalAngle,
-    WorldLightTurnLimit? Yaw, WorldLightTurnLimit? Pitch);
+    WorldLightTurnLimit? Yaw, WorldLightTurnLimit? Pitch)
+{
+    internal IReadOnlyList<WorldLightPart> Parts { get; init; } = [];
+    internal WorldLightEmitter? Emitter { get; init; }
+}
+
+internal enum WorldLightTurnAxis { Yaw, Pitch }
+internal sealed record WorldLightMotion(WorldLightTurnAxis Axis, Vector3 Pivot, WorldLightTurnLimit Limit);
+internal sealed record WorldLightPart(string Node, string? Parent, WorldLightMotion? Motion);
+internal sealed record WorldLightEmitter(string Part, Vector3 Offset, Vector3? Direction, Vector3? Up,
+    float ApertureWidth, float ApertureHeight);
 
 public sealed record WorldLightFixture(
     string Id, string Name, WorldLightShape Shape, WorldLightSize Size, WorldLightMount Mount,
@@ -58,14 +69,8 @@ public sealed record WorldLightSettings(
         return maximum * (100f - reduction) / 100f;
     }
 
-    public float AuthoredStrengthPercent(float authoredStrength, WorldLightSize size)
-    {
-        float maximum = MaximumStrength(size, WorldLightEra.Default);
-        return maximum > 0f ? Math.Min(authoredStrength / maximum * 100f, 100f) : 0f;
-    }
-
     public float EffectiveStrength(float authoredStrength, WorldLightSize size, WorldLightEra era) =>
-        Math.Clamp(AuthoredStrengthPercent(authoredStrength, size), 0f, 100f) / 100f * MaximumStrength(size, era);
+        Math.Clamp(authoredStrength, 0f, MaximumStrength(size, era));
 }
 
 /// <summary>Editor metadata read from the selected game's installed WorldLight files.</summary>
@@ -312,19 +317,25 @@ public sealed class WorldLightCatalogue
             _ => null,
         };
         float? vertical = shape == WorldLightShape.Flood ? BeamAngle(emitter, "maxVerticalAngle") : null;
-        var (yaw, pitch) = ReadTurns(variant, emitter, mount);
+        var optical = ReadEmitter(emitter, shape);
+        var (parts, yaw, pitch) = ReadParts(variant, optical.Part, mount);
         if (!File.Exists(preview))
         {
             warnings.Add($"{label}: Missing preview '{Path.GetRelativePath(directory, preview)}'.");
             preview = null;
         }
-        return new(era, model, material, preview, textures.AsReadOnly(), horizontal, vertical, yaw, pitch);
+        return new(era, model, material, preview, textures.AsReadOnly(), horizontal, vertical, yaw, pitch)
+        {
+            Parts = parts,
+            Emitter = optical,
+        };
     }
 
-    private static (WorldLightTurnLimit? Yaw, WorldLightTurnLimit? Pitch) ReadTurns(
-        JsonElement variant, JsonElement emitter, WorldLightMount mount)
+    private static (IReadOnlyList<WorldLightPart> Parts, WorldLightTurnLimit? Yaw, WorldLightTurnLimit? Pitch) ReadParts(
+        JsonElement variant, string emitterPart, WorldLightMount mount)
     {
-        var nodes = new Dictionary<string, (string? Parent, string? Axis, WorldLightTurnLimit? Limit)>(StringComparer.Ordinal);
+        var nodes = new Dictionary<string, WorldLightPart>(StringComparer.Ordinal);
+        var parts = new List<WorldLightPart>();
         int motionCount = 0;
         foreach (JsonElement part in ArrayProperty(variant, "parts"))
         {
@@ -335,41 +346,59 @@ public sealed class WorldLightCatalogue
             string? parent = parentValue.ValueKind == JsonValueKind.Null ? null : StringValue(parentValue, "parent");
             if (parent == null ? nodes.Count != 0 : !nodes.ContainsKey(parent))
                 throw new InvalidDataException($"Invalid parent of part '{node}'. Parents must come before their children.");
-            string? axis = null;
-            WorldLightTurnLimit? limit = null;
+            WorldLightMotion? motionData = null;
             if (part.TryGetProperty("motion", out var motion) && motion.ValueKind != JsonValueKind.Null)
             {
-                axis = StringProperty(motion, "axis");
-                if (axis is not ("yaw" or "pitch")) throw new InvalidDataException("Unknown motion axis.");
+                var axis = StringProperty(motion, "axis") switch
+                {
+                    "yaw" => WorldLightTurnAxis.Yaw,
+                    "pitch" => WorldLightTurnAxis.Pitch,
+                    _ => throw new InvalidDataException("Unknown motion axis."),
+                };
                 float min = Number(motion, "minAngle");
                 float max = Number(motion, "maxAngle");
                 float rest = Number(motion, "defaultAngle");
                 if (!(min < max && min <= rest && rest <= max))
                     throw new InvalidDataException($"Invalid turn limits on part '{node}'.");
-                limit = new WorldLightTurnLimit(min, max, rest);
+                motionData = new(axis, Vector(motion, "pivotM"), new(min, max, rest));
                 motionCount++;
             }
-            nodes.Add(node, (parent, axis, limit));
+            var data = new WorldLightPart(node, parent, motionData);
+            nodes.Add(node, data);
+            parts.Add(data);
         }
 
-        string? current = StringProperty(emitter, "part");
-        if (!nodes.ContainsKey(current)) throw new InvalidDataException("The emitter names an unknown part.");
-        var turns = new List<(string Axis, WorldLightTurnLimit Limit)>();
+        if (!nodes.TryGetValue(emitterPart, out var current)) throw new InvalidDataException("The emitter names an unknown part.");
+        var turns = new List<WorldLightMotion>();
         while (current != null)
         {
-            var (parent, axis, limit) = nodes[current];
-            if (axis != null && limit.HasValue) turns.Add((axis, limit.Value));
-            current = parent;
+            if (current.Motion is { } motion) turns.Add(motion);
+            current = current.Parent == null ? null : nodes[current.Parent];
         }
-        string[] expected = mount switch
+        WorldLightTurnAxis[] expected = mount switch
         {
-            WorldLightMount.Pan => ["pitch"],
-            WorldLightMount.PanRotate => ["pitch", "yaw"],
+            WorldLightMount.Pan => [WorldLightTurnAxis.Pitch],
+            WorldLightMount.PanRotate => [WorldLightTurnAxis.Pitch, WorldLightTurnAxis.Yaw],
             _ => [],
         };
         if (turns.Count != motionCount || !turns.Select(turn => turn.Axis).SequenceEqual(expected))
             throw new InvalidDataException("Moving parts do not match the fixture mount type or do not carry the emitter.");
-        return (turns.Count == 2 ? turns[1].Limit : null, turns.Count >= 1 ? turns[0].Limit : null);
+        return (parts.AsReadOnly(), turns.Count == 2 ? turns[1].Limit : null, turns.Count >= 1 ? turns[0].Limit : null);
+    }
+
+    private static WorldLightEmitter ReadEmitter(JsonElement emitter, WorldLightShape shape)
+    {
+        JsonElement aperture = Property(emitter, "aperture", JsonValueKind.Object);
+        float width = Number(aperture, "widthM");
+        float height = Number(aperture, "heightM");
+        if (width is <= 0f or > 10f || height is <= 0f or > 10f)
+            throw new InvalidDataException("Aperture width and height must be greater than 0 and at most 10 metres.");
+
+        Vector3? direction = shape == WorldLightShape.Point ? null : Direction(emitter, "direction");
+        Vector3? up = shape == WorldLightShape.Flood ? Direction(emitter, "up") : null;
+        if (direction is { } facing && up is { } vertical && Vector3.Cross(facing, vertical).Length() < 0.001f)
+            throw new InvalidDataException("Emitter direction and up must not be parallel.");
+        return new(StringProperty(emitter, "part"), Vector(emitter, "offsetM"), direction, up, width, height);
     }
 
     private static bool IsWord(string value) => value.Length is > 0 and <= 63 &&
@@ -426,9 +455,27 @@ public sealed class WorldLightCatalogue
         value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text
             ? text : throw new InvalidDataException($"'{name}' must be text.");
 
-    private static float Number(JsonElement element, string name) =>
-        Property(element, name, JsonValueKind.Number).TryGetSingle(out float value) && float.IsFinite(value)
+    private static float Number(JsonElement element, string name) => NumberValue(Property(element, name), name);
+
+    private static float NumberValue(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Number && element.TryGetSingle(out float value) && float.IsFinite(value)
             ? value : throw new InvalidDataException($"'{name}' must be a finite number.");
+
+    private static Vector3 Vector(JsonElement element, string name)
+    {
+        JsonElement value = Property(element, name, JsonValueKind.Array);
+        if (value.GetArrayLength() != 3) throw new InvalidDataException($"'{name}' must contain three numbers.");
+        return new(NumberValue(value[0], name), NumberValue(value[1], name), NumberValue(value[2], name));
+    }
+
+    private static Vector3 Direction(JsonElement element, string name)
+    {
+        var value = Vector(element, name);
+        double x = value.X, y = value.Y, z = value.Z;
+        double length = Math.Sqrt(x * x + y * y + z * z);
+        if (length == 0) throw new InvalidDataException($"'{name}' must be a nonzero direction.");
+        return new((float)(x / length), (float)(y / length), (float)(z / length));
+    }
 
     private static float BeamAngle(JsonElement emitter, string name)
     {

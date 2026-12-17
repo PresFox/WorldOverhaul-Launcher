@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -51,6 +52,13 @@ internal static partial class UiSmokeTests
             var era = Find<ComboBox>(window, "LampEra");
             era.SelectedIndex = (int)WorldLightEra.Old;
             Check.Require(!panel.Pending, "changing era alone must not author a lamp");
+            var lighting = (Flyout)Find<DropDownButton>(window, "PreviewLighting").Flyout!;
+            var time = Find<Slider>((Control)lighting.Content!, "TimeOfDaySlider");
+            Click("LampNight");
+            Check.Equal(22d, time.Value, "night preview");
+            Click("LampDay");
+            Check.Equal(12d, time.Value, "day preview");
+            Check.Require(!panel.Pending && window.Host.Viewport.LampPreview == null, "preview controls do not add a lamp");
             var fixture = catalogue.Find("flood_yard_large") ?? catalogue.Fixtures.First();
             var chooser = Find<ComboBox>(window, "LampFixture");
             for (int i = 0; i < catalogue.Fixtures.Count; ++i)
@@ -81,7 +89,19 @@ internal static partial class UiSmokeTests
             window.MouseUp(at, MouseButton.Left);
             Dispatcher.UIThread.RunJobs();
             Check.Equal<Vector3?>(mount, window.Host.Overlay.LampMount, "the mount follows the selected point");
+            var draft = view.LampPreview ?? throw new Exception("Missing fixture preview before Apply");
+            using (var json = JsonDocument.Parse(draft))
+            {
+                var placed = json.RootElement.GetProperty("fixtures")[0];
+                Check.Equal(fixture.GetVariant(WorldLightEra.Old)!.ModelPath, placed.GetProperty("model").GetString(), "draft model");
+                Check.Equal(mount.Y, placed.GetProperty("position").GetProperty("y").GetSingle(), "draft mount height");
+                Check.Equal(0, WorldLightBlocks.Read(session.Document).Count, "preview leaves the document alone");
+            }
             Click("LampApply");
+            Check.Equal(draft, view.LampPreview, "Apply keeps the preview in place");
+            era.SelectedIndex = (int)WorldLightEra.Late;
+            Check.Require(!panel.Pending && view.LampPreview != draft, "changing era replaces the rendered model only");
+            era.SelectedIndex = (int)WorldLightEra.Old;
             var lamp = WorldLightBlocks.Read(session.Document).Single().Lamp;
             Check.Equal(fixture.Id, lamp.Fixture, "selected fixture");
             Check.Equal(mount, lamp.Position, "picked model position");
@@ -97,13 +117,18 @@ internal static partial class UiSmokeTests
             Capture(window, Path.Combine(output, "worldlight-small.png"), "WorldLight at minimum size");
             window.UndoEdit();
             Check.Equal(0, WorldLightBlocks.Read(session.Document).Count, "undo add lamp");
+            Check.Require(view.LampPreview == null, "undo clears the preview");
             window.RedoEdit();
+            Check.Equal(draft, view.LampPreview, "redo restores the preview");
             Check.Equal(lamp, WorldLightBlocks.Read(session.Document).Single().Lamp, "redo add lamp");
             Find<TextBox>(window, "LampRed").Text = "256";
+            Check.Equal(draft, view.LampPreview, "invalid draft keeps the last valid preview");
             window.SetMode(WorkspaceMode.Building);
             Check.Require(window.Mode == WorkspaceMode.WorldLight && Find<TextBlock>(window, "LampError").IsVisible,
                 "an invalid colour keeps the draft open");
             Find<TextBox>(window, "LampRed").Text = "226";
+            string recoloured = view.LampPreview ?? throw new Exception("Missing recoloured preview");
+            Check.Require(recoloured != draft, "colour updates before Save");
             window.SaveBuilding();
             Check.Require(!session.IsDirty && !panel.Pending, "Save flushes the panel");
             var reopen = new EditorSession(BuildingStore.Load(folder, gameRoot), session.Schema, gameRoot);
@@ -111,9 +136,15 @@ internal static partial class UiSmokeTests
                 WorldLightBlocks.Read(reopen.Document).Single().Lamp, "lamp after reopening");
             Click("LampRemove");
             Check.Equal(0, WorldLightBlocks.Read(session.Document).Count, "remove lamp");
+            Check.Require(view.LampPreview == null, "remove clears the preview");
             window.UndoEdit();
             window.SetMode(WorkspaceMode.Building);
             Check.Require(window.Host.Overlay.LampMount == null, "other workspaces hide the pin");
+            Check.Equal(recoloured, view.LampPreview, "other workspaces still render fixtures");
+            window.SetEditorMode(EditorMode.Native);
+            Check.Require(view.LampPreview == null, "native mode hides fixtures");
+            window.SetEditorMode(EditorMode.WorldOverhaul);
+            Check.Equal(recoloured, view.LampPreview, "WorldOverhaul restores fixtures");
             Capture(window, Path.Combine(output, "worldlight-dock.png"), "WorldLight dock");
         }
         finally

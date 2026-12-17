@@ -16,6 +16,7 @@ internal sealed class WorldLightPanel : Grid
     readonly WorldLightCatalogue _catalogue;
     readonly Action _changed;
     readonly Action<Vector3?> _mount;
+    readonly Action<string?> _previewScene;
     readonly ComboBox _lamps = Choice("LampSelection");
     readonly ComboBox _fixture = Choice("LampFixture");
     readonly ComboBox _era = Choice("LampEra");
@@ -83,12 +84,14 @@ internal sealed class WorldLightPanel : Grid
         return button;
     }
 
-    public WorldLightPanel(WorldLightCatalogue catalogue, Action changed, Action<Vector3?> mount)
+    public WorldLightPanel(WorldLightCatalogue catalogue, Action changed, Action<Vector3?> mount,
+        Action<string?> previewScene, Action<double> setHour)
     {
         Name = "WorldLightPanel";
         _catalogue = catalogue;
         _changed = changed;
         _mount = mount;
+        _previewScene = previewScene;
         _new = EditorControls.DarkButton("+ New lamp", () => Bind(_blocks.Count));
         _remove = EditorControls.DangerButton("Remove", Remove);
         _apply = EditorControls.PrimaryButton("Add lamp", () => Commit());
@@ -121,7 +124,14 @@ internal sealed class WorldLightPanel : Grid
             Foreground = EditorTheme.DarkText };
         var header = new Border { Background = EditorTheme.Dark, Padding = new Thickness(10, 7),
             CornerRadius = new CornerRadius(3), Child = Row("*,Auto", title, _count) };
-        var top = EditorControls.Vertical(header, Row("*,Auto", _lamps, _new));
+        var day = EditorControls.Button("Day", () => setHour(12));
+        var night = EditorControls.DarkButton("Night", () => setHour(22));
+        day.Name = "LampDay";
+        night.Name = "LampNight";
+        ToolTip.SetTip(day, "View the building at noon. Night lamps are off.");
+        ToolTip.SetTip(night, "View the building at 22:00. Night and Always lamps are on.");
+        var top = EditorControls.Vertical(header, Row("*,Auto", _lamps, _new),
+            Row("*,Auto,Auto", Heading("Preview lighting"), day, night));
         var intro = Row("Auto,*", _preview,
             EditorControls.Vertical(_details, Row("Auto,*", EditorControls.Label("Preview era"), _era)));
         _swivelField = Named("Swivel °", _swivel);
@@ -214,11 +224,13 @@ internal sealed class WorldLightPanel : Grid
         Pending = false;
         IsEnabled = false;
         _mount(null);
+        _previewScene(null);
     }
 
     public void Refresh(EditorSession? session)
     {
         if (session == null) return;
+        if (session.Mode != EditorMode.WorldOverhaul) { ClearBuilding(); return; }
         if (ReferenceEquals(_source, session.Document)) { ShowMount(); return; }
         if (!ReferenceEquals(_session, session)) _index = 0;
         _session = session;
@@ -436,6 +448,34 @@ internal sealed class WorldLightPanel : Grid
         _colour.Background = byte.TryParse(_rgb[0].Text, out var r) && byte.TryParse(_rgb[1].Text, out var g)
             && byte.TryParse(_rgb[2].Text, out var b) ? new SolidColorBrush(Color.FromRgb(r,g,b)) : Brushes.Transparent;
         ShowMount();
+        PreviewScene();
+    }
+
+    void PreviewScene()
+    {
+        if (_source == null || _catalogue.Error != null) { _previewScene(null); return; }
+        WorldLightLamp? draft = null;
+        if (Pending)
+        {
+            // While a number is being typed, keep the last valid view. The
+            // document and its history change only when the edit is applied.
+            try
+            {
+                draft = ReadForm();
+                WorldLightBlocks.Validate(draft);
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException) { return; }
+        }
+        var lamps = new List<WorldLightLamp>();
+        for (int i = 0; i < _blocks.Count; ++i)
+        {
+            var block = _blocks[i];
+            if (i == _index && draft != null) lamps.Add(draft);
+            else if (block.CanEdit && block.HasRequiredFields) lamps.Add(block.Lamp);
+        }
+        if (Block == null && draft != null) lamps.Add(draft);
+        _previewScene(lamps.Count == 0 ? null :
+            WorldLightPreview.Serialize(_catalogue, lamps.Take(WorldLightBlocks.MaximumLamps), Era));
     }
 
     WorldLightLamp ReadForm()

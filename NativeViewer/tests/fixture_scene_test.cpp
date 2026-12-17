@@ -52,7 +52,7 @@ void run() {
     require(scene.place(anchors,true).lights.empty() && scene.place(anchors,false).lights.size()==2,"power gating");
     require(edit(R"({"command":"setWorldLightGroup","group":"west_1","needsPower":false,"strength":17})")==2,"group");
     require(scene.place(anchors,true).lights[1].strength==17,"backup power");
-    reject([&]{edit(R"({"command":"setWorldLightGroup","group":"WEST_1","mode":"off","strength":101})");});
+    reject([&]{edit(R"({"command":"setWorldLightGroup","group":"WEST_1","mode":"off","strength":12001})");});
     require(scene.place(anchors,true).lights.size()==2,"bad edit changed membership or mode");
     edit(R"({"command":"setWorldLightGroup","group":"WEST_1","mode":"off"})");
     require(scene.place(anchors,true).lights.empty() && scene.place(anchors,true).draws.size()==4,"off hid parts");
@@ -64,6 +64,16 @@ void run() {
     reject([&]{read(fixture("A",parts+R"(,{"id":"light","node":"x"})",lamp));});
     reject([&]{edit(R"({"command":"setFixtureTurn","fixture":"A","part":"light","turn":{"x":90}})");});
     require(read_fixture_scene(Json::Parse(R"({"lights":[]})")).replace_authored,"explicit clear");
+    const auto spot = R"({"part":"light","shape":"spot","coneAngle":55,"strength":1150,"apertureRadius":0.08,
+        "colorSrgb":{"r":128,"g":0,"b":255},"position":{"x":0,"y":1,"z":0},"direction":{"x":0,"y":0,"z":1}})";
+    auto mounted = read(fixture("spot",parts,spot)).place(anchors,true);
+    require(mounted.lights.size()==1 && mounted.lights[0].range==0 && mounted.lights[0].strength==1150 &&
+        mounted.lights[0].aperture_radius==.08f && std::abs(mounted.lights[0].color[0]-.21586f)<.00001f,
+        "mounted light uses physical aperture and linearized sRGB");
+    std::string full;
+    for (int i=0;i<64;++i) full+=(i?",":"")+fixture(std::to_string(i),parts,spot);
+    require(read(full).place(anchors,true).draws.size()==128,"64 fixtures have independent node lists");
+    reject([&]{read(full+","+fixture("extra",parts,spot));});
 }
 }
 int main() {

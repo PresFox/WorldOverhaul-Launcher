@@ -3,6 +3,30 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## Mounted WorldLight fixtures in the viewport (2026-12-17)
+
+The [WorldLight panel](../building-editor.md#worldlight) previews valid drafts
+as articulated models and lights attached to the staged building. The viewport
+keeps other lamps in place during editing and tracks the selected era, clock,
+undo, redo and removal. Day and Night use the same time control as Lighting &
+season. The preview assumes power and applies the current size and era cap at
+placement. A missing compatible building effect leaves the model visible and
+reports the problem in the status bar.
+
+The clean isolated Release publication passed 47 self-tests with 32 skips.
+The headless suite passed 27 of 44 checks including the expanded WorldLight
+check. The 17 failure messages exactly matched the previous publication on the
+same test data. A separate headless run connected the editor to the hidden
+C3D viewer using gameDev assets. A temporary copy of the electrical substation
+showed a wall light and an unsaved roof spotlight. Day, Night, swivel, leaving
+the panel, undo and redo frames are in
+`build/building-editor/worldlight-1217-01/fixture-editor-native/ui`.
+
+The installed gameDev EXE and hosted DLL matched the tested publication
+(SHA-256 prefixes `BC153DAFFC22` and `CE2B389639D7`). The matching viewer is
+described in [NativeViewer status](NativeViewer.md). No game launch or edits
+to installed definitions, settings, catalogue entries or shaders.
+
 ## WorldLight authoring (2026-12-17)
 
 **WorldLight** appears on the WorldOverhaul mode dock when the selected installation has

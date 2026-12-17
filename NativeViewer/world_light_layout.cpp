@@ -14,6 +14,9 @@ namespace {
 using Vec3 = std::array<float, 3>;
 constexpr float cell_size = 16.0f;
 constexpr float near_plane = 0.1f;
+constexpr float end_brightness = 0.3f;
+constexpr float max_strength = 12000.0f;
+constexpr float max_aperture = 10.0f;
 constexpr float texel_target = 0.025f;
 constexpr float pi = 3.14159265358979f;
 constexpr unsigned min_tile = 32;
@@ -65,12 +68,13 @@ WorldLight checked_light(WorldLight light) {
         throw std::invalid_argument("the world light shape must be spot, rect or point");
     if (!all_finite(light.position) || !all_finite(light.direction) || !all_finite(light.up) ||
         !all_finite(light.color) || !finite(light.strength) || !finite(light.range) ||
-        !finite(light.cone_angle) || !finite(light.horizontal_angle) || !finite(light.vertical_angle))
+        !finite(light.cone_angle) || !finite(light.horizontal_angle) || !finite(light.vertical_angle) ||
+        !finite(light.aperture_radius) || !finite(light.aperture_width) || !finite(light.aperture_height))
         throw std::invalid_argument("all world light numbers must be finite");
-    if (light.range <= 0.0f || light.range > 200.0f)
-        throw std::invalid_argument("world light range must be more than 0 and at most 200 metres");
-    if (light.strength < 0.0f || light.strength > 100.0f)
-        throw std::invalid_argument("world light strength must be from 0 to 100");
+    if (light.range < 0.0f || light.range > 200.0f)
+        throw std::invalid_argument("world light legacy range must be from 0 to 200 metres");
+    if (light.strength < 0.0f || light.strength > max_strength)
+        throw std::invalid_argument("world light strength must be from 0 to 12000");
     if (std::ranges::any_of(light.color, [](float channel) { return channel < 0.0f || channel > 1.0f; }))
         throw std::invalid_argument("world light color channels must be from 0 to 1");
 
@@ -78,7 +82,12 @@ WorldLight checked_light(WorldLight light) {
         light.direction = validate_axis(light.direction, "world light direction must be nonzero");
     if (light.shape == WorldLightShape::Spot && !valid_angle(light.cone_angle))
         throw std::invalid_argument("spot cone angle must be between 0 and 180 degrees");
+    if (light.shape == WorldLightShape::Spot && (light.aperture_radius < 0 || light.aperture_radius > max_aperture))
+        throw std::invalid_argument("spot aperture radius must be from 0 to 10 metres");
     if (light.shape == WorldLightShape::Rect) {
+        if (light.aperture_width < 0 || light.aperture_width > max_aperture ||
+            light.aperture_height < 0 || light.aperture_height > max_aperture)
+            throw std::invalid_argument("rect aperture dimensions must be from 0 to 10 metres");
         light.up = validate_axis(light.up, "rect world light up must be nonzero");
         if (!valid_angle(light.horizontal_angle) || !valid_angle(light.vertical_angle))
             throw std::invalid_argument("rect horizontal and vertical angles must be between 0 and 180 degrees");
@@ -133,8 +142,15 @@ Basis face_basis(const WorldLight& light, unsigned face) {
     return look_at(forward, unit_vector(light.up));
 }
 
-unsigned tile_edge(const WorldLight& light, const Beam& beam, float distance_squared) {
-    const float width = 2.0f * light.range * std::max(beam.tan_x, beam.tan_y);
+float lens_offset(const WorldLight& light, const Beam& beam) {
+    if (light.shape == WorldLightShape::Spot) return light.aperture_radius / beam.tan_x;
+    if (light.shape == WorldLightShape::Rect)
+        return std::max(0.5f * light.aperture_width / beam.tan_x, 0.5f * light.aperture_height / beam.tan_y);
+    return 0;
+}
+
+unsigned tile_edge(const WorldLight& light, const Beam& beam, float far_plane, float distance_squared) {
+    const float width = 2.0f * far_plane * std::max(beam.tan_x, beam.tan_y);
     const float texels = std::clamp(std::ceil(width / texel_target), static_cast<float>(min_tile),
         static_cast<float>(max_tile));
     const unsigned shape_limit = light.shape == WorldLightShape::Point ? max_point_tile : max_tile;
@@ -146,14 +162,15 @@ unsigned tile_edge(const WorldLight& light, const Beam& beam, float distance_squ
     return std::min(natural, 64u);
 }
 
-std::array<float, 16> face_matrix(const WorldLight& light, const Basis& basis, float x_scale, float y_scale) {
+std::array<float, 16> face_matrix(const Vec3& apex, const Basis& basis, float x_scale, float y_scale,
+    float z_near, float z_far) {
     // Expanded LookAt * PerspectiveFovLH. The fourth clip component is linear view depth.
-    const float far_plane = light.range > near_plane ? light.range : near_plane * 2.0f;
-    const float z_scale = far_plane / (far_plane - near_plane);
-    const float z_offset = -near_plane * far_plane / (far_plane - near_plane);
-    const float x = -dot(basis.right, light.position);
-    const float y = -dot(basis.up, light.position);
-    const float z = -dot(basis.forward, light.position);
+    if (!(z_far > z_near)) z_far = z_near * 2.0f;
+    const float z_scale = z_far / (z_far - z_near);
+    const float z_offset = -z_near * z_far / (z_far - z_near);
+    const float x = -dot(basis.right, apex);
+    const float y = -dot(basis.up, apex);
+    const float z = -dot(basis.forward, apex);
     return {
         basis.right[0] * x_scale, basis.up[0] * y_scale, basis.forward[0] * z_scale, basis.forward[0],
         basis.right[1] * x_scale, basis.up[1] * y_scale, basis.forward[1] * z_scale, basis.forward[1],
@@ -222,18 +239,18 @@ float grid_origin(float focus) {
     return finite(focus) ? (std::floor(focus / cell_size) - world_light_grid_cells / 2.0f) * cell_size : 0.0f;
 }
 
-bool meets_grid(const WorldLight& light, const std::array<float, 4>& grid) {
+bool meets_grid(const WorldLight& light, float reach, const std::array<float, 4>& grid) {
     const float width = world_light_grid_cells * cell_size;
     const float x = light.position[0], z = light.position[2];
     const float dx = x - std::clamp(x, grid[0], grid[0] + width);
     const float dz = z - std::clamp(z, grid[1], grid[1] + width);
-    return dx * dx + dz * dz <= light.range * light.range;
+    return dx * dx + dz * dz <= reach * reach;
 }
 
-void add_to_grid(WorldLightLayout& layout, const WorldLight& light, const std::array<float, world_light_max_rows>& ranks) {
+void add_to_grid(WorldLightLayout& layout, const WorldLight& light, float r,
+    const std::array<float, world_light_max_rows>& ranks) {
     const float x = light.position[0] - layout.grid_params[0];
     const float z = light.position[2] - layout.grid_params[1];
-    const float r = light.range;
     constexpr float last_cell = static_cast<float>(world_light_grid_cells - 1);
     const int first_x = static_cast<int>(std::clamp(std::floor((x - r) / cell_size), 0.0f, last_cell));
     const int last_x = static_cast<int>(std::clamp(std::floor((x + r) / cell_size), 0.0f, last_cell));
@@ -263,18 +280,33 @@ void add_to_grid(WorldLightLayout& layout, const WorldLight& light, const std::a
 
 struct Candidate {
     WorldLight light;
+    Beam beam;
+    float range, lens, reach;
     std::size_t index;
     float distance_squared;
 };
 
 struct PackedLight {
     std::size_t index;
+    float reach;
     std::array<float, world_light_row_floats> row;
     std::array<WorldLightFace, max_faces> faces;
     unsigned face_count;
 };
 
 } // namespace
+
+float world_light_srgb_to_linear(std::uint8_t channel) {
+    static const auto table = [] {
+        std::array<float, 256> values{};
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            const double c = static_cast<double>(i) / 255.0;
+            values[i] = static_cast<float>(c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4));
+        }
+        return values;
+    }();
+    return table[channel];
+}
 
 void validate_world_light(const WorldLight& light) {
     checked_light(light);
@@ -293,9 +325,18 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
     wanted.reserve(lights.size());
     for (std::size_t index = 0; index < lights.size(); ++index) {
         WorldLight light = checked_light(lights[index]);
-        if (!meets_grid(light, layout.grid_params)) continue;
+        if (light.range > 0) // Core's migration for a legacy explicit reach.
+            light.strength = std::min(max_strength, end_brightness * (light.range * light.range + 1));
+        if (light.strength <= end_brightness) continue;
+        const float range = std::sqrt(light.strength / end_brightness - 1);
+        const Beam beam = beam_angles(light);
+        if (!(finite(beam.tan_x) && finite(beam.tan_y) && beam.tan_x > 0 && beam.tan_y > 0)) continue;
+        const float lens = lens_offset(light, beam);
+        const float extent = lens * (light.shape == WorldLightShape::Rect ? std::hypot(beam.tan_x, beam.tan_y) : beam.tan_x);
+        const float reach = range + extent;
+        if (!finite(reach) || !meets_grid(light, reach, layout.grid_params)) continue;
         const float dx = light.position[0] - focus_x, dz = light.position[2] - focus_z;
-        wanted.push_back({light, index, dx * dx + dz * dz});
+        wanted.push_back({light, beam, range, lens, reach, index, dx * dx + dz * dz});
     }
     // Allocate to nearer lights first. Input order replaces Core's stable light IDs.
     const auto nearer = [](const Candidate& a, const Candidate& b) {
@@ -313,31 +354,33 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
     packed.reserve(wanted.size());
     for (const auto& candidate : wanted) {
         const WorldLight& light = candidate.light;
-        const Beam beam = beam_angles(light);
-        if (!(finite(beam.tan_x) && finite(beam.tan_y) && beam.tan_x > 0 && beam.tan_y > 0)) continue;
-        const unsigned edge = tile_edge(light, beam, candidate.distance_squared);
+        const Beam& beam = candidate.beam;
+        const float z_near = std::max(near_plane, candidate.lens), z_far = candidate.lens + candidate.range;
+        const unsigned edge = tile_edge(light, beam, z_far, candidate.distance_squared);
         const unsigned count = light.shape == WorldLightShape::Point ? max_faces : 1;
         const float guard = static_cast<float>(edge - 2) / static_cast<float>(edge);
         const float x_scale = guard / beam.tan_x, y_scale = guard / beam.tan_y;
         const Basis first = face_basis(light, 0);
-        PackedLight entry{candidate.index, {}, {}, count};
+        Vec3 apex = light.position;
+        for (unsigned axis = 0; axis < 3; ++axis) apex[axis] -= first.forward[axis] * candidate.lens;
+        PackedLight entry{candidate.index, candidate.reach, {}, {}, count};
         const auto faces = std::span(entry.faces).first(count);
         for (unsigned face = 0; face < count; ++face)
-            faces[face] = {face_matrix(light, face == 0 ? first : face_basis(light, face), x_scale, y_scale),
+            faces[face] = {face_matrix(apex, face == 0 ? first : face_basis(light, face), x_scale, y_scale, z_near, z_far),
                 0, 0, edge, light.fixture_part};
         if (!std::ranges::all_of(faces, [](const auto& face) { return all_finite(face.view_projection); }) ||
             !atlas.allocate(edge, faces))
             continue;
 
         entry.row = {
-            light.position[0], light.position[1], light.position[2], light.range,
+            apex[0], apex[1], apex[2], candidate.range,
             light.color[0] * light.strength, light.color[1] * light.strength, light.color[2] * light.strength,
                 static_cast<float>(light.shape),
             first.forward[0], first.forward[1], first.forward[2], x_scale,
             first.right[0], first.right[1], first.right[2], y_scale,
-            first.up[0], first.up[1], first.up[2], near_plane,
+            first.up[0], first.up[1], first.up[2], z_near,
             beam.tan_x, beam.tan_y, beam.cos_outer, beam.cos_inner,
-            static_cast<float>(edge), static_cast<float>(count), light.always ? 1.0f : 0.0f, 0,
+            static_cast<float>(edge), static_cast<float>(count), light.always ? 1.0f : 0.0f, candidate.lens,
         };
         for (unsigned face = 0; face < count; ++face) {
             entry.row[28 + 2 * face] = static_cast<float>(faces[face].x);
@@ -355,8 +398,8 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
         const WorldLight& light = lights[entry.index];
         layout.has_always |= light.always;
         const Vec3 color{entry.row[4], entry.row[5], entry.row[6]};
-        ranks[layout.count++] = dot(color, {0.2126f, 0.7152f, 0.0722f}) * light.range;
-        add_to_grid(layout, light, ranks);
+        ranks[layout.count++] = dot(color, {0.2126f, 0.7152f, 0.0722f}) * entry.row[3];
+        add_to_grid(layout, light, entry.reach, ranks);
     }
     return layout;
 }

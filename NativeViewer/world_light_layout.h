@@ -11,11 +11,13 @@ enum class WorldLightShape { Spot, Rect, Point };
 
 struct WorldLight {
     WorldLightShape shape{WorldLightShape::Point};
-    std::array<float, 3> position{}, direction{0, 0, 1}, up{0, 1, 0}, color{1, 1, 1};
+    std::array<float, 3> position{}, direction{0, 0, 1}, up{0, 1, 0}, color{1, 1, 1}; // Linear RGB.
+    // A positive legacy range is migrated to strength as in Core's old save loader. New lamps leave it zero.
     float strength{1}, range{}, cone_angle{}, horizontal_angle{}, vertical_angle{};
     bool always{};
     bool operator==(const WorldLight&) const = default;
     std::uint64_t fixture_part{}; // Resolved instance, owner and part identity. Zero is unbound.
+    float aperture_radius{}, aperture_width{}, aperture_height{}; // Spot radius or full Rect dimensions, metres.
 };
 
 struct WorldLightFace {
@@ -28,9 +30,7 @@ struct WorldLightFace {
     }
 };
 
-// Layout and falloff implemented by build_world_light_layout. Core's original
-// composed shaders omit WO_WORLD_LIGHT_CONTRACT and consume contract 1.
-inline constexpr unsigned world_light_row_contract = 1;
+inline constexpr unsigned world_light_row_contract = 2;
 inline constexpr unsigned world_light_atlas_size = 4096;
 inline constexpr unsigned world_light_grid_cells = 128;
 inline constexpr unsigned world_light_grid_width = world_light_grid_cells * 2;
@@ -49,6 +49,7 @@ struct WorldLightLayout {
 };
 
 // Positions and axes are authored in world space. Validation throws std::invalid_argument.
+[[nodiscard]] float world_light_srgb_to_linear(std::uint8_t channel);
 void validate_world_light(const WorldLight& light);
 [[nodiscard]] WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, float focus_x, float focus_z);
 

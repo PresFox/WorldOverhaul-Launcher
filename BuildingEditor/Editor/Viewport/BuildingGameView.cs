@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
@@ -29,6 +30,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     GeometryState? loaded;
     IReadOnlyList<NativeViewerModelInstance> localModels = [];
     float? loadedElevation;
+    string? submittedLamps, lampError;
     FrameState? presented;
     GeometryState? rejected;
     Task running = Task.CompletedTask;
@@ -40,7 +42,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     sealed record GeometryState(BuildingScene? Main, BuildingScene? Underground, float Cut, bool Wire);
     sealed record FrameState(GeometryState Model, bool Grid, bool Underground, NativeViewerCamera Camera,
         PixelSize Pixels, float Hour, NativeViewerSeason Season, NativeViewerTerrainPreset Terrain, float SiteElevation,
-        OverlayBatch? Overlay, Bounds3 GuideBounds);
+        OverlayBatch? Overlay, Bounds3 GuideBounds, string? Lamps);
     sealed record TerrainDab(FrameState Frame, float X, float Y, float Radius, float Depth);
 
     public WriteableBitmap? Bitmap => presented is { } frame &&
@@ -162,7 +164,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
             viewport.CutHeight, viewport.Wireframe);
         return new FrameState(geometry, viewport.ShowGrid, viewport.ShowUnderground, viewport.Camera.ToNativeCamera(siteElevation),
             pixels, hour, season, terrain, siteElevation, viewport.DisplayedOverlay,
-            (viewport.VisibleScene?.ViewBounds ?? Bounds3.Empty).Union(viewport.RoutingBounds));
+            (viewport.VisibleScene?.ViewBounds ?? Bounds3.Empty).Union(viewport.RoutingBounds),
+            geometry.Main == null || geometry.Wire || viewport.ShowUnderground ? null : viewport.LampPreview);
     }
 
     async Task UpdateAsync()
@@ -202,6 +205,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                 if (rejected == state.Model) { DeliverScreenshots(false); continue; }
                 var projection = viewport.Camera.ViewProjection((float)state.Pixels.Width / state.Pixels.Height);
                 bool sceneChanged = terrainChanged || state != presented;
+                bool checkLamps = false;
                 if (sceneChanged)
                 {
                     if (frames == null || frames.Width != state.Pixels.Width || frames.Height != state.Pixels.Height)
@@ -221,6 +225,11 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                             DeliverScreenshots(false);
                             continue;
                         }
+                    }
+                    if (state.Lamps != submittedLamps)
+                    {
+                        await UpdateLampsAsync(client, state.Lamps, token);
+                        checkLamps = state.Lamps != null && lampError == null;
                     }
                     await surfaces.UpdateAsync(client, state.GuideBounds, state.Grid, state.Overlay, siteElevation, token);
                     if (state.Underground != nativeUnderground)
@@ -244,6 +253,19 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                 if (sceneChanged || dug)
                 {
                     if (!await frames!.CaptureAsync(client, token)) return;
+                    // The atlas is built during drawing. Inspect it only after
+                    // a new fixture set has actually reached the renderer.
+                    if (checkLamps)
+                    {
+                        var status = await client.GetStateAsync(token);
+                        if (status.TryGetProperty("worldLights", out var lights))
+                        {
+                            if (lights.TryGetProperty("error", out var error) && error.GetString() is { Length: > 0 } reason)
+                                lampError = "WorldLight · " + reason;
+                            else if (lights.TryGetProperty("missingBindings", out var missing) && missing.GetInt32() > 0)
+                                lampError = "WorldLight · A fixture could not attach to this building.";
+                        }
+                    }
                     presented = state;
                     DisplayedProjection = projection;
                     if (!hasReportedReady)
@@ -251,7 +273,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                         EditorLog.Write("Building viewport displayed a C3D frame.");
                         hasReportedReady = true;
                     }
-                    setStatus("C3D game renderer");
+                    setStatus(lampError ?? "C3D game renderer");
                 }
                 viewport.NativeFramePresented();
                 if (!pending) DeliverScreenshots(true);
@@ -271,6 +293,28 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
             _ = NativeViewerViewport.WarnAndCloseEditorAsync(viewport, error, token);
         }
         finally { scheduled = false; }
+    }
+
+    async Task UpdateLampsAsync(NativeViewerClient ready, string? payload, CancellationToken token)
+    {
+        lampError = null;
+        try
+        {
+            // An omitted lights list restores the viewer's saved, legacy INI
+            // reader when there are no catalogue fixtures to show.
+            using var json = JsonDocument.Parse(payload ?? """{"fixtures":[]}""");
+            await ready.SendAsync("replaceWorldLights", json.RootElement, token);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is IOException or ArgumentException)
+        {
+            // A missing model must not bring down the building preview or
+            // leave a previous building's lights attached to the new model.
+            lampError = "WorldLight preview unavailable · " + ex.Message;
+            EditorLog.WriteException("Previewing fixtures", ex);
+            if (submittedLamps != null)
+                await ready.SendAsync("replaceWorldLights", new { fixtures = Array.Empty<object>() }, token);
+        }
+        submittedLamps = payload;
     }
 
     async Task ResizeAsync(NativeViewerClient ready, PixelSize pixels, CancellationToken token)

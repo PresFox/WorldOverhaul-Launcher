@@ -116,12 +116,15 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
         std::ifstream input(root / staged_water, std::ios::binary);
         const std::string original{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
         input.close();
-        const auto marked = "#define WO_WORLD_LIGHT_CONTRACT 2\n" + original;
+        auto marked = original;
+        const auto marker = marked.find("#define WO_WORLD_LIGHT_CONTRACT 2");
+        check(marker != std::string::npos, "Installed water did not declare contract 2");
+        marked.replace(marker, std::string("#define WO_WORLD_LIGHT_CONTRACT 2").size(), "#define WO_WORLD_LIGHT_CONTRACT 3");
         write(root / staged_water, marked);
         write(root / "WorldOverhaul/cache/core/world_light/wo_default_water.ini", marked);
         fs::last_write_time(root / (std::string(staged_water) + "x"), fs::last_write_time(root / staged_water) + 2s);
         effects.initialize(root, staging);
-        check(!effects.lit(water) && effects.resolve(water) == water, "Contract 2 water received contract 1 rows");
+        check(!effects.lit(water) && effects.resolve(water) == water, "Future contract water received contract 2 rows");
         write(root / staged_water, original);
         fs::last_write_time(root / (std::string(staged_water) + "x"), fs::last_write_time(root / staged_water) + 2s);
         write(root / "WorldOverhaul/cache/core/world_light/wo_default_water.ini", "mismatched composition");
@@ -147,25 +150,27 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
     // The installed road also quotes the define in an earlier comment.
     const auto directive = marked_road.find("\n#define WO_WORLD_LIGHT 1");
     check(directive != std::string::npos, "Missing Infrastructure world-light directive");
-    const auto insert_after = marked_road.find('\n', directive + 1);
-    check(insert_after != std::string::npos, "Missing Infrastructure include replacement");
+    const auto marker = marked_road.find("#define WO_WORLD_LIGHT_CONTRACT 2", directive);
+    check(marker != std::string::npos, "Missing Infrastructure contract marker");
     const auto select_road = [&](unsigned contract) {
         auto source = marked_road;
-        source.insert(insert_after + 1, "#define WO_WORLD_LIGHT_CONTRACT " + std::to_string(contract) + "\r\n");
+        source.replace(marker, source.find('\n', marker) + 1 - marker,
+                       contract ? "#define WO_WORLD_LIGHT_CONTRACT " + std::to_string(contract) + "\r\n" : "");
         write(text, source);
         fs::last_write_time(binary, fs::last_write_time(text) + 2s);
         effects.initialize(root, staging);
     };
-    select_road(1);
-    check(effects.lit(road), "Adding the matching contract broke the road composition");
-    select_road(2);
+    select_road(0);
     check(!effects.lit(road) && effects.resolve(road).starts_with("../../private/"),
-          "Contract 2 road did not select the unlit Infrastructure effect");
+          "An unmarked legacy road received contract 2 rows");
+    select_road(3);
+    check(!effects.lit(road) && effects.resolve(road).starts_with("../../private/"),
+          "A future road contract did not select the unlit Infrastructure effect");
     copy(game, root, staged_road);
     fs::last_write_time(text, text_time);
     fs::last_write_time(binary, text_time + 2s);
     effects.initialize(root, staging);
-    check(effects.lit(road), "Restoring unmarked Core road did not restore lighting");
+    check(effects.lit(road), "Restoring the matching Core road did not restore lighting");
 
     fs::last_write_time(binary, text_time - 2s);
     check(!effects.lit(road), "A cache change after initialization was missed");

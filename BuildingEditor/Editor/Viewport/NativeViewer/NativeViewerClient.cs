@@ -639,7 +639,7 @@ public sealed class NativeViewerClient : IAsyncDisposable
     }
 
     static TimeSpan CommandTimeout(string command) => command switch {
-        "loadRoad" or "setRoadEra" or "loadRail" or "setRailEra" or "loadBridge" or "setBridgeEra" or "loadModel" or "replaceModelInstances" or
+        "loadRoad" or "setRoadEra" or "loadRail" or "setRailEra" or "loadBridge" or "setBridgeEra" or "loadModel" or "replaceModelInstances" or "replaceWorldLights" or
         "replaceAssetScene" or "setBridgeAssetPreview" or "setJunctionPreview" or "setRailClassPreview" or "setFactoryConnectionPreview" or "refreshTrees" or "replaceTrees" or "replaceSurfaceLayers" or "captureLightSide" or "captureLightTop" or "captureModelSide" or
         "setSeason" or "setTerrainPreset" or "digTerrain" or "resetTerrainEdits" or "resize" or "addBillboard" or "updateBillboard" or
         "clearRoad" or "clearRail" or "clearTrees" or "setEnvironment" or "setUnderground"

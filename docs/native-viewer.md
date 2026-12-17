@@ -30,7 +30,7 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 ## Fixture lighting
 
 The viewer checks `WO_WORLD_LIGHT_CONTRACT` in each composed Core shader.
-It currently supplies contract 1 lamp data. An unmarked effect uses contract 1.
+It supplies contract 2 lamp data. An unmarked effect uses contract 1.
 If the version differs or the declaration is invalid, the viewer reports the
 effect and versions on standard error and draws that surface without world
 lights. Compatible surfaces keep their lighting. The viewer reads Core's
@@ -39,9 +39,11 @@ installed cache and never edits it.
 Pass this JSON to `--world-lights` or send it with `command` set to
 `replaceWorldLights`. The example uses the late pan-and-tilt spotlight.
 Paths in a file resolve beside the JSON. Live commands take absolute paths.
-This is the viewer's preview format. The existing `$WORLDLIGHT.LAMP` reader
-continues to read ordinary building lamps. Omitting the outer `lights` list
-keeps those lamps alongside the fixtures. An explicit list replaces them.
+The [Building Editor](building-editor.md#worldlight) resolves its selected
+catalogue era, applies the size and era limits and sends the current fixtures
+with `buildingId` set to `building`. An empty outer `lights` array prevents
+double lighting from the saved file. Omitting that array keeps standalone
+legacy building lamps alongside the fixtures.
 
 ```json
 {
@@ -60,7 +62,8 @@ keeps those lamps alongside the fixtures. An explicit list replaces them.
       "part": "light", "shape": "spot", "coneAngle": 50,
       "position": {"x": 0, "y": 0.4321, "z": 0.153},
       "direction": {"x": 0, "y": 0, "z": 1},
-      "color": {"r": 1, "g": 0.8, "b": 0.6}, "strength": 3, "range": 10,
+      "colorSrgb": {"r": 255, "g": 215, "b": 145}, "strength": 100,
+      "apertureRadius": 0.12,
       "group": "YARD", "needsPower": true, "mode": "night"
     }]
   }]
@@ -73,7 +76,8 @@ to that building. Standalone fixtures use world metres and can set
 `mirrored: true` to reflect local Z. Attached fixtures inherit the building
 transform. A missing building hides its fixtures until it returns.
 
-Declare parents before children, up to 64 parts per building. A part can
+Declare parents before children. Each building can carry up to 64 fixtures,
+each with up to 64 nodes. The scene limit is 4096 nodes. A part can
 override the fixture's model and material. Use an exact drawable node name
 or omit `node` for the entire mesh. Keep those two uses of a mesh separate.
 Positions are in the parent's model space. Pivots, lamp positions, directions
@@ -93,7 +97,7 @@ Use `shadow: true` on a part to also cast a sun shadow.
 ```
 
 A turn replaces all three angles, with omitted axes set to zero. Group edits
-apply `mode`, `color`, `strength` or `needsPower` to all matching lamps at
+apply `mode`, `colorSrgb` or linear `color`, `strength` or `needsPower` to all matching lamps at
 once. Group names accept up to 63 letters, digits and underscores, ignoring
 ASCII case. Power can target a `buildingId` or reset all buildings and fixtures.
 As in Core, a power cut affects power-dependent lamps only while it is dark.

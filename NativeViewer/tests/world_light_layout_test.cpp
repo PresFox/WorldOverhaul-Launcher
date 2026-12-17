@@ -37,7 +37,7 @@ std::array<float, 4> project(const WorldLightFace& face, const Vec3& point) {
 WorldLight make_light(WorldLightShape shape, float range) {
     WorldLight light{};
     light.shape = shape;
-    light.range = range;
+    light.strength = 0.3f * (range * range + 1);
     light.cone_angle = 90;
     light.horizontal_angle = 90;
     light.vertical_angle = 60;
@@ -55,21 +55,23 @@ void expect_rejected(const WorldLight& light) {
 
 void test_validation() {
     auto light = make_light(WorldLightShape::Point, 200);
-    light.strength = 100;
+    light.strength = 12000;
     light.direction = light.up = {0, 0, 0};
     validate_world_light(light);
     light.up[0] = std::numeric_limits<float>::quiet_NaN();
     expect_rejected(light);
     light.up[0] = 0;
-    light.range = 0;
+    light.range = -1;
     expect_rejected(light);
     light.range = 201;
     expect_rejected(light);
-    light.range = 10;
+    light.range = 0;
     light.color[0] = 1.01f;
     expect_rejected(light);
     light.color[0] = 1;
     light.strength = -1;
+    expect_rejected(light);
+    light.strength = 12001;
     expect_rejected(light);
     light.strength = 0;
     light.shape = static_cast<WorldLightShape>(3);
@@ -78,6 +80,8 @@ void test_validation() {
     expect_rejected(light);
     light.direction = {0, 5, 0};
     validate_world_light(light);
+    light.aperture_radius = 10.1f;
+    expect_rejected(light);
     light.cone_angle = 180;
     expect_rejected(light);
     light.shape = WorldLightShape::Rect;
@@ -86,6 +90,12 @@ void test_validation() {
     expect_rejected(light);
     light.up = {0.002f, -1, 0};
     validate_world_light(light);
+    light.aperture_width = -1;
+    expect_rejected(light);
+    light.aperture_width = 10;
+    light.aperture_height = 11;
+    expect_rejected(light);
+    light.aperture_height = 0;
     light.vertical_angle = 0;
     expect_rejected(light);
 }
@@ -95,8 +105,7 @@ void test_rows_and_projection() {
     spot.direction = {0, 20, 0};
     spot.up = {0, 0, 0};
     spot.position = {2, 1, 4};
-    spot.color = {0.1f, 0.3f, 0.5f};
-    spot.strength = 4;
+    spot.color = {world_light_srgb_to_linear(10), world_light_srgb_to_linear(128), world_light_srgb_to_linear(255)};
     spot.always = true;
     auto rect = make_light(WorldLightShape::Rect, 20);
     rect.position = {3, 5, 7};
@@ -109,8 +118,10 @@ void test_rows_and_projection() {
     check(layout.count == 3 && layout.faces.size() == 8 && layout.has_always, "incorrect shape or mode counts");
     check(layout.rows.size() == 3 * world_light_row_floats, "incorrect table stride");
     const auto row = std::span(layout.rows).first(world_light_row_floats);
-    const std::array spot_position_and_color{2.0f, 1.0f, 4.0f, 20.0f, 0.4f, 1.2f, 2.0f, 0.0f};
-    check(std::ranges::equal(row.first(8), spot_position_and_color), "incorrect spot position or scaled linear color");
+    check(row[0] == 2 && row[1] == 1 && row[2] == 4 && near(row[3], 20) && row[7] == 0,
+        "incorrect spot position, strength-derived range or shape");
+    check(near(row[4], 0.00303527f * spot.strength) && near(row[5], 0.2158605f * spot.strength) &&
+        near(row[6], spot.strength), "incorrect sRGB transfer or strength scaling");
     check(row[8] == 0 && row[9] == 1 && row[10] == 0, "spot direction was not normalized");
     check(row[12] == -1 && row[13] == 0 && row[14] == 0, "spot vertical look-at did not use world Z");
     check(row[16] == 0 && row[17] == 0 && row[18] == 1 && row[19] == 0.1f, "incorrect spot up or near plane");
@@ -162,8 +173,9 @@ void test_grid() {
 
     auto light = make_light(WorldLightShape::Spot, 10);
     light.position = {8, 500, 8};
+    light.color = {0.5f, 0.5f, 0.5f};
     std::vector<WorldLight> lights(10, light);
-    lights[8].strength = 2;
+    lights[8].color = {1, 1, 1};
     light.position[0] = 1300;
     lights.push_back(light);
     const auto layout = build_world_light_layout(lights, 0, 0);
@@ -175,10 +187,61 @@ void test_grid() {
     check(cell(layout, center + 1, center + 1).front() == 0, "range circle filled a diagonal corner");
 
     light.position = {8, -500, 8};
-    light.range = 8;
+    light.strength = 0.3f * (8 * 8 + 1);
     auto tangent = build_world_light_layout(std::array{light}, 0, 0);
     check(cell(tangent, center, center)[0] == 1 && cell(tangent, center, center)[1] == 0 &&
         cell(tangent, center + 1, center)[0] == 0, "grid slots lost their terminator or included exact tangency");
+}
+
+void test_lenses_and_reach() {
+    static_assert(world_light_row_contract == 2);
+    auto spot = make_light(WorldLightShape::Spot, 1);
+    spot.position = {1027, 0, 8};
+    spot.aperture_radius = 4;
+    auto rect = make_light(WorldLightShape::Rect, 6);
+    rect.position = {8, 3, 8};
+    rect.aperture_width = 2;
+    rect.aperture_height = 4;
+    auto dark = spot;
+    dark.strength = 0.3f;
+    dark.always = true;
+    const auto layout = build_world_light_layout(std::array{spot, rect, dark}, 0, 0);
+    check(layout.count == 2 && !layout.has_always, "wide lens was culled or a zero-reach lamp was published");
+    const auto spot_row = std::span(layout.rows).first(world_light_row_floats);
+    check(near(spot_row[2], 4) && near(spot_row[3], 1) && near(spot_row[19], 4) && near(spot_row[27], 4),
+        "spot apex, lens offset or reach disagrees with Core");
+    check(cell(layout, world_light_grid_cells - 1, world_light_grid_cells / 2).front() == 1,
+        "spot lens extent missing from the outer grid cell");
+
+    const auto rect_row = std::span(layout.rows).last(world_light_row_floats);
+    const float lens = 2.0f / std::tan(30.0f * 3.14159265f / 180.0f);
+    check(near(rect_row[2], 8 - lens) && near(rect_row[19], lens) && near(rect_row[27], lens) && near(rect_row[3], 6),
+        "rect lens did not take the larger offset of its two axes");
+    constexpr unsigned center = world_light_grid_cells / 2;
+    check(cell(layout, center + 1, center)[0] == 2, "rect lens corner missing from the grid");
+    const auto at_lens = project(layout.faces[1], rect.position);
+    const auto at_end = project(layout.faces[1], {8, 3, 14});
+    check(near(at_lens[2], 0) && near(at_lens[3], lens) && near(at_end[2] / at_end[3], 1),
+        "lens or far plane disagrees with the rect projection");
+    auto narrow = make_light(WorldLightShape::Spot, 1);
+    const auto pinhole = build_world_light_layout(std::array{narrow}, 0, 0);
+    narrow.aperture_radius = 2;
+    const auto lens_tile = build_world_light_layout(std::array{narrow}, 0, 0);
+    check(pinhole.faces[0].edge == 128 && lens_tile.faces[0].edge == 256,
+        "tile sizing missed the width added by the lens");
+}
+
+void test_legacy_range() {
+    WorldLight light{};
+    light.range = 10;
+    light.strength = 2;
+    light.color = {0.5f, 0, 1};
+    const auto layout = build_world_light_layout(std::array{light}, 0, 0);
+    check(layout.count == 1 && near(layout.rows[3], 10) && near(layout.rows[4], 15.15f) &&
+        near(layout.rows[6], 30.3f), "legacy range did not migrate to the corresponding strength");
+    light.range = 200;
+    const auto capped = build_world_light_layout(std::array{light}, 0, 0);
+    check(capped.rows[6] == 12000 && near(capped.rows[3], std::sqrt(39999.0f)), "legacy range exceeded maximum strength");
 }
 
 void test_fixture_part_exclusion() {
@@ -262,6 +325,8 @@ int main() {
         test_validation();
         test_rows_and_projection();
         test_grid();
+        test_lenses_and_reach();
+        test_legacy_range();
         test_fixture_part_exclusion();
         test_atlas_limits();
     } catch (const std::exception& error) {

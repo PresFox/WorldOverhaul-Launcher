@@ -994,7 +994,9 @@ public sealed partial class EditorWindow : Window
         RefreshProblems();
         RefreshText();
         RefreshRoadsTab();
-        if (_workspaceMode == WorkspaceMode.WorldLight) _lights?.Refresh(_session);
+        // Saved fixtures also belong in the normal building view. Refresh on
+        // load, raw INI edits, undo and redo, even with the lamp panel closed.
+        _lights?.Refresh(_session);
         if (_workspaceMode == WorkspaceMode.Routing && _buildingGraph != null && _legacyRoutingPanel.IsVisible)
             RefreshLegacyRoutingPanel();
         UpdateChrome();

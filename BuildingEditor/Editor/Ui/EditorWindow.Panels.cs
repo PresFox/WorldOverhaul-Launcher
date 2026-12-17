@@ -57,7 +57,7 @@ public sealed partial class EditorWindow
             {
                 Host.Overlay.LampMount = point;
                 Host.Overlay.Update(Host.Viewport);
-            });
+            }, Host.Viewport.SetLampPreview, hour => _previewTime.Value = hour);
             _lightsCard = EditorControls.PanelCard(_lights);
             _panelHost.Children.Add(_lightsCard);
         }

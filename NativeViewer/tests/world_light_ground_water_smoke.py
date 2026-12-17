@@ -65,8 +65,10 @@ def verify_terrain(viewer, shared, work):
     before = [height_at(viewer, x) for x in (-15, 0, 15)]
     assert all(40 < height < 42 for height in (before[0], before[2])) and before[1] > 49, before
 
-    lamp = dict(shape="point", position=dict(x=-15, y=47, z=0), color=dict(r=1, g=0, b=0),
-                range=65, strength=20, mode="always")
+    # Aim at the opposite floor. With Core's inverse-square falloff a point
+    # source overexposes the near pit and darkens the entire comparison frame.
+    lamp = dict(shape="spot", position=dict(x=-15, y=47, z=0), color=dict(r=1, g=0, b=0),
+                strength=2200, direction=dict(x=30, y=-6, z=0), coneAngle=15, mode="always")
     camera(viewer, 0, 80, 0, -math.pi / 2)
     blocked_base = frame(viewer, shared, work, "terrain-blocked-base")
     blocked_lit = frame(viewer, shared, work, "terrain-blocked-lit", lamp)
@@ -99,7 +101,7 @@ def verify_water(viewer, shared, work):
     # The narrow downward beam hits the dry bed closer to the camera, below the sample crop.
     lamp_z = 19 * 6 / 7
     lamp = dict(shape="spot", position=dict(x=0, y=6, z=lamp_z), color=dict(r=1, g=0, b=0),
-                range=38, strength=65, mode="always", coneAngle=14,
+                strength=800, mode="always", coneAngle=14,
                 direction=dict(x=0, y=-6, z=-lamp_z))
     wet_base = frame(viewer, shared, work, "water-base", water=True)
     wet_lit = frame(viewer, shared, work, "water-lit", lamp, water=True)

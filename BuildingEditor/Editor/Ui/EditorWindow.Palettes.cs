@@ -194,6 +194,8 @@ public sealed partial class EditorWindow
         return terrain;
     }
 
+    Slider _previewTime = null!;
+
     Control BuildLightingControl()
     {
         static TextBlock Caption(string text) => new()
@@ -203,7 +205,7 @@ public sealed partial class EditorWindow
         };
 
         var clock = Caption("12:00");
-        var time = new Slider
+        var time = _previewTime = new Slider
         {
             Name = "TimeOfDaySlider", Minimum = 0, Maximum = 24, Value = 12, Width = 140,
             MinHeight = 0, Height = 24, SmallChange = 0.25, LargeChange = 1,

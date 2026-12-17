@@ -428,6 +428,10 @@ void WorldLightDepth::draw(ID3D11DeviceContext* context, ID3D11Texture2D* atlas,
         if (!remaining_faces) {
             const auto* lamp = layout.rows.data() + row++ * world_light_row_floats;
             remaining_faces = static_cast<unsigned>(lamp[25]);
+            // Contract 2 stores the picture's apex, but the reach sphere is
+            // centred on the lens and includes its rim (the corner for a flood).
+            const float lens = lamp[27];
+            const float reach = lamp[3] + lens * (lamp[7] == 1.f ? std::hypot(lamp[20],lamp[21]) : lamp[20]);
             candidates.clear();
             nearby_trees.clear();
             for (std::size_t i = 0; i < casters.size(); ++i) {
@@ -436,12 +440,12 @@ void WorldLightDepth::draw(ID3D11DeviceContext* context, ID3D11Texture2D* atlas,
                 if (face.excludes_caster(caster.fixture_part)) continue;
                 float distance_sq = 0.f, nearest_sq = 0.f;
                 for (unsigned axis = 0; axis < 3; ++axis) {
-                    const float delta = std::abs(lamp[axis] - caster.center[axis]);
+                    const float delta = std::abs(lamp[axis] + lamp[8 + axis] * lens - caster.center[axis]);
                     const float gap = std::max(0.f, delta - caster.extent[axis]);
                     distance_sq += delta * delta;
                     nearest_sq += gap * gap;
                 }
-                if (nearest_sq > lamp[3] * lamp[3]) continue;
+                if (nearest_sq > reach * reach) continue;
                 if (caster_kind(caster) == CasterKind::tree) nearby_trees.emplace_back(distance_sq, i);
                 else candidates.push_back(i);
             }

@@ -376,10 +376,10 @@ can still preview assets with stock effects. For roads the fallback uses the
 installed Infrastructure source when available. These fallbacks have no
 world lights. The viewer ships no copies of the lighting or road shaders.
 
-Generic models with a sibling `building.ini` read saved `$WORLDLIGHT.LAMP`
-blocks through `$WORLDLIGHT.LAMP_ADD`. The Building Editor sends the original
-INI path as `buildingDefinition` on its staged model instance, including
-named files under `buildings_types`. Lights follow the model's transform.
+Generic models with a sibling `building.ini` read legacy shape-based lamp
+blocks. The Building Editor also sends the selected catalogue models and
+lights for [mounted fixtures](../docs/native-viewer.md#fixture-lighting),
+including unsaved edits. Lights follow the model's transform.
 Buildings and seasonal tree meshes block light, using the material's alpha
 cutout. Vehicle draws receive light only in the main pass.
 Existing road lamp glows and projected decals keep their own settings.
@@ -412,19 +412,25 @@ leaves the previous list in place.
       "shape": "point", "mode": "night",
       "position": { "x": 4, "y": 13, "z": 0 },
       "color": { "r": 1, "g": 0.65, "b": 0.32 },
-      "strength": 3, "range": 12
+      "strength": 45
     }
   ]
 }
 ```
 
-Coordinates are world metres. Flat preview ground is at Y = 10. Colour is
-linear RGB from 0 to 1, strength is 0 to 100 and range is above 0 up to 200 m.
+Coordinates are world metres. Flat preview ground is at Y = 10. Use
+`colorSrgb` for integer RGB channels from 0 to 255 or `color` for linear RGB
+from 0 to 1. Strength runs from 0 to 12000. Core contract 2 lights reach
+`sqrt(strength / 0.3 - 1)` metres and go dark at or below 0.3. Omit `range`
+for new lights. A legacy positive range of up to 200 metres sets the strength
+to `min(12000, 0.3 * (range² + 1))` on import.
 `night` follows the viewer clock's darkness. `always` also lights daytime
 frames and `off` skips the lamp. A `spot` requires a `direction` XYZ vector
 and `coneAngle`. A `rect` requires `direction`, a nonparallel `up` vector,
 `horizontalAngle` and `verticalAngle`. Angles are full angles in degrees
-between 0 and 180, exclusive.
+between 0 and 180, exclusive. For a finite lens, give a spot its
+`apertureRadius` or a rectangular light its full `apertureWidth` and
+`apertureHeight` in metres. The distance falloff starts at the lens.
 
 Inspect `worldLights` in `getState` or each captured frame's JSON. It reports
 the requested and published counts, whether lighting was armed in the last

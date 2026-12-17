@@ -306,7 +306,7 @@ public static class WorldLightBlocks
         return true;
     }
 
-    static void Validate(WorldLightLamp lamp)
+    internal static void Validate(WorldLightLamp lamp)
     {
         ArgumentNullException.ThrowIfNull(lamp);
         if (!IsName(lamp.Fixture)) throw new ArgumentException("Choose a fixture ID of up to 63 letters, digits or underscores.", nameof(lamp));
