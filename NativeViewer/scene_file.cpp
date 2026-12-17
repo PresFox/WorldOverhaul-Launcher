@@ -187,22 +187,27 @@ void resolve(SceneFile& scene) {
     for(auto& segment:scene.segments) {
         links.emplace(segment.id,&segment);
         segment.first_length=segment.length;
+        if(segment.after.empty()&&!segment.end_height)segment.end_height=segment.height;
     }
     // Resolve chains independently of XML order. A segment entering a bend
     // starts half a sweep before its midpoint heading.
     std::set<std::string> active,placed;
+    const auto chain_kind=[](SceneSegmentKind kind) {
+        return kind==SceneSegmentKind::Tee||kind==SceneSegmentKind::Cross?SceneSegmentKind::Road:kind;
+    };
     const auto place=[&](auto& self,SceneSegment& segment)->void {
         if(segment.after.empty()||placed.contains(segment.id))return;
         if(!active.insert(segment.id).second)
             throw std::invalid_argument("Circular segment placement at "+segment.id);
         auto it=links.find(segment.after);
-        if(it==links.end()||(segment.kind==SceneSegmentKind::Railway)!=(it->second->kind==SceneSegmentKind::Railway))
-            throw std::invalid_argument(segment.id+" needs a matching road or railway after which to start");
+        if(it==links.end()||chain_kind(segment.kind)!=chain_kind(it->second->kind))
+            throw std::invalid_argument(segment.id+" needs a matching road, railway or footpath after which to start");
         auto& previous=*it->second;
         self(self,previous);
-        if(!segment.height)segment.height=previous.height;
-        if(segment.height!=previous.height)
-            throw std::invalid_argument(segment.id+" must keep the height of "+previous.id+" (no ramps)");
+        if(!segment.height)segment.height=previous.end_height;
+        if(segment.height!=previous.end_height)
+            throw std::invalid_argument(segment.id+" must start at the end height of "+previous.id);
+        if(!segment.end_height)segment.end_height=segment.height;
         segment.chain_start=previous.chain_start+previous.length;
         segment.first_length=previous.first_length;
         const auto join=at_station(previous,previous.length*.5f);
@@ -225,6 +230,8 @@ void resolve(SceneFile& scene) {
         in_world(p.id,p.x,p.z);in_world(p.id,p.to_x,p.to_z);
     }
     for(const auto& s:scene.segments) {
+        if(!s.height&&s.end_height)
+            throw std::invalid_argument(s.id+" needs a raised railway for endHeight");
         if(!s.height&&(s.no_pillars||!s.pillar_stations.empty()))
             throw std::invalid_argument(s.id+" needs a raised railway for pillars");
         const auto check_station=[&](float station) {
@@ -345,7 +352,10 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     else if(season=="harvest")result.season=SceneSeason::Harvest;
                     else if(season!="grow")throw std::invalid_argument("Season must be grow, harvest or winter");
                     result.hour=parse_time_of_day(e.get("timeOfDay","12"));
-                }else if(e.name=="cameras")result.default_camera=e.get("active","");
+                }else if(e.name=="cameras") {
+                    result.default_camera=e.get("active","");
+                    result.start_camera=e.get("start","");
+                }
                 else if(e.name!="infrastructure"&&e.name!="buildings"&&e.name!="vehicles"&&e.name!="citizens"&&e.name!="vegetation")
                     throw std::invalid_argument("Unknown scene section "+e.name);
             }else if(parents.size()==2&&parents.back()!="world") {
@@ -442,6 +452,7 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     if(e.name=="railway") {
                         s.kind=SceneSegmentKind::Railway;
                         s.height=e.number("height",0,1,100);
+                        s.end_height=e.number("endHeight",0,1,100);
                         const auto pillars=e.get("pillars","auto");
                         if(pillars!="auto"&&pillars!="none")
                             throw std::invalid_argument("Railway pillars must be auto or none");
@@ -457,7 +468,8 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                             if(s.green!="main"&&s.green!="side"&&s.green!="none")
                                 throw std::invalid_argument("Junction green must be main, side or none");
                         }
-                    }else if(e.name!="road")throw std::invalid_argument("Unknown infrastructure element "+e.name);
+                    }else if(e.name=="footpath")s.kind=SceneSegmentKind::Footpath;
+                    else if(e.name!="road")throw std::invalid_argument("Unknown infrastructure element "+e.name);
                     s.definition=resource(result,game,e.get("definition"));
                     if(e.name!="junction"&&e.attributes.contains("after")) {
                         s.after=e.get("after");
@@ -560,6 +572,11 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
     }
     if(!result.default_camera.empty()&&std::ranges::find(result.cameras,result.default_camera,&SceneCamera::id)==result.cameras.end())
         throw std::invalid_argument("Unknown active camera "+result.default_camera);
+    if(!result.start_camera.empty()) {
+        const auto start=std::ranges::find(result.cameras,result.start_camera,&SceneCamera::id);
+        if(start==result.cameras.end()||!start->target.empty()||start->keys.size()!=1)
+            throw std::invalid_argument("The start camera needs one fixed key and no vehicle target.");
+    }
     resolve(result);
     return result;
 }

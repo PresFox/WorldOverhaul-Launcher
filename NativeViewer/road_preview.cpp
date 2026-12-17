@@ -1263,8 +1263,8 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
         append_catalogue_crossing(result,*topology,definition,*profiles.registry,descriptors);
         return result;
     }
-    if(clean) {
-        if(road)append_clean_motion_routes(result,layout,topology?&*topology:nullptr,curved);
+    if(clean&&road) {
+        append_clean_motion_routes(result,layout,topology?&*topology:nullptr,curved);
         return result;
     }
     std::filesystem::path crossing_texture;
@@ -1367,8 +1367,9 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     const auto append_repeats=[&](const auto& road,const probe::RoadGeometryProbeBatch& geometry,const RoadJunctionPiece* piece,
         const std::vector<RoadUserFootprint>& passage_cuts,std::string prefix=std::string{},bool editable=false) {
         const auto& begin=geometry.samples.front();const auto& end=geometry.samples.back();
-        const float piece_length=std::hypot(end.x-begin.x,end.z-begin.z);
-        const float tx=(end.x-begin.x)/piece_length,tz=(end.z-begin.z)/piece_length;
+        const float chord_length=std::hypot(end.x-begin.x,end.z-begin.z);
+        const float piece_length=curved?length:chord_length;
+        const float tx=(end.x-begin.x)/chord_length,tz=(end.z-begin.z)/chord_length;
         const float road_yaw=std::atan2(tx,tz)*180.f/3.14159265359f;
         if(prefix.empty())prefix=piece?scene_road_prefix(piece->id):std::string("road_");
         std::vector<wo_infrastructure::builder::segment_ownership::ManagedRoadCut> object_cuts;
@@ -1406,6 +1407,13 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
             instance.x=begin.x+tx*render_station+begin.normalX*object.lateralOffsetMeters;
             instance.y=begin.y+object.verticalOffsetMeters;instance.z=begin.z+tz*render_station+begin.normalZ*object.lateralOffsetMeters;
             instance.yaw_degrees=road_yaw+object.rotationDegrees+static_cast<float>(index++)*object.turnRate;
+            if(curved) {
+                // Place lamps along the walking arc and turn them with the path.
+                const auto frame=scene_curve_frame(length,scene.curve,render_station-length*.5f);
+                instance.x=frame.x+std::cos(frame.yaw)*object.lateralOffsetMeters;
+                instance.z=frame.z-std::sin(frame.yaw)*object.lateralOffsetMeters;
+                instance.yaw_degrees+=frame.yaw*180.f/3.14159265359f-road_yaw;
+            }
             const auto& ground_bounds=asset.meshLocalBounds;
             RoadUserFootprint footprint;
             // A lamp arm overhangs the walking space; only its base occupies it.
@@ -1487,7 +1495,8 @@ RoadPreviewData prepare_road_preview(const std::filesystem::path& config_root,
     }
     };
     if(road)append_repeats(*road,batch,topology?&topology->pieces.front():nullptr,divider_passages,{},true);
-    else append_repeats(*footpath,batch,nullptr,divider_passages,{},true);
+    else append_repeats(*footpath,batch,nullptr,divider_passages,{},!clean);
+    if(clean)return result; // No editor examples or vehicle routes on scene footpaths.
     append_surface_edit_targets(result,layout,batch,topology?&*topology:nullptr);
     if(footpath_definition) {
         const auto& path=std::get<reg::FootpathDefinitionData>(footpath_definition->domainData);

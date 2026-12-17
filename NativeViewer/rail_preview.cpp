@@ -564,9 +564,17 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     const auto tower = fits_towers ? monorail_endpoint_tower(media_root) : std::nullopt;
     const float preferred_height = tower ? monorail_tower_guideway_height : requested_bridge_height;
     const float bridge_height=bridge?std::clamp(preferred_height,definition.structure.minHeight,definition.structure.maximumEndHeightMeters):0;
-    if (scene_segment && bridge && bridge_height!=requested_bridge_height)
+    const float rise = scene_segment ? scene_segment->rise : 0.f;
+    const float end_height = bridge_height + rise;
+    if (scene_segment && bridge && (bridge_height!=requested_bridge_height || !std::isfinite(end_height) ||
+        end_height<definition.structure.minHeight-.0001f || end_height>definition.structure.maximumEndHeightMeters+.0001f))
         throw std::invalid_argument("Guideway height must be within the definition's limits of "+
             std::to_string(definition.structure.minHeight)+".."+std::to_string(definition.structure.maximumEndHeightMeters)+" m.");
+    if (rise!=0) {
+        const float limit = profile.bridgeMaximumSlopePercent.value_or(profile.maximumSlopePercent);
+        if (!bridge || !std::isfinite(limit) || limit<=0 || std::abs(rise)>length*limit/100.f+.0001f)
+            throw std::invalid_argument("Guideway exceeds the rail class grade limit of "+std::to_string(limit)+"%.");
+    }
     const float course_height=height_offset+bridge_height;
     const float track_height=course_height+(bridge?bridge->trackOffset:0);
     const float half_width=profile.trackWidthMeters*.5f;
@@ -727,6 +735,24 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
                 if (surfaces.pole) result.accessories.push_back(descriptors.model(surfaces.pole,"rail_holder_"+std::to_string(index),0,course_height,stations[static_cast<std::size_t>(index)+1]));
     }
     if (rail&&rail->tunnel) append_tube(result,descriptors,*rail,course_height,stations,profile.sampleDistanceMeters);
+    if (rise!=0) {
+        // The unbent ribbons and props still have along-track metres in Z.
+        // Apply the longitudinal slope before the horizontal curve transform.
+        const float grade=rise/length;
+        const auto normalize=[](float& x,float& y,float& z) {
+            const float size=std::hypot(x,y,z);
+            if(size>.00001f){x/=size;y/=size;z/=size;}
+        };
+        for(auto& output:result.layers)for(auto& v:output.vertices) {
+            v.y+=scene_segment->lift(v.z,length);
+            v.normal_z-=grade*v.normal_y;
+            v.tangent_y+=grade*v.tangent_z;
+            normalize(v.normal_x,v.normal_y,v.normal_z);
+            normalize(v.tangent_x,v.tangent_y,v.tangent_z);
+        }
+        for(auto& instance:result.accessories)
+            instance.y+=scene_segment->lift(instance.z,length);
+    }
     if(course.curved) {
         for(auto& output:result.layers)for(auto& v:output.vertices) {
             const auto frame=course.at(v.z);const float c=std::cos(frame.yaw),s=std::sin(frame.yaw);
@@ -758,7 +784,7 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
             pillar.yaw_degrees=frame.yaw*180.f/pi;
             // Scale only the upright, preserving the authored 1.75 m
             // difference between the seat and the rail connector.
-            pillar.support_height=bridge_height-(monorail_tower_guideway_height-10.f);
+            pillar.support_height=bridge_height+scene_segment->lift(station,length)-(monorail_tower_guideway_height-10.f);
             pillar.axis_scale[1]=pillar.support_height/10.f;
             result.accessories.push_back(std::move(pillar));
         }
@@ -804,6 +830,11 @@ static RoadPreviewData assemble_rail_preview(const reg::InfrastructureDefinition
     // For example, the P30 tyre bottoms and the beam top are both at +1.34 m.
     const float wheel_height = scene_segment ? track_height : beam_top.value_or(track_height);
     append_track_motion_route(result, course, 0, basic ? basic->track_offset : 0.f, wheel_height, result.rail_tunnel_scene);
+    if (rise!=0) {
+        auto& points=result.motion_routes.back().points;
+        for (std::size_t i=0;i<points.size();++i)
+            points[i][1]+=scene_segment->lift(course.samples[i].station,length);
+    }
     if (basic) append_track_motion_route(result, course, 1, -basic->track_offset, wheel_height, true);
     if (!scene_segment) {
         append_preview_train(result, train_root, media_root, profile, power, course, track_height, beam_top, monorail_specimen,
@@ -886,7 +917,7 @@ RoadPreviewData prepare_rail_preview(const std::filesystem::path& config_root,
             const auto frame=scene_curve_frame(length,scene_segment->curve,signal.station);
             const float side=signal.reverse?-lateral:lateral;
             append_preview_rail_signal(result, descriptors, model, signal.id.c_str(),
-                signal.red ? L"red" : L"green", frame.x+side*std::cos(frame.yaw), hub_y,
+                signal.red ? L"red" : L"green", frame.x+side*std::cos(frame.yaw), hub_y+scene_segment->lift(signal.station,length),
                 frame.z-side*std::sin(frame.yaw),frame.yaw*180.f/pi+(signal.reverse?0.f:180.f));
             if (result.lights.size()==prior_lights)
                 throw std::runtime_error("Requested aspect unavailable for scene rail signal: " + signal.id);

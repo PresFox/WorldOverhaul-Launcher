@@ -19,6 +19,10 @@ struct SceneRailOptions {
     bool no_pillars{};
     std::span<const float> pillar_stations;
     ScenePreviewAssets* assets{};
+    float rise{}; // Positive end minus negative end, in metres.
+    float lift(float station, float length) const {
+        return rise * (.5f + station / length);
+    }
 };
 // An isolated finished rail segment, using the authored form by default.
 // Explicit ground/bridge/tunnel must match the definition; no invented assets.

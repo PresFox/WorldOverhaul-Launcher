@@ -50,14 +50,40 @@ int main() {
         </railway>
         <road id="below" definition="road" yaw="90"/>
     </infrastructure></scene>)");
-    assert(elevated.segments.front().height==10&&elevated.segments.front().no_pillars);
+    assert(elevated.segments[0].height==10&&elevated.segments[0].end_height==10&&elevated.segments[0].no_pillars);
+    assert(elevated.segments[1].height==10&&elevated.segments[1].end_height==10);
     assert(elevated.segments[1].pillar_stations==std::vector<float>({-60,30}));
-    assert(!elevated.segments.back().height);
+    assert(!elevated.segments.back().height&&!elevated.segments.back().end_height);
+    const auto slopes=parse(R"(<scene><world heightmap="hills.png"/><infrastructure>
+        <railway id="level" definition="beam" after="descent" height="11.5"/>
+        <railway id="descent" definition="beam" after="ascent" endHeight="11.5"/>
+        <railway id="ascent" definition="beam" height="10" endHeight="13.25" curve="12"/>
+        <railway id="ground-end" definition="track" after="ground"/>
+        <railway id="ground" definition="track" x="30"/>
+    </infrastructure></scene>)");
+    assert(slopes.segments[0].height==11.5f&&slopes.segments[0].end_height==11.5f);
+    assert(slopes.segments[1].height==13.25f&&slopes.segments[1].end_height==11.5f);
+    assert(slopes.segments[2].height==10&&slopes.segments[2].end_height==13.25f);
+    assert(!slopes.segments[3].height&&!slopes.segments[3].end_height);
+    assert(!slopes.segments[4].height&&!slopes.segments[4].end_height);
+    reject(R"(<scene><world/><infrastructure>
+        <railway id="a" definition="beam" height="10" endHeight="12"/>
+        <railway id="b" definition="beam" after="a" height="10"/>
+    </infrastructure></scene>)");
+    reject(R"(<scene><world/><infrastructure>
+        <railway id="a" definition="track"/>
+        <railway id="b" definition="beam" after="a" endHeight="12"/>
+    </infrastructure></scene>)");
     const auto invalid_rail=[&](const std::string& element){
         reject("<scene><world/><infrastructure><railway id='a' definition='m' height='10'/>"+element+"</infrastructure></scene>");
     };
     invalid_rail("<railway id='b' definition='m' after='a' height='15'/>");
     invalid_rail("<railway id='b' definition='m' height='-1'/>");
+    invalid_rail("<railway id='b' definition='m' endHeight='12'/>");
+    invalid_rail("<railway id='b' definition='m' after='a' endHeight='0'/>");
+    invalid_rail("<railway id='b' definition='m' after='a' endHeight='100.01'/>");
+    invalid_rail("<railway id='b' definition='m' after='a' endHeight='nan'/>");
+    invalid_rail("<road id='b' definition='r' endHeight='12'/>");
     invalid_rail("<railway id='b' definition='m'><pillar station='0'/></railway>");
     invalid_rail("<railway id='b' definition='m' after='a'><pillar station='51'/></railway>");
     invalid_rail("<railway id='b' definition='m' after='a'><pillar station='0'/><pillar station='0'/></railway>");
@@ -81,6 +107,15 @@ int main() {
         <infrastructure><railway id="track" definition="track.ini"/></infrastructure>
     </scene>)");
     assert(film.default_camera=="follow"&&film.cameras.size()==3);
+    const auto opening=parse(R"(<scene><world/><cameras start="map" active="film">
+        <camera id="film"><key time="0" x="0" y="12" z="0" lookX="1" lookY="12" lookZ="1"/></camera>
+        <camera id="map"><key time="0" x="-4" y="22" z="3" lookX="0" lookY="11" lookZ="2"/></camera>
+        </cameras></scene>)");
+    assert(opening.start_camera=="map"&&opening.default_camera=="film");
+    reject("<scene><world/><cameras start='missing'/></scene>");
+    reject("<scene><world/><cameras start='moving'><camera id='moving'>"
+           "<key time='0' x='0' y='11' z='0' lookX='0' lookY='11' lookZ='1'/>"
+           "<key time='2' x='2'/></camera></cameras></scene>");
     auto view=film.cameras[0].sample(1,{0,10,0});
     assert(view.x==17.5f&&view.y==12&&view.pitch==0&&view.fov==23.125f);
     assert(film.cameras[0].sample(10).fov==40);
@@ -245,6 +280,39 @@ int main() {
     const auto& end=chain.segments[0].at;
     assert(std::abs(end.x-120)<.001f&&std::abs(end.z-100)<.001f&&end.yaw==90);
     assert(std::abs(chain.segments[0].chain_start-197.07963)<.001&&chain.segments[0].first_length==40);
+    const auto footpaths=parse(R"(<scene><world heightmap="hills.png"/><infrastructure>
+        <footpath id="exit" definition="path.ini" after="bend" length="40"/>
+        <footpath id="entry" definition="WorldOverhaul/path.ini" length="40" z="-20" era="old"/>
+        <footpath id="bend" definition="path.ini" after="entry" length="157.0796327" radius="100"/>
+    </infrastructure></scene>)");
+    assert(footpaths.segments.size()==3);
+    for(const auto& path_segment:footpaths.segments) {
+        assert(path_segment.kind==SceneSegmentKind::Footpath);
+        assert(!path_segment.height&&!path_segment.end_height);
+    }
+    assert(footpaths.segments[1].definition==game/"WorldOverhaul/path.ini"&&footpaths.segments[1].era==L"old");
+    assert(std::abs(footpaths.segments[2].curve-90)<.001f);
+    const auto& exit=footpaths.segments[0].at;
+    assert(std::abs(exit.x-end.x)<.001f&&std::abs(exit.z-end.z)<.001f&&std::abs(exit.yaw-end.yaw)<.001f);
+    const auto reject_path=[&](const std::string& elements) {
+        reject("<scene><world/><infrastructure>"+elements+"</infrastructure></scene>");
+    };
+    reject_path("<road id='a' definition='r'/><footpath id='b' definition='p' after='a'/>");
+    reject_path("<footpath id='a' definition='p'/><road id='b' definition='r' after='a'/>");
+    reject_path("<railway id='a' definition='r'/><footpath id='b' definition='p' after='a'/>");
+    reject_path("<junction id='a' definition='r' type='T'/><footpath id='b' definition='p' after='a'/>");
+    reject_path("<footpath id='a' definition='p' after='b'/><footpath id='b' definition='p' after='a'/>");
+    reject_path("<footpath id='p' definition='p' height='10'/>");
+    reject_path("<footpath id='p' definition='p' endHeight='10'/>");
+    reject_path("<footpath id='p' definition='p' type='T'/>");
+    reject_path("<footpath id='p' definition='p' trafficLights='true'/>");
+    reject_path("<footpath id='p' definition='p'/><signal id='s' railway='p' station='0'/>");
+    reject_path("<footpath id='p' definition='p'/><railway id='t' definition='t' yaw='90'/><crossing id='c' road='p' railway='t'/>");
+    reject_path("<road id='r' definition='r'/><footpath id='p' definition='p' yaw='90'/><crossing id='c' road='r' railway='p'/>");
+    assert(parse(R"(<scene><world/><infrastructure>
+        <junction id="a" definition="r" type="T"/>
+        <road id="b" definition="r" after="a"/>
+    </infrastructure></scene>)").segments[1].chain_start==100);
     const RailPreviewCourse left({-50,0,50},100,-90);
     const auto quarter=left.at(25);
     assert(std::abs(quarter.yaw+std::numbers::pi_v<float>/8)<.00001f);

@@ -40,12 +40,15 @@ $RAIL_CLASS_PROFILE MONORAIL
 $FORM_SUPPORT BRIDGE
 $MINIMUM_RADIUS 50
 $BRIDGE_MINIMUM_RADIUS 80
+$MAXIMUM_GRADE 4
+$BRIDGE_MAXIMUM_GRADE 6.25
 $MIN_BRIDGE_HEIGHT 10
 $TRACK_WIDTH 2.4
 $RAIL_CLASS_PROFILE MAGLEV
 $FORM_SUPPORT BRIDGE
 $MINIMUM_RADIUS 70
 $BRIDGE_MINIMUM_RADIUS 90
+$MAXIMUM_GRADE 5.5
 $MIN_BRIDGE_HEIGHT 10
 $TRACK_WIDTH 3.4
 '''
@@ -93,7 +96,7 @@ class SceneEditorAssetsTests(unittest.TestCase):
         ]}))
 
         result = catalogue(self.game)
-        self.assertEqual(list(result), ["road", "railway", "tree"])
+        self.assertEqual(list(result), ["road", "railway", "footpath", "tree"])
         self.assertEqual(result["road"][0].value, asphalt.relative_to(self.game).as_posix())
         self.assertEqual(result["road"][0].width, 5.5)
         self.assertEqual(result["road"][0].parallel_spacing, 6.0)
@@ -111,20 +114,54 @@ class SceneEditorAssetsTests(unittest.TestCase):
         self.assertEqual(mono.min_radius, 80)
         self.assertEqual(mono.parallel_spacing, 4.5)
         self.assertEqual((mono.min_height, mono.max_height), (10, 35))
+        self.assertEqual(mono.max_grade, 6.25)
         maglev_asset = next(asset for asset in result["railway"] if asset.value == maglev.relative_to(self.game).as_posix())
         self.assertEqual(maglev_asset.height, 15)
         self.assertEqual(maglev_asset.width, 6.0)
         self.assertEqual(maglev_asset.min_radius, 90)
         self.assertEqual(maglev_asset.parallel_spacing, 7.25)
         self.assertEqual((maglev_asset.min_height, maglev_asset.max_height), (12, 22))
+        self.assertEqual(maglev_asset.max_grade, 5.5)
         self.assertEqual(result["tree"][0].value, "pine2")
         self.assertEqual(result["tree"][0].label, "Pine 2")
         self.assertFalse(any("tunnel" in item.value for item in result["railway"]))
         self.assertFalse(any(item.label in {"Unsupported", "Other bridge"} for item in result["railway"]))
         self.assertFalse(any(item.label in {"Shrub", "Missing"} for item in result["tree"]))
 
+    def test_explicit_zero_bridge_grade_does_not_fall_back(self):
+        write(self.config / "rails/profiles/rail_classes.ini",
+              RAIL_PROFILE.replace("$BRIDGE_MAXIMUM_GRADE 6.25", "$BRIDGE_MAXIMUM_GRADE 0"))
+        write(self.config / "rail_bridges/custom/rail_bridge_monorail/definition.ini",
+              '$INTERNAL_NAME monorail\n$NAME_STR "Monorail"\n$FORM BRIDGE\n$RAIL_CLASS MONORAIL\n'
+              '$PRIMARY_MODEL primary.nmf\n$PILLAR_MODEL pillar.nmf\n')
+        bridge, = catalogue(self.game)["railway"]
+        self.assertEqual(bridge.max_grade, 0)
+
     def test_missing_installation_returns_empty_lists(self):
-        self.assertEqual(catalogue(self.game), {"road": [], "railway": [], "tree": []})
+        self.assertEqual(catalogue(self.game), {"road": [], "railway": [], "footpath": [], "tree": []})
+
+    def test_footpaths_use_standalone_lane_widths_and_remain_separate(self):
+        footpath = '''$INTERNAL_NAME test_path
+$NAME_STR "Test footpath"
+$WIDTH 30
+$LANE
+$WIDTH 1.25
+$LANE_ADD
+$LANE
+$WIDTH 2.5
+$LANE_ADD
+$PLACEMENT_CLEARANCE 0.75
+'''
+        asphalt = self.config / "footpaths/native/pedestrianway_asplhalt/pedestrianway_asplhalt.ini"
+        write(asphalt, footpath)
+        write(self.config / "footpaths/custom/disabled/definition.ini", "$DISABLED\n" + footpath)
+        write(self.config / "footpaths/custom/no_lanes/definition.ini", footpath.split("$LANE")[0])
+        write(self.config / "roads/test/definition.ini", footpath)
+        result = catalogue(self.game)
+        self.assertEqual(result["road"], [])
+        path, = result["footpath"]
+        self.assertEqual(path.value, asphalt.relative_to(self.game).as_posix())
+        self.assertEqual((path.height, path.width, path.parallel_spacing), (0, 3.75, 4.5))
 
 
 if __name__ == "__main__":

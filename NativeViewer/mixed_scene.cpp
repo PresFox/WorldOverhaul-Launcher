@@ -223,7 +223,8 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
             for(const auto& light:plan.signals)if(light.railway==segment.id)
                 signals.push_back({light.id,light.station,light.red,light.reverse});
             const SceneRailOptions options{signals,segment.curve,segment.chain_start,segment.first_length,
-                                           segment.no_pillars,segment.pillar_stations,&era_assets};
+                                           segment.no_pillars,segment.pillar_stations,&era_assets,
+                                           segment.end_height-segment.height};
             piece=prepare_rail_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},
                                        segment.height?"bridge":"ground",segment.height,
                                        TerrainPreset::Flat,&options);
@@ -233,6 +234,8 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
                             segment.curve!=0?RoadPreviewScene::Curve:RoadPreviewScene::Straight;
             piece=prepare_road_preview(cfg,segment.definition,vfx,media,segment.era,segment.length,{},false,{},
                                        {kind,segment.traffic_lights,segment.green,segment.curve,&era_assets});
+            if(segment.kind==SceneSegmentKind::Footpath && !piece.footpath_scene)
+                throw std::invalid_argument("A footpath needs a definition from config/infrastructure/footpaths.");
         }
         for(const auto& item:piece.accessories)budget.add_model(item.shader_profile);
         for(const auto& layer:piece.layers)budget.add_indices(layer.indices.size());
@@ -259,8 +262,8 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
     for(const auto& s:plan.segments) {
         float shift=0;
         if(s.height&&scene.scene_heightmap()) {
-            // A whole connected elevated line stays level at the first piece's
-            // reference elevation. Ground can rise or fall below the beam.
+            // Both ends of every chained span share the first piece's
+            // terrain datum. The rail planner already applied the slope.
             const auto* anchor=&s;
             while(!anchor->after.empty())
                 anchor=&*std::ranges::find(plan.segments,anchor->after,&SceneSegment::id);
@@ -297,6 +300,7 @@ updater::Json scene_summary(const SceneFile& file,const TerrainScene& scene) {
     result.set("timeOfDay",Json::Number(scene.time_of_day()));
     auto count=[&](auto kind){return std::ranges::count(file.segments,kind,&SceneSegment::kind);};
     result.set("roads",Json::Integer(count(SceneSegmentKind::Road)));
+    result.set("footpaths",Json::Integer(count(SceneSegmentKind::Footpath)));
     result.set("railways",Json::Integer(count(SceneSegmentKind::Railway)));
     result.set("raisedRailways",Json::Integer(std::ranges::count_if(file.segments,[](const auto& s){return s.height>0;})));
     result.set("junctions",Json::Integer(count(SceneSegmentKind::Tee)+count(SceneSegmentKind::Cross)));

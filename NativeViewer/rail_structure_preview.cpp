@@ -99,8 +99,11 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
     request.inputs = inputs;
     request.familyHeightOffsetMeters = rail_class.railBaseHeightMeters + rail_class.railProfileHeightMeters;
     request.course.halfWidthMeters = rail_class.trackWidthMeters * .5f;
+    const auto elevation = [&](float station) {
+        return world_course_height + (scene ? scene->lift(station, length) : 0.f);
+    };
     for (const auto& point:course.samples)
-        request.course.samples.push_back({point.x,world_course_height,point.z});
+        request.course.samples.push_back({point.x,elevation(point.station),point.z});
     if (scene && (scene->no_pillars || !scene->pillar_stations.empty())) {
         // Regenerate consumes exactly the supplied stations, without inventing
         // end supports. Monorail uses separate power towers on open spans.
@@ -122,6 +125,8 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
         end.groundSurfaceY = preview_ground_elevation;
         end.requestedHeightMeters = course_height - request.familyHeightOffsetMeters;
     }
+    if (scene) request.ends[1].requestedHeightMeters =
+        course_height - request.familyHeightOffsetMeters + scene->rise;
     const PreviewTerrain terrain(terrain_preset,result.rail_bridge_terrain);
     const auto plan = sp::PlanStructure(request, {}, terrain);
     if (!plan.valid) {
@@ -130,9 +135,11 @@ void append_bridge(RoadPreviewData& result, const reg::InfrastructureDefinition&
     }
     // A caller must select a valid preview height up front: quietly clamping
     // just the structure would separate its deck from the rails above it.
-    if (std::any_of(plan.deckSamples.begin(), plan.deckSamples.end(), [world_course_height](const auto& p) {
-        return std::abs(p.y - world_course_height) > .001f;
-    })) throw std::runtime_error("Rail bridge preview height is outside the definition's supported range.");
+    if (plan.deckSamples.size()!=course.samples.size())
+        throw std::runtime_error("Rail bridge planner returned an inconsistent sample count.");
+    for (std::size_t i=0; i<course.samples.size(); ++i)
+        if (std::abs(plan.deckSamples[i].y - elevation(course.samples[i].station)) > .001f)
+            throw std::runtime_error("Rail bridge preview height is outside the definition's supported range.");
     const auto records = sr::Build(plan, inputs, {1, rail_class.placementMode == reg::RailPlacementMode::Metro});
     if (!plan.records.empty() && records.empty())
         throw std::runtime_error("Rail bridge record generation failed.");

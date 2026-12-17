@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scene_editor_assets import Asset
 from scene_editor_document import SceneDocument, TREE_LIMIT
 
 
@@ -334,6 +335,66 @@ class SceneDocumentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Segment kind"):
             document.add_segment("junction", "x", 0, 0, 1, 1)
 
+    def test_curved_footpath_pair_keeps_its_family_through_undo_upgrade_and_save(self):
+        document = SceneDocument(self.game)
+        pair = [((-50, 0), (50, 0)), ((-50, 10), (50, 10))]
+        paths = document.add_run("footpath", "asphalt.ini", pair, 35, 0, widths={"asphalt.ini": 3})
+        self.assertEqual([path.tag for path in paths], ["footpath", "footpath"])
+        self.assertTrue(document.undo())
+        self.assertEqual(list(document.segments()), [])
+        self.assertTrue(document.redo())
+        (path, endpoints), _ = document.segments()
+        np.testing.assert_allclose(endpoints, pair[0], atol=1e-5)
+        replacement = Asset("Gravel footpath", "gravel.ini", width=3)
+        with self.assertRaisesRegex(ValueError, "matching the upgrade type"):
+            document.upgrade(path, "road", replacement, {})
+        self.assertTrue(document.upgrade(path, "footpath", replacement, {}))
+        self.assertEqual(path.get("definition"), "gravel.ini")
+        self.assertTrue(document.undo())
+        self.assertEqual(document.root.find("infrastructure/footpath").get("definition"), "asphalt.ini")
+        self.assertTrue(document.redo())
+        scene = self.root / "footpaths.xml"
+        document.save(scene)
+        check = SceneDocument(self.game)
+        check.load(scene)
+        (path, endpoints), _ = check.segments()
+        self.assertEqual((path.tag, path.get("definition"), path.get("curve")), ("footpath", "gravel.ini", "35"))
+        np.testing.assert_allclose(endpoints, pair[0], atol=1e-5)
+
+    def test_footpath_after_follows_only_a_footpath(self):
+        document = SceneDocument(self.game)
+        first = document.add_segment("footpath", "path.ini", -50, 0, 0, 0)
+        with self.assertRaisesRegex(ValueError, "Only railway"):
+            document.add_segment("footpath", "path.ini", 0, 0, 50, 0, height=2)
+        net = document.root.find("infrastructure")
+        next_path = ET.SubElement(net, "footpath", {
+            "id": "next_path", "definition": "path.ini", "after": first.get("id"), "length": "40",
+        })
+        _, (_, endpoints) = document.segments()
+        np.testing.assert_allclose(endpoints, ((0, 0), (40, 0)), atol=1e-5)
+        road = document.add_segment("road", "road.ini", -80, 20, 80, 20)
+        next_path.set("after", road.get("id"))
+        with self.assertRaisesRegex(ValueError, "same segment kind"):
+            list(document.segments())
+
+    def test_footpaths_do_not_generate_road_junctions_or_rail_crossings(self):
+        lanes = {
+            "road": [((-80, 0), (80, 0))],
+            "railway": [((0, -80), (0, 80))],
+            "footpath": [((-65, -80), (65, 80)), ((-80, -10), (80, -10))],
+        }
+        for order in (("footpath", "road", "railway"), ("railway", "footpath", "road"),
+                      ("road", "railway", "footpath")):
+            with self.subTest(order=order):
+                document = SceneDocument(self.game)
+                for kind in order:
+                    document.add_run(kind, f"{kind}.ini", lanes[kind], 0, 0, widths={})
+                crossings = document.root.findall("infrastructure/crossing")
+                self.assertEqual(len(crossings), 1)
+                self.assertEqual(crossings[0].get("road"), document.root.find("infrastructure/road").get("id"))
+                self.assertEqual(crossings[0].get("railway"), document.root.find("infrastructure/railway").get("id"))
+                self.assertIsNone(document.root.find("infrastructure/junction"))
+
     def test_import_heightmap_is_resampled_undoable_and_source_safe(self):
         document = SceneDocument(self.game)
         source = self.root / "import.png"
@@ -430,11 +491,94 @@ class SceneDocumentTests(unittest.TestCase):
 
     def test_no_crossing_on_chained_guideway(self):
         document = SceneDocument(self.game)
-        rail = document.add_segment("railway", "beam.ini", 0, -90, 0, -20, height=10)
+        rail = document.add_segment("railway", "beam.ini", 0, -90, 0, -20, height=10, end_height=14)
         ET.SubElement(document.root.find("infrastructure"), "railway",
                       {"id": "extension", "after": rail.get("id"), "length": "80"})
         document.add_run("road", "road.ini", [((-30, 0), (30, 0))], 0, 0, widths={})
         self.assertIsNone(document.root.find("infrastructure/crossing"))
+
+    def test_guideway_endpoint_heights_round_trip_and_keep_level_xml(self):
+        document = SceneDocument(self.game)
+        rising, falling = document.add_run("railway", "beam.ini", [
+            ((-50, 0), (50, 0)), ((50, 10), (-50, 10)),
+        ], 90, 10, heights=((10, 15), (16, 11)))
+        level = document.add_segment("railway", "beam.ini", -50, 80, 50, 80, height=12, end_height=12)
+        ground = document.add_segment("railway", "rail.ini", -50, 100, 50, 100)
+        self.assertEqual([item.get("endHeight") for item in (rising, falling, level, ground)],
+                         ["15", "11", None, None])
+        self.assertEqual(falling.get("height"), "16")
+        self.assertIsNone(ground.get("height"))
+        path = self.root / "guideways.xml"
+        document.save(path)
+        reopened = SceneDocument(self.game)
+        reopened.load(path)
+        self.assertEqual([item.attrib for item, _ in reopened.segments()],
+                         [item.attrib for item in (rising, falling, level, ground)])
+
+    def test_invalid_endpoint_height_leaves_the_run_and_history_intact(self):
+        document = SceneDocument(self.game)
+        for kind, height, end_height in (("road", 0, 10), ("railway", 0, 12), ("railway", 10, 0),
+                                         ("railway", 10, 100.1), ("railway", 10, float("nan"))):
+            with self.subTest(kind=kind, height=height, end_height=end_height):
+                with self.assertRaisesRegex(ValueError, "End height"):
+                    document.add_run(kind, "beam.ini", [((-50, 0), (50, 0))], 0, height,
+                                     end_height=end_height)
+        pair = [((-50, 0), (50, 0)), ((-50, 10), (50, 10))]
+        for heights in (((10, 12),), ((10, 12), (15, 101)), ((10, 12), (8,))):
+            with self.subTest(heights=heights):
+                with self.assertRaises(ValueError):
+                    document.add_run("railway", "beam.ini", pair, 0, 0, heights=iter(heights))
+        self.assertFalse(document.undo_available)
+        self.assertFalse(document.dirty)
+        self.assertIsNone(document.root.find("infrastructure"))
+
+    def test_only_the_surface_span_gets_a_crossing_with_per_span_heights(self):
+        document = SceneDocument(self.game)
+        document.add_segment("road", "road.ini", -70, 0, 70, 0)
+        _, surface = document.add_run("railway", "rail.ini",
+                                      [((-20, -50), (-20, 50)), ((20, -50), (20, 50))],
+                                      0, 0, heights=((10, 14), (0, None)), widths={})
+        crossing, = document.root.findall("infrastructure/crossing")
+        self.assertEqual(crossing.get("railway"), surface.get("id"))
+
+    def test_sloped_upgrade_checks_both_ends_and_horizontal_arc_grade(self):
+        document = SceneDocument(self.game)
+        rail = document.add_segment("railway", "beam.ini", -30, 0, 30, 0, curve=180,
+                                    height=17, end_height=10)
+        too_high = Asset("Narrow height range", "height.ini", 15, min_height=11, max_grade=8)
+        too_steep = Asset("Low grade limit", "grade.ini", 15, min_height=10, max_grade=7)
+        replacement = Asset("Compatible bridge", "slope.ini", 15, min_height=10, max_grade=8)
+        with self.assertRaisesRegex(ValueError, "at both ends"):
+            document.upgrade(rail, "railway", too_high, {})
+        with self.assertRaisesRegex(ValueError, "grade"):
+            document.upgrade(rail, "railway", too_steep, {})
+        self.assertFalse(document.undo_available)
+        expected = rail.attrib | {"definition": "slope.ini"}
+        self.assertTrue(document.upgrade(rail, "railway", replacement, {}))
+        self.assertEqual(rail.attrib, expected)
+
+    def test_chained_upgrade_uses_each_preceding_end_height(self):
+        document = SceneDocument(self.game)
+        first = document.add_segment("railway", "beam.ini", 0, -90, 0, -20, height=10, end_height=14)
+        infrastructure = document.root.find("infrastructure")
+        ET.SubElement(infrastructure, "railway", {
+            "id": "middle", "after": first.get("id"), "endHeight": "17", "length": "60",
+        })
+        last = ET.SubElement(infrastructure, "railway", {
+            "id": "last", "after": "middle", "length": "60",
+        })
+        narrow_range = Asset("Narrow height range", "height.ini", 15, max_height=16)
+        replacement = Asset("Compatible bridge", "next.ini", 17, min_height=17, max_height=17)
+        with self.assertRaisesRegex(ValueError, "at both ends"):
+            document.upgrade(last, "railway", narrow_range, {})
+        last.set("height", "14")
+        with self.assertRaisesRegex(ValueError, "preceding railway's end height"):
+            document.upgrade(last, "railway", replacement, {})
+        del last.attrib["height"]
+        self.assertFalse(document.undo_available)
+        self.assertTrue(document.upgrade(last, "railway", replacement, {}))
+        self.assertNotIn("height", last.attrib)
+        self.assertNotIn("endHeight", last.attrib)
 
     def test_run_auto_crossings_both_orders_pairs_curves_and_levels(self):
         road_first = SceneDocument(self.game)

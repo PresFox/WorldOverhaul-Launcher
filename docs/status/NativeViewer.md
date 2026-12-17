@@ -1,5 +1,23 @@
 # NativeViewer status
 
+## Scene Editor opening view, footpaths and raised rail (17 December 2026)
+
+The [map editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) saves
+a two-click opening camera with adjustable eye height, aim height and field
+of view. Loading the scene restores that view and leaves the camera free.
+Path draws and upgrades ground footpaths and bicycle paths. Citizen routes
+remain separate. Rail sets start and end heights for new monorail and maglev
+spans, matches station and tower sockets and checks the rail class grade.
+
+The RelWithDebInfo viewer passed four focused native tests and the hidden
+guideway checks. All 122 Scene Editor tests passed. Standalone C3D runs
+using gameDev assets showed seven path types, lamps following bends and a
+124 m monorail climb from 10 to 21.75 m. Moving the camera and reloading
+restored the opening view. The game was running at deployment time. The
+new viewer runs from the Scene Editor shortcut in
+`build/native-viewer/checks/guideway-grade-1217`. The installed gameDev
+viewer is unchanged. No game launch or in-game test.
+
 ## Scene Editor building scale and station tracks (17 December 2026)
 
 The [map editor](../native-viewer-scenes.md#edit-a-scene-on-the-map) shows

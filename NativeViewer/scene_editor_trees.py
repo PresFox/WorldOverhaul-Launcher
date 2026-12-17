@@ -103,7 +103,7 @@ class PlantingGround:
         self.lines = []
         for element, ends in doc.segments():
             line = Track.from_path(element, ends)
-            width = widths.get(element.get("definition")) or (3 if element.tag == "railway" else 9.2)
+            width = widths.get(element.get("definition")) or (9.2 if element.tag == "road" else 3)
             self.lines.append((line, _track_bounds(line), width / 2 + 1.5))
         self.arms = []
         for junction in doc.root.findall("infrastructure/junction"):

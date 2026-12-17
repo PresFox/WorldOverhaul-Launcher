@@ -10,7 +10,7 @@ namespace native_viewer {
 struct ScenePlacement {
     float x{}, z{}, yaw{}; // degrees from +Z towards +X
 };
-enum class SceneSegmentKind { Road, Railway, Tee, Cross };
+enum class SceneSegmentKind { Road, Railway, Tee, Cross, Footpath };
 struct SceneSegment {
     std::string id;
     SceneSegmentKind kind{};
@@ -24,7 +24,9 @@ struct SceneSegment {
     std::string after; // Start at the referenced segment's positive end.
     double chain_start{}; // Metres from the beginning of a connected run.
     float first_length{}; // Preserve the first section's sampling origin.
-    float height{}; // Above terrain. Zero selects ground rail.
+    // Both endpoints are measured above terrain at the first piece's midpoint.
+    float height{}; // Height at the negative end. Zero selects ground rail.
+    float end_height{}; // Height at the positive end. Zero for ground rail.
     bool no_pillars{};
     std::vector<float> pillar_stations; // Signed metres from the segment midpoint.
 };
@@ -81,6 +83,7 @@ struct SceneFile {
     std::vector<SceneVegetation> vegetation;
     std::vector<SceneCamera> cameras;
     std::string default_camera;
+    std::string start_camera; // Static opening view, released to the user on load.
 };
 // XML input only. Resolves identifiers and intersections before loading any media.
 SceneFile read_scene_file(const std::filesystem::path& file,const std::filesystem::path& game);

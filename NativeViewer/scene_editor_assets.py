@@ -20,20 +20,21 @@ class Asset:
     min_height: float = 0.0
     max_height: float = 35.0
     connections: tuple[str, ...] = ("RAIL",)
+    max_grade: float = 0.0
 
 
 _TOKEN = re.compile(r'^\s*\$([A-Z0-9_]+)(?:\s+(.*?))?\s*(?:#.*)?$', re.IGNORECASE)
 _QUOTED = re.compile(r'^"(.*)"\s*$')
 
 
-def _definition(path: Path) -> dict[str, list[str]]:
+def _definition(path: Path, *, standalone_lanes=False) -> dict[str, list[str]]:
     """Read the launcher's line-oriented infrastructure authoring tokens."""
     tokens: dict[str, list[str]] = {}
     try:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return tokens
-    in_layout = False
+    in_layout = standalone_lanes
     in_lane = False
     lane_widths: list[str] = []
     for line in text.splitlines():
@@ -48,7 +49,7 @@ def _definition(path: Path) -> dict[str, list[str]]:
         if key == "ROAD_LAYOUT_START":
             in_layout = True
         elif key == "ROAD_LAYOUT_END":
-            in_layout = False
+            in_layout = standalone_lanes
             in_lane = False
         elif in_layout and key.startswith("LANE") and key != "LANE_ADD":
             in_lane = True
@@ -80,12 +81,10 @@ def _number(value: str) -> float | None:
     return result if math.isfinite(result) and result > 0 else None
 
 
-def _road_width(tokens: dict[str, list[str]]) -> float:
-    """Sum lane widths inside the road layout, ignoring unrelated width tokens."""
+def _lane_width(tokens: dict[str, list[str]]) -> float:
+    """Sum the widths of lanes, ignoring unrelated width tokens."""
     widths = tokens.get("__LANE_WIDTHS__", ())
-    # Definitions without parsed lane widths receive a conservative estimate.
-    width = sum(value for item in widths if (value := _number(item)) is not None)
-    return round(width, 2) if width else 8.0
+    return sum(value for item in widths if (value := _number(item)) is not None)
 
 
 def _nonnegative_number(value: str) -> float | None:
@@ -137,7 +136,8 @@ def _rail_class_profiles(game: Path) -> dict[str, dict[str, object]]:
                 result[current]["forms"].update(value.upper().split())
             elif key == "COMPATIBLE_CONNECTION":
                 result[current]["connections"].extend(value.upper().split())
-            elif key in {"MINIMUM_RADIUS", "BRIDGE_MINIMUM_RADIUS", "MIN_BRIDGE_HEIGHT", "TRACK_WIDTH"}:
+            elif key in {"MINIMUM_RADIUS", "BRIDGE_MINIMUM_RADIUS", "MIN_BRIDGE_HEIGHT", "TRACK_WIDTH",
+                         "MAXIMUM_GRADE", "BRIDGE_MAXIMUM_GRADE"}:
                 result[current][key] = value
     return result
 
@@ -152,7 +152,7 @@ def _ini_assets(game: Path, directory: str, kind: str) -> list[Asset]:
         # rails/profiles/rail_classes.ini defines profiles, not selectable track.
         if kind == "railway" and "profiles" in path.relative_to(base).parts:
             continue
-        tokens = _definition(path)
+        tokens = _definition(path, standalone_lanes=kind == "footpath")
         if not tokens or not _enabled(tokens):
             continue
         form = _one(tokens, "FORM").upper()
@@ -164,13 +164,15 @@ def _ini_assets(game: Path, directory: str, kind: str) -> list[Asset]:
         normalized_path = path.relative_to(base).as_posix().casefold()
         if "tunnel" in normalized_path or "tunnel" in form:
             continue
-        if kind == "road":
-            # Only road-definition files with a usable lane/layout definition
-            # are valid scene segments. Builder recipes and bridge/tunnel sets
-            # live elsewhere and are intentionally not searched.
-            if "ROAD_LAYOUT_START" not in tokens or "ROAD_LAYOUT_END" not in tokens or not tokens.get("__LANE_WIDTHS__"):
+        if kind in {"road", "footpath"}:
+            if kind == "road" and not {"ROAD_LAYOUT_START", "ROAD_LAYOUT_END"} <= tokens.keys():
                 continue
-            width = _road_width(tokens)
+            if not tokens.get("__LANE_WIDTHS__"):
+                continue
+            width = _lane_width(tokens)
+            if kind == "footpath" and not width:
+                continue
+            width = round(width, 2) if width else 8.0
             found.append((relative.casefold(), Asset(_label(display, width), relative, 0.0, width,
                 0.0, _parallel_spacing(width, tokens))))
         else:
@@ -208,13 +210,16 @@ def _ini_assets(game: Path, directory: str, kind: str) -> list[Asset]:
             height = 10.0 if rail_class == "MONORAIL" else 15.0
             width = 4.0 if rail_class == "MONORAIL" else 6.0
             minimum_radius = _number(profile.get("BRIDGE_MINIMUM_RADIUS")) or _number(profile.get("MINIMUM_RADIUS")) or 0.0
+            maximum_grade = _nonnegative_number(profile.get("BRIDGE_MAXIMUM_GRADE"))
+            if maximum_grade is None:
+                maximum_grade = _nonnegative_number(profile.get("MAXIMUM_GRADE")) or 0.0
             minimum_height = _nonnegative_number(_one(tokens, "MIN_HEIGHT", profile.get("MIN_BRIDGE_HEIGHT", "0")))
             maximum_height = _nonnegative_number(_one(tokens, "MAX_END_HEIGHT", "35"))
             if minimum_height is None or maximum_height is None or minimum_height > maximum_height:
                 continue
             found.append((relative.casefold(), Asset(_label(_one(tokens, "NAME_STR"), width), relative,
                 height, width, minimum_radius, _parallel_spacing(width, tokens), minimum_height, maximum_height,
-                tuple(profile["connections"]) or (rail_class,))))
+                tuple(profile["connections"]) or (rail_class,), maximum_grade)))
 
     found.sort(key=lambda pair: (pair[1].label.casefold(), pair[0]))
     return [asset for _, asset in found]
@@ -258,6 +263,7 @@ def catalogue(game: Path) -> dict[str, list[Asset]]:
     game = Path(game)
     roads = _ini_assets(game, "roads", "road")
     rails = _ini_assets(game, "rails", "railway")
+    footpaths = _ini_assets(game, "footpaths", "footpath")
     trees = _trees(game)
 
     def select(items: list[Asset], default: str) -> list[Asset]:
@@ -266,5 +272,6 @@ def catalogue(game: Path) -> dict[str, list[Asset]]:
     return {
         "road": select(roads, "WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"),
         "railway": select(rails, "WorldOverhaul/config/infrastructure/rails/native/rail_concrete/rail_concrete.ini"),
+        "footpath": select(footpaths, "WorldOverhaul/config/infrastructure/footpaths/native/pedestrianway_asplhalt/pedestrianway_asplhalt.ini"),
         "tree": select(trees, "pine2"),
     }

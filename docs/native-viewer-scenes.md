@@ -15,10 +15,13 @@ as a fresh draft. **New** lets you choose another world size.
 | Raise and Lower | Adjust the radius and height per pass. Click or drag over the ground. Hold Shift to reverse the brush. |
 | Level | Place the centre dot at the height you want. Click to flatten the circle, or drag to keep that first height along the stroke. The bottom bar shows the centre height before you click and the locked height as you drag. Roll the wheel to size the brush. **Ctrl + wheel** zooms. **Ctrl+Z** undoes the stroke. |
 | Water | Enter the water level in metres and press **Apply level**. Use **0** for the scene datum. **Remove water** switches the water plane off. |
-| Road and Rail | Choose a definition, click the start, then roll the wheel to bend by 5° per step. Click to build. Keep clicking to extend. Shift aligns a free endpoint to 45° steps. Right-click or Esc ends the run. |
-| Upgrade | Pick **Road** or **Rail**, choose a replacement and click the highlighted section. Zoom in to target one track of a pair. Road mode also works on junctions. |
+| Road, Rail and Path | Choose a definition, click the start, then roll the wheel to bend by 5° per step. Click to build. Keep clicking to extend. Shift aligns a free endpoint to 45° steps. Right-click or Esc ends the run. |
+| Path | Choose a ground footpath or bicycle path. Lit paths place lamps along the bend. Paths snap to other paths and create no automatic junctions or crossings. |
+| Raised rail | Choose monorail or maglev. Set **Start** and **End** beam heights before placing the span. Snapping to a station, tower or existing beam sets the matching height. The bottom bar shows the grade. |
+| Camera | Click the camera position, then the point to look at. Change either height or the field of view with **Apply settings**. Press **F5** to see the opening view. **Clear start** restores the previous camera behaviour. |
+| Upgrade | Pick **Road**, **Rail** or **Footpath**, choose a replacement and click the highlighted section. Zoom in to target one track of a pair. Road mode also works on junctions. |
 | Road junctions | Draw into another road for a **T** or across it for an **X**. Click the round **T** or **X** marker to set the traffic lights. |
-| Parallel pair | Enable this under Road or Rail and set the distance between centrelines. Draw down the middle. To continue, move the pointer to set the length and roll the wheel to steer. Both lines join the last pair. Finish the run to change the spacing. |
+| Parallel pair | Enable this under Road, Rail or Path and set the distance between centrelines. Draw down the middle. To continue, move the pointer to set the length and roll the wheel to steer. Both lines join the last pair. Finish the run to change the spacing. |
 | Buildings | Search by name, source or Workshop ID. Select a result to see its picture and dimensions, or browse to a `renderconfig.ini`. Roll the wheel to rotate in 15° steps or use the slider. Click to place the building. |
 | Station tracks | Choose **Rail**, leave **Snap ends** on and click a station dot to start or finish. Click two opposite dots on the same station to lay a through track. |
 | Signals | Choose red or green. Hover over the track to check the train direction arrow. Reverse the direction to serve the opposite approach. Click to place the signal. Zoom in to choose between tracks. |
@@ -38,7 +41,7 @@ stroke or reopening a save keeps exactly the same arrangement.
 - **Line** previews a row between the first click and the pointer. Set
   the spacing in metres, click the end and keep clicking to extend.
   Hold **Shift** to snap to 45° steps. Right-click or **Esc** finishes.
-- Both skip water, roads, tracks and nearby trunks. They also leave 6 m
+- Both skip water, roads, paths, tracks and nearby trunks. They also leave 6 m
   around building origins. Check the edges of larger buildings yourself.
   **Single** places a tree at the chosen point or draws a freehand row
   when dragged. **Ctrl+Z** removes one stroke or line section.
@@ -76,7 +79,7 @@ to the height. A question mark means the model geometry could not be read.
 
 An upgrade keeps the section's position, bend, ID, era and connections.
 The editor checks curve radius and crossing clearance. A raised guideway
-needs a replacement that supports its existing height. Use **Ctrl+Z** to
+needs a replacement that supports both heights and the grade. Use **Ctrl+Z** to
 undo the last replacement.
 
 Water fills every depression below the chosen level. At exactly 0 m the
@@ -119,7 +122,9 @@ or rotating a building. Drag with the middle button to pan. **Fit**
 returns to the whole map. Ctrl+Z and Ctrl+Y undo and redo one stroke at a time.
 **Preview in 3D** or F5 sends a temporary copy to NativeViewer. Use it again
 to refresh the same window. Zoom in on the map before previewing to frame
-a smaller area. An authored scene camera takes priority.
+a smaller area. A saved opening view takes priority, followed by any scripted
+camera. The camera and target heights are measured above terrain when you
+place them. Later terrain edits leave their world positions unchanged.
 
 **Save** writes an XML scene and a 16-bit PNG beside it. Keep the pair
 together. The editor uses a 513 × 513 elevation grid and resamples imported
@@ -159,10 +164,10 @@ at engine Y = 10. Values run from −500 to 500. The range must span at least
 1 mm. In this example the terrain runs from Y = 8 to 26 m and water is at
 Y = 10.35 m. Omit `waterLevel` for dry ground.
 
-Roads, ground rails and their routes follow the terrain. Buildings use
+Roads, footpaths, ground rails and their routes follow the terrain. Buildings use
 the height at their origin. Individual trees plant exactly where placed.
-Scattered trees and grass avoid submerged ground. Raised rail chains keep
-a level deck relative to terrain at the first piece's midpoint. Supports
+Scattered trees and grass avoid submerged ground. Raised rail chains measure
+all beam heights from terrain at the first piece's midpoint. Supports
 extend down to local ground. A buried support produces an error. Check
 steep grades, clearances and building foundations in 3D.
 
@@ -290,6 +295,7 @@ with `yaw` in degrees from +Z towards +X. Position and yaw default to zero.
 | Item | How to place it |
 | --- | --- |
 | `road`, `railway` | Use `definition` for the road, ground rail or raised guideway INI. Each segment has its own `era` and `length` (1–1,000 m, default 100). Position it by midpoint and heading or use `after`. Add `curve` or `radius` for a bend. |
+| `footpath` | Use a ground footpath INI and the same placement attributes as a road. Chain with `after` to another path. Paths are scenery. Citizen walks are authored separately. |
 | `junction` | Set `type="T"` or `type="X"` and give one road definition for all arms. Length is the full through span, at least 40 m. Each arm ends half that length from the centre. The T's side arm points towards local −X. |
 | `crossing` | Reference a `road` and ground `railway` by ID. The viewer fits the pavement to the running rails and positions the barriers outside the tracks. Use `set` for a crossing catalogue ID or omit it for the installed selection. `closed="true"` lowers the barriers, flashes the lamps and stops road traffic. |
 | `signal` | Reference a `railway` ID. Set `station` in metres from the midpoint along the track, negative towards the start. Use `aspect="red"` (default) or `green`. Set `reverse="true"` for traffic running towards the start. |
@@ -317,7 +323,13 @@ continues in the same direction before bending the other way.
       after="road_in" length="140" curve="-65"/>
 ```
 
-The same attributes work on `railway`.
+The same attributes work on `railway` and `footpath`. For example, this
+brick path has lamps along its curve.
+
+```xml
+<footpath id="walk" length="120" curve="-50"
+          definition="WorldOverhaul/config/infrastructure/footpaths/native/pedestrianway_brick_lamps/pedestrianway_brick_lamps.ini"/>
+```
 
 - `length` measures distance along the centreline. The point at `x`, `z`
   is halfway along that line. Its tangent there has heading `yaw`.
@@ -363,7 +375,7 @@ python .\NativeViewer\render_film.py --game-root D:\projects\_WODEV\gameDev `
 In `infrastructure`, use the installed bridge INIs with ordinary `railway` elements.
 
 ```xml
-<railway id="mono" height="10" x="-3" length="160"
+<railway id="mono" height="10" endHeight="21.75" x="-3" length="160"
          definition="WorldOverhaul/config/infrastructure/rail_bridges/custom/rail_bridge_monorail/rail_bridge_monorail.ini">
   <pillar station="-60"/>
   <pillar station="60"/>
@@ -376,9 +388,14 @@ In `infrastructure`, use the installed bridge INIs with ordinary `railway` eleme
          definition="WorldOverhaul/config/infrastructure/rail_bridges/custom/rail_bridge_maglev_basic/rail_bridge_maglev_basic.ini"/>
 ```
 
-- `height` measures metres from the first segment's midpoint terrain to the beam top. Both installed
-  definitions accept 10–35 m. The first section needs a height. Each `after`
-  inherits it. A chain stays level throughout. Omit height on ground track.
+- `height` sets the starting beam top in metres above terrain at the first
+  segment's midpoint. `endHeight` sets the other end against the same datum.
+  Omit it for a level beam. Each `after` inherits the previous end height.
+  Omit both on ground track. Both installed guideways accept 10–35 m.
+- The maximum grade comes from the rail class, currently 12% for monorail
+  and 4% for maglev. Divide the absolute rise by the centreline length.
+  A monorail climb from 10 to 21.75 m needs at least 97.92 m of track.
+  On parallel bends the shorter track needs to fit the grade too.
 - Scripted trains follow the rail class's model origin. In `traffic[].position.y`
   the 10 m terrain datum is already included. The P30 at a 10 m beam height
   reads 18.66 m, and the Transrapid at a 15 m beam height reads 24.44 m.
@@ -475,6 +492,18 @@ rates use 0.6 and 0.9 for trains, 2 and 3 for road vehicles. Use `speedKmh`
 for the target speed. The solver limits speed to leave stopping room.
 
 ## Direct the camera
+
+For a free opening view, set `start` to a camera with a single fixed key
+and no vehicle target. It takes priority over `active` on load, then lets
+you move freely. Scripted shots remain selectable with `setSceneCamera`.
+
+```xml
+<cameras start="entrance">
+  <camera id="entrance">
+    <key time="0" x="108" y="38" z="-36" lookX="0" lookY="23" lookZ="-12" fov="51"/>
+  </camera>
+</cameras>
+```
 
 Place `cameras` alongside `world`. The first camera runs by default, or
 set `active` to a camera ID. Times are seconds from the start of playback.

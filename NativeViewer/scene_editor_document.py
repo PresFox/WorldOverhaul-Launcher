@@ -145,6 +145,17 @@ class SceneDocument:
         maximum = self._xml_number(world, "maxHeight", 100.0)
         if abs(self._xml_number(world, "waterLevel", 0.0)) > _HEIGHT_LIMIT:
             raise ValueError("Water elevation must be within -500..500 metres")
+        cameras = root.find("cameras")
+        if cameras is not None and cameras.get("start"):
+            shot = next((c for c in cameras.findall("camera") if c.get("id") == cameras.get("start")), None)
+            if shot is None or shot.get("target") or len(shot.findall("key")) != 1:
+                raise ValueError("The start camera needs one fixed key and no vehicle target.")
+            key = shot.find("key")
+            for name in ("x", "y", "z", "lookX", "lookY", "lookZ"):
+                if name not in key.attrib or abs(self._xml_number(key, name, 0)) > 10000:
+                    raise ValueError(f"Invalid start camera coordinate {name}.")
+            if not 5 <= self._xml_number(key, "fov", 45) <= 120:
+                raise ValueError("Field of view must be 5–120 degrees.")
         if not (-_HEIGHT_LIMIT <= minimum < maximum <= _HEIGHT_LIMIT) or maximum - minimum < .001:
             raise ValueError("Heightmap range must be within -500..500 metres and span at least 1 mm")
         heights = np.zeros((_SAMPLES, _SAMPLES), dtype=np.float32)
@@ -346,6 +357,58 @@ class SceneDocument:
         self._edited()
         return element
 
+    def start_camera(self):
+        cameras = self.root.find("cameras")
+        if cameras is not None and cameras.get("start"):
+            return next((camera for camera in cameras.findall("camera")
+                         if camera.get("id") == cameras.get("start")), None)
+
+    def set_camera_start(self, eye, aim, height, look_height, fov):
+        """Store a one-shot view, leaving the active scripted shot intact."""
+        x, z, u, v = (_number(n, "Camera coordinate") for n in (*eye, *aim))
+        height = _number(height, "Camera height")
+        look_height = _number(look_height, "Target height")
+        fov = _number(fov, "Field of view")
+        if not .1 <= height <= 1000 or not 0 <= look_height <= 1000:
+            raise ValueError("Camera height must be 0.1–1000 m and target height 0–1000 m.")
+        if not 5 <= fov <= 120:
+            raise ValueError("Field of view must be 5–120 degrees.")
+        if math.hypot(u-x, v-z) < .01:
+            raise ValueError("Click a different point to aim the camera.")
+        values = {"time": "0", "x": self._fmt(x), "y": self._fmt(10 + self.height_at(x, z) + height),
+                  "z": self._fmt(z), "lookX": self._fmt(u), "lookZ": self._fmt(v),
+                  "lookY": self._fmt(10 + self.height_at(u, v) + look_height), "fov": self._fmt(fov)}
+        cameras = self.root.find("cameras")
+        current = self.start_camera()
+        if current is None or not current.get("id").startswith("map_start_") or cameras.get("active") == current.get("id"):
+            if self._identified_item_count() >= _ITEM_LIMIT:
+                raise ValueError(f"Scene supports at most {_ITEM_LIMIT} identified items.")
+            current = None
+        self.checkpoint()
+        if cameras is None:
+            cameras = ET.SubElement(self.root, "cameras")
+        if current is None:
+            name = f"map_start_{self._next_id('map_start')}"
+            current = ET.SubElement(cameras, "camera", id=name)
+            cameras.set("start", name)
+        else:
+            current.remove(current.find("key"))
+        ET.SubElement(current, "key", values)
+        self._edited()
+
+    def remove_camera_start(self):
+        camera = self.start_camera()
+        if camera is None:
+            return
+        self.checkpoint()
+        cameras = self.root.find("cameras")
+        cameras.attrib.pop("start")
+        if camera.get("id").startswith("map_start_") and cameras.get("active") != camera.get("id"):
+            cameras.remove(camera)
+        if not len(cameras) and not cameras.attrib:
+            self.root.remove(cameras)
+        self._edited()
+
     def building_config(self, element: ET.Element) -> str:
         """Resolve local render configs beside the XML, as NativeViewer does."""
         value = element.get("renderConfig", "")
@@ -475,16 +538,22 @@ class SceneDocument:
         return total
 
     def add_segment(self, kind: str, definition: str, x1: float, z1: float, x2: float, z2: float,
-                    curve: float = 0, height: float = 0) -> ET.Element:
-        return self.add_run(kind, definition, [((x1, z1), (x2, z2))], curve, height, checkpoint=False)[0]
+                    curve: float = 0, height: float = 0, *, end_height: float | None = None) -> ET.Element:
+        return self.add_run(kind, definition, [((x1, z1), (x2, z2))], curve, height,
+                            checkpoint=False, end_height=end_height)[0]
 
-    def add_run(self, kind, definition, segments, curve, height, *, checkpoint=True, widths=None):
-        """Validate both sides before changing the document or its undo history."""
+    def add_run(self, kind, definition, segments, curve, height, *, checkpoint=True, widths=None,
+                end_height=None, heights=None):
+        """Add segments with endpoint heights measured above their respective arc midpoints.
+
+        A sequence of (start, end) height pairs overrides the common heights.
+        """
         if kind == "road" and widths is not None and (self.root.find("infrastructure/road") is not None
                                                      or self.root.find("infrastructure/junction") is not None):
             from scene_editor_junctions import find_joins, fit_join
             draft = self._road_draft()
-            added = draft._add_lines(kind, definition, segments, curve, height, checkpoint=False, widths=widths)
+            added = draft._add_lines(kind, definition, segments, curve, height, checkpoint=False,
+                                     widths=widths, end_height=end_height, heights=heights)
             changed = {element.get("id") for element in added}
             joins = []
             # Re-evaluate the remaining stroke after each split. The next
@@ -497,7 +566,8 @@ class SceneDocument:
                 joins.append(fit_join(draft, widths, plan, changed, plans))
             self._accept_roads(draft, checkpoint)
             return [e for e in self.root.findall("infrastructure/road") if e.get("id") in changed] + joins
-        return self._add_lines(kind, definition, segments, curve, height, checkpoint=checkpoint, widths=widths)
+        return self._add_lines(kind, definition, segments, curve, height, checkpoint=checkpoint,
+                               widths=widths, end_height=end_height, heights=heights)
 
     def _road_draft(self):
         # Terrain is unchanged. Stage the XML separately so a rejected
@@ -548,61 +618,82 @@ class SceneDocument:
         """Change one infrastructure definition, retaining its placement and references."""
         from scene_editor_map import sweep
 
-        tags = {"road": ("road", "junction"), "railway": ("railway",)}.get(kind, ())
+        tags = {"road": ("road", "junction"), "railway": ("railway",), "footpath": ("footpath",)}.get(kind, ())
         infrastructure = self.root.find("infrastructure")
         if infrastructure is None or element not in infrastructure or element.tag not in tags:
-            raise ValueError("Select a road, junction or railway matching the upgrade type.")
+            raise ValueError("Select a road, junction, railway or footpath matching the upgrade type.")
         if not asset.value.strip():
             raise ValueError("A game-relative segment definition is required.")
         previous = element.get("definition", "")
         if PureWindowsPath(previous) == PureWindowsPath(asset.value):
             return False
 
+        length = None
         if kind == "railway":
-            height = self._railway_height(element, infrastructure)
+            rails = {rail.get("id"): rail for rail in infrastructure.findall("railway") if rail.get("id")}
+            height, end_height = self._railway_heights(element, rails)
             if (height > 0) != (asset.height > 0):
                 form = "raised guideway" if height else "surface railway"
                 raise ValueError(f"Choose a {form} type for this element.")
-            if height and not asset.min_height <= height <= asset.max_height:
-                raise ValueError(f"This guideway requires a height of {asset.min_height:g}–{asset.max_height:g} m.")
+            if height:
+                if any(not asset.min_height <= h <= asset.max_height for h in (height, end_height)):
+                    raise ValueError(f"This guideway requires a height of {asset.min_height:g}–{asset.max_height:g} m at both ends.")
+                length = _number(element.get("length", "100"), "Segment length")
+                if not 1 <= length <= 1000:
+                    raise ValueError("Segment length must be between 1 and 1000 metres")
+                # The XML coordinates and lengths are rounded for the viewer.
+                if abs(end_height - height) > length * asset.max_grade / 100 + 1e-4:
+                    raise ValueError(f"This guideway requires a grade of at most {asset.max_grade:g}%.")
         elif asset.height:
-            raise ValueError("Choose a road type for this element.")
+            raise ValueError(f"Choose a {kind} type for this element.")
 
         minimum = max(asset.min_radius, asset.width / 2)
         turn = _number(sweep(element), "Curve")
         if turn:
-            length = _number(element.get("length", "100"), "Segment length")
+            if length is None:
+                length = _number(element.get("length", "100"), "Segment length")
             if length / abs(math.radians(turn)) + .001 < minimum:
                 raise ValueError(f"This type needs a curve radius of at least {minimum:g} m.")
-        self._check_upgrade_crossings(element, kind, asset, widths, infrastructure)
+        if kind in {"road", "railway"}:
+            self._check_upgrade_crossings(element, kind, asset, widths, infrastructure)
         self.checkpoint()
         element.set("definition", asset.value)
         self._edited()
         return True
 
     @staticmethod
-    def _railway_height(element: ET.Element, infrastructure: ET.Element) -> float:
-        # Native chains inherit the root height and cannot change it at a joint.
-        rails = {rail.get("id"): rail for rail in infrastructure.findall("railway")}
+    def _railway_heights(element: ET.Element, rails: dict[str, ET.Element]) -> tuple[float, float]:
+        # A chain shares the terrain datum at the first piece's midpoint.
+        # An omitted start inherits the preceding end, and an omitted end stays level.
+        chain = []
         visited = set()
-        authored = set()
         while element not in visited:
             visited.add(element)
+            chain.append(element)
+            after = element.get("after")
+            if not after:
+                break
+            if after not in rails:
+                raise ValueError(f"Cannot find the preceding railway {after}.")
+            element = rails[after]
+        else:
+            raise ValueError("Circular railway connection.")
+
+        end_height = 0.0
+        for element in reversed(chain):
+            height = end_height
             if "height" in element.attrib:
                 height = _number(element.get("height"), "Railway height")
                 if not 1 <= height <= 100:
                     raise ValueError("Raised railway height must be between 1 and 100 m.")
-                authored.add(height)
-            after = element.get("after")
-            if not after:
-                height = _number(element.get("height", "0"), "Railway height")
-                if authored - {height}:
-                    raise ValueError("A chained railway must keep the same height as its predecessor.")
-                return height
-            if after not in rails:
-                raise ValueError(f"Cannot find the preceding railway {after}.")
-            element = rails[after]
-        raise ValueError("Circular railway connection.")
+                if element.get("after") and np.float32(height) != np.float32(end_height):
+                    raise ValueError("A chained railway must start at the preceding railway's end height.")
+            end_height = height
+            if "endHeight" in element.attrib:
+                end_height = _number(element.get("endHeight"), "Railway end height")
+                if not height or not 1 <= end_height <= 100:
+                    raise ValueError("End height requires a raised railway and must be between 1 and 100 m.")
+        return height, end_height
 
     def _check_upgrade_crossings(self, element, kind, asset, widths, infrastructure):
         from scene_editor_map import Track, crossing_point
@@ -634,12 +725,25 @@ class SceneDocument:
             if crossing_point(road[1], rail[1], road_width, rail_width) is None:
                 raise ValueError(f"Crossing {crossing.get('id', '')} needs more clearance for {asset.label}.")
 
-    def _add_lines(self, kind, definition, segments, curve, height, *, checkpoint, widths):
+    def _add_lines(self, kind, definition, segments, curve, height, *, checkpoint, widths,
+                   end_height=None, heights=None):
         segments = tuple(segments)
         if not segments:
             raise ValueError("A run needs at least one segment")
-        rows = [self._segment_attributes(kind, definition, *start, *end, curve, height)
-                for start, end in segments]
+        if heights is None:
+            heights = ((height, end_height),) * len(segments)
+        else:
+            heights = tuple(heights)
+            if len(heights) != len(segments):
+                raise ValueError("Provide one pair of endpoint heights for each segment")
+        rows = []
+        for (start, end), pair in zip(segments, heights):
+            try:
+                start_height, finish_height = pair
+            except (TypeError, ValueError) as error:
+                raise ValueError("Each segment needs a start height and an end height") from error
+            rows.append(self._segment_attributes(kind, definition, *start, *end, curve,
+                                                 start_height, end_height=finish_height))
         identified = self._identifiers()
         next_segment_id = self._segment_id
         planned = []
@@ -652,28 +756,28 @@ class SceneDocument:
             next_segment_id += 1
 
         new_crossings = []
-        if widths is not None and not height:
-            # Segments in one run all have the same kind and fresh IDs. Test
-            # each against existing opposite-kind lines before the checkpoint.
+        surface = [(element, ends) for element, ends in zip(planned, segments)
+                   if "height" not in element.attrib]
+        if kind in {"road", "railway"} and widths is not None and surface:
+            # Test surface segments against existing opposite-kind lines before the checkpoint.
             from scene_editor_map import Track, crossing_point
             existing = {element.get("id"): (element, ends) for element, ends in self.segments()
                         if element.get("id")}
+            rails = {identifier: element for identifier, (element, _) in existing.items()
+                     if element.tag == "railway"}
 
             def line(element, ends):
                 width = widths.get(element.get("definition")) or (3 if element.tag == "railway" else 9.2)
                 return Track.from_path(element, ends), width
 
+            opposing_kind = "railway" if kind == "road" else "road"
             for other, ends in existing.values():
-                if other.tag == kind:
+                if other.tag != opposing_kind:
                     continue
-                # A railway chained with "after" inherits the first height.
-                parent = other
-                while parent.get("after") in existing and "height" not in parent.attrib:
-                    parent = existing[parent.get("after")][0]
-                if float(parent.get("height", 0)):
+                if other.tag == "railway" and self._railway_heights(other, rails)[0]:
                     continue
                 old_line = line(other, ends)
-                for element, new_ends in zip(planned, segments):
+                for element, new_ends in surface:
                     new_line = line(element, new_ends)
                     road, rail = (new_line, old_line) if kind == "road" else (old_line, new_line)
                     if crossing_point(road[0], rail[0], road[1], rail[1]) is not None:
@@ -702,17 +806,21 @@ class SceneDocument:
         self._edited()
         return planned
 
-    def _segment_attributes(self, kind, definition, x1, z1, x2, z2, curve, height):
-        if kind not in {"road", "railway"}:
-            raise ValueError("Segment kind must be 'road' or 'railway'")
+    def _segment_attributes(self, kind, definition, x1, z1, x2, z2, curve, height, *, end_height=None):
+        if kind not in {"road", "railway", "footpath"}:
+            raise ValueError("Segment kind must be 'road', 'railway' or 'footpath'")
         if not definition or not definition.strip():
             raise ValueError("A game-relative segment definition is required")
         x1, z1, x2, z2 = (_number(v, "Endpoint coordinate") for v in (x1, z1, x2, z2))
         curve, height = _number(curve, "Curve"), _number(height, "Height")
-        if height < 0 or height > 100 or (kind == "road" and height != 0):
+        if height < 0 or height > 100 or (kind != "railway" and height != 0):
             raise ValueError("Only railway segments may have a positive raised height")
         if kind == "railway" and height not in (0,) and height < 1:
             raise ValueError("Raised railway height must be at least one metre")
+        if end_height is not None:
+            end_height = _number(end_height, "End height")
+            if end_height != height and (not height or not 1 <= end_height <= 100):
+                raise ValueError("End height requires a raised railway and must be between 1 and 100 m.")
         if abs(curve) > 180:
             raise ValueError("Curve must be between -180 and 180 degrees")
         dx, dz = x2 - x1, z2 - z1
@@ -765,6 +873,8 @@ class SceneDocument:
             attributes["curve"] = self._fmt(curve)
         if kind == "railway" and height:
             attributes["height"] = self._fmt(height)
+            if end_height is not None and self._fmt(end_height) != attributes["height"]:
+                attributes["endHeight"] = self._fmt(end_height)
         return attributes
 
     def remove(self, element: ET.Element, *, checkpoint=False) -> None:
@@ -795,7 +905,7 @@ class SceneDocument:
 
     def segments(self):
         elements = [element for element in self.root.findall("./infrastructure/*")
-                    if element.tag in {"road", "railway"}]
+                    if element.tag in {"road", "railway", "footpath"}]
         by_id = {element.get("id"): element for element in elements + self.root.findall("./infrastructure/junction")
                  if element.get("id")}
         resolved: dict[int, tuple[float, float, float, float, float]] = {}
@@ -827,7 +937,8 @@ class SceneDocument:
                     previous = by_id.get(after)
                     if previous is None:
                         raise ValueError(f"Segment {element.get('id', '')} refers to missing segment {after}")
-                    if (previous.tag == "railway") != (element.tag == "railway"):
+                    previous_kind = "road" if previous.tag == "junction" else previous.tag
+                    if previous_kind != element.tag:
                         raise ValueError(f"Segment {element.get('id', '')} must follow the same segment kind")
                     px, pz, pyaw, plen, pcurve = geometry(previous)
                     ppoints = endpoints(px, pz, pyaw, plen, pcurve)

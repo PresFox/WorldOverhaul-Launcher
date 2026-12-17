@@ -23,6 +23,7 @@ class SceneEditorTest(unittest.TestCase):
         self.app = Editor(self.root, Path(self.temp.name), None)
         self.app.assets = {"tree": [Asset("Pine", "pine2")],
                            "road": [Asset("Road", "road.ini", width=8, parallel_spacing=8.5)],
+                           "footpath": [Asset("Brick", "brick.ini", width=3), Asset("Mud", "mud.ini", width=3)],
                            "railway": [Asset("Track", "rail.ini", width=3, min_radius=40, parallel_spacing=3.5)]}
         self.app.widths = {"road.ini": 8, "rail.ini": 3}
         self.app.view = View(300, 900, 650)
@@ -36,6 +37,83 @@ class SceneEditorTest(unittest.TestCase):
     def point(self, x, z, shift=False):
         u, v = self.app.view.screen(x, z)
         return SimpleNamespace(x=u, y=v, state=int(shift))
+
+    def test_footpath_curves_upgrade_and_erase(self):
+        app = self.app
+        app.doc.add_segment("railway", "rail.ini", 0, -80, 0, 80)
+        app.select("footpath")
+        app.press(self.point(-60, 0))
+        end = self.point(60, 0)
+        end.delta = 120 * 6
+        app.wheel(end)
+        app.press(end)
+        app.cancel()
+        self.assertEqual(len(app.footpaths), 1)
+        self.assertEqual(len(app.tracks), 1)
+        self.assertFalse(app.roads)
+        self.assertFalse(app.crossing_markers)
+        self.assertIn("Paths 1", app.summary["text"])
+        segment = app.doc.root.find("infrastructure/footpath")
+        self.assertEqual(segment.get("curve"), "30")
+        middle = self.point(*app.footpaths[segment.get("id")].at(0)[:2])
+        app.select("upgrade")
+        self.assertEqual(app.upgrade_kind, "footpath")
+        app.upgrade_picker.current(1)
+        app.choose_upgrade()
+        app.press(middle)
+        self.assertEqual(segment.get("definition"), "mud.ini")
+        app.select("erase")
+        app.press(middle)
+        self.assertFalse(app.footpaths)
+        self.assertEqual(len(app.tracks), 1)
+        app.history()
+        self.assertEqual(len(app.footpaths), 1)
+
+    def test_start_camera_place_adjust_save_clear_preserves_film(self):
+        import xml.etree.ElementTree as ET
+        app = self.app
+        shots = ET.SubElement(app.doc.root, "cameras", active="film")
+        film = ET.SubElement(shots, "camera", id="film")
+        ET.SubElement(film, "key", time="0", x="0", y="13", z="-20", lookX="0", lookY="11", lookZ="0")
+        ET.SubElement(film, "key", time="4", x="20")
+        before = ET.tostring(shots)
+        app.doc.heights.fill(2)
+        app.select("camera")
+        app.press(self.point(-40, 30))
+        app.cancel()
+        self.assertIsNone(app.doc.start_camera())
+        app.press(self.point(-40, 30))
+        app.press(self.point(-40, 30))
+        self.assertFalse(app.doc.undo_available)
+        app.hover(self.point(5, 6))
+        app.press(self.point(5, 6))
+        self.assertTrue(app.canvas.find_withtag("camera"))
+        start = app.doc.start_camera()
+        self.assertEqual(start.find("key").get("y"), "24")
+        self.assertEqual(start.find("key").get("lookY"), "14")
+        self.assertEqual(shots.get("active"), "film")
+        app.camera_tool.fields[2].set("40")
+        app.camera_tool.apply.invoke()
+        self.assertEqual(len(shots.findall("camera")), 2)
+        self.assertEqual(start.find("key").get("fov"), "40")
+        path = Path(self.temp.name) / "camera.xml"
+        app.doc.save(path)
+        app.doc.load(path)
+        app.select("camera")
+        self.assertEqual(app.camera_tool.fields[2].get(), "40")
+        stage, override = app.draft()
+        try:
+            self.assertIsNone(override)
+            self.assertEqual(ET.parse(Path(stage.name)/"preview.xml").find("cameras").get("start"), start.get("id"))
+        finally:
+            stage.cleanup()
+        app.camera_tool.remove.invoke()
+        self.assertIsNone(app.doc.start_camera())
+        self.assertEqual(ET.tostring(app.doc.root.find("cameras")), before)
+        app.history()
+        self.assertIsNotNone(app.doc.start_camera())
+        app.history(True)
+        self.assertIsNone(app.doc.start_camera())
 
     def test_level_locks_first_height_across_drag_release_and_resamples_next_stroke(self):
         app = self.app
@@ -302,7 +380,7 @@ class SceneEditorTest(unittest.TestCase):
         app.doc.add_building(str(self.station("MONORAIL", 12)), 0, 0, y=1)
         app.select("railway")
         self.assertFalse(app.sockets)
-        app.assets["railway"].append(Asset("Beam", "beam.ini", 10, 4, 50, 5, 10, 35, ("MONORAIL",)))
+        app.assets["railway"].append(Asset("Beam", "beam.ini", 10, 4, 50, 5, 10, 35, ("MONORAIL",), 12))
         app.choose_asset(1)
         self.assertEqual(len(app.sockets), 4)
         app.press(self.point(-10, 2))
@@ -310,14 +388,94 @@ class SceneEditorTest(unittest.TestCase):
         beam, _ = next(paths(app.doc))
         self.assertEqual(float(beam.get("height")), 13)
         self.assertEqual(beam.get("pillars"), "none")
-        # A free run at 10 m cannot suddenly jump to 13 m on its last span.
+        # A free run at 10 m climbs to the 13 m platform over its last span.
+        app.beam_start.set("10")
+        app.beam_end.set("10")
         app.press(self.point(-100, 2))
         app.press(self.point(-60, 2))
         app.hover(self.point(-10, 2))
-        self.assertIn("same elevation", app.position["text"])
+        self.assertIn("+6.00%", app.position["text"])
         app.press(self.point(-10, 2))
-        self.assertIn("same elevation", app.message["text"])
-        self.assertEqual(len(list(paths(app.doc))), 2)
+        self.assertIsNone(app.anchor)
+        approach, _ = list(paths(app.doc))[-1]
+        self.assertEqual((approach.get("height"), approach.get("endHeight")), ("10", "13"))
+
+    def test_sloped_beam_matches_tower_and_checks_short_approach(self):
+        app = self.app
+        config = str(self.station("MONORAIL", 10))
+        app.doc.add_building(config, -70, 0)
+        app.doc.add_building(config, 70, 0, y=11.75)
+        app.assets["railway"].append(Asset("Beam", "beam.ini", 10, 4, 50, 5, 10, 35, ("MONORAIL",), 12))
+        app.select("railway")
+        self.assertFalse(app.beam_panel.winfo_manager())
+        app.choose_asset(1)
+        self.assertEqual(app.beam_panel.winfo_manager(), "pack")
+        app.press(self.point(-60, 2))
+        self.assertTrue(app.start_box.instate(["disabled"]))
+        app.beam_end.set("21,75")
+        app.press(self.point(35, 2))
+        self.assertIn("97.92 m", app.message["text"])
+        self.assertFalse(list(paths(app.doc)))
+        app.beam_end.set("10")
+        app.hover(self.point(60, 2))
+        self.assertIn("21.75 m", app.position["text"])
+        self.assertEqual(app.end_box.get(), "21.75")
+        app.leave_canvas(None)
+        self.assertEqual(app.end_box.get(), "10")
+        app.press(self.point(60, 2))
+        self.assertIsNone(app.anchor)
+        beam, _ = next(paths(app.doc))
+        self.assertEqual((beam.get("height"), beam.get("endHeight")), ("10", "21.75"))
+        app.history()
+        self.assertFalse(list(paths(app.doc)))
+        app.history(True)
+        app.choose_asset(0)
+        self.assertFalse(app.beam_panel.winfo_manager())
+
+    def test_manual_beam_grade_and_saved_endpoints(self):
+        app = self.app
+        app.assets["railway"].append(Asset("Beam", "beam.ini", 10, 4, 50, 5, 10, 35, ("MONORAIL",), 12))
+        app.select("railway")
+        app.choose_asset(1)
+        app.press(self.point(0, -120))
+        app.beam_end.set("nan")
+        app.press(self.point(0, -20))
+        self.assertFalse(list(paths(app.doc)))
+        app.beam_end.set("22")
+        app.press(self.point(0, -20))
+        self.assertEqual(float(app.beam_start.get()), 22)
+        app.press(self.point(0, 0))
+        second, _ = list(paths(app.doc))[-1]
+        self.assertEqual(second.get("height"), "22")
+        self.assertNotIn("endHeight", second.attrib)
+        app.cancel()
+        xml = Path(self.temp.name) / "slope.xml"
+        app.doc.save(xml)
+        app.doc.load(xml)
+        app.select("railway")
+        app.press(self.point(.1, .1))
+        self.assertEqual(app.rail_level, 22)
+        app.beam_end.set("10")
+        app.press(self.point(0, 100))
+        last, _ = list(paths(app.doc))[-1]
+        self.assertEqual((last.get("height"), last.get("endHeight")), ("22", "10"))
+
+    def test_parallel_grade_uses_shorter_track_on_curve(self):
+        app = self.app
+        app.assets["railway"].append(Asset("Beam", "beam.ini", 10, 4, 50, 5, 10, 35, ("MONORAIL",), 12))
+        app.select("railway")
+        app.choose_asset(1)
+        app.parallel.set(True)
+        app.toggle_pair()
+        app.turn.set(90)
+        app.beam_end.set("21.2")
+        app.press(self.point(-60, 0))
+        app.press(self.point(0, 60))
+        self.assertIn("exceeds 12%", app.message["text"])
+        self.assertFalse(list(paths(app.doc)))
+        app.beam_end.set("20")
+        app.press(self.point(0, 60))
+        self.assertEqual([e.get("endHeight") for e, _ in paths(app.doc)], ["20", "20"])
 
     def test_station_approach_needs_level_ground_and_skips_tunnels(self):
         app = self.app

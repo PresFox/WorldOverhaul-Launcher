@@ -80,31 +80,65 @@ def station_approach(start, target, asset, departure, heading, spacing):
     return plan
 
 
-def connection_height(document, asset, plan, departure, arrival, level):
-    """Ground track follows terrain. Raised spans measure height at their midpoint."""
-    for target in (departure, arrival):
-        if not target:
+@dataclass(frozen=True)
+class BeamProfile:
+    heights: tuple[tuple[float, float], ...]  # Above each span's own terrain datum.
+    end_level: float  # Absolute, for the next section of the run.
+    grade: float      # Signed percent, measured along the shorter arc of a pair.
+
+
+def beam_ends(document, asset, tracks):
+    """Keep the original beam elevation when starting again at a saved endpoint."""
+    rails = {e.get("id"): e for e in document.root.findall("infrastructure/railway") if e.get("id")}
+    levels = {}
+    for key, element in rails.items():
+        if element.get("definition") != asset.value or key not in tracks:
             continue
-        if not asset.height:
-            if any(abs(document.height_at(p.x, p.z) - target.level) > .5 for p in target.ports):
-                raise ValueError("Level the ground at the station entrance before connecting this track.")
-        elif level is None:
-            level = target.level
-        elif abs(target.level - level) > .05:
-            raise ValueError("These guideways must meet at the same elevation.")
+        start, end = document._railway_heights(element, rails)
+        if not start:
+            continue
+        root = element
+        while root.get("after"):
+            root = rails[root.get("after")]
+        base = document.height_at(float(root.get("x", 0)), float(root.get("z", 0)))
+        track = tracks[key]
+        for point, height in ((track.start, start), (track.at(track.length / 2)[:2], end)):
+            levels[tuple(round(value, 5) for value in point)] = base + height
+    return levels
+
+
+def connection_profile(document, asset, plan, departure, arrival, level, target_level, start_m, end_m):
+    """Snap to absolute station heights, then convert to each span's XML datum."""
     if not asset.height:
-        return 0., None
+        for target in (departure, arrival):
+            if target and any(abs(document.height_at(p.x, p.z) - target.level) > .5 for p in target.ports):
+                raise ValueError("Level the ground at the station entrance before connecting this track.")
+        return None
     ground = []
     offset = math.tan(math.radians(plan.bend) / 4) / 2
     for (x, z), (u, v) in plan.segments:
         mx, mz = (x + u)/2 - (v - z)*offset, (z + v)/2 + (u - x)*offset
         ground.append(document.height_at(mx, mz))
+    base = sum(ground) / len(ground)
+    if departure:
+        level = departure.level
+    if arrival:
+        target_level = arrival.level
     if level is None:
-        # A run started away from the station must also keep its first elevation.
-        return asset.height, asset.height + sum(ground) / len(ground)
-    if max(ground) - min(ground) > .05:
-        raise ValueError("Level the ground below the pair or connect each track separately.")
-    h = level - sum(ground) / len(ground)
-    if not asset.min_height - .001 <= h <= asset.max_height + .001:
-        raise ValueError(f"Station requires {h:.1f} m here. Guideway allows {asset.min_height:g}–{asset.max_height:g} m.")
-    return max(asset.min_height, min(asset.max_height, h)), level
+        level = base + start_m
+    if target_level is None:
+        target_level = level if start_m == end_m else base + end_m
+    def checked(h):
+        if not asset.min_height - .0001 <= h <= asset.max_height + .0001:
+            raise ValueError(f"Beam needs {h:.2f} m here. Allowed height {asset.min_height:g}–{asset.max_height:g} m.")
+        return max(asset.min_height, min(asset.max_height, h))
+    heights = tuple((checked(level - datum), checked(target_level - datum)) for datum in ground)
+    distance = plan.inner_radius * abs(math.radians(plan.bend)) if plan.bend else plan.length
+    rise = target_level - level
+    grade = rise * 100 / distance
+    if abs(rise) > distance * asset.max_grade / 100 + .0001:
+        if not asset.max_grade:
+            raise ValueError("This rail class requires a level beam.")
+        required = math.ceil(abs(rise) * 10000 / asset.max_grade) / 100
+        raise ValueError(f"Grade {abs(grade):.2f}% exceeds {asset.max_grade:g}%. Allow at least {required:g} m of track.")
+    return BeamProfile(heights, target_level, grade)

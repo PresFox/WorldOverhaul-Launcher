@@ -14,6 +14,74 @@ from mixed_scene_smoke import HiddenViewer, look_at, mapped_frame
 from road_users_hidden_smoke import mesh_bounds
 
 
+def check_sloped_guideways(viewer, sample, work):
+    root = ET.parse(sample).getroot()
+    xml = work / "slopes.xml"
+    west = root.find("infrastructure/railway[@id='west']")
+    west.set("endHeight", "31.75")
+    root.find("infrastructure/railway[@id='west_exit']").set("endHeight", "11.75")
+    root.find("infrastructure/railway[@id='sweep']").set("endHeight", "31")
+    uphill = 21.75 / 200
+    downhill = -20 / 200
+    maglev_grade = 16 / 800
+
+    def west_lift(z):
+        return (z + 200) * uphill if z <= 0 else 21.75 + z * downhill
+
+    def maglev_lift(position):
+        station = 760 * math.atan2(position["z"], position["x"] + 789)
+        return (station + 400) * maglev_grade
+
+    def load():
+        ET.ElementTree(root).write(xml)
+        viewer.command("loadScene", file=str(xml))
+
+    def sample_train(frame, *, reverse=False, climbing=True):
+        viewer.command("setPlaybackClock", fps=30, frame=frame)
+        state = viewer.state()
+        train = next(actor for actor in state["traffic"] if actor["id"] == "alweg")
+        position = train["position"]
+        z = position["z"]
+        on_west = climbing != reverse
+        assert (-190 < z < -15 if on_west else 15 < z < 190), train
+        assert train["speedKmh"] > 30 and (train["velocity"]["z"] < 0) == reverse, train
+        assert math.isclose(position["y"], 18.66 + west_lift(z), abs_tol=.003), train
+        travel_grade = (uphill if on_west else downhill) * (-1 if reverse else 1)
+        assert math.isclose(train["rotation"]["x"], -math.atan(travel_grade), abs_tol=.002), train
+        return state
+
+    load()
+    state = sample_train(300)
+    sample_train(500, climbing=False)
+    maglev = next(actor for actor in state["traffic"] if actor["id"] == "transrapid")
+    assert maglev["speedKmh"] > 30 and maglev["velocity"]["y"] > 0, maglev
+    assert math.isclose(maglev["position"]["y"], 24.44 + maglev_lift(maglev["position"]), abs_tol=.025), maglev
+    assert math.isclose(maglev["rotation"]["x"], -math.atan(maglev_grade), abs_tol=.002), maglev
+    towers = [m for m in state["modelInstances"] if m["id"].startswith(("west:monorail_tower_", "west_exit:monorail_tower_"))]
+    supports = [m for m in state["modelInstances"] if m["id"].startswith("sweep:rail_structure_pillar_")]
+    assert len(towers) == 8 and len(supports) == 18, (len(towers), len(supports))
+    for model in towers:
+        p, scale = model["position"], model["axisScale"]["y"]
+        assert math.isclose(p["y"], 10, abs_tol=.001), model
+        assert math.isclose(p["y"] + scale * 10, 18.25 + west_lift(p["z"]), abs_tol=.001), model
+    for model in supports:
+        p, scale = model["position"], model["axisScale"]["y"]
+        lo, hi = mesh_bounds(model["model"])
+        assert math.isclose(p["y"] + lo[1] * scale, 10, abs_tol=.001), model
+        assert math.isclose(p["y"] + hi[1] * scale, 22.92 + maglev_lift(p), abs_tol=.001), model
+
+    root.find("vehicles/vehicle[@id='alweg']").attrib.update({"from": "west_exit", "to": "west"})
+    load()
+    sample_train(300, reverse=True)
+    sample_train(500, reverse=True, climbing=False)
+
+    # Both endpoint heights fit the definition, but a 25 m rise over 200 m exceeds 12%.
+    west.set("endHeight", "35")
+    ET.ElementTree(root).write(xml)
+    rejected = viewer.command("loadScene", file=str(xml), expected=False)
+    assert "west:" in rejected["error"] and "grade limit" in rejected["error"], rejected
+
+
 def run(executable, game, output):
     assert not output.is_relative_to(game)
     output.mkdir(parents=True, exist_ok=True)
@@ -125,11 +193,12 @@ def run(executable, game, output):
                 error = cmd("loadScene", file=str(xml), expected=False)
                 assert "height" in error["error"] and viewer.state()["scene"]["raisedRailways"] == 4
             cmd("setFrameStream", name="")
+        check_sloped_guideways(viewer, sample, work)
     finally:
         viewer.close()
         (work / "viewer.log").write_text("\n".join(viewer.stderr), encoding="utf-8")
     assert viewer.process.returncode == 0
-    print("PASS guideways, support placement, height checks, crossing, tracking, red signal and Workshop audio")
+    print("PASS guideways, grades, support placement, height checks, crossing, tracking, red signal and Workshop audio")
 
 
 if __name__ == "__main__":

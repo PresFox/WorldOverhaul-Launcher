@@ -1576,8 +1576,18 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(!stdio_mode)scene.playback().play(true);
             scene_grass=std::move(mixed.grass);
             active_scene=std::move(mixed.file);
-            select_camera(preserve?"":active_scene->default_camera);
-            if(preserve)scene.set_camera(prior_camera);
+            if(!preserve&&!active_scene->start_camera.empty()) {
+                // A map start point initializes the free view only once. A
+                // selected film shot, by contrast, is sampled on every frame.
+                select_camera(active_scene->start_camera);
+                reset_camera=scene.camera();
+                select_camera("");
+                controller.set_camera(reset_camera);
+                scene.set_camera(controller.camera());
+            }else{
+                select_camera(preserve?"":active_scene->default_camera);
+                if(preserve)scene.set_camera(prior_camera);
+            }
             reset_input();
         };
         if(!scene_file.empty())load_scene(scene_file,false);
