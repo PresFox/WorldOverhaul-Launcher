@@ -1,5 +1,25 @@
 # NativeViewer status
 
+## Building windows and light points (17 December 2026)
+
+The [scene loader](../native-viewer-scenes.md#lay-out-the-network) pairs
+the first skin with its night material and reads native building light
+points. The C3D building shader uses the active weather's window colour.
+The viewer assumes occupied, powered buildings. The separate mesh option
+was checked in the reader tests. No building on the train-spotting map
+used one.
+
+The building tests passed including the gameDev kiosk. Standalone C3D
+rendered `late_design_pre.xml` by day, at dusk, at 22:00, in winter and
+back at noon. Of 247 buildings, 242 loaded night materials. The scene
+loaded 124 building light points and 826 streetlights. One incomplete
+`LIGHT_RGB` row in `round_fountain_medium_1` was skipped. Frames and counts
+are in `build/native-viewer/checks/scene-buildings-night-1217`.
+
+The gameDev viewer matches RelWithDebInfo SHA-256
+`F88033E89AC3CCD50E26C4EA28A059EB7EC885EB7AF5B000F9F0FE3D8473A90D`.
+It includes the road lighting below. No game launch or in-game test.
+
 ## Scene roads with lighting and divider objects (17 December 2026)
 
 XML roads and junction arms now place the definition's lights, trees and
@@ -14,8 +34,8 @@ opening and the per-segment switch. Standalone C3D rendered the unchanged
 had 826 road and junction lamps, 117 roadside trees and 1,948 ordinary
 model placements. Frames, counts and the Scene Editor shortcut are in
 `build/native-viewer/checks/scene-streetlights-1217`. The RelWithDebInfo
-viewer SHA-256 starts with `4DF9C7B4056A`. The game was running so the
-installed viewer remains at the guideway build. No game launch or in-game test.
+viewer SHA-256 started with `4DF9C7B4056A`. The changes are now in the
+installed building lighting build above.
 
 ## Train spotting map capacity (17 December 2026)
 
@@ -28,9 +48,7 @@ It used 5,170 of 16,384 guideway slices, 13,740 of 16,384 sleepers and
 799 of 4,096 other placements. The frame and counts are in
 `build/native-viewer/checks/guideway-budget-1217`.
 
-The installed gameDev viewer now matches this build (SHA-256
-`4AF12C9C3FA4FD32D52A75406A87AB39510B7FD2121B185BD255673A12AEB83C`).
-The development shortcut uses it too. No game launch or in-game test.
+This change is included in the installed viewer. No game launch or in-game test.
 
 ## Scene Editor opening view, footpaths and raised rail (17 December 2026)
 

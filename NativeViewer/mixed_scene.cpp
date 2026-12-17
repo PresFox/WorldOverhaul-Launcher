@@ -296,11 +296,29 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
         append(result.network,std::move(pieces.at(s.id)),s.at,s.id,scene,shift);
     }
     for(const auto& b:plan.buildings)try {
-        for(auto& instance:read_scene_building(game,b.config,b.id)) {
-            Transform{b.at}.place(instance.position.x,instance.position.z);
-            instance.position.y+=scene.scene_ground(b.at.x,b.at.z)+b.elevation;
+        const Transform transform{b.at};
+        const float base=scene.scene_ground(b.at.x,b.at.z)+b.elevation;
+        std::vector<SceneBuildingLight> lights;
+        for(auto& instance:read_scene_building(game,b.config,b.id,&lights)) {
+            transform.place(instance.position.x,instance.position.z);
+            instance.position.y+=base;
             instance.rotation.y+=b.at.yaw*radians;
             result.buildings.push_back(std::move(instance));
+        }
+        // LIGHT and LIGHT_RGB are native camera-facing light points. They
+        // share the building origin, even across a sloping foundation.
+        for(std::size_t i=0;i<lights.size();++i) {
+            const auto& light=lights[i];
+            BillboardState glow;
+            glow.id=b.id+":light_"+std::to_string(i);
+            glow.style=BillboardStyle::LampGlow;
+            glow.lamp_source=light.colored?LampSource::BuildingRGB:LampSource::Building;
+            glow.position={light.x,base+light.y,light.z};
+            transform.place(glow.position.x,glow.position.z);
+            glow.width=glow.height=2*light.radius;
+            glow.color={light.red,light.green,light.blue,1};
+            glow.pickable=false;
+            result.building_lights.push_back(std::move(glow));
         }
     }catch(const std::exception& e){throw std::runtime_error(b.id+": "+e.what());}
     return result;

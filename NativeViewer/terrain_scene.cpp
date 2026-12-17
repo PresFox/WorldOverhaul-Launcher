@@ -191,7 +191,14 @@ struct TerrainScene::Impl {
     std::string model_file, material_file;
     std::optional<ModelBounds> bounds;
     struct ModelResource { void* mesh{}; ModelBounds bounds{}; std::string model, material; void* base_material{}; bool mirror_baked{}; };
-    struct ModelInstance { ModelInstanceState state; ModelResource resource; std::array<void*,3> seasonal_materials{}; ModelBounds bounds{}; };
+    struct ModelInstance {
+        ModelInstanceState state;
+        ModelResource resource;
+        std::array<void*,3> seasonal_materials{};
+        ModelBounds bounds{};
+        void* night_material{};
+        void* night_mesh{};
+    };
     std::vector<ModelInstance> instances;
     void* model_material{};
     struct FixtureMesh {
@@ -498,12 +505,13 @@ struct TerrainScene::Impl {
         fn<void(*)(void*,const char*,const float*)>("?ShaderSetVector@C3D_MIDDLEPOINT@@QEAAXPEBDPEBVC3DVECTOR4@@@Z")(host->middlepoint(),parameter("TerrainAABBBox"),box.data());
         fn<void(*)(void*,const char*,float)>("?ShaderSetFloat@C3D_MIDDLEPOINT@@QEAAXPEBDM@Z")(host->middlepoint(),parameter("g_fSnowAmount"),season==SceneSeason::Winter?1.f:0.f);
     }
-    void draw_mesh(void* mesh,void* transform,ModelShaderProfile profile,bool caster=false,bool mirrored=false,bool reflection=false,int part=-1){
+    void draw_mesh(void* mesh,void* transform,ModelShaderProfile profile,bool caster=false,bool mirrored=false,bool reflection=false,int part=-1,
+                   const float* windows=nullptr){
         if(!mesh)return;
         const bool receives=environment.shadows&&!underground_enabled&&shadows.ready();
         auto effect=profile==ModelShaderProfile::Generic?model_shader:infrastructure_shader;
         const bool roadside=profile==ModelShaderProfile::Roadside;
-        const bool winter=(profile==ModelShaderProfile::Infrastructure||roadside)&&season==SceneSeason::Winter;
+        const bool winter=(profile==ModelShaderProfile::Infrastructure||roadside||windows)&&season==SceneSeason::Winter;
         const bool shadow_receiver=receives&&(!roadside||(roadside_cascades&&!winter));
         const bool vehicle=profile==ModelShaderProfile::Vehicle;
         const char* technique{};
@@ -522,6 +530,11 @@ struct TerrainScene::Impl {
             technique=receives?"BumpDistanceClipWShadow":"BumpDistanceClip";
         }else if(roadside) {
             technique=winter?"BumpWinterBuilding":shadow_receiver?"BumpDecalCascadeShadow":"Bump";
+        }else if(windows) {
+            if(winter)technique=receives?(mirrored?"BumpWinterEmissiveWShadowMirror":"BumpWinterEmissiveWShadow"):
+                                         (mirrored?"BumpWinterEmissiveMirror":"BumpWinterEmissive");
+            else technique=receives?(mirrored?"BumpEmissiveWShadowMirror":"BumpEmissiveWShadow"):
+                                    (mirrored?"BumpEmissiveMirror":"BumpEmissive");
         }else if(winter) {
             technique=receives?(mirrored?"BumpWinterBuildingWShadowMirror":"BumpWinterBuildingWShadow"):
                 (mirrored?"BumpWinterBuildingMirror":"BumpWinterBuilding");
@@ -546,6 +559,10 @@ struct TerrainScene::Impl {
                     fn<void(*)(void*,const char*,float)>("?ShaderSetFloat@C3D_MIDDLEPOINT@@QEAAXPEBDM@Z")(host->middlepoint(),parameter,value.second);
                 }
             }
+        }
+        if(windows) {
+            const auto parameter=virtual_call<const char*(*)(void*,const char*)>(effect,0x50)(effect,"EMISSIVE_Window");
+            fn<void(*)(void*,const char*,const float*)>("?ShaderSetVector@C3D_MIDDLEPOINT@@QEAAXPEBDPEBVC3DVECTOR4@@@Z")(host->middlepoint(),parameter,windows);
         }
         void* vehicle_environment{};
         if(vehicle&&!caster) {
@@ -627,6 +644,12 @@ struct TerrainScene::Impl {
                 }
             });
         }
+        // The current C3D weather interpolates the window colour through
+        // dusk and dawn. No night material participates in the shadow pass.
+        alignas(16) std::array<float,4> windows{};
+        if(!caster&&!reflection&&!structures&&!underground_enabled)
+            fn<void*(*)(void*,void*,const char*)>("?CustomVectorGet@C3D_LIGHTING@@QEAA?AVC3DVECTOR4@@PEBD@Z")(lighting,&windows,"EMISSIVE_Window");
+        const bool illuminated=windows[0]>0||windows[1]>0||windows[2]>0;
         for(const auto& instance:instances){
             if(motion&&instance.state.static_vehicle)continue;
             if(!selected(instance.state.shader_profile)||!instance.state.id.starts_with(instance_prefix))continue;
@@ -641,8 +664,21 @@ struct TerrainScene::Impl {
             // The C3D material is mesh-wide, not node-owned. Bind for every draw
             // so shared mesh instances can use independent material sets safely.
             const auto seasonal=instance.seasonal_materials[static_cast<std::size_t>(season)];
-            fn<Pair>("?SetMaterial@C3D_MESH@@QEAAXPEAVC3D_MATERIAL@@@Z")(instance.resource.mesh,seasonal?seasonal:instance.resource.base_material);
-            draw_mesh(instance.resource.mesh,transformed,p.shader_profile,caster,node_mirrored,reflection,p.mesh_part);
+            const auto bind=fn<Pair>("?SetMaterial@C3D_MESH@@QEAAXPEAVC3D_MATERIAL@@@Z");
+            const auto base=seasonal?seasonal:instance.resource.base_material;
+            const bool lit=illuminated&&instance.night_material;
+            if(!lit||instance.night_mesh) {
+                bind(instance.resource.mesh,base);
+                draw_mesh(instance.resource.mesh,transformed,p.shader_profile,caster,node_mirrored,reflection,p.mesh_part);
+            }
+            if(lit) {
+                // A separate window mesh overlays the building. A same-mesh
+                // skin replaces the daytime draw and must restore its material.
+                const auto mesh=instance.night_mesh?instance.night_mesh:instance.resource.mesh;
+                bind(mesh,instance.night_material);
+                draw_mesh(mesh,transformed,p.shader_profile,false,node_mirrored,false,p.mesh_part,windows.data());
+                if(!instance.night_mesh)bind(mesh,base);
+            }
         }
     }
     bool terrain_created{}, terrain_initialized{}, sky_created{}, lighting_created{}, post_created{};
@@ -1781,6 +1817,16 @@ void TerrainScene::replace_model_instances(const std::vector<ModelInstanceState>
         for(std::size_t i=0;i<variants.size();++i)
             if(!p.seasonal_materials[i].empty())variants[i]=s.load_material(p.seasonal_materials[i]);
         candidate.push_back({p,resource,variants,s.selected_bounds(resource,p.mesh_part)});
+        if(!p.emissive_material.empty()) {
+            auto& target=candidate.back();
+            if(p.emissive_model.empty()||p.emissive_model==p.model)
+                target.night_material=s.load_material(p.emissive_material);
+            else {
+                const auto night=s.cached_resource(p.emissive_model,p.emissive_material,bake_mirror);
+                target.night_mesh=night.mesh;
+                target.night_material=night.base_material;
+            }
+        }
     }
     s.instances.swap(candidate);
     s.lamps_dirty=true;

@@ -93,6 +93,8 @@ struct ModelInstanceState {
     std::string building_definition;
     bool static_vehicle{};
     bool guideway_slice{};
+    // XML building night skin. An empty mesh path reuses the principal model.
+    std::string emissive_model,emissive_material;
 };
 struct PickResult {
     std::string kind{"empty"}, id;

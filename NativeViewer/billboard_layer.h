@@ -9,6 +9,7 @@
 namespace native_viewer {
 class EngineHost;
 enum class BillboardStyle { Sprite, LampGlow, GroundLight, SignalGlow, VehicleGroundLight };
+enum class LampSource { Manual, Road, Building, BuildingRGB };
 struct BillboardState {
     std::string id,texture;
     SceneVector position{};
@@ -20,9 +21,10 @@ struct BillboardState {
     // SignalGlow and VehicleGroundLight follow the object's heading, not the
     // camera. Width is the native node scale for these two styles.
     SceneVector forward{0,0,1};
-    // Set by the road catalogue adapter. IPC sprites retain their explicit
+    // Set by the scene adapters. IPC sprites retain their explicit
     // dimensions, colours and caller-controlled fades.
-    bool managed_road_lamp{};
+    LampSource lamp_source{LampSource::Manual};
+    bool managed_lamp() const noexcept { return lamp_source!=LampSource::Manual; }
     int flash_phase{-1};
     bool static_vehicle{};
 };

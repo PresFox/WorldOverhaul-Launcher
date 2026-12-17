@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fstream>
+#include <locale>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace native_viewer {
 namespace {
@@ -67,7 +70,8 @@ fs::path resolve_asset(const fs::path& game_root, const fs::path& config_dir, co
     if (value.is_absolute()) {
         const auto resolved = absolute_normal(value);
         std::error_code ec;
-        if (fs::is_regular_file(resolved, ec) || !required) return resolved;
+        if (fs::is_regular_file(resolved, ec)) return resolved;
+        if (!required) return {};
         throw std::runtime_error(std::string(directive) + " file does not exist: " + resolved.string());
     }
 
@@ -78,15 +82,32 @@ fs::path resolve_asset(const fs::path& game_root, const fs::path& config_dir, co
         std::error_code ec;
         if (fs::is_regular_file(candidate, ec)) return absolute_normal(candidate);
     }
+    if (!required) return {};
     const auto expected = absolute_normal(config_dir / value);
-    if (!required) return expected;
     throw std::runtime_error(std::string(directive) + " file does not exist: " + expected.string());
 }
 
 struct RenderConfig {
     std::vector<std::string> models;
     std::vector<std::string> materials;
+    std::string emissive_model, emissive_material;
+    std::vector<SceneBuildingLight> lights;
 };
+
+void read_light(std::string_view value, bool colored, std::vector<SceneBuildingLight>& lights) {
+    std::istringstream input{std::string(value)};
+    input.imbue(std::locale::classic());
+    SceneBuildingLight light;
+    light.colored=colored;
+    if (!(input >> light.x >> light.y >> light.z >> light.radius)) return;
+    if (colored && !(input >> light.red >> light.green >> light.blue)) return;
+    if (!(input >> std::ws).eof()) return;
+    if (!std::isfinite(light.x) || !std::isfinite(light.y) || !std::isfinite(light.z) ||
+        !std::isfinite(light.radius) || light.radius <= 0) return;
+    const auto valid_color = [](float channel) { return channel >= 0 && channel <= 1; };
+    if (!valid_color(light.red) || !valid_color(light.green) || !valid_color(light.blue)) return;
+    lights.push_back(light);
+}
 
 RenderConfig read_config(const fs::path& path) {
     std::ifstream input(path);
@@ -99,6 +120,12 @@ RenderConfig read_config(const fs::path& path) {
         // distance alternatives and must not be composed on top of it.
         if (equal_ci(key, "MODEL")) result.models.emplace_back(value);
         else if (equal_ci(key, "MATERIAL")) result.materials.emplace_back(value);
+        // Native skins pair a MATERIAL with the MATERIALEMISSIVE that follows it.
+        else if (equal_ci(key, "MATERIALEMISSIVE") && result.materials.size() <= 1 &&
+                 result.emissive_material.empty()) result.emissive_material = value;
+        else if (equal_ci(key, "MODELEMISSIVE") && result.emissive_model.empty()) result.emissive_model = value;
+        else if (equal_ci(key, "LIGHT")) read_light(value, false, result.lights);
+        else if (equal_ci(key, "LIGHT_RGB")) read_light(value, true, result.lights);
     }
     if (result.models.empty()) throw std::runtime_error("Building renderconfig.ini has no MODEL directive: " + path.string());
     if (result.materials.empty()) throw std::runtime_error("Building renderconfig.ini has no MATERIAL directive: " + path.string());
@@ -119,10 +146,10 @@ std::string model_name(const fs::path& model) {
 } // namespace
 
 std::vector<ModelInstanceState> read_scene_building(const fs::path& game_root,
-    const fs::path& render_config, const std::string& id) {
+    const fs::path& render_config, const std::string& id, std::vector<SceneBuildingLight>* lights) {
     if (id.empty()) throw std::invalid_argument("Building scene id must not be empty");
     const auto config_path = resolve_render_config(game_root, render_config);
-    const auto config = read_config(config_path);
+    auto config = read_config(config_path);
     const auto config_dir = config_path.parent_path();
     const auto building_ini = config_dir / "building.ini";
     std::error_code ec;
@@ -130,20 +157,31 @@ std::vector<ModelInstanceState> read_scene_building(const fs::path& game_root,
 
     std::vector<ModelInstanceState> instances;
     instances.reserve(config.models.size());
-    // The main and LOD meshes share one base material. Emissive meshes
-    // and materials are a separate pass not represented by ModelInstanceState.
     const auto material_path = resolve_asset(game_root, config_dir,
         fs::u8path(config.materials.front()), true, "MATERIAL");
+    fs::path emissive_material, emissive_model;
+    if (!config.emissive_material.empty()) {
+        emissive_material = resolve_asset(game_root, config_dir,
+            fs::u8path(config.emissive_material), false, "MATERIALEMISSIVE");
+        if (!emissive_material.empty() && !config.emissive_model.empty()) {
+            emissive_model = resolve_asset(game_root, config_dir,
+                fs::u8path(config.emissive_model), false, "MODELEMISSIVE");
+            if (emissive_model.empty()) emissive_material.clear();
+        }
+    }
     for (const auto& model_value : config.models) {
         const auto model_path = resolve_asset(game_root, config_dir, fs::u8path(model_value), true, "MODEL");
         ModelInstanceState instance;
         instance.id = id + ":" + model_name(model_path);
         instance.model = path_utf8(model_path);
         instance.material = path_utf8(material_path);
+        instance.emissive_model = path_utf8(emissive_model);
+        instance.emissive_material = path_utf8(emissive_material);
         instance.seasonal_materials.fill(instance.material);
         if (has_building_ini) instance.building_definition = path_utf8(absolute_normal(building_ini));
         instances.push_back(std::move(instance));
     }
+    if (lights) *lights = std::move(config.lights);
     return instances;
 }
 

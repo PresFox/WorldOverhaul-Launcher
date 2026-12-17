@@ -317,9 +317,21 @@ or `none` for all red. Signals and barriers keep the authored state until
 the scene is reloaded. Trains do not operate the barriers automatically.
 
 Put buildings in `buildings`. Each `building` takes `renderConfig`, `x`,
-`z`, `yaw` and optional height `y` relative to the ground. The viewer reads
-the principal `MODEL` and `MATERIAL` and uses a sibling `building.ini` for
-lighting when available. It skips LOD alternatives and separate emissive meshes.
+`z`, `yaw` and optional height `y` relative to the ground. The viewer uses
+the principal `MODEL` with its first `MATERIAL` skin and skips LOD alternatives.
+
+At dusk the current weather brings up the windows from that skin's
+`MATERIALEMISSIVE`. If the file names a separate `MODELEMISSIVE`, the
+viewer draws it over the building. Otherwise it uses the main model with
+the night material. Missing night assets leave the daytime model in place.
+The preview assumes power and occupancy. Change `timeOfDay` or send
+`setTime` to see the transition without editing any building assets.
+
+`LIGHT` and `LIGHT_RGB` points in `renderconfig.ini` give visible glows at
+the building's local coordinates. For illumination of nearby surfaces the
+viewer also reads `$WORLDLIGHT.LAMP` blocks from a sibling `building.ini`.
+The 16,384 lamp effects available per scene include these native point
+glows and the road and footpath glows and ground pools.
 
 ## Join straight sections and bends
 

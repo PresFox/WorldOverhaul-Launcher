@@ -1330,7 +1330,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         b.width=b.height=l.ground_size;b.color={1,1,1,1};
                     }
                     next_billboards.push_back(b);next_road_lights.push_back(b.id);
-                    if(!b.managed_road_lamp)next_light_states.push_back(b);}}
+                    if(!b.managed_lamp())next_light_states.push_back(b);}}
+            if(mixed)for(const auto& glow:mixed->building_lights) {
+                next_road_lights.push_back(glow.id);
+                next_billboards.push_back(glow);
+            }
             billboards.replace(next_billboards);
             road_lights=std::move(next_road_lights);
             road_light_states=std::move(next_light_states);
@@ -2082,6 +2086,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         auto value=Json::Object();value.set("id",Json::String(model_instance.id));
                         value.set("shaderProfile",Json::String(std::string(native_viewer::shader_profile_name(model_instance.shader_profile))));
                         value.set("model",Json::String(model_instance.model));value.set("material",Json::String(model_instance.material));
+                        if(!model_instance.emissive_material.empty())
+                            value.set("emissiveMaterial",Json::String(model_instance.emissive_material));
+                        if(!model_instance.emissive_model.empty())
+                            value.set("emissiveModel",Json::String(model_instance.emissive_model));
                         value.set("position",vector_json(model_instance.position));value.set("rotation",vector_json(model_instance.rotation));
                         value.set("scale",Json::Number(model_instance.scale));value.set("mirrorX",Json::Bool(model_instance.mirror_x));
                         value.set("meshPart",Json::Integer(model_instance.mesh_part));value.set("axisScale",vector_json(model_instance.axis_scale));

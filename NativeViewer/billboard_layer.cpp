@@ -18,10 +18,10 @@ using Vec=SceneVector;
 using Matrix=std::array<float,16>;
 // Native lamp heads and ground pools are drawn individually. A scene can
 // contain thousands of them without consuming the caller's sprite slots.
-constexpr std::size_t billboard_limit=1024,road_lamp_limit=16384;
-void check_capacity(std::size_t total,std::size_t road_lamps) {
- if(total-road_lamps>billboard_limit)throw std::invalid_argument("Billboard limit reached");
- if(road_lamps>road_lamp_limit)throw std::invalid_argument("Scene exceeds 16384 streetlight glows and ground pools");
+constexpr std::size_t billboard_limit=1024,lamp_limit=16384;
+void check_capacity(std::size_t total,std::size_t lamp_effects) {
+ if(total-lamp_effects>billboard_limit)throw std::invalid_argument("Billboard limit reached");
+ if(lamp_effects>lamp_limit)throw std::invalid_argument("Scene exceeds 16384 lamp glows and ground pools");
 }
 float dot(Vec a,Vec b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 Vec sub(Vec a,Vec b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
@@ -135,7 +135,7 @@ void BillboardLayer::shutdown()noexcept{
  s.initialized=false;s.host=nullptr;s.shader=nullptr;s.textures.clear();
 }
 void BillboardLayer::replace(const std::vector<BillboardState>& values){
- check_capacity(values.size(),std::ranges::count_if(values,&BillboardState::managed_road_lamp));
+ check_capacity(values.size(),std::ranges::count_if(values,&BillboardState::managed_lamp));
  std::set<std::string> ids;
  for(const auto& b:values){validate(b);if(!ids.insert(b.id).second)throw std::invalid_argument("Duplicate billboard ID");}
  auto candidate=values;auto& s=*impl_;if(s.host)for(const auto& b:candidate)s.prepare(b);
@@ -143,14 +143,14 @@ void BillboardLayer::replace(const std::vector<BillboardState>& values){
 }
 void BillboardLayer::add(const BillboardState& b){
  validate(b);auto& s=*impl_;
- check_capacity(s.states.size()+1,std::ranges::count_if(s.states,&BillboardState::managed_road_lamp)+b.managed_road_lamp);
+ check_capacity(s.states.size()+1,std::ranges::count_if(s.states,&BillboardState::managed_lamp)+b.managed_lamp());
  for(const auto& e:s.states)if(e.id==b.id)throw std::invalid_argument("Billboard ID already exists");
  if(s.host)s.prepare(b);s.states.push_back(b);
 }
 void BillboardLayer::update(const BillboardState& b){
  validate(b);auto& s=*impl_;auto it=std::find_if(s.states.begin(),s.states.end(),[&](const auto& e){return e.id==b.id;});if(it==s.states.end())throw std::invalid_argument("Billboard ID not found");
- if(it->managed_road_lamp!=b.managed_road_lamp)
-  check_capacity(s.states.size(),std::ranges::count_if(s.states,&BillboardState::managed_road_lamp)+b.managed_road_lamp-it->managed_road_lamp);
+ if(it->managed_lamp()!=b.managed_lamp())
+  check_capacity(s.states.size(),std::ranges::count_if(s.states,&BillboardState::managed_lamp)+b.managed_lamp()-it->managed_lamp());
  if(s.host)s.prepare(b);*it=b;
 }
 void BillboardLayer::remove(const std::string& id){auto& states=impl_->states;auto it=std::find_if(states.begin(),states.end(),[&](const auto& e){return e.id==id;});if(it==states.end())throw std::invalid_argument("Billboard ID not found");states.erase(it);}
@@ -192,18 +192,18 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
  // the coloured head glows. Preserve ordinary billboard depth sorting.
  const auto pass=[](const BillboardState& b) {
   if(!b.depth_test)return 3;
-  if(!b.managed_road_lamp)return 1;
+  if(!b.managed_lamp())return 1;
   return b.style==BillboardStyle::GroundLight?0:2;
  };
  const auto depth=[&](const BillboardState& b){return b.position.x*view[2]+b.position.y*view[6]+b.position.z*view[10]+view[14];};
  std::stable_sort(ordered.begin(),ordered.end(),[&](auto a,auto b){
   const int a_pass=pass(*a), b_pass=pass(*b);
   if(a_pass!=b_pass)return a_pass<b_pass;
-  return !a->managed_road_lamp && depth(*a)>depth(*b);
+  return !a->managed_lamp() && depth(*a)>depth(*b);
  });
  std::array<float,4> emissive{};
- if (std::any_of(ordered.begin(),ordered.end(),[](const auto* b){return b->managed_road_lamp;})) {
-  if (!lighting) throw std::runtime_error("Streetlights require native lighting");
+ if (std::any_of(ordered.begin(),ordered.end(),[](const auto* b){return b->managed_lamp();})) {
+  if (!lighting) throw std::runtime_error("Lamp effects require native lighting");
   s.fn<void*(*)(void*,void*,const char*)>("?CustomVectorGet@C3D_LIGHTING@@QEAA?AVC3DVECTOR4@@PEBD@Z")(lighting,emissive.data(),"EMISSIVE_Lights");
  }
  const float emissive_level = std::max({emissive[0],emissive[1],emissive[2]});
@@ -243,7 +243,7 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
    if(!s.ground_height||!s.ground_normal)throw std::runtime_error("Ground light requires terrain queries");
    alignas(16) std::array<std::byte,0xc0> ground_node{};const Vec zero{};
    s.fn<void*(*)(void*)>("??0C3D_NODE@@QEAA@XZ")(ground_node.data());
-   if (b->managed_road_lamp) {
+   if (b->managed_lamp()) {
     if (emissive[3]*darkness <= 0.f) continue;
     s.create_road_pool_node(ground_node.data(),*b);
    } else {
@@ -273,7 +273,7 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
    s.fn<void(*)(void*,void*,bool,bool,bool,float)>("?RenderingSetNode@C3D_MIDDLEPOINT@@QEAAXPEAVC3D_NODE@@_N11M@Z")(s.host->middlepoint(),ground_node.data(),false,false,false,0);
    slot<void(*)(void*,unsigned,void*)>(tex,0x70)(tex,0,s.shader);
    float tint[]{b->color[0]*b->strength,b->color[1]*b->strength,b->color[2]*b->strength,b->color[3]*.375f};
-   if(b->managed_road_lamp){
+   if(b->managed_lamp()){
     // 1404046C0 supplies EMISSIVE_Lights.a * .5 * .75 * darkness.
     // Infrastructure's TintedEffectNormal puts strength in alpha first,
     // carrying any excess above one into the RGB tint.
@@ -293,13 +293,17 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
    continue;
   }
   if(b->style==BillboardStyle::LampGlow){
-   if(b->managed_road_lamp && emissive_level<=0.f)continue;
+   if(b->managed_lamp() && emissive_level<=0.f)continue;
    void* tex{};
    if(!b->texture.empty())tex=s.texture(b->texture);
    else if(lighting)tex=s.fn<void*(*)(void*,const char*)>("?TextureGet@C3D_LIGHTING@@QEAAPEAVC3DAPI_TEXTURE@@PEBD@Z")(lighting,"LIGHTS");
    if(!tex)throw std::runtime_error("Native lighting has no LIGHTS texture for lamp glow");
-   const bool smooth=b->managed_road_lamp && particle_depth.texture && particle_depth.width && particle_depth.height;
-   s.fn<void(*)(void*,void*,const char*)>("?RenderingSetShaderPair@C3D_MIDDLEPOINT@@QEAAXPEAVC3DAPI_SHADERS@@PEBD@Z")(s.host->middlepoint(),s.shader,smooth?"LookLightRGBSmooth":"LookLightRGB");
+   const bool smooth=b->managed_lamp() && particle_depth.texture && particle_depth.width && particle_depth.height;
+   // C3D building LIGHT uses the active weather tint directly. LIGHT_RGB
+   // supplies the authored RGB vector to the coloured variant.
+   const bool plain=b->lamp_source==LampSource::Building;
+   const char* technique=plain?(smooth?"LookLightSmooth":"LookLight"):(smooth?"LookLightRGBSmooth":"LookLightRGB");
+   s.fn<void(*)(void*,void*,const char*)>("?RenderingSetShaderPair@C3D_MIDDLEPOINT@@QEAAXPEAVC3DAPI_SHADERS@@PEBD@Z")(s.host->middlepoint(),s.shader,technique);
    auto handle=[&](const char* name){return slot<const char*(*)(void*,const char*)>(s.shader,0x50)(s.shader,name);};
    if(smooth){
     const auto set_float=s.fn<void(*)(void*,const char*,float)>("?ShaderSetFloat@C3D_MIDDLEPOINT@@QEAAXPEBDM@Z");
@@ -317,7 +321,7 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
    auto set_matrix=s.fn<void(*)(void*,const char*,const float*)>("?ShaderSetMatrix@C3D_MIDDLEPOINT@@QEAAXPEBDPEBVC3DMATRIX@@@Z");
    set_matrix(s.host->middlepoint(),handle("WorldViewProjMatrix"),transposed.data());
    auto particle=rotation;
-   if(!b->managed_road_lamp){
+   if(!b->managed_lamp()){
     for(int i=0;i<3;i++){particle[i]*=b->width*.5f;particle[4+i]*=b->height*.5f;}
     particle[12]=particle[13]=particle[14]=0;
    }
@@ -325,11 +329,11 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
    slot<void(*)(void*,unsigned,void*)>(tex,0x70)(tex,0,s.shader);
    // EmitColouredLight submits the catalogue radius in position.w; managed
    // head colour follows the active weather, and strength belongs to the pool.
-   const float position[]{b->position.x,b->position.y,b->position.z,b->managed_road_lamp?b->width*.5f:1.f};
-   const float level=b->managed_road_lamp?emissive_level:b->color[3]*b->strength;
+   const float position[]{b->position.x,b->position.y,b->position.z,b->managed_lamp()?b->width*.5f:1.f};
+   const float level=b->lamp_source==LampSource::Road?emissive_level:b->color[3]*b->strength;
    const float tint[]{b->color[0]*level,b->color[1]*level,b->color[2]*level,1};
    s.fn<void(*)(void*,int)>("?RenderEffectBegin@C3D_BILLBOARD@@QEAAXW4BILLBOARD_TYPE_INDEX@@@Z")(s.native.data(),2);
-   s.fn<void(*)(void*,const float*,const float*,const float*,const float*,int,int,int)>("?RenderEffectContentLook@C3D_BILLBOARD@@QEAAXPEAVC3DVECTOR4@@PEAM01HHH@Z")(s.native.data(),position,nullptr,tint,nullptr,1,-1,-1);
+   s.fn<void(*)(void*,const float*,const float*,const float*,const float*,int,int,int)>("?RenderEffectContentLook@C3D_BILLBOARD@@QEAAXPEAVC3DVECTOR4@@PEAM01HHH@Z")(s.native.data(),position,nullptr,plain?nullptr:tint,nullptr,1,-1,-1);
    s.fn<void(*)(void*)>("?RenderEffectEnd@C3D_BILLBOARD@@QEAAXXZ")(s.native.data());
    continue;
   }
