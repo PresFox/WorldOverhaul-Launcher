@@ -93,6 +93,16 @@ internal static class WorldLightMountPlacement
         return Covered(scene, position, normal, u, v, footprint, bounds);
     }
 
+    internal static Vector3 ChangeSurface(Vector3 rotation, WorldLightSurface oldSurface, WorldLightSurface newSurface)
+    {
+        if (oldSurface == newSurface) return rotation;
+        static Vector3 Normal(WorldLightSurface surface) =>
+            surface == WorldLightSurface.Wall ? Vector3.UnitZ : Vector3.UnitY;
+        var target = Vector3.TransformNormal(Normal(oldSurface), MountRotation(rotation));
+        Align(rotation, Normal(newSurface), target, out var aligned);
+        return aligned;
+    }
+
     static Matrix4x4 MountRotation(Vector3 rotation)
     {
         var angles = rotation * Radians;

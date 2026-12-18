@@ -121,6 +121,36 @@ public static class WorldLightBlocks
     internal static BuildingDocument UpdateTurns(BuildingDocument document, IReadOnlyDictionary<int, Vector2> turns) =>
         UpdateSelected(document, turns.Keys, Turn, (index, lamp) => lamp with { Turn = turns[index] });
 
+    internal static BuildingDocument UpdateMany(BuildingDocument document, IReadOnlyDictionary<int, WorldLightLamp> changes)
+    {
+        if (changes.Count == 0) return document;
+        var blocks = Read(document);
+        // Check the final placements. Two moving fixtures may exchange their old positions.
+        var occupied = new Dictionary<PlacementKey, int>();
+        for (int i = 0; i < blocks.Count; i++)
+            if (!changes.ContainsKey(i) && blocks[i] is { CanEdit: true, HasRequiredFields: true } other)
+                occupied.TryAdd(PlacementKey.From(other.Lamp), other.StartLine);
+
+        var edits = new Dictionary<int, IReadOnlyList<string>>();
+        foreach (var (index, lamp) in changes)
+        {
+            var block = Selected(blocks, index);
+            int end = RequireEditable(document, block);
+            if (!block.HasRequiredFields)
+                throw new InvalidOperationException($"Repair the required fields of lamp {index + 1} first.");
+            Validate(lamp);
+            var placement = PlacementKey.From(lamp);
+            if (!occupied.TryAdd(placement, block.StartLine))
+                throw new InvalidOperationException(DuplicatePlacement(occupied[placement]));
+            CollectEdits(document, block, end, lamp, edits);
+        }
+        return Apply(document, edits);
+    }
+
+    static WorldLightBlock Selected(IReadOnlyList<WorldLightBlock> blocks, int index) =>
+        index >= 0 && index < blocks.Count ? blocks[index] :
+            throw new InvalidOperationException("The lamp selection is out of date. Select the lamps again.");
+
     // All indices refer to Read(document). Plan the complete gesture against one snapshot
     // so inserting or removing a line never shifts the other selected lamps.
     static BuildingDocument UpdateSelected(BuildingDocument document, IEnumerable<int> indices, string field,
@@ -140,9 +170,7 @@ public static class WorldLightBlocks
             .GroupBy(b => PlacementKey.From(b.Lamp)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
         foreach (int index in indices.Distinct())
         {
-            if (index < 0 || index >= blocks.Count)
-                throw new InvalidOperationException("The lamp selection is out of date. Select the lamps again.");
-            var block = blocks[index];
+            var block = Selected(blocks, index);
             if (block.StartLine == editedLine) continue;
             int end = RequireEditable(document, block);
             if (!block.HasRequiredFields)
@@ -196,15 +224,28 @@ public static class WorldLightBlocks
         if (added.Count > 0) edits[end] = [.. added, document.Text.Lines[end].Text];
     }
 
-    public static BuildingDocument Delete(BuildingDocument document, WorldLightBlock block)
+    public static BuildingDocument Delete(BuildingDocument document, WorldLightBlock block) =>
+        DeleteBlocks(document, [block]);
+
+    internal static BuildingDocument DeleteMany(BuildingDocument document, IReadOnlyCollection<int> indices)
     {
-        int end = RequireEditable(document, block);
+        if (indices.Count == 0) return document;
+        var blocks = Read(document);
+        return DeleteBlocks(document, indices.Distinct().Select(index => Selected(blocks, index)));
+    }
+
+    static BuildingDocument DeleteBlocks(BuildingDocument document, IEnumerable<WorldLightBlock> blocks)
+    {
         var edits = new Dictionary<int, IReadOnlyList<string>>();
-        for (int i = block.StartLine; i <= end; i++)
+        foreach (var block in blocks)
         {
-            string text = document.Text.Lines[i].Text;
-            if (string.IsNullOrWhiteSpace(text) || BuildingDocument.IsCommentLine(text)) continue;
-            edits[i] = KeepComment(text);
+            int end = RequireEditable(document, block);
+            for (int i = block.StartLine; i <= end; i++)
+            {
+                string text = document.Text.Lines[i].Text;
+                if (string.IsNullOrWhiteSpace(text) || BuildingDocument.IsCommentLine(text)) continue;
+                edits[i] = KeepComment(text);
+            }
         }
         return Apply(document, edits);
     }

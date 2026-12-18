@@ -14,6 +14,7 @@ internal static class WorldLightBlockTests
         SafeBoundaries();
         ValidateEdits();
         BatchEdits();
+        BatchFormsAndRemoval();
     }
 
     static void RoundTrip()
@@ -225,6 +226,47 @@ internal static class WorldLightBlockTests
         Reject(() => WorldLightBlocks.UpdateTurns(damaged, turns), "aiming a selection with incomplete mount data");
         var duplicate = Parse(left + end + left + end);
         Reject(() => WorldLightBlocks.UpdateGroups(duplicate, [0], "YARD"), "grouping an ambiguous duplicate placement");
+    }
+
+    static void BatchFormsAndRemoval()
+    {
+        const string left = "$WORLDLIGHT.LAMP\n  $FIXTURE spot\n  $POSITION -5 10 0\n  $STRENGTH 1000\n  # kept\n  $NO_SHADOWS\n$WORLDLIGHT.LAMP_ADD\n";
+        const string middle = "$WORLDLIGHT.LAMP\r\n$FIXTURE spot\r\n$POSITION 0.000 10 0\r\n$STRENGTH 1000\r\n$WORLDLIGHT.LAMP_ADD\r\n";
+        const string right = "$WORLDLIGHT.LAMP\n$FIXTURE spot\n$POSITION 5 10 0\n$STRENGTH 1000\n$ROTATE 12.50\n$WORLDLIGHT.LAMP_ADD\n";
+        var doc = Parse(left + middle + right + "end");
+        var lamps = WorldLightBlocks.Read(doc);
+        var a = lamps[0].Lamp;
+        var b = lamps[2].Lamp;
+        var changes = new Dictionary<int, WorldLightLamp>
+        {
+            [2] = b with { Position = a.Position, Strength = 500, NoShadows = true },
+            [0] = a with { Position = b.Position, Mode = WorldLightMode.Off, NoShadows = false }
+        };
+        var swapped = WorldLightBlocks.UpdateMany(doc, changes);
+        string expected = left.Replace("-5", "5").Replace("$NO_SHADOWS", "$MODE OFF") + middle +
+            right.Replace("5 10 0", "-5 10 0").Replace("1000", "500").Replace("12.50\n", "12.50\n$NO_SHADOWS\n") + "end";
+        Check.Require(swapped.Text.Encode().SequenceEqual(Parse(expected).Text.Encode()),
+            "arbitrary group edits allow simultaneous swaps, saving only changed fields");
+        Check.Require(ReferenceEquals(swapped, WorldLightBlocks.UpdateMany(swapped, changes)),
+            "repeated batch preserves the document snapshot");
+        var removed = WorldLightBlocks.DeleteMany(swapped, [2, 0, 0]);
+        Check.Require(removed.Text.Encode().SequenceEqual(Parse("  # kept\n" + middle + "end").Text.Encode()),
+            "batch deletion keeps notes, mixed endings and unselected lamps");
+        var history = new EditHistory(doc);
+        history.Push(swapped, "Edit lamps");
+        history.Push(removed, "Remove lamps");
+        Check.Require(ReferenceEquals(swapped, history.Undo()) && ReferenceEquals(doc, history.Undo()),
+            "one undo per whole selection");
+        Reject(() => WorldLightBlocks.UpdateMany(doc, new Dictionary<int, WorldLightLamp> { [0] = b, [2] = b }),
+            "moving two lamps onto the same final placement");
+        Reject(() => WorldLightBlocks.UpdateMany(doc, new Dictionary<int, WorldLightLamp>
+            { [0] = a with { Position = new(.0001f, 10, 0) } }), "overlapping an unselected lamp at tag precision");
+        Reject(() => WorldLightBlocks.UpdateMany(doc, new Dictionary<int, WorldLightLamp> { [0] = a, [2] = b with { Strength = -1 } }),
+            "one invalid value in a batch");
+        Reject(() => WorldLightBlocks.UpdateMany(doc, new Dictionary<int, WorldLightLamp> { [3] = a }), "stale edit index");
+        Reject(() => WorldLightBlocks.DeleteMany(doc, [0, -1]), "stale removal index");
+        var broken = Parse(left + "$WORLDLIGHT.LAMP\n$FIXTURE spot\nend");
+        Reject(() => WorldLightBlocks.DeleteMany(broken, [0, 1]), "removing a malformed block within a selection");
     }
 
     static void Reject(Action action, string operation)

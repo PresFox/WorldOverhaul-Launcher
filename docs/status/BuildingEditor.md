@@ -3,6 +3,24 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## WorldLight selection and placement (2026-12-18)
+
+Lights now appear as grouped icons. Each selected light has a numbered marker
+on the building, a preview row and its own model picker. Placement uses the
+building surface. Beam handles aim a group together. The sliders use the
+installed WorldLight artwork and calculate strength per fixture and placement
+era. A selection can be edited or removed in a single undo step.
+
+The isolated win-x64 Release publication passed 47 offline checks with 32
+fixture skips. The WorldLight UI check covered the modal picker, mixed beam
+types, group selection, placement, aiming, undo and save/reopen. The same 17
+unrelated failures remain in the 44 UI checks. A separate C3D run used the
+installed viewer and a temporary copy of a substation. Screenshots are in
+`build/building-editor/lamps-panel-1218/roof`. The current shader cache was
+rejected, so the captures show beam guides without verified lamp illumination.
+The installed EXE and DLL match the publication (`1B66F49F3979` and
+`DE70F77E3FC0`). No game launch, shader change or building content edit.
+
 ## Rejected shader warning and lamp options (2026-12-18)
 
 The editor shows a dismissible warning with recovery instructions when

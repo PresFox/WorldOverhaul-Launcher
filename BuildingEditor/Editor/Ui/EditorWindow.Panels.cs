@@ -54,9 +54,9 @@ public sealed partial class EditorWindow
         if (_lightCatalogue.Installed)
         {
             if (_lightIcons.Picture("marker") is { } marker) Host.Overlay.SetLampMarker(marker);
-            _lights = new WorldLightPanel(_lightCatalogue, _lightIcons, UpdateChrome, point =>
+            _lights = new WorldLightPanel(_lightCatalogue, _lightIcons, UpdateChrome, mounts =>
             {
-                Host.Overlay.LampMount = point;
+                Host.Overlay.SetLampMounts(mounts);
                 Host.Overlay.Update(Host.Viewport);
             }, Host.Viewport, _gameRoot, hour => _previewTime.Value = hour);
             _lightsCard = EditorControls.PanelCard(_lights);

@@ -1,222 +1,171 @@
-using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using WorldOverhaul.BuildingEditor.Document;
-using WorldOverhaul.BuildingEditor.Viewport;
 
 namespace WorldOverhaul.BuildingEditor.Ui;
 
 internal sealed partial class WorldLightPanel
 {
-    readonly WorldLightBeamTool _beams;
-    readonly WorldLightIcons _icons;
-    readonly HashSet<int> _members = [];
     readonly ToggleButton _showBeams = new() { Name = "LampShowBeams", IsChecked = true };
-    readonly ToggleButton _groupsButton = new() { Name = "LampGroups" };
-    readonly WrapPanel _tiles = new();
-    readonly TextBox _groupName = Field("GroupName");
-    readonly StackPanel _groupPanel = new() { IsVisible = false, Spacing = 4 };
-    readonly Button _assign = new() { Name = "LampAssignGroup" };
+    readonly StackPanel _members = new() { Spacing = 5 };
+    readonly TextBox _groupName = new()
+    {
+        Name = "LampGroupName", FontSize = 12, Padding = new Thickness(6, 3), MinWidth = 0,
+        MinHeight = 29, VerticalContentAlignment = VerticalAlignment.Center, Watermark = "Group name", MaxLength = 63,
+    };
+    readonly Button _create = new() { Name = "LampNewGroup" };
     readonly Button _join = new() { Name = "LampJoinGroup" };
-    readonly Button _ungroup = new() { Name = "LampUngroup" };
-    readonly Dictionary<WorldLightMode, ToggleButton> _modes = [];
-    WorldLightMode _mode;
-    Dictionary<int, Vector2>? _draftTurns;
-
-    Control BuildModes()
-    {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
-        foreach (var mode in new[] { WorldLightMode.Off, WorldLightMode.Night, WorldLightMode.Always })
-        {
-            var button = new ToggleButton { Name = "LampMode" + mode };
-            _icons.Apply(button, "mode_" + mode.ToString().ToLowerInvariant(), mode.ToString(), mode.ToString());
-            button.Click += (_, _) =>
-            {
-                bool changed = mode != _mode;
-                SetMode(mode);
-                if (changed) Edit();
-            };
-            _modes.Add(mode, button);
-            row.Children.Add(button);
-        }
-        return row;
-    }
-
-    void SetMode(WorldLightMode mode)
-    {
-        _mode = mode;
-        foreach (var (value, button) in _modes)
-        {
-            button.IsChecked = mode == value;
-            button.IsEnabled = Writable;
-        }
-    }
+    readonly TextBlock _summary = Heading("");
+    Grid _nameRow = null!;
 
     Control BuildSelection()
     {
-        _icons.Apply(_showBeams, "beams_move", "Aim", "Show beam handles");
-        _icons.Apply(_groupsButton, "group_select", "Group", "Edit groups");
-        _icons.Apply(_assign, "group_new", "New", "Group the checked lights under this name");
-        _icons.Apply(_join, "group_add", "Join", "Add checked lights to an existing group");
-        _icons.Apply(_ungroup, "cross", "×", "Ungroup checked lights", 25);
+        _icons.Apply(_showBeams, "beams_move", "Aim", "Show beam handles and drag to aim");
+        _icons.Apply(_create, "group_new", "New", "Create a group from the selected lights");
+        _icons.Apply(_join, "group_add", "Join", "Add selected lights to an existing group");
         _showBeams.IsCheckedChanged += (_, _) => PreviewScene();
-        _groupsButton.IsCheckedChanged += (_, _) =>
-        {
-            _groupPanel.IsVisible = _groupsButton.IsChecked == true;
-            if (_groupPanel.IsVisible) { BindMembers(); _scroll.Offset = default; }
-        };
-        _assign.Click += (_, _) => SetGroup((_groupName.Text ?? "").Trim());
-        _ungroup.Click += (_, _) => SetGroup("");
-        _groupName.Watermark = "Group name";
-        _groupName.MaxLength = 63;
-        _groupName.TextChanged += (_, _) => GroupActions();
+        Avalonia.Automation.AutomationProperties.SetName(_groupName, "Group name");
         ToolTip.SetTip(_groupName, "Up to 63 letters A–Z, digits or underscores");
-        _groupPanel.Children.Add(new ScrollViewer
+        var assign = EditorControls.Button("Create", () =>
         {
-            Content = _tiles, MaxHeight = 112, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            string name = (_groupName.Text ?? "").Trim().ToUpperInvariant();
+            if (name.Length == 0) { Message("Enter a group name."); return; }
+            if (_blocks.Any(b => b.Lamp.Group == name)) { Message("Choose a new name or join the existing group."); return; }
+            SetGroup(_selected.ToArray(), name);
         });
-        _groupPanel.Children.Add(Row("*,Auto,Auto,Auto", _groupName, _assign, _join, _ungroup));
-        return Row("Auto,Auto", _showBeams, _groupsButton);
+        assign.Name = "LampAssignGroup";
+        _nameRow = Row("*,Auto,Auto", _groupName, assign, EditorControls.Button("Cancel", () => _nameRow.IsVisible = false));
+        _create.Click += (_, _) =>
+        {
+            _nameRow.IsVisible = !_nameRow.IsVisible;
+            if (_nameRow.IsVisible) _groupName.Focus();
+        };
+        _summary.TextTrimming = TextTrimming.CharacterEllipsis;
+        return EditorControls.Vertical(Scroll(_members, 213), Row("*,Auto,Auto,Auto", _summary, _create, _join, _showBeams), _nameRow);
     }
-
-    bool SameGroup(int index) => index == _index || (Block?.Lamp.Group is { Length: > 0 } group &&
-        index < _blocks.Count && _blocks[index].Lamp.Group == group);
 
     void BindMembers()
     {
-        _members.Clear();
-        _tiles.Children.Clear();
-        for (int i = 0; i < _blocks.Count; i++)
-        {
-            int index = i;
-            var lamp = _blocks[i].Lamp;
-            var fixture = _catalogue.Find(lamp.Fixture);
-            string label = $"{i + 1}   {fixture?.Name ?? lamp.Fixture}";
-            if (lamp.Group != "") label += "  ·  " + lamp.Group;
-            var valid = _blocks[i] is { CanEdit: true, HasRequiredFields: true };
-            if (valid && SameGroup(i)) _members.Add(i);
-            var member = new ToggleButton
-            {
-                Name = "LampMember" + i, IsChecked = _members.Contains(i), IsEnabled = valid,
-            };
-            _icons.Apply(member, "lamp_" + fixture?.Shape.ToString().ToLowerInvariant(), (i+1).ToString(), label);
-            member.IsCheckedChanged += (_, _) =>
-            {
-                if (member.IsChecked == true) _members.Add(index);
-                else _members.Remove(index);
-                GroupActions();
-            };
-            _tiles.Children.Add(new Grid
-            {
-                Margin = new Thickness(0, 0, 6, 3),
-                Children = { member, new TextBlock { Text = (i+1).ToString(), IsHitTestVisible = false,
-                    HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-                    FontSize = 10, FontWeight = FontWeight.Bold, Foreground = EditorTheme.TextStrong,
-                    Background = EditorTheme.Panel, Padding = new Thickness(2, 0) } },
-            });
-        }
-        var names = _blocks.Select(b => b.Lamp.Group).Where(g => g.Length != 0).Distinct().Order().ToList();
+        _members.Children.Clear();
+        _groupName.Text = "";
+        _nameRow.IsVisible = false;
+        int count = _blocks.Count + (Adding ? 1 : 0);
+        var grouped = Enumerable.Range(0, count).GroupBy(i => Lamp(i).Group).ToArray();
+        var cards = new WrapPanel();
         var menu = new MenuFlyout();
-        foreach (string name in names)
+        foreach (var group in grouped.Where(g => g.Key.Length > 0))
         {
-            var item = new MenuItem { Header = name };
-            item.Click += (_, _) => SetGroup(name);
+            var indices = group.ToArray();
+            cards.Children.Add(GroupCard(group.Key, indices));
+            var item = new MenuItem { Header = group.Key };
+            item.Click += (_, _) => SetGroup(_selected.ToArray(), group.Key);
             menu.Items.Add(item);
         }
-        _join.Flyout = names.Count > 0 ? menu : null;
-        _groupName.Text = Block?.Lamp.Group ?? "";
-        GroupActions();
+        if (cards.Children.Count > 0) _members.Children.Add(cards);
+        int[] loose = grouped.FirstOrDefault(g => g.Key.Length == 0)?.ToArray() ?? [];
+        int selected = loose.Count(_selected.Contains);
+        if (loose.Length > 0)
+        {
+            _members.Children.Add(EditorControls.Label($"Ungrouped · {selected} of {loose.Length} selected"));
+            var row = new WrapPanel();
+            var all = new ToggleButton { Name = "LampAll", IsChecked = selected == loose.Length, IsEnabled = !Adding };
+            _icons.Apply(all, "lamp_all", "All", "Select all ungrouped lights", 38);
+            all.Click += (_, _) => Select(selected == loose.Length ? [] : loose);
+            row.Children.Add(all);
+            foreach (int i in loose) row.Children.Add(Member(i, false));
+            _members.Children.Add(row);
+        }
+        _join.Flyout = menu.Items.Count == 0 ? null : menu;
+        _create.IsEnabled = !Adding && selected > 0 && _selected.All(Editable);
+        _join.IsEnabled = _create.IsEnabled && _join.Flyout != null;
+        _showBeams.IsEnabled = _selected.Count > 0;
+        _summary.Text = _selected.Count switch
+        {
+            0 => count == 0 ? "No lights" : "Select a light",
+            1 => Adding ? "New light" : $"Light #{_selected[0] + 1}",
+            _ when selected == 0 => $"{Lamp(_selected[0]).Group} · {_selected.Count} lights",
+            _ => $"{selected} lights selected",
+        };
     }
 
-    void GroupActions()
+    Control GroupCard(string name, int[] indices)
     {
-        bool writable = _session?.IsWritable == true && _catalogue.Error == null && _members.Count > 0 &&
-            _members.All(i => i < _blocks.Count);
-        _groupName.IsEnabled = writable;
-        _assign.IsEnabled = writable && !string.IsNullOrWhiteSpace(_groupName.Text);
-        _join.IsEnabled = writable && _join.Flyout != null;
-        _ungroup.IsEnabled = writable && _members.Any(i => _blocks[i].Lamp.Group.Length > 0);
+        bool active = indices.Any(_selected.Contains);
+        bool whole = indices.All(_selected.Contains);
+        var title = Heading(name);
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
+        title.Margin = new Thickness(3, 0);
+        ToolTip.SetTip(title, name);
+        var tiles = new WrapPanel();
+        foreach (int i in indices) tiles.Children.Add(Member(i, true));
+        // The group selector always occupies the bottom right corner of the three-column card.
+        while (tiles.Children.Count % 3 != 2) tiles.Children.Add(new Border { Width = 49, Height = 48 });
+        var select = new ToggleButton { Name = "LampGroup_" + name, IsChecked = whole, IsEnabled = !Adding };
+        _icons.Apply(select, "group_select", "All", $"Select the whole group · {name}", 38);
+        select.Click += (_, _) => Select(whole ? [] : indices);
+        tiles.Children.Add(new Border { Width = 49, Height = 48, Child = select });
+        var content = EditorControls.Vertical(title, tiles);
+        content.Spacing = 1;
+        return new Border
+        {
+            Width = 166, Padding = new Thickness(6, 4), Margin = new Thickness(0, 0, 6, 2),
+            Background = active ? Brush.Parse("#F8E7CC") : EditorTheme.SectionBody,
+            BorderBrush = active ? Brush.Parse("#D99825") : EditorTheme.ButtonBorder,
+            BorderThickness = new Thickness(1.5), Child = content,
+        };
     }
 
-    void SetGroup(string name)
+    Control Member(int i, bool grouped)
     {
-        if (Pending || _session is not { IsWritable: true } || _source != _session.Document || _members.Count == 0) return;
+        var fixture = Fixture(i);
+        var member = new ToggleButton
+        {
+            Name = "LampMember" + i, IsChecked = _selected.Contains(i), IsEnabled = !Adding || i == _blocks.Count,
+        };
+        string tip = $"#{i + 1} · {fixture?.Name ?? Lamp(i).Fixture}";
+        _icons.Apply(member, "lamp_" + fixture?.Shape.ToString().ToLowerInvariant(), (i+1).ToString(), tip, 38);
+        member.Click += (_, _) =>
+        {
+            if (Adding) { member.IsChecked = true; return; }
+            if (grouped) { Select([i]); return; }
+            var next = _selected.Where(n => Lamp(n).Group == "").ToList();
+            if (!next.Remove(i)) next.Insert(0, i);
+            Select(next);
+        };
+        var cell = new Grid { Width = grouped ? 49 : 44, Height = grouped ? 48 : 40, Children = { member } };
+        if (grouped && Editable(i))
+        {
+            var remove = new Button { Name = "LampUngroup" + i, HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top, IsEnabled = !Adding };
+            _icons.Apply(remove, "cross", "×", $"Remove light #{i+1} from this group", 16);
+            remove.Click += (_, _) => SetGroup([i], "");
+            cell.Children.Add(remove);
+        }
+        return cell;
+    }
+
+    void Select(IReadOnlyList<int> indices)
+    {
+        if (!FinishEdits()) { BindMembers(); return; }
+        _selected.Clear();
+        _selected.AddRange(indices);
+        Bind();
+    }
+
+    void SetGroup(int[] indices, string name)
+    {
+        if (!Writable || _session == null || _source != _session.Document || indices.Length == 0 || !FinishEdits()) return;
         try
         {
-            var next = WorldLightBlocks.UpdateGroups(_source, _members, name);
-            _error.IsVisible = false;
-            _groupsButton.IsChecked = false;
-            if (!ReferenceEquals(next, _source))
-            {
-                if (!_members.Contains(_index)) _index = _members.Min();
-                _session.Apply(next, name.Length == 0 ? "Ungroup WorldLight lamps" : "Group WorldLight lamps");
-            }
+            var next = WorldLightBlocks.UpdateGroups(_source, indices, name);
+            _selected.Clear();
+            _selected.AddRange(indices);
+            if (ReferenceEquals(next, _source)) Bind();
+            else _session.Apply(next, name.Length == 0 ? "Ungroup WorldLight lamps" : "Group WorldLight lamps");
         }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { ReportError(ex); }
-    }
-
-    // Numeric aiming and dragging use the same membership, mirror plane and joint limits.
-    Dictionary<int, Vector2> Followers(WorldLightLamp lamp)
-    {
-        if (_draftTurns != null) return _draftTurns;
-        if (Block?.Lamp is not { Group.Length: > 0 } start || start.Turn == lamp.Turn || start.Fixture != lamp.Fixture) return [];
-        var group = new List<WorldLightBeam>();
-        for (int i = 0; i < _blocks.Count; i++)
-            if (SameGroup(i) && _blocks[i] is { CanEdit: true, HasRequiredFields: true } &&
-                WorldLightBeam.Create(i, i == _index ? lamp with { Turn = start.Turn } : _blocks[i].Lamp,
-                    _catalogue, Era, Placed) is { } beam) group.Add(beam);
-        return WorldLightBeam.Turns(group, _index, lamp.Turn)
-            .Where(p => p.Key != _index && p.Value.Turn != _blocks[p.Key].Lamp.Turn)
-            .ToDictionary(p => p.Key, p => p.Value.Turn);
-    }
-
-    void Aim(IReadOnlyDictionary<int, Vector2> turns, bool commit)
-    {
-        if (_session is not { IsWritable: true } || _source != _session.Document || _picking) return;
-        if (!commit)
-        {
-            if (!Pending && Block != null) DisplayTurn(turns.GetValueOrDefault(_index, Block.Lamp.Turn));
-            PreviewScene(turns);
-            return;
-        }
-        if (Pending)
-        {
-            _draftTurns ??= Followers(ReadForm());
-            foreach (var (index, turn) in turns)
-                if (index == _index) DisplayTurn(turn);
-                else _draftTurns[index] = turn;
-            Feedback();
-            return;
-        }
-        try
-        {
-            if (turns.Count > 0)
-            {
-                var next = WorldLightBlocks.UpdateTurns(_source, turns);
-                if (!ReferenceEquals(next, _source)) { _session.Apply(next, "Aim WorldLight beams"); return; }
-            }
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { ReportError(ex); }
-        if (Block != null) DisplayTurn(Block.Lamp.Turn);
-        PreviewScene();
-    }
-
-    void DisplayTurn(Vector2 turn)
-    {
-        _binding = true;
-        _swivel.Text = Number(turn.X);
-        _tilt.Text = Number(turn.Y);
-        _binding = false;
-    }
-
-    void ReportError(Exception ex)
-    {
-        _error.Text = ex.Message.Split(Environment.NewLine)[0];
-        _error.Foreground = EditorTheme.ErrorText;
-        _error.IsVisible = true;
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { Message(ex.Message); }
     }
 }

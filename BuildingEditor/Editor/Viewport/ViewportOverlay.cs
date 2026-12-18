@@ -34,21 +34,56 @@ public sealed class ViewportOverlay : Canvas
         IsVisible = false,
     };
     readonly Border _hudCard = NewCard();
-    readonly Border _mount = new()
-    {
-        Width = 14, Height = 14, CornerRadius = new CornerRadius(7),
-        BorderThickness = new Thickness(2), BorderBrush = Brushes.Black,
-        Background = Brush.Parse("#FFCE48"), IsHitTestVisible = false, IsVisible = false,
-        ZIndex = 5,
-    };
-    internal Vector3? LampMount { get; set; }
+    readonly List<(Canvas Pin, TextBlock Number)> _lampPins = [];
+    IReadOnlyList<(int Number, Vector3 Position)> _lampMounts = [];
+    IImage? _lampMarker;
+    internal Vector3? LampMount => _lampMounts.Count == 0 ? null : _lampMounts[0].Position;
 
-    internal void SetLampMarker(IImage marker)
+    internal void SetLampMarker(IImage marker) => _lampMarker = marker;
+
+    // The primary fixture comes first. Keep each number with its pin so it never participates
+    // in the mesh label toggle or intercepts a drag on the model.
+    internal void SetLampMounts(IReadOnlyList<(int Number, Vector3 Position)> mounts)
     {
-        _mount.Background = null;
-        _mount.BorderThickness = default;
-        _mount.Width = _mount.Height = 28;
-        _mount.Child = new Image { Source = marker };
+        _lampMounts = mounts;
+        while (_lampPins.Count < mounts.Count)
+        {
+            bool primary = _lampPins.Count == 0;
+            double size = primary ? 40 : 28;
+            var accent = primary ? Brush.Parse("#FFCE48") : EditorTheme.Panel;
+            var pin = new Canvas
+            {
+                Width = size, Height = size, ZIndex = primary ? 6 : 5,
+                IsVisible = false, IsHitTestVisible = false,
+            };
+            pin.Children.Add(new Border
+            {
+                Width = size, Height = size, CornerRadius = new CornerRadius(size / 2),
+                BorderThickness = new Thickness(primary ? 3 : 1), BorderBrush = accent,
+                Background = Brush.Parse("#40202020"),
+                Child = _lampMarker is null ? null : new Image { Source = _lampMarker },
+            });
+            var number = new TextBlock
+            {
+                FontSize = primary ? 12 : 11, FontWeight = FontWeight.Bold,
+                TextAlignment = TextAlignment.Center, Foreground = EditorTheme.TextStrong,
+            };
+            var badge = new Border
+            {
+                MinWidth = 19, Padding = new Thickness(3, 0), CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(1), BorderBrush = EditorTheme.TextStrong,
+                Background = accent, Child = number,
+            };
+            SetLeft(badge, size - 5);
+            SetTop(badge, -4);
+            pin.Children.Add(badge);
+            Children.Add(pin);
+            _lampPins.Add((pin, number));
+        }
+        for (int i = 0; i < mounts.Count; i++)
+            _lampPins[i].Number.Text = mounts[i].Number.ToString();
+        for (int i = mounts.Count; i < _lampPins.Count; i++)
+            _lampPins[i].Pin.IsVisible = false;
     }
 
     readonly List<TextBlock> _labels = [];
@@ -62,7 +97,6 @@ public sealed class ViewportOverlay : Canvas
         IsHitTestVisible = false;
         Children.Add(_hud);
         Children.Add(_hudCard);
-        Children.Add(_mount);
         Canvas.SetLeft(_hud, 8);
         Canvas.SetTop(_hud, 8);
     }
@@ -103,13 +137,19 @@ public sealed class ViewportOverlay : Canvas
     public void Update(BuildingViewport viewport)
     {
         var scene = viewport.VisibleScene;
-        _mount.IsVisible = false;
-        if (LampMount is { } mount && scene != null && !viewport.ViewingRoutingGraph &&
-            viewport.ToScreen(mount) is { } atMount)
+        for (int i = 0; i < _lampMounts.Count; i++)
         {
-            SetLeft(_mount, atMount.X - _mount.Width / 2);
-            SetTop(_mount, atMount.Y - _mount.Height / 2);
-            _mount.IsVisible = true;
+            var pin = _lampPins[i].Pin;
+            if (scene == null || viewport.ViewingRoutingGraph ||
+                viewport.ToScreen(_lampMounts[i].Position) is not { } at ||
+                at.X < 0 || at.Y < 0 || at.X > viewport.Bounds.Width || at.Y > viewport.Bounds.Height)
+            {
+                pin.IsVisible = false;
+                continue;
+            }
+            SetLeft(pin, at.X - pin.Width / 2);
+            SetTop(pin, at.Y - pin.Height / 2);
+            pin.IsVisible = true;
         }
         int count = ShowMeshLabels ? scene?.Meshes.Count ?? 0 : 0;
         if (!ShowLabels || scene == null || viewport.ViewingRoutingGraph)
