@@ -323,10 +323,10 @@ void NativePreviewAudio::tick(const CameraState& camera, const PreviewTime& time
     }
 
     alignas(16) SceneVector source = sound.position;
-    // Scale only the emitter's apparent distance. Keep its real bearing
-    // and velocity so turning the lens does not bend the engine pitch.
+    // Keep the emitter's bearing and velocity so zooming preserves pitch.
     const float dx=source.x-camera.x,dy=source.y-camera.y,dz=source.z-camera.z;
-    const auto scale=static_cast<float>(audio_distance_scale(camera,dx,dy,dz));
+    const auto focus=audio_zoom_for_source(camera,dx,dy,dz);
+    const auto scale=static_cast<float>(focus.distance_scale);
     if(scale<1.f)source={camera.x+dx*scale,camera.y+dy*scale,camera.z+dz*scale};
     alignas(16) SceneVector source_front{0, 0, 1};
     alignas(16) SceneVector source_up{0, 1, 0};
@@ -342,7 +342,8 @@ void NativePreviewAudio::tick(const CameraState& camera, const PreviewTime& time
         sound.retiring = sound.is_queued(sound.voice);
         if (sound.retiring) return;
     }
-    sound.voice_volume(sound.voice, sound.volume * sound.gain);
+    // C3D owns the final device mix. Stay within its normal per-voice range.
+    sound.voice_volume(sound.voice,std::min(1.f,sound.volume*sound.gain*static_cast<float>(focus.gain)));
     // GetSound3DForLoop reserves this voice for direct spatial updates.
     sound.refresh_emitter(sound.voice, &source, &source_front, &source_up, &source_velocity, sound.pitch);
     if (!sound.playing) {

@@ -10,6 +10,7 @@
 #include <charconv>
 #include <cmath>
 #include <fstream>
+#include <format>
 #include <map>
 #include <numbers>
 #include <numeric>
@@ -66,7 +67,7 @@ struct Element {
         auto end=text.data()+text.size();
         auto parsed=std::from_chars(text.data(),end,value);
         if(parsed.ec!=std::errc{}||parsed.ptr!=end||!std::isfinite(value)||value<low||value>high)
-            throw std::invalid_argument("Invalid "+name+" "+key+" (expected "+std::to_string(int(low))+".."+std::to_string(int(high))+")");
+            throw std::invalid_argument(std::format("Invalid {} {} (expected {}..{})",name,key,low,high));
         return value;
     }
     bool flag(const char* key,bool fallback=false) {

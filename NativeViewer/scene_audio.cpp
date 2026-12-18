@@ -213,6 +213,7 @@ struct SceneAudio::Impl {
     Vec camera{};
     bool have_camera{}, finished{};
     Vec camera_velocity{};
+    double limiter_gain{1.};
 
     Impl(const std::filesystem::path& m,int f):media(m),fps(f) {
         if (fps<1 || fps>240) throw std::invalid_argument("Scene audio frame rate must be from 1 through 240");
@@ -266,6 +267,7 @@ std::span<const char> SceneAudio::mix(const CameraState& camera,std::span<const 
     left.assign(count,0.0);
     right.assign(count,0.0);
     std::set<std::string> seen;
+    bool boosted=false;
     for(const auto& input:voices) {
         if(input.id.empty() || !seen.insert(input.id).second) continue;
         const Vec pos{input.x,input.y,input.z};
@@ -298,7 +300,8 @@ std::span<const char> SceneAudio::mix(const CameraState& camera,std::span<const 
         const auto& sample=s.event_sample(paths[selection]);
         const Vec rel=pos-cam; const double distance=length(rel);
         // Panning and Doppler below still use the physical positions.
-        const double heard_distance=distance*audio_distance_scale(camera,rel.x,rel.y,rel.z);
+        const auto focus=audio_zoom_for_source(camera,rel.x,rel.y,rel.z);
+        const double heard_distance=distance*focus.distance_scale;
         if(heard_distance>=ev->second.distance) {
             state.left=state.right=state.filtered=0.0; state.have_gain=true;
             if(input.loop) {
@@ -317,7 +320,8 @@ std::span<const char> SceneAudio::mix(const CameraState& camera,std::span<const 
         // Approximate C3D's distance filtering with a single-pole low-pass.
         const double cutoff=std::clamp(interpolate(ev->second.lowpass,fraction,1.),0.,1.);
         const double filter=1.-std::pow(1.-cutoff,2.);
-        const double target_gain=std::clamp(double(input.volume),0.0,4.0)*std::max(0.0,ev->second.gain)*atten;
+        const double target_gain=std::clamp(double(input.volume),0.0,4.0)*std::max(0.0,ev->second.gain)*atten*focus.gain;
+        boosted|=focus.gain>1. && target_gain>0.;
         const double gl=target_gain*std::cos(angle),gr=target_gain*std::sin(angle);
         if(!state.have_gain){state.left=gl;state.right=gr;}
         const Vec to_listener=distance>1e-8 ? rel*(-1.0/distance) : Vec{};
@@ -353,8 +357,15 @@ std::span<const char> SceneAudio::mix(const CameraState& camera,std::span<const 
         return static_cast<std::int16_t>(std::lrint(std::clamp(v,-1.0,1.0)*32767.0));
     };
     for(std::size_t i=0;i<count;++i) {
-        const auto l=static_cast<std::uint16_t>(encode(left[i]));
-        const auto r=static_cast<std::uint16_t>(encode(right[i]));
+        // Catch boosted peaks before soft clipping. Both channels share
+        // the reduction to preserve pan, then recover over roughly 80 ms.
+        if(boosted||s.limiter_gain<1.){
+            const double peak=std::max(std::abs(left[i]),std::abs(right[i]));
+            s.limiter_gain=std::min(1.,s.limiter_gain+1./(.080*kRate));
+            if(peak*s.limiter_gain>.85)s.limiter_gain=.85/peak;
+        }
+        const auto l=static_cast<std::uint16_t>(encode(left[i]*s.limiter_gain));
+        const auto r=static_cast<std::uint16_t>(encode(right[i]*s.limiter_gain));
         pcm[i*4]=static_cast<char>(l); pcm[i*4+1]=static_cast<char>(l>>8);
         pcm[i*4+2]=static_cast<char>(r); pcm[i*4+3]=static_cast<char>(r>>8);
     }

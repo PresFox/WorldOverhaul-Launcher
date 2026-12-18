@@ -22,6 +22,13 @@ _HEIGHT_LIMIT = 500.0
 _ITEM_LIMIT = 512
 TREE_LIMIT = 50_000
 SCENE_XML_LIMIT = 16 * 1024 * 1024
+MIN_CAMERA_FOV = 1.89844  # 25x relative to the viewer's 45-degree lens
+MAX_CAMERA_FOV = 120
+
+
+def _validate_fov(fov: float) -> None:
+    if not MIN_CAMERA_FOV <= fov <= MAX_CAMERA_FOV:
+        raise ValueError(f"Field of view must be {MIN_CAMERA_FOV}–{MAX_CAMERA_FOV} degrees.")
 
 
 def _number(value: float, label: str) -> float:
@@ -154,8 +161,7 @@ class SceneDocument:
             for name in ("x", "y", "z", "lookX", "lookY", "lookZ"):
                 if name not in key.attrib or abs(self._xml_number(key, name, 0)) > 10000:
                     raise ValueError(f"Invalid start camera coordinate {name}.")
-            if not 5 <= self._xml_number(key, "fov", 45) <= 120:
-                raise ValueError("Field of view must be 5–120 degrees.")
+            _validate_fov(self._xml_number(key, "fov", 45))
         if not (-_HEIGHT_LIMIT <= minimum < maximum <= _HEIGHT_LIMIT) or maximum - minimum < .001:
             raise ValueError("Heightmap range must be within -500..500 metres and span at least 1 mm")
         heights = np.zeros((_SAMPLES, _SAMPLES), dtype=np.float32)
@@ -371,8 +377,7 @@ class SceneDocument:
         fov = _number(fov, "Field of view")
         if not .1 <= height <= 1000 or not 0 <= look_height <= 1000:
             raise ValueError("Camera height must be 0.1–1000 m and target height 0–1000 m.")
-        if not 5 <= fov <= 120:
-            raise ValueError("Field of view must be 5–120 degrees.")
+        _validate_fov(fov)
         if math.hypot(u-x, v-z) < .01:
             raise ValueError("Click a different point to aim the camera.")
         values = {"time": "0", "x": self._fmt(x), "y": self._fmt(10 + self.height_at(x, z) + height),

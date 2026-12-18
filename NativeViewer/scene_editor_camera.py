@@ -5,6 +5,8 @@ import math
 import tkinter as tk
 from tkinter import ttk
 
+from scene_editor_document import MAX_CAMERA_FOV, MIN_CAMERA_FOV
+
 
 def opening_view(doc):
     camera = doc.start_camera()
@@ -53,7 +55,7 @@ class CameraTool:
         for value, (caption, low, high, increment) in zip(values, (
                 ("Camera height (m)", .1, 1000, .5),
                 ("Target height (m)", 0, 1000, .5),
-                ("Field of view (°)", 5, 120, 1))):
+                ("Field of view (°)", MIN_CAMERA_FOV, MAX_CAMERA_FOV, .1))):
             row = tk.Frame(panel, bg=panel["bg"])
             row.pack(fill="x", pady=3)
             label(row, caption).pack(side="left")

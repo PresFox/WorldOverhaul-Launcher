@@ -99,20 +99,35 @@ int main() {
         live.finish();
         require(recording==p.substr(44),"live PCM matches WAV samples across one-shot completion");
         auto zoom=origin;
-        using native_viewer::audio_distance_scale;
-        require(audio_distance_scale(zoom,0,0,10)==1,"normal lens keeps the original distance");
+        using native_viewer::audio_zoom_for_source;
+        const auto plain=audio_zoom_for_source(zoom,0,0,10);
+        require(plain.distance_scale==1 && plain.gain==1,"normal lens keeps the original mix");
         zoom.fov=15;
-        const double scale=audio_distance_scale(zoom,0,0,10);
-        require(scale>.31 && scale<.32,"on-axis magnification follows the lens");
-        require(audio_distance_scale(zoom,0,0,-10)==1 && audio_distance_scale(zoom,10,0,0)==1,
-                "rear and side voices keep their original distances");
-        require(audio_distance_scale(zoom,0,0,0)==1,"coincident source stays finite");
-        const double shoulder=audio_distance_scale(zoom,2,0,10);
-        require(shoulder>scale && shoulder<1,"zoom fades out beyond the centre");
+        const auto centre=audio_zoom_for_source(zoom,0,0,10);
+        require(centre.distance_scale>.31 && centre.distance_scale<.32 && centre.gain>1,
+                "on-axis magnification follows the lens");
+        require(audio_zoom_for_source(zoom,0,0,-10).gain==1 && audio_zoom_for_source(zoom,10,0,0).gain==1,
+                "rear and side voices keep their original gain");
+        require(audio_zoom_for_source(zoom,0,0,0).gain==1,"coincident source stays finite");
+        const auto shoulder=audio_zoom_for_source(zoom,2,0,10);
+        require(shoulder.distance_scale>centre.distance_scale && shoulder.distance_scale<1 &&
+                shoulder.gain>1 && shoulder.gain<centre.gain,"zoom fades out beyond the centre");
         zoom.yaw=1.5707963f;
         zoom.pitch=-.7853982f;
-        require(audio_distance_scale(zoom,10,-10,0)==scale && audio_distance_scale(zoom,10,0,0)==1,
+        require(audio_zoom_for_source(zoom,10,-10,0).gain==centre.gain && audio_zoom_for_source(zoom,10,0,0).gain==1,
                 "focus follows the camera yaw and pitch");
+        zoom=origin;
+        zoom.fov=native_viewer::camera_min_fov_degrees;
+        const auto max_zoom=audio_zoom_for_source(zoom,0,0,10);
+        require(std::abs(max_zoom.distance_scale-.04)<1.e-6 && std::abs(20.*std::log10(max_zoom.gain)-12.)<1.e-5,
+                "25x lens adds 12 dB on the optical axis");
+        native_viewer::SceneAudio loud(media,30);
+        const native_viewer::FilmVoice pair[]{{"one","test_loop",0,0,10,1,1},{"two","test_loop",0,0,10,1,1}};
+        const auto hot=loud.mix(zoom,pair);
+        const std::string limited(hot.data(),hot.size());
+        for(std::size_t i=0;i<limited.size();i+=4)
+            require(read16(limited,i)==read16(limited,i+2) && read16(limited,i)>27000 &&
+                    read16(limited,i)<28000,"stereo limiter protects a loud, centred pair");
         require(read16(w,46)>730&&read16(w,46)<745,
             "film mixer resolves the Workshop sample, event gain, and authored attenuation curve");
         bool bad_fps=false;

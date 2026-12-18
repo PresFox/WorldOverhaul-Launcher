@@ -132,7 +132,9 @@ int main() {
     reject("<scene><world/><cameras active='bad'/></scene>");
     reject("<scene><world/><cameras><camera id='c' target='missing'><key time='0' x='0' y='11' z='5'/></camera></cameras></scene>");
     const std::string first="<scene><world/><cameras><camera id='c'><key time='0' x='0' y='11' z='5' lookX='0' lookY='11' lookZ='0'/>";
-    for(auto invalid:{"time='0'","time='1' fov='0'","time='1' fov='121'","time='1' ease='bad'"})
+    const auto telephoto=parse(first+"<key time='1' fov='1.89844'/></camera></cameras></scene>");
+    assert(telephoto.cameras[0].sample(1).fov==camera_min_fov_degrees);
+    for(auto invalid:{"time='0'","time='1' fov='0'","time='1' fov='1.89'","time='1' fov='121'","time='1' ease='bad'"})
         reject(first+"<key "+invalid+"/></camera></cameras></scene>");
     auto s=parse(R"(<scene version="1">
         <!-- forward reference and rotated road -->

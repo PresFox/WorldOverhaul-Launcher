@@ -1127,7 +1127,7 @@ void TerrainScene::set_camera(const CameraState& state) {
        std::abs(state.x)>1000000||std::abs(state.y)>1000000||std::abs(state.z)>1000000||
        !std::isfinite(state.yaw)||!std::isfinite(state.pitch)||std::abs(state.pitch)>1.570796327f||
        !std::isfinite(state.fov)||state.fov<camera_min_fov_degrees||state.fov>camera_max_fov_degrees)
-        throw std::invalid_argument("Camera values must be finite; coordinates within +/-1000000; pitch between -1.5 and 1.5 radians; vertical FOV between 5 and 120 degrees");
+        throw std::invalid_argument("Use finite camera values, coordinates within +/-1000000, pitch from -1.5 to 1.5 radians and vertical FOV from 1.89844 to 120 degrees");
     auto& s=*impl_;s.position={state.x,state.y,state.z};
     s.yaw=std::remainder(state.yaw,6.28318530718f);s.pitch=state.pitch;s.fov=state.fov;
 }

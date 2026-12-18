@@ -20,7 +20,9 @@ namespace updater { class Json; }
 namespace native_viewer {
 // Default vertical camera field of view. CameraState::fov is expressed in degrees.
 inline constexpr float viewer_vertical_fov_radians=0.7853981633974483f;
-inline constexpr float camera_min_fov_degrees=5.f;
+// 2 atan(tan(45° / 2) / 25), rounded for the scene editor's XML fields.
+inline constexpr float camera_min_fov_degrees=1.89844f;
+inline constexpr double camera_max_magnification=25.;
 inline constexpr float camera_max_fov_degrees=120.f;
 inline constexpr float camera_fov_radians(float degrees) noexcept {
     return degrees*0.01745329251994329577f;

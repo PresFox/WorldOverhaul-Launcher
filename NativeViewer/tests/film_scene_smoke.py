@@ -113,6 +113,12 @@ def run(executable, game, output):
             cmd("setCamera", fov=14)
             focused = mix("zoom_audio", True, False)
             assert sum(v*v for v in focused) > sum(v*v for v in normal) > 0
+            cmd("setCamera", fov=1.89844)
+            telephoto = mix("telephoto_audio", True, False)
+            assert sum(v*v for v in telephoto) > sum(v*v for v in focused)
+            assert max(map(abs, telephoto)) < 32767
+            picture("telephoto")
+            cmd("setCamera", expected=False, fov=1.89)
             assert not cmd("setAudioZoom", enabled=False)["audioZoom"]
             assert mix("disabled_audio", True, False) == normal
             assert cmd("setAudioZoom", enabled=True)["audioZoom"]

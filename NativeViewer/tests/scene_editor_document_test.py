@@ -9,7 +9,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scene_editor_assets import Asset
-from scene_editor_document import SceneDocument, TREE_LIMIT
+from scene_editor_document import MIN_CAMERA_FOV, SceneDocument, TREE_LIMIT
 
 
 class SceneDocumentTests(unittest.TestCase):
@@ -21,6 +21,15 @@ class SceneDocumentTests(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def test_telephoto_opening_view_survives_save_and_reload(self):
+        doc = SceneDocument(self.game)
+        doc.set_camera_start((0, 0), (0, 160), 12, 3, MIN_CAMERA_FOV)
+        doc.save(self.root / "telephoto.xml")
+        doc.load(self.root / "telephoto.xml")
+        self.assertEqual(float(doc.start_camera().find("key").get("fov")), MIN_CAMERA_FOV)
+        with self.assertRaises(ValueError):
+            doc.set_camera_start((0, 0), (0, 160), 12, 3, 1.89)
 
     def test_water_zero_survives_save_export_and_removal(self):
         doc = SceneDocument(self.game)

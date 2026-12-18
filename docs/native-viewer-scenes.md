@@ -563,8 +563,9 @@ aim and vertical field of view. Keys must have increasing times.
   specify a world position. In this world the ground is at Y = 10.
 - Without a target give a world point in `lookX`, `lookY` and `lookZ`.
   Animate that point to pan across a scene.
-- `fov` is the vertical angle from 5° to 120°, default 45°. Smaller angles
-  zoom in. Each key sets the transition to the next key. `ease="linear"`
+- `fov` is the vertical angle from 1.89844° to 120°, default 45°. Use
+  `fov="1.89844"` for **25×** magnification relative to the 45° lens.
+  Each key sets the transition to the next key. `ease="linear"`
   is the default, `smooth` eases in and out, and `hold` cuts on the next key.
   The first and last key values persist outside the keyed interval.
 
@@ -575,11 +576,16 @@ In the standalone free camera, hold **Ctrl** and roll the wheel to change
 the field of view from a fixed position. The wheel alone moves the camera.
 Scripted shots use their own `fov` keys.
 
-At 45° or wider the mix uses the real distance to each vehicle. Narrowing
-the lens below 45° brings sounds near the centre of the shot closer.
+At 45° or wider the mix uses the real distance to each vehicle. Below 45°
+the lens brings sounds close to the centre of the shot nearer and raises
+their level. The extra gain reaches +6 dB at 5× and +12 dB at 25×.
+At full zoom a source 160 m straight ahead sounds 6.4 m away before the
+extra gain. The total change depends on the vehicle's distance curve.
+
 The effect fades towards the sides. Sources behind the camera keep their
 normal level. Turning the lens preserves stereo direction and the pitch
-change from actual movement.
+change from actual movement. Live preview caps each voice at its normal
+maximum. The recording mixer limits peaks across both channels together.
 
 Press **F8** to toggle audio zoom for the current viewer. The title bar
 shows its state. Scripts can send
