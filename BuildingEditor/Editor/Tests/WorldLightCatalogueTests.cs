@@ -75,6 +75,26 @@ internal static class WorldLightCatalogueTests
             Check.Equal(6, catalogue.Warnings.Count, "three settings warnings, duplicate ID, missing preview and invalid path");
             FixturePreview(catalogue, old);
             WorldLightBeamTests.PlacementAndAiming(catalogue);
+            WorldLightMountTests.Placement();
+            Check.Near(7500, defaults.EffectiveStrength(5000, WorldLightSize.Large, WorldLightEra.Mid, WorldLightEra.Old),
+                .002f, "a lamp placed in the old era keeps its percentage into mid");
+            Check.Near(10000, defaults.EffectiveStrength(5000, WorldLightSize.Large, WorldLightEra.Late, WorldLightEra.Old),
+                .002f, "the same percentage reaches late");
+            File.WriteAllText(Path.Combine(config, "settings.ini"),
+                "smallMaxStrength=2500\nmidMaxStrength=3750\nlargeMaxStrength=9000\noldEraLimiter=60\nmidEraLimiter=20\nlateEraLimiter=10\n");
+            catalogue.ReloadSettings();
+            Check.Equal(new WorldLightSettings(2500, 3750, 9000, 60, 20, 10), catalogue.Settings, "refresh all six settings");
+            Check.Equal(3, catalogue.Warnings.Count, "reload replaces only the settings warnings");
+            var placed = new WorldLightLamp("test_spot", new(2, 4, 5), 500);
+            using var scene = JsonDocument.Parse(WorldLightPreview.Serialize(catalogue, [placed], WorldLightEra.Late, WorldLightEra.Old));
+            Check.Equal(1125f, scene.RootElement.GetProperty("fixtures")[0].GetProperty("lights")[0].GetProperty("strength").GetSingle(),
+                "custom settings and the original percentage reach the native viewer");
+            var guide = WorldLightBeam.Create(0, placed, catalogue, WorldLightEra.Late, WorldLightEra.Old)!;
+            Check.Near(MathF.Sqrt(1125 / .3f - 1), guide.Reach, .001f, "the beam follows the same settings");
+            Check.Equal(0f, new WorldLightSettings(OldEraLimiter: 100).EffectiveStrength(500, WorldLightSize.Small, WorldLightEra.Old),
+                "an unlit placement era gives no output");
+            Check.Equal(4000f, new WorldLightSettings(OldEraLimiter: 100).EffectiveStrength(500, WorldLightSize.Small,
+                WorldLightEra.Late, WorldLightEra.Old), "worldLight stores a zero placement cap as 100 percent");
 
             File.WriteAllText(jsonPath, """{"schemaVersion":"1","fixtures":[]}""");
             var invalid = WorldLightCatalogue.Load(game);

@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Numerics;
 
@@ -90,13 +91,21 @@ public static class WorldLightBlocks
         return document.InsertLines(at, lines);
     }
 
-    public static BuildingDocument Update(BuildingDocument document, WorldLightBlock block, WorldLightLamp lamp)
+    public static BuildingDocument Update(BuildingDocument document, WorldLightBlock block, WorldLightLamp lamp) =>
+        UpdateWithTurns(document, block, lamp, FrozenDictionary<int, Vector2>.Empty);
+
+    internal static BuildingDocument UpdateWithTurns(BuildingDocument document, WorldLightBlock block, WorldLightLamp lamp,
+        IReadOnlyDictionary<int, Vector2> followerTurns)
     {
         int end = RequireEditable(document, block);
         Validate(lamp);
-        RequireUniquePlacement(Read(document), lamp, block.StartLine);
+        var blocks = Read(document);
+        RequireUniquePlacement(blocks, lamp, block.StartLine);
         var edits = new Dictionary<int, IReadOnlyList<string>>();
         CollectEdits(document, block, end, lamp, edits);
+        if (followerTurns.Count > 0)
+            CollectSelected(document, blocks, followerTurns.Keys, Turn,
+                (index, follower) => follower with { Turn = followerTurns[index] }, edits, block.StartLine);
         return Apply(document, edits);
     }
 
@@ -114,15 +123,24 @@ public static class WorldLightBlocks
     static BuildingDocument UpdateSelected(BuildingDocument document, IEnumerable<int> indices, string field,
         Func<int, WorldLightLamp, WorldLightLamp> change)
     {
-        var blocks = Read(document);
-        var duplicates = blocks.Where(b => b.CanEdit && b.HasRequiredFields)
-            .GroupBy(b => PlacementKey.From(b.Lamp)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
         var edits = new Dictionary<int, IReadOnlyList<string>>();
+        CollectSelected(document, Read(document), indices, field, change, edits);
+        return Apply(document, edits);
+    }
+
+    static void CollectSelected(BuildingDocument document, IReadOnlyList<WorldLightBlock> blocks,
+        IEnumerable<int> indices, string field, Func<int, WorldLightLamp, WorldLightLamp> change,
+        Dictionary<int, IReadOnlyList<string>> edits, int? editedLine = null)
+    {
+        // The form already supplied the lead lamp's full edit and checked its new placement.
+        var duplicates = blocks.Where(b => b.StartLine != editedLine && b.CanEdit && b.HasRequiredFields)
+            .GroupBy(b => PlacementKey.From(b.Lamp)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
         foreach (int index in indices.Distinct())
         {
             if (index < 0 || index >= blocks.Count)
                 throw new InvalidOperationException("The lamp selection is out of date. Select the lamps again.");
             var block = blocks[index];
+            if (block.StartLine == editedLine) continue;
             int end = RequireEditable(document, block);
             if (!block.HasRequiredFields)
                 throw new InvalidOperationException($"Repair the required fields of lamp {index + 1} first.");
@@ -132,7 +150,6 @@ public static class WorldLightBlocks
             Validate(lamp);
             CollectEdits(document, block, end, lamp, edits, field);
         }
-        return Apply(document, edits);
     }
 
     static void CollectEdits(BuildingDocument document, WorldLightBlock block, int end, WorldLightLamp lamp,

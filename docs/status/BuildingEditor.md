@@ -3,6 +3,30 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## WorldLight mounting, controls and era settings (2026-12-18)
+
+The [WorldLight panel](../building-editor.md#worldlight) reads the installed
+panel PNGs and reloads all six strength settings on entry. The preview can
+carry the original placement percentage across eras. Selecting one lamp
+automatically aims its group, by handle or typed turn. The group tiles edit
+membership only. Drag the fixture image or mount marker to fit the base to
+the building, including slopes. Placement checks the contact outline of the
+preview variant against the model with 1 mm plane tolerance. Existing authored
+mounts are checked when the mount or fixture changes. All nine lamp fields are
+supported. Standalone `$TYPE_WORLDLIGHT.LIGHT` still uses **Edit ini**.
+
+The isolated Windows x64 Release publication passed 47 offline checks with 32
+fixture skips. The WorldLight UI check passed placement, rejected drops, undo,
+era selection, grouping and aiming. The same 17 unrelated UI checks failed
+as in the previous run on these fixtures (27 of 44 passed). A separate C3D
+check using gameDev’s NativeViewer and a temporary copy of the small combined
+substation loaded 15 fixtures and 60 variants. Both the thumbnail and marker
+moved a lamp onto the roof. Captures are under
+`build/building-editor/mounts-1218/roof`. The installed gameDev EXE and hosted
+DLL match the publication (SHA-256 prefixes `BA3CD8C72FC6` and `3FEA81BA1F4D`).
+NativeViewer stayed at `9FB8FA4B2E89`. No game launch or installed content
+or settings changes.
+
 ## WorldLight beams and groups (2026-12-18)
 
 The [WorldLight panel](../building-editor.md#aim-a-beam) draws the installed beam
@@ -10,7 +34,7 @@ and handle meshes over the displayed C3D frame. A drag previews the light and
 turns the selected fixtures together, with mirrored swivel and per-fixture era
 limits. The editor records one undo step for the changed `$TURN` fields and
 leaves the mounts intact. **Groups** assigns or removes `$GROUP` for checked
-lamps. The checklist also works as a temporary selection.
+lamps. The mounting update above supersedes temporary aim selections.
 
 An isolated Windows x64 Release publication passed 47 offline checks with 32
 fixture skips, including the beam placement examples and block edits. The

@@ -56,6 +56,7 @@ public sealed partial class EditorWindow : Window
     readonly Grid _sidePanel;
     readonly Dictionary<WorkspaceMode, ToggleButton> _modeButtons = new();
     readonly WorldLightCatalogue _lightCatalogue;
+    readonly WorldLightIcons _lightIcons;
     WorldLightPanel? _lights;
     bool HasLampDraft => _lights?.Pending == true;
     readonly Control _viewTopRow;
@@ -96,6 +97,7 @@ public sealed partial class EditorWindow : Window
         _location = initial;
         _gameRoot = environment.GameRoot;
         _lightCatalogue = lights ?? WorldLightCatalogue.Load(_gameRoot);
+        _lightIcons = new WorldLightIcons(_gameRoot);
         _workshopCachePath = environment.WorkshopCachePath;
         if (environment.Log is { } sink) EditorLog.Sink = sink;
 
@@ -654,7 +656,7 @@ public sealed partial class EditorWindow : Window
         _modeButtons[WorkspaceMode.Storage] = ImageButtons.Toggle("ModeStorage", "topbar/storage.png", "Storage mode", ModeButtonSize, () => SetMode(WorkspaceMode.Storage), ModeButtonWidth);
         _modeButtons[WorkspaceMode.Effects] = ImageButtons.Toggle("ModeEffects", "topbar/effects.png", "Effects mode", ModeButtonSize, () => SetMode(WorkspaceMode.Effects), ModeButtonWidth);
         if (_lightCatalogue.Installed)
-            _modeButtons[WorkspaceMode.WorldLight] = WorldLightPanel.ModeButton(() => SetMode(WorkspaceMode.WorldLight));
+            _modeButtons[WorkspaceMode.WorldLight] = WorldLightPanel.ModeButton(_lightIcons, () => SetMode(WorkspaceMode.WorldLight));
         _modeButtons[WorkspaceMode.EditIni] = ImageButtons.Toggle("ModeEditIni", "topbar/editini.png", "Edit ini mode", ModeButtonSize, () => SetMode(WorkspaceMode.EditIni), ModeButtonWidth);
         _modeButtons[WorkspaceMode.Routing] = ImageButtons.Toggle("ModeRouting", "topbar/routing.png", "Routing mode", ModeButtonSize, OpenRoutingFromToolbar, ModeButtonWidth);
         foreach (var button in _modeButtons.Values) modeBar.Children.Add(button);
@@ -799,7 +801,7 @@ public sealed partial class EditorWindow : Window
             case WorkspaceMode.Construction: ScrollOutlineToCategory("construction"); break;
             case WorkspaceMode.Storage: ScrollOutlineToCategory("storage"); break;
             case WorkspaceMode.Effects: ScrollOutlineToCategory("visualization"); break;
-            case WorkspaceMode.WorldLight: _lights!.Refresh(_session); break;
+            case WorkspaceMode.WorldLight: _lights!.Refresh(_session, entering: true); break;
             case WorkspaceMode.Building: ScrollOutlineToTop(); break;
         }
     }
@@ -1120,6 +1122,7 @@ public sealed partial class EditorWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         IsClosed = true;
+        _lightIcons.Dispose();
         CancelLegacyRoutingPlacement();
         ++_loadGeneration;
         ++_undergroundGeneration;
@@ -1210,8 +1213,6 @@ public sealed partial class EditorWindow : Window
 
     void OnPicked(PickResult? pick)
     {
-        if (_workspaceMode == WorkspaceMode.WorldLight && pick is { } mount)
-            _lights?.Pick(mount.Point);
         if (_workspaceMode == WorkspaceMode.Mesh)
             SelectPickedMesh(pick);
         if (pick is not { } picked)

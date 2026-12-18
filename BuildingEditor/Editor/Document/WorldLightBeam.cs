@@ -22,11 +22,12 @@ internal sealed record WorldLightBeam
     public Vector3? Aim { get; }
     public Vector3? Tilt { get; }
 
-    public static WorldLightBeam? Create(int index, WorldLightLamp lamp, WorldLightCatalogue catalogue, WorldLightEra era)
+    public static WorldLightBeam? Create(int index, WorldLightLamp lamp, WorldLightCatalogue catalogue, WorldLightEra era,
+        WorldLightEra? placed = null)
     {
         var fixture = catalogue.Find(lamp.Fixture);
         if (fixture?.GetVariant(era) is not { Emitter: not null } variant) return null;
-        return new(index, lamp, fixture.Shape, variant, catalogue.Settings.EffectiveStrength(lamp.Strength, fixture.Size, era));
+        return new(index, lamp, fixture.Shape, variant, catalogue.Settings.EffectiveStrength(lamp.Strength, fixture.Size, era, placed ?? era));
     }
 
     internal WorldLightBeam(int index, WorldLightLamp lamp, WorldLightShape shape, WorldLightVariant variant, float strength)

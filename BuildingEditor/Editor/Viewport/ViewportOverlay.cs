@@ -43,6 +43,14 @@ public sealed class ViewportOverlay : Canvas
     };
     internal Vector3? LampMount { get; set; }
 
+    internal void SetLampMarker(IImage marker)
+    {
+        _mount.Background = null;
+        _mount.BorderThickness = default;
+        _mount.Width = _mount.Height = 28;
+        _mount.Child = new Image { Source = marker };
+    }
+
     readonly List<TextBlock> _labels = [];
     readonly List<Border> _labelCards = [];
     readonly List<TextBlock> _worldLabels = [];
@@ -99,8 +107,8 @@ public sealed class ViewportOverlay : Canvas
         if (LampMount is { } mount && scene != null && !viewport.ViewingRoutingGraph &&
             viewport.ToScreen(mount) is { } atMount)
         {
-            SetLeft(_mount, atMount.X - 7);
-            SetTop(_mount, atMount.Y - 7);
+            SetLeft(_mount, atMount.X - _mount.Width / 2);
+            SetTop(_mount, atMount.Y - _mount.Height / 2);
             _mount.IsVisible = true;
         }
         int count = ShowMeshLabels ? scene?.Meshes.Count ?? 0 : 0;

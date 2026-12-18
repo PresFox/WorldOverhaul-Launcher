@@ -1,0 +1,238 @@
+using System.Numerics;
+using Avalonia;
+using WorldOverhaul.BuildingEditor.Document;
+
+namespace WorldOverhaul.BuildingEditor.Viewport;
+
+internal static class WorldLightMountPlacement
+{
+    const float Radians = MathF.PI / 180f;
+    const float PlaneTolerance = .001f; // metres
+    const float EdgeTolerance = .00002f; // avoid hairline cracks between separately exported triangles
+    const string Unsupported = "Choose a flat surface large enough to support the entire mount.";
+
+    internal static bool Fits(BuildingViewport view, WorldLightFixture fixture, WorldLightEra era,
+        Vector3 position, Vector3 rotation, out string error)
+    {
+        // Validate the authored pose against the building itself, independent of temporary viewport cuts.
+        if (view.Scene is not { Meshes.Count: > 0 } scene)
+        {
+            error = "Load a building model before placing a fixture.";
+            return false;
+        }
+        if (!WorldLightMountFootprint.TryGet(fixture, era, out var hull, out var normal, out error)) return false;
+        bool fits = Fits(scene, hull, normal, position, rotation);
+        error = fits ? "" : Unsupported;
+        return fits;
+    }
+
+    internal static bool Fits(BuildingScene scene, Vector3[] hull, Vector3 mountNormal, Vector3 position, Vector3 rotation)
+    {
+        if (hull.Length < 3 || !float.IsFinite(position.LengthSquared()) || !float.IsFinite(rotation.LengthSquared()))
+            return false;
+        var pose = MountRotation(rotation);
+        return Supported(scene, position, pose, hull, mountNormal, Vector3.TransformNormal(mountNormal, pose), float.PositiveInfinity);
+    }
+
+    internal static bool TryPlace(BuildingViewport view, Point pointer, WorldLightFixture fixture, WorldLightEra era,
+        Vector3 startingRotation, out Vector3 position, out Vector3 rotation, out string error)
+    {
+        position = default;
+        rotation = startingRotation;
+        if (view.VisibleScene is not { } scene || scene != view.Scene || !view.TryPick(pointer, out var hit))
+        {
+            error = "Point at a surface of the building.";
+            return false;
+        }
+        if (!WorldLightMountFootprint.TryGet(fixture, era, out var hull, out var normal, out error)) return false;
+        return TryFit(scene, hit, view.PickRay(pointer).Direction, view.CutHeight, hull, normal, startingRotation,
+            out position, out rotation, out error);
+    }
+
+    internal static bool TryFit(BuildingScene scene, PickResult hit, Vector3 rayDirection, float cutHeight,
+        Vector3[] hull, Vector3 mountNormal, Vector3 startingRotation,
+        out Vector3 position, out Vector3 rotation, out string error)
+    {
+        position = hit.Point;
+        rotation = startingRotation;
+        error = Unsupported;
+        var mesh = hit.Mesh.Mesh;
+        int i = hit.Triangle * 3;
+        var a = mesh.Positions[mesh.Indices[i]];
+        var b = mesh.Positions[mesh.Indices[i + 1]];
+        var c = mesh.Positions[mesh.Indices[i + 2]];
+        // Use the physical face rather than its interpolated shading normals. NMF winding can vary.
+        var normal = Vector3.Cross(b - a, c - a);
+        if (hull.Length < 3 || normal.LengthSquared() < 1e-20f) return false;
+        normal = Vector3.Normalize(normal);
+        if (Vector3.Dot(normal, rayDirection) > 0) normal = -normal;
+        var pose = Align(startingRotation, mountNormal, normal, out rotation);
+        if (!Supported(scene, position, pose, hull, mountNormal, normal, cutHeight)) return false;
+        error = "";
+        return true;
+    }
+
+    static bool Supported(BuildingScene scene, Vector3 position, Matrix4x4 pose, Vector3[] hull,
+        Vector3 mountNormal, Vector3 normal, float cutHeight)
+    {
+        var localV = mountNormal == Vector3.UnitY ? Vector3.UnitZ : Vector3.UnitY;
+        var u = Vector3.TransformNormal(Vector3.UnitX, pose);
+        var v = Vector3.TransformNormal(localV, pose);
+        var footprint = new Vector2[hull.Length];
+        var min = new Vector3(float.PositiveInfinity);
+        var max = new Vector3(float.NegativeInfinity);
+        for (int n = 0; n < hull.Length; ++n)
+        {
+            footprint[n] = new(hull[n].X, Vector3.Dot(hull[n], localV));
+            var corner = position + Vector3.TransformNormal(hull[n], pose);
+            min = Vector3.Min(min, corner);
+            max = Vector3.Max(max, corner);
+        }
+        if (max.Y > cutHeight + PlaneTolerance) return false;
+        var bounds = new Bounds3(min, max).Expand(PlaneTolerance);
+        return Covered(scene, position, normal, u, v, footprint, bounds);
+    }
+
+    static Matrix4x4 MountRotation(Vector3 rotation)
+    {
+        var angles = rotation * Radians;
+        return Matrix4x4.CreateRotationZ(angles.Z) * Matrix4x4.CreateRotationX(angles.Y) *
+            Matrix4x4.CreateRotationY(angles.X);
+    }
+
+    // Swing the existing mount onto the new plane without adding any twist about its normal.
+    static Matrix4x4 Align(Vector3 start, Vector3 localNormal, Vector3 target, out Vector3 rotation)
+    {
+        var pose = MountRotation(start);
+        var from = Vector3.TransformNormal(localNormal, pose);
+        var axis = Vector3.Cross(from, target);
+        float sine = axis.Length(), cosine = Vector3.Dot(from, target);
+        if (sine < 1e-6f)
+        {
+            if (cosine > 0)
+            {
+                rotation = start; // keep the exact authored values when sliding along a plane
+                return pose;
+            }
+            // Opposite faces have no unique shortest axis. Keep the lamp's up or heading.
+            axis = Vector3.TransformNormal(localNormal == Vector3.UnitZ ? Vector3.UnitY : Vector3.UnitZ, pose);
+        }
+        else axis /= sine;
+        pose *= Matrix4x4.CreateFromAxisAngle(axis, MathF.Atan2(sine, cosine));
+
+        // Undo worldLight's roll about Z, pitch about X and yaw about Y.
+        float level = MathF.Sqrt(pose.M31 * pose.M31 + pose.M33 * pose.M33);
+        float pitch = MathF.Atan2(-pose.M32, level);
+        float yaw = level < 1e-6f ? MathF.Atan2(-pose.M13, pose.M11) : MathF.Atan2(pose.M31, pose.M33);
+        float roll = level < 1e-6f ? 0f : MathF.Atan2(pose.M12, pose.M22);
+        rotation = new Vector3(yaw, pitch, roll) / Radians;
+        return pose;
+    }
+
+    static bool Covered(BuildingScene scene, Vector3 origin, Vector3 normal, Vector3 u, Vector3 v,
+        Vector2[] footprint, Bounds3 bounds)
+    {
+        Vector2 Project(Vector3 point) => new(Vector3.Dot(point - origin, u), Vector3.Dot(point - origin, v));
+        // Subtract the union of coplanar faces. Summing areas double-counts duplicates, and
+        // testing only the corners misses openings or seams inside the mount.
+        var uncovered = new List<Vector2[]> { footprint };
+        var remaining = new List<Vector2[]>();
+        foreach (var data in scene.Meshes)
+        {
+            var mesh = data.Mesh;
+            if (Disjoint(bounds, mesh.Bounds.Min, mesh.Bounds.Max)) continue;
+            for (int i = 0; i + 2 < mesh.Indices.Length; i += 3)
+            {
+                var a = mesh.Positions[mesh.Indices[i]];
+                var b = mesh.Positions[mesh.Indices[i + 1]];
+                var c = mesh.Positions[mesh.Indices[i + 2]];
+                if (Disjoint(bounds, Vector3.Min(a, Vector3.Min(b, c)), Vector3.Max(a, Vector3.Max(b, c)))) continue;
+                float da = Vector3.Dot(normal, a - origin), db = Vector3.Dot(normal, b - origin), dc = Vector3.Dot(normal, c - origin);
+                if (MathF.Abs(da) > PlaneTolerance || MathF.Abs(db) > PlaneTolerance || MathF.Abs(dc) > PlaneTolerance)
+                {
+                    if (Math.Max(da, Math.Max(db, dc)) > PlaneTolerance && Math.Min(da, Math.Min(db, dc)) <= PlaneTolerance &&
+                        CrossesMount(footprint, Project(a), Project(b), Project(c), da, db, dc)) return false;
+                    continue;
+                }
+                if (uncovered.Count == 0) continue;
+                var x = Project(a);
+                var y = Project(b);
+                var z = Project(c);
+                float area = Cross(y - x, z - x);
+                if (MathF.Abs(area) < 1e-12f) continue;
+                if (area < 0) (y, z) = (z, y);
+                remaining.Clear();
+                foreach (var polygon in uncovered) Subtract(polygon, x, y, z, remaining);
+                (remaining, uncovered) = (uncovered, remaining);
+            }
+        }
+        return uncovered.Count == 0;
+    }
+
+    static bool Disjoint(Bounds3 bounds, Vector3 min, Vector3 max) =>
+        min.X > bounds.Max.X || min.Y > bounds.Max.Y || min.Z > bounds.Max.Z ||
+        max.X < bounds.Min.X || max.Y < bounds.Min.Y || max.Z < bounds.Min.Z;
+
+    static float Cross(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
+
+    // Clip the contact polygon against each triangle edge, retaining just the outside pieces.
+    static void Subtract(Vector2[] polygon, Vector2 a, Vector2 b, Vector2 c, List<Vector2[]> outside)
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            var edge = b - a;
+            float margin = EdgeTolerance * edge.Length();
+            int inside = 0;
+            foreach (var point in polygon)
+                if (Cross(edge, point - a) >= -margin) inside++;
+            if (inside == 0) { outside.Add(polygon); return; }
+            if (inside < polygon.Length)
+            {
+                var keep = new List<Vector2>(polygon.Length + 1);
+                var remove = new List<Vector2>(polygon.Length + 1);
+                var previous = polygon[^1];
+                float d0 = Cross(edge, previous - a) + margin;
+                foreach (var point in polygon)
+                {
+                    float d1 = Cross(edge, point - a) + margin;
+                    if ((d0 < 0) != (d1 < 0))
+                    {
+                        var intersection = Vector2.Lerp(previous, point, d0 / (d0 - d1));
+                        keep.Add(intersection);
+                        remove.Add(intersection);
+                    }
+                    (d1 < 0 ? keep : remove).Add(point);
+                    previous = point;
+                    d0 = d1;
+                }
+                outside.Add(keep.ToArray());
+                polygon = remove.ToArray();
+            }
+            (a, b, c) = (b, c, a);
+        }
+    }
+
+    // Even a complete plane cannot support a mount through which another wall protrudes.
+    // Intersect that triangle just in front of the plane and clip the segment to the footprint.
+    static bool CrossesMount(Vector2[] hull, Vector2 a, Vector2 b, Vector2 c, float da, float db, float dc)
+    {
+        if ((da > PlaneTolerance) == (db > PlaneTolerance)) (a, c, da, dc) = (c, a, dc, da);
+        else if ((da > PlaneTolerance) == (dc > PlaneTolerance)) (a, b, da, db) = (b, a, db, da);
+        var p = Vector2.Lerp(a, b, (PlaneTolerance - da) / (db - da));
+        var q = Vector2.Lerp(a, c, (PlaneTolerance - da) / (dc - da));
+        float winding = Math.Sign(Cross(hull[1] - hull[0], hull[2] - hull[0]));
+        var previous = hull[^1];
+        foreach (var point in hull)
+        {
+            var edge = point - previous;
+            float margin = EdgeTolerance * edge.Length();
+            float d0 = winding * Cross(edge, p - previous) - margin;
+            float d1 = winding * Cross(edge, q - previous) - margin;
+            if (d0 < 0 && d1 < 0) return false;
+            if (d0 < 0) p = Vector2.Lerp(p, q, d0 / (d0 - d1));
+            else if (d1 < 0) q = Vector2.Lerp(p, q, d0 / (d0 - d1));
+            previous = point;
+        }
+        return true;
+    }
+}

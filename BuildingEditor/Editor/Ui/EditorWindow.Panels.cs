@@ -53,7 +53,8 @@ public sealed partial class EditorWindow
         _panelHost.Children.Add(_roadsCard);
         if (_lightCatalogue.Installed)
         {
-            _lights = new WorldLightPanel(_lightCatalogue, UpdateChrome, point =>
+            if (_lightIcons.Picture("marker") is { } marker) Host.Overlay.SetLampMarker(marker);
+            _lights = new WorldLightPanel(_lightCatalogue, _lightIcons, UpdateChrome, point =>
             {
                 Host.Overlay.LampMount = point;
                 Host.Overlay.Update(Host.Viewport);

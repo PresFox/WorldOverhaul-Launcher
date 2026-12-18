@@ -12,7 +12,8 @@ internal static class WorldLightPreview
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    internal static string Serialize(WorldLightCatalogue catalogue, IEnumerable<WorldLightLamp> lamps, WorldLightEra era)
+    internal static string Serialize(WorldLightCatalogue catalogue, IEnumerable<WorldLightLamp> lamps, WorldLightEra era,
+        WorldLightEra? placed = null)
     {
         var fixtures = new List<object>();
         foreach (var lamp in lamps)
@@ -40,7 +41,7 @@ internal static class WorldLightPreview
                 position = Coordinates(lamp.Position),
                 rotation = new { yaw = lamp.Rotation.X, pitch = lamp.Rotation.Y, roll = lamp.Rotation.Z },
                 parts,
-                lights = new[] { Light(fixture, variant, emitter, lamp, catalogue.Settings, era) },
+                lights = new[] { Light(fixture, variant, emitter, lamp, catalogue.Settings, era, placed ?? era) },
             });
         }
 
@@ -48,7 +49,7 @@ internal static class WorldLightPreview
     }
 
     private static object Light(WorldLightFixture fixture, WorldLightVariant variant, WorldLightEmitter emitter,
-        WorldLightLamp lamp, WorldLightSettings settings, WorldLightEra era)
+        WorldLightLamp lamp, WorldLightSettings settings, WorldLightEra era, WorldLightEra placed)
     {
         bool spot = fixture.Shape == WorldLightShape.Spot;
         bool flood = fixture.Shape == WorldLightShape.Flood;
@@ -69,7 +70,7 @@ internal static class WorldLightPreview
             apertureWidth = flood ? (float?)emitter.ApertureWidth : null,
             apertureHeight = flood ? (float?)emitter.ApertureHeight : null,
             colorSrgb = new { r = lamp.Color.R, g = lamp.Color.G, b = lamp.Color.B },
-            strength = settings.EffectiveStrength(lamp.Strength, fixture.Size, era),
+            strength = settings.EffectiveStrength(lamp.Strength, fixture.Size, era, placed),
             mode = lamp.Mode switch { WorldLightMode.Always => "always", WorldLightMode.Off => "off", _ => "night" },
             group = lamp.Group,
             needsPower = true,

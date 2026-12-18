@@ -69,8 +69,20 @@ public sealed record WorldLightSettings(
         return maximum * (100f - reduction) / 100f;
     }
 
+    // worldLight saves a percentage at construction, then applies it to the new
+    // maximum at each era change. Even a zero placement cap counts as full.
+    public float PlacementPercent(float authoredStrength, WorldLightSize size, WorldLightEra placed)
+    {
+        float cap = MaximumStrength(size, placed);
+        return authoredStrength < cap ? Math.Max(0, authoredStrength) / cap * 100f : 100f;
+    }
+
     public float EffectiveStrength(float authoredStrength, WorldLightSize size, WorldLightEra era) =>
         Math.Clamp(authoredStrength, 0f, MaximumStrength(size, era));
+
+    public float EffectiveStrength(float authoredStrength, WorldLightSize size, WorldLightEra era, WorldLightEra placed) =>
+        placed == era ? EffectiveStrength(authoredStrength, size, era) :
+        PlacementPercent(authoredStrength, size, placed) / 100f * MaximumStrength(size, era);
 }
 
 /// <summary>Editor metadata read from the selected game's installed WorldLight files.</summary>
@@ -83,23 +95,34 @@ public sealed class WorldLightCatalogue
         ["smallMaxStrength", "midMaxStrength", "largeMaxStrength", "oldEraLimiter", "midEraLimiter", "lateEraLimiter"];
 
     private readonly Dictionary<string, WorldLightFixture> _byId;
+    private readonly string? _settingsPath;
+    private readonly IReadOnlyList<string> _fixtureWarnings;
 
-    private WorldLightCatalogue(bool installed, string? error, WorldLightSettings settings,
+    private WorldLightCatalogue(bool installed, string? error, string? settingsPath,
         List<WorldLightFixture> fixtures, List<string> warnings)
     {
         Installed = installed;
         Error = error;
-        Settings = settings;
+        _settingsPath = settingsPath;
         Fixtures = fixtures.AsReadOnly();
-        Warnings = warnings.AsReadOnly();
+        _fixtureWarnings = warnings.AsReadOnly();
+        ReloadSettings();
         _byId = fixtures.ToDictionary(fixture => fixture.Id, StringComparer.OrdinalIgnoreCase);
     }
 
     public bool Installed { get; }
     public string? Error { get; }
-    public WorldLightSettings Settings { get; }
+    public WorldLightSettings Settings { get; private set; } = new();
     public IReadOnlyList<WorldLightFixture> Fixtures { get; }
-    public IReadOnlyList<string> Warnings { get; }
+    public IReadOnlyList<string> Warnings { get; private set; } = [];
+
+    internal void ReloadSettings()
+    {
+        var warnings = new List<string>();
+        if (_settingsPath != null) Settings = LoadSettings(_settingsPath, warnings);
+        warnings.AddRange(_fixtureWarnings);
+        Warnings = warnings.AsReadOnly();
+    }
 
     public WorldLightFixture? Find(string id) => _byId.GetValueOrDefault(id);
 
@@ -108,19 +131,19 @@ public sealed class WorldLightCatalogue
         string install;
         try
         {
-            if (string.IsNullOrWhiteSpace(gameRoot)) return new(false, null, new(), [], []);
+            if (string.IsNullOrWhiteSpace(gameRoot)) return new(false, null, null, [], []);
             install = Path.Combine(Path.GetFullPath(gameRoot), "WorldOverhaul");
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
         {
-            return new(false, "The selected game path is invalid. " + ex.Message, new(), [], []);
+            return new(false, "The selected game path is invalid. " + ex.Message, null, [], []);
         }
 
         if (!File.Exists(Path.Combine(install, "bin", "wo_worldlight.dll")))
-            return new(false, null, new(), [], []);
+            return new(false, null, null, [], []);
 
         var warnings = new List<string>();
-        var settings = LoadSettings(Path.Combine(install, "config", "worldlight", "settings.ini"), warnings);
+        string settings = Path.Combine(install, "config", "worldlight", "settings.ini");
         string folder = Path.Combine(install, "vfx", "worldlight", "content", "lightfixtures");
         try
         {

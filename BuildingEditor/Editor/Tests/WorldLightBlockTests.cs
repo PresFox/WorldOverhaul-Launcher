@@ -144,8 +144,26 @@ internal static class WorldLightBlockTests
         Check.Require(aimed.Text.Encode().SequenceEqual(Parse(left + groupLine + turnLine + end + middle + aimedRight + "end").Text.Encode()),
             "a drag only edits selected turns and preserves mount identity, notes, inactive duplicates and line endings");
         Check.Require(ReferenceEquals(aimed, WorldLightBlocks.UpdateTurns(aimed, turns)), "repeating a drag creates no edit");
+
+        var lead = WorldLightBlocks.Read(grouped)[0];
+        var form = lead.Lamp with { Strength = 1900, Turn = new(34.5f, -20), Mode = WorldLightMode.Off };
+        var edited = WorldLightBlocks.UpdateWithTurns(grouped, lead, form, turns);
+        string editedLeft = left.Replace("$STRENGTH 1000", "$STRENGTH 1900") + groupLine + "  $TURN 34.5 -20\n  $MODE OFF\n" + end;
+        Check.Require(edited.Text.Encode().SequenceEqual(Parse(editedLeft + middle + aimedRight + "end").Text.Encode()),
+            "the form wins over the selection's turn for its own lamp, and followers change only their turn");
+        var editedLead = WorldLightBlocks.Read(edited)[0];
+        Check.Require(ReferenceEquals(edited, WorldLightBlocks.UpdateWithTurns(edited, editedLead, form, turns)),
+            "reapplying grouped form changes preserves the snapshot");
+        Reject(() => WorldLightBlocks.UpdateWithTurns(edited, lead, form, turns), "using a stale lead lamp");
+        Reject(() => WorldLightBlocks.UpdateWithTurns(grouped, lead, form, new Dictionary<int, Vector2> { [3] = default }),
+            "editing the lead with a stale follower index");
+        Reject(() => WorldLightBlocks.UpdateWithTurns(grouped, lead, blocks[2].Lamp, turns),
+            "moving the lead onto a follower's placement");
+
         var history = new EditHistory(doc);
         history.Push(grouped, "Group lamps");
+        history.Push(edited, "Edit group aim");
+        Check.Require(ReferenceEquals(grouped, history.Undo()), "one undo restores the form and follower turns together");
         history.Push(aimed, "Aim lamps");
         Check.Require(ReferenceEquals(grouped, history.Undo()) && ReferenceEquals(doc, history.Undo()),
             "one undo restores each multi-lamp operation");

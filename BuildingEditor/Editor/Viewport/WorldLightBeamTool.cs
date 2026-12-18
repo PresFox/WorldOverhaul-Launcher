@@ -12,6 +12,9 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     readonly BuildingViewport _view;
     readonly WorldLightBeamOverlay _overlay;
     readonly Action<IReadOnlyDictionary<int, Vector2>, bool> _update;
+    readonly Func<Point, bool> _beginPlacement;
+    readonly Action<Point?, bool> _place;
+    bool _placing;
     readonly Dictionary<int, string> _warnings = [];
     readonly Dictionary<int, Vector2> _turns = [];
     IReadOnlySet<int> _uncolored = new HashSet<int>();
@@ -29,11 +32,14 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     bool Visible => _view.PickModelOnly && !_view.Wireframe && !_view.ShowUnderground &&
         !_view.ViewingRoutingGraph && _view.VisibleScene != null && Beams.Count > 0;
 
-    internal WorldLightBeamTool(BuildingViewport view, string root, Action<IReadOnlyDictionary<int, Vector2>, bool> update)
+    internal WorldLightBeamTool(BuildingViewport view, string root, Action<IReadOnlyDictionary<int, Vector2>, bool> update,
+        Func<Point, bool> beginPlacement, Action<Point?, bool> place)
     {
         _view = view;
         _overlay = new(root);
         _update = update;
+        _beginPlacement = beginPlacement;
+        _place = place;
         view.PointerExited += (_, _) => { if (_press == null) Hover(null, null); };
     }
 
@@ -100,9 +106,10 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
 
     public bool OnPointerPressed(ViewportPointerEvent e)
     {
-        if (_press != null) return true;
-        if (e.Button != MouseButton.Left || e.Modifiers.HasFlag(KeyModifiers.Alt) || Nearest(e.Position) is not { } grip)
-            return false;
+        if (_press != null || _placing) return true;
+        if (e.Button != MouseButton.Left || e.Modifiers.HasFlag(KeyModifiers.Alt)) return false;
+        if (_beginPlacement(e.Position)) return _placing = true;
+        if (Nearest(e.Position) is not { } grip) return false;
         var direction = _view.PickRay(e.Position).Direction;
         var beam = grip.Beam;
         _press = new(grip, e.Position, Beams,
@@ -114,6 +121,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
 
     public bool OnPointerMoved(ViewportPointerEvent e)
     {
+        if (_placing) { _place(e.Position, false); return true; }
         if (_press is not { } press)
         {
             Hover(e.Button == MouseButton.Left && !e.Modifiers.HasFlag(KeyModifiers.Alt) ? Nearest(e.Position) : null, e.Position);
@@ -155,6 +163,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
 
     public bool OnPointerReleased(ViewportPointerEvent e)
     {
+        if (_placing) { _placing = false; _place(e.Position, true); return true; }
         if (_press == null) return false;
         if (e.Position != _mouse) OnPointerMoved(e);
         var changes = new Dictionary<int, Vector2>(_turns);
@@ -176,15 +185,16 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
 
     internal void Cancel()
     {
+        if (_placing) { _placing = false; _place(null, true); }
         bool moved = _held != null;
         Clear();
         if (moved) _update(_turns, false);
     }
 
-    public bool OnWheel(ViewportPointerEvent e, float delta) => _press != null;
+    public bool OnWheel(ViewportPointerEvent e, float delta) => _placing || _press != null;
     public bool OnKeyDown(Key key, KeyModifiers modifiers)
     {
-        if (_press == null) return false;
+        if (_press == null && !_placing) return false;
         if (key == Key.Escape) Cancel();
         return true;
     }

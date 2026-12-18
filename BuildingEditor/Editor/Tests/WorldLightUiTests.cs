@@ -11,6 +11,7 @@ using Avalonia.VisualTree;
 using WorldOverhaul.BuildingEditor.Document;
 using WorldOverhaul.BuildingEditor.Sources;
 using WorldOverhaul.BuildingEditor.Ui;
+using WorldOverhaul.BuildingEditor.Viewport;
 
 namespace WorldOverhaul.BuildingEditor.Tests;
 
@@ -72,7 +73,6 @@ internal static partial class UiSmokeTests
             }
             chooser.SelectedIndex = catalogue.Fixtures.ToList().IndexOf(fixture);
             Find<TextBox>(window, "LampStrength").Text = "1150";
-            Find<TextBox>(window, "LampGroup").Text = "YARD";
             if (fixture.Shape == WorldLightShape.Flood)
             {
                 Find<TextBox>(window, "LampHorizontal").Text = "95";
@@ -99,8 +99,32 @@ internal static partial class UiSmokeTests
             }
             Click("LampApply");
             Check.Equal(draft, view.LampPreview, "Apply keeps the preview in place");
+            var mounted = session.Document;
+            var initialRotation = WorldLightBlocks.Read(mounted).Single().Lamp.Rotation;
+            var slide = new[] { new Point(18, 0), new Point(-18, 0), new Point(0, 18), new Point(0, -18) }
+                .First(delta => WorldLightMountPlacement.TryPlace(view, local + delta, fixture, WorldLightEra.Old,
+                    initialRotation, out _, out _, out _));
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseMove(at + slide);
+            Check.Require(view.LampPreview != draft && session.Document == mounted, "sliding previews without writing");
+            window.MouseUp(new Point(-30, -30), MouseButton.Left);
+            Check.Require(view.LampPreview == draft && session.Document == mounted, "a missed drop restores the lamp");
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseMove(at + slide);
+            window.MouseUp(at + slide, MouseButton.Left);
+            Check.Require(WorldLightBlocks.Read(session.Document).Single().Lamp.Position != mount, "dragging the marker moves the lamp");
+            window.UndoEdit();
+            Check.Equal(draft, view.LampPreview, "one undo restores the mount");
             era.SelectedIndex = (int)WorldLightEra.Late;
             Check.Require(!panel.Pending && view.LampPreview != draft, "changing era replaces the rendered model only");
+            var placedEra = Find<ComboBox>(window, "LampPlacementEra");
+            placedEra.SelectedIndex = (int)WorldLightEra.Old;
+            using (var json = JsonDocument.Parse(view.LampPreview!))
+                Check.Equal(catalogue.Settings.EffectiveStrength(1150, fixture.Size, WorldLightEra.Late, WorldLightEra.Old),
+                    json.RootElement.GetProperty("fixtures")[0].GetProperty("lights")[0].GetProperty("strength").GetSingle(),
+                    "the selected placement era controls the preview percentage");
+            Check.Require(!panel.Pending, "placement and preview eras do not change authored values");
+            placedEra.SelectedIndex = 0;
             era.SelectedIndex = (int)WorldLightEra.Old;
             var lamp = WorldLightBlocks.Read(session.Document).Single().Lamp;
             Check.Equal(fixture.Id, lamp.Fixture, "selected fixture");
@@ -156,19 +180,25 @@ internal static partial class UiSmokeTests
                 session.Apply(WorldLightBlocks.Add(session.Document, new("spot_service_large", new(x, 10, 0), 4000)
                     { Turn = new(0, 40), Angle = new(20) }), "Place test spotlight");
             Find<ComboBox>(window, "LampSelection").SelectedIndex = 1;
-            Click("LampGroups");
-            Find<CheckBox>(window, "LampMember2").IsChecked = true;
+            Find<ToggleButton>(window, "LampGroups").IsChecked = true;
+            ForceLayout(window);
+            Find<ToggleButton>(window, "LampMember2").IsChecked = true;
             Find<TextBox>(window, "LampGroupName").Text = "pair";
             Dispatcher.UIThread.RunJobs();
             Click("LampAssignGroup");
             var pair = WorldLightBlocks.Read(session.Document);
-            Check.Require(pair[0].Lamp.Group == "YARD" && pair.Skip(1).All(b => b.Lamp.Group == "PAIR"),
+            Check.Require(pair[0].Lamp.Group == "" && pair.Skip(1).All(b => b.Lamp.Group == "PAIR"),
                 "grouping affects only checked lamps");
-            var selection = Find<ComboBox>(window, "LampBeamSelection");
+            var selection = Find<ComboBox>(window, "LampSelection");
             selection.SelectedIndex = 0;
-            Check.Equal(1, view.BeamTool!.Beams.Count, "aim a single group member");
+            Check.Equal(1, view.BeamTool!.Beams.Count, "ungrouped lamps aim alone");
             selection.SelectedIndex = 2;
-            Check.Equal(2, view.BeamTool.Beams.Count, "choose the named group");
+            Check.Equal(2, view.BeamTool.Beams.Count, "choosing a member always aims the group");
+            selection.SelectedIndex = 1;
+            Find<TextBox>(window, "LampSwivel").Text = "15";
+            Click("LampApply");
+            Check.Equal(345f, WorldLightBlocks.Read(session.Document)[2].Lamp.Turn.X, "typed swivel also aims the group");
+            window.UndoEdit();
             view.Camera.Target = new(0, 5, 6);
             view.Camera.Distance = 42;
             view.Camera.Yaw = .4f;
@@ -218,6 +248,8 @@ internal static partial class UiSmokeTests
             window.UndoEdit();
             Check.Equal(beforeScene, view.LampPreview, "undo paired tilt");
             Capture(window, Path.Combine(output, "worldlight-groups.png"), "WorldLight group selection");
+            Find<ToggleButton>(window, "LampGroups").IsChecked = true;
+            ForceLayout(window);
             Click("LampUngroup");
             Check.Require(WorldLightBlocks.Read(session.Document).Skip(1).All(b => b.Lamp.Group == ""), "ungroup selection");
             window.UndoEdit();
@@ -231,7 +263,7 @@ internal static partial class UiSmokeTests
                 "dragging a draft updates the fields until Apply");
             panel.Revert();
             Check.Equal(beforeScene, view.LampPreview, "cancel restores the group preview");
-            Find<CheckBox>(window, "LampShowBeams").IsChecked = false;
+            Find<ToggleButton>(window, "LampShowBeams").IsChecked = false;
             Check.Require(view.BeamTool.Beams.Count == 0 && view.LampPreview == beforeScene, "hiding guides preserves lighting");
         }
         finally
