@@ -1,5 +1,22 @@
 # NativeViewer status
 
+## Audio zoom (18 December 2026)
+
+[Audio zoom](../native-viewer-scenes.md#audio-zoom) starts enabled for
+live voices, F9 recordings and film exports. The camera's field of view
+scales the apparent distance to sources near the optical axis below 45°.
+Panning and Doppler use the original bearing and motion. F8 toggles the
+effect. In the standalone free camera Ctrl + wheel changes the lens.
+
+The RelWithDebInfo build passed camera and audio mixer tests. In the
+standalone two-train check with gameDev media, changing only the field of
+view from 60° to 14° at 160 m raised the freight engine's RMS level by
+3.50 dB. Returning to 60° or disabling the effect reproduced the original
+PCM exactly. The live C3D loop and one-shot checks ran muted. The hotkeys
+were not pressed interactively and the game was not started.
+Installed and verified the gameDev viewer by SHA-256
+`A3D8C8088FEECA942B91849609574CC7B58210A84B2C6EB47636DD81CD8977EA`.
+
 ## Live video recording (18 December 2026)
 
 [F9 recording](../native-viewer-scenes.md#record-a-live-preview) writes

@@ -29,6 +29,16 @@ int main(){
  CameraController variable_fov;
  variable_fov.set_camera({0,20,0,0,-.4f,80.f});
  assert(near(variable_fov.camera().fov,80.f));
+ variable_fov.zoom_lens(10);
+ const auto optical=variable_fov.camera();
+ assert(optical.fov<30.f&&optical.x==0&&optical.y==20&&optical.z==0&&near(optical.pitch,-.4f)&&optical.yaw==0);
+ variable_fov.zoom_lens(-10);
+ assert(near(variable_fov.camera().fov,80.f));
+ variable_fov.zoom_lens(200);
+ assert(variable_fov.camera().fov==camera_min_fov_degrees);
+ variable_fov.zoom_lens(-200);
+ assert(variable_fov.camera().fov==camera_max_fov_degrees);
+ variable_fov.set_camera({0,20,0,0,-.4f,80.f});
  variable_fov.update(1,0,.1f);variable_fov.wheel(1);variable_fov.drag(5,3);
  assert(near(variable_fov.camera().fov,80.f));
  variable_fov.set_mode("Off");

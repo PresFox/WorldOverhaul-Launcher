@@ -1314,15 +1314,20 @@ void TerrainScene::set_scene_camera(const SceneCamera* camera){
 std::string TerrainScene::scene_camera_id()const{
     return impl_->shot?impl_->shot->id:"";
 }
+CameraState TerrainScene::audio_camera() const noexcept{
+    auto listener=camera();
+    if(!audio_zoom_)listener.fov=CameraState{}.fov;
+    return listener;
+}
 void TerrainScene::append_scene_audio(SceneAudio& audio)const{
     const auto& s=*impl_;
     auto voices=s.motion?s.motion->film_voices():std::vector<FilmVoice>{};
-    audio.append(s.position.x,s.position.y,s.position.z,s.yaw,voices);
+    audio.append(audio_camera(),voices);
 }
 std::span<const char> TerrainScene::mix_scene_audio(SceneAudio& audio)const{
     const auto& s=*impl_;
     const auto voices=s.motion?s.motion->film_voices():std::vector<FilmVoice>{};
-    return audio.mix(s.position.x,s.position.y,s.position.z,s.yaw,voices);
+    return audio.mix(audio_camera(),voices);
 }
 void TerrainScene::set_vehicle_sound(const std::string& role,std::optional<float> volume,const std::string& vehicle){
     auto& s=*impl_;
@@ -1544,7 +1549,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
     }
     s.bind_lighting(s.lighting);
     s.update_camera();
-    if(!footpath_icon)s.effects.update(s.preview_time,camera(),s.camera);
+    if(!footpath_icon)s.effects.update(s.preview_time,audio_camera(),s.camera);
     const auto sun = sun_direction();
     if(s.environment.terrain) {
         s.fn<void(*)(void*,void*,float,float,bool)>("?GenerateEndNodesVisibleList@C3D_QUADTREE@@QEAAXPEAVC3D_CAMERA@@MM_N@Z")(

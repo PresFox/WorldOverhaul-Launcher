@@ -379,6 +379,10 @@ void CameraController::update(float forward,float right,float seconds,float spee
     next.z+=std::cos(camera_.yaw)*forward-std::sin(camera_.yaw)*right;
     if(finite(next)&&constrain_ground(next))camera_=next;
 }
+void CameraController::zoom_lens(float notches) {
+    if(mode_!=CameraMode::Free||!std::isfinite(notches)||notches==0)return;
+    camera_.fov=std::clamp(camera_.fov*std::pow(.9f,notches),camera_min_fov_degrees,camera_max_fov_degrees);
+}
 void CameraController::wheel(float notches) {
     if(mode_==CameraMode::Off||mode_==CameraMode::Ground||mode_==CameraMode::FirstPersonEditor||!std::isfinite(notches)||notches==0)return;
     if(mode_==CameraMode::PointOrbit&&has_point_orbit_pivot_){

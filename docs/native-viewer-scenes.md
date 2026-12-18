@@ -568,6 +568,25 @@ aim and vertical field of view. Keys must have increasing times.
   is the default, `smooth` eases in and out, and `hold` cuts on the next key.
   The first and last key values persist outside the keyed interval.
 
+### Audio zoom
+
+Audio zoom starts **on** in the viewer, in recordings and in film exports.
+In the standalone free camera, hold **Ctrl** and roll the wheel to change
+the field of view from a fixed position. The wheel alone moves the camera.
+Scripted shots use their own `fov` keys.
+
+At 45° or wider the mix uses the real distance to each vehicle. Narrowing
+the lens below 45° brings sounds near the centre of the shot closer.
+The effect fades towards the sides. Sources behind the camera keep their
+normal level. Turning the lens preserves stereo direction and the pitch
+change from actual movement.
+
+Press **F8** to toggle audio zoom for the current viewer. The title bar
+shows its state. Scripts can send
+`{"id":9,"command":"setAudioZoom","enabled":false}` and check
+`getState.audioZoom`. Use `--no-audio-zoom` with `render_film.py` for
+physical distance throughout a film.
+
 ## Record a live preview
 
 1. Open **Preview in 3D** with F5 or open a scene in the standalone viewer.

@@ -1,4 +1,5 @@
 #include "scene_audio.h"
+#include "audio_zoom.h"
 #include "preview_sound_bank.h"
 
 #include <algorithm>
@@ -247,15 +248,16 @@ SceneAudio::SceneAudio(const std::filesystem::path& media,const std::filesystem:
     :impl_(std::make_unique<Impl>(media,output,fps)) {}
 SceneAudio::~SceneAudio() { if(impl_ && !impl_->finished) { try { impl_->finish(); } catch(...) {} } }
 
-std::span<const char> SceneAudio::mix(float cx,float cy,float cz,float yaw,std::span<const FilmVoice> voices) {
+std::span<const char> SceneAudio::mix(const CameraState& camera,std::span<const FilmVoice> voices) {
     auto& s=*impl_;
     if(s.finished) throw std::logic_error("Cannot mix after scene audio finish");
-    if(!std::isfinite(cx)||!std::isfinite(cy)||!std::isfinite(cz)||!std::isfinite(yaw))
+    if(!std::isfinite(camera.x)||!std::isfinite(camera.y)||!std::isfinite(camera.z)||
+       !std::isfinite(camera.yaw)||!std::isfinite(camera.pitch)||!std::isfinite(camera.fov))
         throw std::invalid_argument("Scene audio camera values must be finite");
-    const Vec cam{cx,cy,cz};
+    const Vec cam{camera.x,camera.y,camera.z};
     if(s.have_camera) s.camera_velocity=clamp_speed((cam-s.camera)*(double(s.fps)));
     else s.camera_velocity={};
-    const double right_x=std::cos(yaw), right_z=-std::sin(yaw);
+    const double right_x=std::cos(camera.yaw), right_z=-std::sin(camera.yaw);
     const std::uint64_t start=(s.frame*kRate)/static_cast<unsigned>(s.fps);
     const std::uint64_t stop=((s.frame+1)*kRate)/static_cast<unsigned>(s.fps);
     const auto count=static_cast<std::size_t>(stop-start);
@@ -295,7 +297,9 @@ std::span<const char> SceneAudio::mix(float cx,float cy,float cz,float yaw,std::
         const auto selection=hash_text(input.id,hash_text(input.event))%paths.size();
         const auto& sample=s.event_sample(paths[selection]);
         const Vec rel=pos-cam; const double distance=length(rel);
-        if(distance>=ev->second.distance) {
+        // Panning and Doppler below still use the physical positions.
+        const double heard_distance=distance*audio_distance_scale(camera,rel.x,rel.y,rel.z);
+        if(heard_distance>=ev->second.distance) {
             state.left=state.right=state.filtered=0.0; state.have_gain=true;
             if(input.loop) {
                 const double step=double(sample.rate)/kRate*std::clamp(double(input.pitch),0.25,4.0)*state.doppler;
@@ -308,7 +312,7 @@ std::span<const char> SceneAudio::mix(float cx,float cy,float cz,float yaw,std::
         }
         const double pan=distance>1e-8 ? std::clamp((rel.x*right_x+rel.z*right_z)/distance,-1.0,1.0) : 0.0;
         const double angle=(pan+1.0)*0.7853981633974483;
-        const double fraction=distance/ev->second.distance;
+        const double fraction=heard_distance/ev->second.distance;
         const double atten=std::max(0.,interpolate(ev->second.attenuation,fraction,(1-fraction)*(1-fraction)));
         // Approximate C3D's distance filtering with a single-pole low-pass.
         const double cutoff=std::clamp(interpolate(ev->second.lowpass,fraction,1.),0.,1.);
@@ -357,11 +361,11 @@ std::span<const char> SceneAudio::mix(float cx,float cy,float cz,float yaw,std::
     ++s.frame; s.camera=cam; s.have_camera=true;
     return pcm;
 }
-void SceneAudio::append(float cx,float cy,float cz,float yaw,std::span<const FilmVoice> voices) {
+void SceneAudio::append(const CameraState& camera,std::span<const FilmVoice> voices) {
     auto& s=*impl_;
     if(s.finished) throw std::logic_error("Cannot append after scene audio finish");
     if(!s.out.is_open()) throw std::logic_error("Scene audio append requires a WAV output");
-    const auto pcm=mix(cx,cy,cz,yaw,voices);
+    const auto pcm=mix(camera,voices);
     if((s.data_bytes+pcm.size())>kMaxDataBytes || (s.data_bytes+pcm.size())>std::numeric_limits<std::uint32_t>::max()-36)
         throw std::runtime_error("Scene audio output exceeds the supported WAV size limit");
     s.out.write(pcm.data(),static_cast<std::streamsize>(pcm.size()));

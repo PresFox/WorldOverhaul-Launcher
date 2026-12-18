@@ -146,9 +146,9 @@ struct Input {
     bool ground_mouse_ready{},ground_look_pending{},ground_exit_requested{};
     int last_x{},last_y{},start_x{},start_y{},point_orbit_press_x{},point_orbit_press_y{};
     UINT down_message{};
-    float wheel{},dx{},dy{},ground_pitch{};
+    float wheel{},lens_wheel{},dx{},dy{},ground_pitch{};
     std::vector<Click> clicks;
-    void clear(){keys.fill(false);middle=pressed=dragged=point_orbit_gesture=point_orbit_pick_pending=point_orbit_pivot_valid=ground_mouse_ready=ground_look_pending=ground_exit_requested=false;wheel=dx=dy=0;clicks.clear();}
+    void clear(){keys.fill(false);middle=pressed=dragged=point_orbit_gesture=point_orbit_pick_pending=point_orbit_pivot_valid=ground_mouse_ready=ground_look_pending=ground_exit_requested=false;wheel=lens_wheel=dx=dy=0;clicks.clear();}
 } input;
 int ground_look_bottom(HWND window){
     RECT client{};GetClientRect(window,&client);
@@ -186,7 +186,13 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
         if(message==WM_KEYDOWN&&wparam==VK_ESCAPE){if(ground_mode||editor_mode)input.ground_exit_requested=true;else if(!embedded)running=false;}
         return 0;
     }
-    if(message==WM_MOUSEWHEEL){if(input_enabled&&scene_hovered(window))input.wheel+=GET_WHEEL_DELTA_WPARAM(wparam)/120.f;return 0;}
+    if(message==WM_MOUSEWHEEL){
+        if(input_enabled&&scene_hovered(window)){
+            auto& wheel=(!embedded&&(GET_KEYSTATE_WPARAM(wparam)&MK_CONTROL))?input.lens_wheel:input.wheel;
+            wheel+=GET_WHEEL_DELTA_WPARAM(wparam)/120.f;
+        }
+        return 0;
+    }
     if(message==WM_LBUTTONDOWN||message==WM_RBUTTONDOWN||message==WM_MBUTTONDOWN){
         if(!input_enabled||!scene_input_point(window,GET_X_LPARAM(lparam),GET_Y_LPARAM(lparam)))return 0;
         SetFocus(window);
@@ -247,7 +253,7 @@ std::filesystem::path choose_recording(HWND window){
     return {};
 }
 void update_window_title(HWND window,const native_viewer::CameraController& controller,
-                         const native_viewer::RecordingSession& recording){
+                         const native_viewer::RecordingSession& recording,bool audio_zoom){
     const std::string mode=controller.mode_name();
     std::wstring title=L"WorldOverhaul Native Viewer — ";
     if(!embedded){
@@ -256,8 +262,9 @@ void update_window_title(HWND window,const native_viewer::CameraController& cont
             title=L"● REC "+std::to_wstring(seconds/60)+(seconds%60<10?L":0":L":")
                 +std::to_wstring(seconds%60)+L" · F9 Stop and save · 30 FPS — ";
         }else title+=L"F9 Record MP4 with sound · ";
+        title+=audio_zoom?L"F8 Audio zoom on · ":L"F8 Audio zoom off · ";
     }
-    if(mode=="Free")title+=L"Free: WASD move · Shift faster · wheel dolly · middle-drag look";
+    if(mode=="Free")title+=L"Free: Ctrl+wheel zoom · wheel dolly · WASD move · Shift faster · middle-drag look";
     else if(mode=="Orbit")title+=L"Orbit: WASD orbit · wheel zoom";
     else if(mode=="ZoomOnly")title+=L"ZoomOnly: wheel dolly";
     else if(mode=="PointOrbit")title+=L"PointOrbit: left-drag orbit · wheel zoom";
@@ -985,7 +992,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(commands){auto event=Json::Object();event.set("event",Json::String("controlTip"));event.set("tip",Json::String(tip));commands->send(event.dump());}
         };
         native_viewer::RecordingSession recording;
-        const auto refresh_title=[&]{update_window_title(window.value,controller,recording);};
+        const auto refresh_title=[&]{update_window_title(window.value,controller,recording,scene.audio_zoom());};
         refresh_title();
         input_enabled=initial_mode!="Off";
         bool explicit_camera=false;
@@ -1971,7 +1978,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     // Protect the frame target and timeline while leaving camera
                     // controls, lighting and vehicle sound available during a take.
                     static const std::set<std::string> allowed={
-                        "ping","getState","stopRecording","shutdown","setVehicleSound",
+                        "ping","getState","stopRecording","shutdown","setVehicleSound","setAudioZoom",
                         "setCamera","setEditorCamera","setSceneCamera","setCameraMode","moveCamera",
                         "resetView","setInput","setEnvironment","setDaylight","setTime","setPreviewFog"};
                     if(!allowed.contains(command))throw std::invalid_argument("Stop recording before "+command);
@@ -1987,6 +1994,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     start_recording(std::filesystem::u8path(request.string_at("file")),frames?frames->as_int64():0);
                 }
                 else if(command=="stopRecording")stop_recording();
+                else if(command=="setAudioZoom"){
+                    scene.set_audio_zoom(request.at("enabled").as_bool());
+                    refresh_title();
+                }
                 else if(command=="setPlaybackClock"||command=="play"||command=="pause"||
                         command=="seek"||command=="step"||command=="resetPlaybackClock"){
                     auto& clock=scene.playback();
@@ -2821,6 +2832,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                 }else if(command=="shutdown")running=false;
                 else throw std::runtime_error("Unknown command: "+command);
+                if(command=="getState"||command=="setAudioZoom")
+                    response.set("audioZoom",Json::Bool(scene.audio_zoom()));
                 if(command=="ping"||command=="getState"||command=="startRecording"||command=="stopRecording")
                     response.set("recording",recording.status());
                 if(command=="getState"||command=="loadScene"||command=="captureEditorFrame"||command=="setVehicleSound") {
@@ -2863,7 +2876,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             for(const auto* name:{"replaceWorldLights","setFixtureTurn","setWorldLightGroup","setWorldLightPower"})
                 capabilities.push(Json::String(name));
             capabilities.push(Json::String("setEditorCamera"));
-            for(auto name:{"setSceneCamera","startSceneAudio","finishSceneAudio","startRecording","stopRecording"})capabilities.push(Json::String(name));
+            for(auto name:{"setSceneCamera","startSceneAudio","finishSceneAudio","startRecording","stopRecording","setAudioZoom"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setFrameStream"));
             capabilities.push(Json::String("digTerrain"));
             capabilities.push(Json::String("getTerrainHeight"));
@@ -2894,8 +2907,12 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         while(running){
             MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
                 if(msg.message==WM_QUIT)running=false;
-                if(msg.hwnd==window.value&&msg.message==WM_KEYDOWN&&msg.wParam==VK_F9&&!embedded&&!hidden&&!input_suspended){
-                    if(!(msg.lParam&(1L<<30)))toggle_recording();
+                if(msg.hwnd==window.value&&msg.message==WM_KEYDOWN&&(msg.wParam==VK_F8||msg.wParam==VK_F9)
+                   &&!embedded&&!hidden&&!input_suspended){
+                    if(!(msg.lParam&(1L<<30))){
+                        if(msg.wParam==VK_F9)toggle_recording();
+                        else {scene.set_audio_zoom(!scene.audio_zoom());refresh_title();}
+                    }
                     continue;
                 }
                 TranslateMessage(&msg);DispatchMessageW(&msg);
@@ -2926,6 +2943,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             }
             if(scene_active&&!ground_mode&&!editor_mode){
                 controller.update(held('W')-held('S'),held('D')-held('A'),dt,held(VK_SHIFT)?40.f:10.f);
+                if(controller.mode()==native_viewer::CameraMode::Free)controller.zoom_lens(input.lens_wheel);
+                else input.wheel+=input.lens_wheel;
                 const auto before_wheel=controller.camera();
                 controller.wheel(input.wheel);
                 const auto after_wheel=controller.camera();
@@ -2951,7 +2970,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 scene.set_camera(controller.camera());
             }
             input.ground_look_pending=false;
-            input.wheel=input.dx=input.dy=0;
+            input.wheel=input.lens_wheel=input.dx=input.dy=0;
             if(editor_mode&&edit_marker_selection_limited){
                 const auto eye=controller.camera();const float dx=eye.x-edit_marker_selection_eye.x,dz=eye.z-edit_marker_selection_eye.z;
                 if(dx*dx+dz*dz>=25.f)show_edit_markers();

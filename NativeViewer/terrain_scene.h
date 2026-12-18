@@ -159,6 +159,8 @@ public:
     void* native_lighting() const noexcept;
     void move_camera(float forward, float right, float up, float yaw_delta, float pitch_delta);
     CameraState camera() const noexcept;
+    bool audio_zoom() const noexcept { return audio_zoom_; }
+    void set_audio_zoom(bool enabled) noexcept { audio_zoom_=enabled; }
     float far_clip() const noexcept;
     void set_camera(const CameraState& state);
     EnvironmentState environment() const;
@@ -229,6 +231,8 @@ public:
     void shutdown() noexcept;
 private:
     void sample_scene_camera(double seconds);
+    CameraState audio_camera() const noexcept;
+    bool audio_zoom_{true};
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -142,6 +142,7 @@ def parse_args(argv=None):
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--viewer", type=Path)
     parser.add_argument("--silent", action="store_true", help="Render without scene audio")
+    parser.add_argument("--no-audio-zoom", action="store_true", help="Keep sound at its physical distance during optical zooms")
     parser.add_argument("--gain-db", type=float, default=0, help="Change the MP4 audio level in dB. The optional WAV keeps the original mix.")
     parser.add_argument("--wav", type=Path, help="Also save the rendered scene soundtrack as a WAV file")
     args = parser.parse_args(argv)
@@ -202,6 +203,8 @@ def render(args):
         viewer_process = None
         try:
             viewer_process = ViewerProcess(viewer, game_root, scene, args.width, args.height)
+            if args.no_audio_zoom and not args.silent:
+                viewer_process.command("setAudioZoom", enabled=False)
             with mmap.mmap(-1, mapping_size, tagname=mapping_name) as mapped:
                 viewer_process.command("setFrameStream", name=mapping_name,
                                        width=args.width, height=args.height)

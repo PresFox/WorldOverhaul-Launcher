@@ -103,12 +103,27 @@ def run(executable, game, output):
             # Below the soft limiter the combined PCM equals both individual takes.
             clean = [abs(a+b-c) for a,b,c in zip(first, second, both) if max(abs(a),abs(b),abs(a+b)) < 26000]
             assert len(clean) > 20000 and max(clean) <= 1
+
+            # Replay the same freight pass with a stationary camera facing the engine.
+            engine = mid["traffic"][0]["position"]
+            cmd("setCamera", x=engine["x"], y=engine["y"]+8, z=engine["z"]-160,
+                yaw=0, pitch=-.05, fov=60)
+            normal = mix("wide_audio", True, False)
+            assert viewer.state()["audioZoom"] is True
+            cmd("setCamera", fov=14)
+            focused = mix("zoom_audio", True, False)
+            assert sum(v*v for v in focused) > sum(v*v for v in normal) > 0
+            assert not cmd("setAudioZoom", enabled=False)["audioZoom"]
+            assert mix("disabled_audio", True, False) == normal
+            assert cmd("setAudioZoom", enabled=True)["audioZoom"]
+            cmd("setCamera", fov=60)
+            assert mix("restored_audio", True, False) == normal
             cmd("setFrameStream", name="")
     finally:
         viewer.close()
         (work / "viewer.log").write_text("\n".join(viewer.stderr), encoding="utf-8")
     assert viewer.process.returncode == 0
-    print("PASS two trains, motion, tracking, camera selection, zoom, reproducible mix and individual mutes")
+    print("PASS two trains, motion, tracking, camera selection, optical and audio zoom, reproducible mix and individual mutes")
 
 
 if __name__ == "__main__":

@@ -49,6 +49,7 @@ public:
     void point_orbit_drag(float dx,float dy);
     void update(float forward,float right,float seconds,float speed=10);
     void wheel(float notches);
+    void zoom_lens(float notches);
     void drag(float dx,float dy);
 private:
     bool constrain_ground(CameraState& state) const;

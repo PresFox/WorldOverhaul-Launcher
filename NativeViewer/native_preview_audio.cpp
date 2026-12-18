@@ -1,4 +1,5 @@
 #include "native_preview_audio.h"
+#include "audio_zoom.h"
 #include "engine_host.h"
 #include "terrain_scene.h"
 #include "native_texture_staging.h"
@@ -322,6 +323,11 @@ void NativePreviewAudio::tick(const CameraState& camera, const PreviewTime& time
     }
 
     alignas(16) SceneVector source = sound.position;
+    // Scale only the emitter's apparent distance. Keep its real bearing
+    // and velocity so turning the lens does not bend the engine pitch.
+    const float dx=source.x-camera.x,dy=source.y-camera.y,dz=source.z-camera.z;
+    const auto scale=static_cast<float>(audio_distance_scale(camera,dx,dy,dz));
+    if(scale<1.f)source={camera.x+dx*scale,camera.y+dy*scale,camera.z+dz*scale};
     alignas(16) SceneVector source_front{0, 0, 1};
     alignas(16) SceneVector source_up{0, 1, 0};
     alignas(16) SceneVector source_velocity = sound.velocity;

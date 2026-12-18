@@ -1,4 +1,5 @@
 #include "../scene_audio.h"
+#include "../audio_zoom.h"
 
 #include <chrono>
 #include <cmath>
@@ -13,6 +14,7 @@
 
 namespace fs = std::filesystem;
 namespace {
+constexpr native_viewer::CameraState origin{0,0,0,0,0};
 void require(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
 void put16(std::ostream& out,std::uint16_t v){out.put(static_cast<char>(v));out.put(static_cast<char>(v>>8));}
 void put32(std::ostream& out,std::uint32_t v){for(int i=0;i<4;++i)out.put(static_cast<char>(v>>(8*i)));}
@@ -48,8 +50,8 @@ void render(const fs::path& media,const fs::path& out,int fps,int frames,bool du
     native_viewer::SceneAudio audio(media,out,fps);
     const native_viewer::FilmVoice voice{"vehicle-1",event,x,0,0,1.0f,1.0f,false};
     for(int i=0;i<frames;++i) {
-        if(duplicate) { const native_viewer::FilmVoice copies[]{voice,voice}; audio.append(0,0,0,0,copies); }
-        else { const native_viewer::FilmVoice voices[]{voice}; audio.append(0,0,0,0,voices); }
+        if(duplicate) { const native_viewer::FilmVoice copies[]{voice,voice}; audio.append(origin,copies); }
+        else { const native_viewer::FilmVoice voices[]{voice}; audio.append(origin,voices); }
     }
     audio.finish();
 }
@@ -90,12 +92,27 @@ int main() {
         const native_viewer::FilmVoice voices[]{{"vehicle-1","test_loop",10,0,0,1.0f,1.0f,false}};
         std::string recording;
         for(int i=0;i<31;++i) {
-            const auto pcm=live.mix(0,0,0,0,voices);
+            const auto pcm=live.mix(origin,voices);
             require(pcm.size()==1600*4,"30 fps delivers exactly 1600 stereo PCM16 pairs per frame");
             recording.append(pcm.data(),pcm.size());
         }
         live.finish();
         require(recording==p.substr(44),"live PCM matches WAV samples across one-shot completion");
+        auto zoom=origin;
+        using native_viewer::audio_distance_scale;
+        require(audio_distance_scale(zoom,0,0,10)==1,"normal lens keeps the original distance");
+        zoom.fov=15;
+        const double scale=audio_distance_scale(zoom,0,0,10);
+        require(scale>.31 && scale<.32,"on-axis magnification follows the lens");
+        require(audio_distance_scale(zoom,0,0,-10)==1 && audio_distance_scale(zoom,10,0,0)==1,
+                "rear and side voices keep their original distances");
+        require(audio_distance_scale(zoom,0,0,0)==1,"coincident source stays finite");
+        const double shoulder=audio_distance_scale(zoom,2,0,10);
+        require(shoulder>scale && shoulder<1,"zoom fades out beyond the centre");
+        zoom.yaw=1.5707963f;
+        zoom.pitch=-.7853982f;
+        require(audio_distance_scale(zoom,10,-10,0)==scale && audio_distance_scale(zoom,10,0,0)==1,
+                "focus follows the camera yaw and pitch");
         require(read16(w,46)>730&&read16(w,46)<745,
             "film mixer resolves the Workshop sample, event gain, and authored attenuation curve");
         bool bad_fps=false;

@@ -252,7 +252,8 @@ roles and direct events default to looping. Set `loop` to override. Volume is
 0–1, default 0. Pitch is a frequency ratio from 1/1024 to 2, default 1.
 An empty event clears the voice.
 
-The native listener follows the camera. Standalone sound preview uses one
+The native listener follows the camera. [Audio zoom](native-viewer-scenes.md#audio-zoom)
+is enabled by default for live and recorded sound. Standalone sound preview uses one
 voice. Scene vehicles share the listener and play their own spatial voices
 concurrently. Pause retains the buffers. Stepping is silent. Rewinding
 restarts the sample on the next play. C3D reads a temporary bank with the
