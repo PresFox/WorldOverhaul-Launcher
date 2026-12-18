@@ -1,6 +1,6 @@
 # NativeViewer scenes
 
-[Edit a scene](#edit-a-scene-on-the-map) · [Control the viewer from a script](#drive-a-scene-from-an-editor) · [Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains) · [Raise a monorail or maglev](#raise-a-monorail-or-maglev)
+[Edit a scene](#edit-a-scene-on-the-map) · [Record a live preview](#record-a-live-preview) · [Control the viewer from a script](#drive-a-scene-from-an-editor) · [Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains) · [Raise a monorail or maglev](#raise-a-monorail-or-maglev)
 
 ## Edit a scene on the map
 
@@ -567,6 +567,42 @@ aim and vertical field of view. Keys must have increasing times.
   zoom in. Each key sets the transition to the next key. `ease="linear"`
   is the default, `smooth` eases in and out, and `hold` cuts on the next key.
   The first and last key values persist outside the keyed interval.
+
+## Record a live preview
+
+1. Open **Preview in 3D** with F5 or open a scene in the standalone viewer.
+2. With the 3D window focused, press **F9** and choose a new `.mp4` file.
+   The title bar shows **REC** and the elapsed video time.
+3. Move the camera as usual. Press **F9** again to stop and save.
+   Closing the viewer normally also finishes the recording.
+
+The MP4 contains the rendered view at the current resolution, H.264 at
+30 FPS and stereo AAC at 48 kHz. The viewer mixes the scene's vehicle
+sounds relative to the camera. Scenes without audible vehicles record
+silence. The microphone, desktop sound, pointer and window controls stay
+out of the recording. Windows Media Foundation supplies the encoders.
+Windows N needs the Media Feature Pack.
+
+Recording starts at the current scene time, rounded to the closest 30 FPS
+frame. Each picture advances the scene by one tick and gets 1,600 stereo
+sample pairs. If encoding takes too long, the preview slows down so the
+movie keeps every tick. Stopping restores the previous clock rate and
+play or pause state. Stop recording before refreshing or resizing the view.
+
+Scripts can record visible or hidden scenes. Use an absolute path that
+doesn't exist. This example records exactly ten seconds.
+
+```jsonl
+{"id":10,"command":"startRecording","file":"D:/scenes/pass.mp4","frames":300}
+{"id":11,"command":"ping"}
+```
+
+Poll `ping` until `recording.active` is false and check `recording.error`
+is empty. The result includes `file`, `fps`, `frames` and `samples`.
+Omit `frames` for an open-ended take and send
+`{"id":12,"command":"stopRecording"}` to finish it. You can still change
+camera and vehicle sound during a take. The separate film helper below
+supports other frame rates and a separate WAV track.
 
 ## Render a film
 

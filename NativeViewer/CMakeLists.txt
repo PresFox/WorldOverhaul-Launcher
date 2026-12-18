@@ -89,7 +89,8 @@ add_executable(WorldOverhaulNativeViewer WIN32 main.cpp frame_stream.cpp footpat
 target_sources(WorldOverhaulNativeViewer PRIVATE ${ENHANCED_VISUALS_SOURCES} terrain_border.cpp road_comparison.cpp surface_sheet_capture.cpp surface_sheet_model.cpp surface_sheet_image.cpp surface_sheet_texture.cpp capture_png.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE scene_file.cpp scene_heightmap.cpp scene_building.cpp scene_crossing.cpp
   scene_crossing_surface.cpp scene_routes.cpp mixed_scene.cpp scene_vegetation.cpp scene_audio.cpp traffic_flow.cpp scene_citizen.cpp)
-target_link_libraries(WorldOverhaulNativeViewer PRIVATE xmllite)
+target_sources(WorldOverhaulNativeViewer PRIVATE scene_recording.cpp recording_sink.cpp)
+target_link_libraries(WorldOverhaulNativeViewer PRIVATE xmllite mfuuid comdlg32)
 target_sources(WorldOverhaulNativeViewer PRIVATE preview_effects.cpp native_preview_animation.cpp
   native_preview_particles.cpp native_preview_audio.cpp preview_sound_profile.cpp
   vehicle_motion.cpp vehicle_motion_script.cpp vehicle_cargo.cpp vehicle_trainset.cpp)

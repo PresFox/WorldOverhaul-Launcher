@@ -9,6 +9,7 @@
 #include "mixed_scene.h"
 #include "scene_heightmap.h"
 #include "scene_audio.h"
+#include "scene_recording.h"
 #include "fixture_scene.h"
 #include "preview_effects.h"
 #include "vehicle_motion.h"
@@ -37,6 +38,7 @@
 #include "time_of_day.h"
 #include "../InjectorUpdater/src/json.h"
 #include <windows.h>
+#include <commdlg.h>
 #include <shellapi.h>
 #include <windowsx.h>
 #include <array>
@@ -226,9 +228,35 @@ LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM wparam,LPARAM lpara
     }
     return DefWindowProcW(window,message,wparam,lparam);
 }
-void update_window_title(HWND window,const native_viewer::CameraController& controller){
+std::filesystem::path choose_recording(HWND window){
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    std::vector<wchar_t> filename(32768);
+    swprintf_s(filename.data(),filename.size(),L"Scene %04u-%02u-%02u %02u-%02u-%02u.mp4",
+               now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,now.wSecond);
+    OPENFILENAMEW dialog{sizeof(OPENFILENAMEW)};
+    dialog.hwndOwner=window;
+    dialog.lpstrTitle=L"Record video with scene audio at 30 FPS";
+    dialog.lpstrFilter=L"MP4 video (*.mp4)\0*.mp4\0";
+    dialog.lpstrDefExt=L"mp4";
+    dialog.lpstrFile=filename.data();
+    dialog.nMaxFile=static_cast<DWORD>(filename.size());
+    dialog.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|OFN_HIDEREADONLY;
+    if(GetSaveFileNameW(&dialog))return filename.data();
+    if(CommDlgExtendedError())throw std::runtime_error("Unable to open the recording file chooser");
+    return {};
+}
+void update_window_title(HWND window,const native_viewer::CameraController& controller,
+                         const native_viewer::RecordingSession& recording){
     const std::string mode=controller.mode_name();
     std::wstring title=L"WorldOverhaul Native Viewer — ";
+    if(!embedded){
+        if(recording.active()){
+            const auto seconds=recording.frames()/native_viewer::PreviewClock::recording_fps;
+            title=L"● REC "+std::to_wstring(seconds/60)+(seconds%60<10?L":0":L":")
+                +std::to_wstring(seconds%60)+L" · F9 Stop and save · 30 FPS — ";
+        }else title+=L"F9 Record MP4 with sound · ";
+    }
     if(mode=="Free")title+=L"Free: WASD move · Shift faster · wheel dolly · middle-drag look";
     else if(mode=="Orbit")title+=L"Orbit: WASD orbit · wheel zoom";
     else if(mode=="ZoomOnly")title+=L"ZoomOnly: wheel dolly";
@@ -956,7 +984,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         const auto send_control_tip=[&](const char* tip){
             if(commands){auto event=Json::Object();event.set("event",Json::String("controlTip"));event.set("tip",Json::String(tip));commands->send(event.dump());}
         };
-        update_window_title(window.value,controller);
+        native_viewer::RecordingSession recording;
+        const auto refresh_title=[&]{update_window_title(window.value,controller,recording);};
+        refresh_title();
         input_enabled=initial_mode!="Off";
         bool explicit_camera=false;
         auto reset_camera=controller.camera();
@@ -1482,7 +1512,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             mouse_orbit_mode=uses_mouse_orbit();input_enabled=controller.mode()!=native_viewer::CameraMode::Off;
             scene.set_camera(controller.camera());reset_input();
             try{show_edit_markers();}catch(...){clear_edit_targets();throw;}
-            update_window_title(window.value,controller);refresh_viewer_cursor(window.value);
+            refresh_title();refresh_viewer_cursor(window.value);
             if(commands){auto event=Json::Object();event.set("event",Json::String("cameraMode"));event.set("mode",Json::String(controller.mode_name()));commands->send(event.dump());}
             if(controller.mode()!=prior_mode){
                 startup_ground_tip_pending=false;
@@ -1893,6 +1923,38 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 family=="vehicle"?JunctionSignalFamily::Vehicle:JunctionSignalFamily::Pedestrian,active};
         };
         std::unique_ptr<native_viewer::SceneAudio> film_audio;
+        const auto start_recording=[&](const std::filesystem::path& output,std::int64_t count=0){
+            if(film_audio)throw std::invalid_argument("Finish the current soundtrack first");
+            recording.start(scene,root/L"media_soviet",output,width,height,count);
+            refresh_title();
+        };
+        const auto stop_recording=[&]{
+            try{recording.stop();}
+            catch(...){refresh_title();throw;}
+            refresh_title();
+        };
+        const auto recording_error=[&](const std::exception& e){
+            refresh_title();
+            if(commands){
+                auto event=Json::Object();
+                event.set("event",Json::String("recordingError"));
+                event.set("error",Json::String(e.what()));
+                commands->send(event.dump());
+            }
+            if(!hidden&&!embedded)MessageBoxA(window.value,e.what(),"Could not record video",MB_OK|MB_ICONERROR);
+        };
+        const auto toggle_recording=[&]{
+            try{
+                if(recording.active()){stop_recording();return;}
+                auto& clock=scene.playback();
+                reset_input();
+                scene.effects().pause();
+                const auto output=choose_recording(window.value);
+                // Exclude the time spent choosing a filename from playback.
+                if(clock.state().playing)clock.play(clock.state().realtime);
+                if(!output.empty())start_recording(output);
+            }catch(const std::exception& e){recording_error(e);}
+        };
         std::int64_t audio_next_frame{},audio_frames{};
         int audio_fps{};
         const auto execute=[&](const std::string& line,bool startup_command){
@@ -1905,10 +1967,26 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     throw std::runtime_error("id must be a nonnegative integer no greater than 2^53-1");
                 id=candidate;response.set("id",id);response.set("ok",Json::Bool(true));
                 const auto command=request.string_at("command");
+                if(recording.active()){
+                    // Protect the frame target and timeline while leaving camera
+                    // controls, lighting and vehicle sound available during a take.
+                    static const std::set<std::string> allowed={
+                        "ping","getState","stopRecording","shutdown","setVehicleSound",
+                        "setCamera","setEditorCamera","setSceneCamera","setCameraMode","moveCamera",
+                        "resetView","setInput","setEnvironment","setDaylight","setTime","setPreviewFog"};
+                    if(!allowed.contains(command))throw std::invalid_argument("Stop recording before "+command);
+                }
                 if(command=="ping"){
                     response.set("protocol",Json::Integer(1));
                     response.set("renderedFrames",Json::Integer(rendered_frames));
                 }
+                else if(command=="startRecording"){
+                    const auto* frames=request.find("frames");
+                    if(frames&&(!frames->is_integer()||frames->as_int64()<1))
+                        throw std::invalid_argument("Recording frames must be a positive integer");
+                    start_recording(std::filesystem::u8path(request.string_at("file")),frames?frames->as_int64():0);
+                }
+                else if(command=="stopRecording")stop_recording();
                 else if(command=="setPlaybackClock"||command=="play"||command=="pause"||
                         command=="seek"||command=="step"||command=="resetPlaybackClock"){
                     auto& clock=scene.playback();
@@ -2743,6 +2821,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                 }else if(command=="shutdown")running=false;
                 else throw std::runtime_error("Unknown command: "+command);
+                if(command=="ping"||command=="getState"||command=="startRecording"||command=="stopRecording")
+                    response.set("recording",recording.status());
                 if(command=="getState"||command=="loadScene"||command=="captureEditorFrame"||command=="setVehicleSound") {
                     if(command!="getState")response.set("camera",camera_json(scene.camera()));
                     response.set("sceneCamera",Json::String(scene.scene_camera_id()));
@@ -2783,7 +2863,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             for(const auto* name:{"replaceWorldLights","setFixtureTurn","setWorldLightGroup","setWorldLightPower"})
                 capabilities.push(Json::String(name));
             capabilities.push(Json::String("setEditorCamera"));
-            for(auto name:{"setSceneCamera","startSceneAudio","finishSceneAudio"})capabilities.push(Json::String(name));
+            for(auto name:{"setSceneCamera","startSceneAudio","finishSceneAudio","startRecording","stopRecording"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setFrameStream"));
             capabilities.push(Json::String("digTerrain"));
             capabilities.push(Json::String("getTerrainHeight"));
@@ -2814,12 +2894,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         while(running){
             MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
                 if(msg.message==WM_QUIT)running=false;
+                if(msg.hwnd==window.value&&msg.message==WM_KEYDOWN&&msg.wParam==VK_F9&&!embedded&&!hidden&&!input_suspended){
+                    if(!(msg.lParam&(1L<<30)))toggle_recording();
+                    continue;
+                }
                 TranslateMessage(&msg);DispatchMessageW(&msg);
             }
             if(parent && (!IsWindow(parent)||WaitForSingleObject(parent_process.value,0)!=WAIT_TIMEOUT))break;
             if(commands){for(const auto& line:commands->poll()){execute(line,false);if(!running)break;}if(commands->disconnected())break;}
             if(!running)break;
             const auto now=std::chrono::steady_clock::now();float dt=std::chrono::duration<float>(now-previous).count();previous=now;if(dt>0.1f)dt=0.1f;
+            if(recording.active())dt=1.f/native_viewer::PreviewClock::recording_fps;
             const bool owner_active=GetForegroundWindow()==GetAncestor(window.value,GA_ROOT);
             const bool scene_active=input_enabled&&owner_active&&scene_hovered(window.value);
             const auto held=[](int code){return (GetAsyncKeyState(code)&0x8000)?1.f:0.f;};
@@ -2896,7 +2981,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             // A hidden helper stays idle unless bounded-frame mode explicitly
             // requests rendering. This supports preload and smoke work without
             // displaying or continuously drawing a window.
-            if(!hidden||frame_limit||requested_frames){
+            if(!hidden||frame_limit||requested_frames||recording.active()){
                 draw_scene(dt);
                 if(!capture_frame_path.empty() && frames+1>=frame_limit) {
                     const auto metadata=native_viewer::capture_frame_metadata(scene,capture_frame_path);
@@ -2905,16 +2990,33 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     });
                 }
                 const auto& clock=scene.playback().state();
-                engine.end_frame(active_scene&&clock.playing&&clock.realtime);
+                std::exception_ptr capture_error;
+                if(recording.active()){
+                    try{recording.capture();}
+                    catch(...){capture_error=std::current_exception();}
+                }
+                engine.end_frame(recording.active()||(active_scene&&clock.playing&&clock.realtime));
+                try{
+                    if(capture_error)std::rethrow_exception(capture_error);
+                    if(recording.active()){
+                        if(recording.at_limit())stop_recording();
+                        else if(recording.frames()%native_viewer::PreviewClock::recording_fps==0)refresh_title();
+                    }
+                }catch(const std::exception& e){recording_error(e);}
                 ++rendered_frames;if(requested_frames)--requested_frames;
                 if(frame_limit && ++frames>=frame_limit)break;
             }
             // A timed wait can cost a complete refresh on a coarse Windows clock.
-            if(!active_scene||!scene.playback().state().playing||!scene.playback().state().realtime)
+            if(recording.active())recording.wait_for_tick();
+            else if(!active_scene||!scene.playback().state().playing||!scene.playback().state().realtime)
                 Sleep(hidden?10:1);
             else if(hidden&&!frame_limit&&!requested_frames)Sleep(10);
             else if(!hidden&&(IsIconic(window.value)||!IsWindowVisible(window.value)))Sleep(16);
             else Sleep(0);
+        }
+        if(recording.active()){
+            try{stop_recording();}
+            catch(const std::exception& e){recording_error(e);}
         }
         frame_stream.reset();roads->shutdown();if(forest)forest->shutdown();billboards.shutdown();scene.shutdown();engine.shutdown();if(commands)commands->flush();return 0;
     }catch(const std::exception& error){

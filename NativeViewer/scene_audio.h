@@ -14,15 +14,19 @@ struct FilmVoice {
     bool loop{true};
 };
 
-// Deterministic, offline scene-to-WAV mixer. Call append once for every video
-// frame, in order, then call finish to write the final RIFF sizes.
+// Each mix or append advances the same deterministic mixer by one video frame.
 class SceneAudio {
 public:
+    SceneAudio(const std::filesystem::path& media, int fps);
     SceneAudio(const std::filesystem::path& media, const std::filesystem::path& output, int fps);
     ~SceneAudio();
     SceneAudio(const SceneAudio&) = delete;
     SceneAudio& operator=(const SceneAudio&) = delete;
 
+    // Interleaved 48 kHz stereo PCM16 LE, valid until the next mix or append.
+    std::span<const char> mix(float camera_x, float camera_y, float camera_z, float yaw,
+                              std::span<const FilmVoice> voices);
+    // WAV output only. Call finish after the final append to patch RIFF sizes.
     void append(float camera_x, float camera_y, float camera_z, float yaw,
                 std::span<const FilmVoice> voices);
     void finish();

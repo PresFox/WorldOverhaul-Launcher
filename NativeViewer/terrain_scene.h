@@ -141,6 +141,7 @@ public:
     void set_scene_camera(const SceneCamera* camera);
     std::string scene_camera_id() const;
     void append_scene_audio(SceneAudio& audio) const;
+    std::span<const char> mix_scene_audio(SceneAudio& audio) const;
     void set_vehicle_sound(const std::string& role,std::optional<float> volume,const std::string& vehicle);
     updater::Json vehicle_motion_status() const;
     updater::Json traffic_status() const;

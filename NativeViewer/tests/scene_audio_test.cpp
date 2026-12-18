@@ -74,7 +74,7 @@ int main() {
         // Forty frames at 29 fps test rational boundaries and one-shot lifetime.
         render(media,one,29,40);
         render(media,two,29,40,true);
-        render(media,right,30,1,false,10.0f);
+        render(media,right,30,31,false,10.0f);
         render(media,workshop,30,1,false,35,"9000000046/cd71_transrapid_hum");
         const auto a=read_bytes(one),b=read_bytes(two),p=read_bytes(right),w=read_bytes(workshop);
         const auto samples=std::uint64_t(40)*48000/29;
@@ -86,6 +86,16 @@ int main() {
             require(read16(a,i)==0&&read16(a,i+2)==0,"non-looping voice ends once and stays silent");
         require(std::abs(read16(p,44+2))>std::abs(read16(p,44)),"right-side source is panned to the right channel");
         require(read16(p,46)==4096,"installed attenuation curve is interpolated at 10% of the hearing radius");
+        native_viewer::SceneAudio live(media,30);
+        const native_viewer::FilmVoice voices[]{{"vehicle-1","test_loop",10,0,0,1.0f,1.0f,false}};
+        std::string recording;
+        for(int i=0;i<31;++i) {
+            const auto pcm=live.mix(0,0,0,0,voices);
+            require(pcm.size()==1600*4,"30 fps delivers exactly 1600 stereo PCM16 pairs per frame");
+            recording.append(pcm.data(),pcm.size());
+        }
+        live.finish();
+        require(recording==p.substr(44),"live PCM matches WAV samples across one-shot completion");
         require(read16(w,46)>730&&read16(w,46)<745,
             "film mixer resolves the Workshop sample, event gain, and authored attenuation curve");
         bool bad_fps=false;

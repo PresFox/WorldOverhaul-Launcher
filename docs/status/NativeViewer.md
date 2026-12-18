@@ -1,5 +1,27 @@
 # NativeViewer status
 
+## Live video recording (18 December 2026)
+
+[F9 recording](../native-viewer-scenes.md#record-a-live-preview) writes
+the current render target and the camera-relative vehicle mix to a new
+MP4 through Windows Media Foundation. The 30 FPS timer runs only during
+a take. Scripts can use `startRecording`, an optional frame count,
+`stopRecording` and the recording status on `ping` or `getState`.
+
+RelWithDebInfo built. Clock tests and a byte comparison of the in-memory
+mix with WAV output passed. The standalone
+[`recording_smoke.py`](../../NativeViewer/tests/recording_smoke.py) check
+with gameDev media recorded two moving trains at 1920 × 1080. The decoded
+MP4 had 120 H.264 frames over four seconds and audible 48 kHz stereo AAC.
+The first frame matched the native view within compression tolerance.
+Manual stop, automatic finish on close, restoring playback and refusing
+an existing file passed. The Scene Editor preview also recorded at
+1200 × 750. These were hidden viewer checks through the command interface.
+The file picker was not exercised and the game was not started.
+
+The installed gameDev viewer matches the tested executable by SHA-256
+`1F8733A1BC5724647E1E800FFFE6BF9454356F2659956CED6F433EE3C22D88E3`.
+
 ## Real-time train scenes (17 December 2026)
 
 The viewer batches compatible infrastructure meshes through C3D and

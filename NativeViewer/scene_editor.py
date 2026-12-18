@@ -1701,7 +1701,7 @@ class Editor:
         self.preview_btn.config(text="Preview in 3D", state="normal")
         try:
             task.result()
-            self.message.config(text="3D preview ready. Press F5 to refresh it after changes.")
+            self.message.config(text="Press F9 in the 3D view to record MP4 with sound at 30 FPS. F5 refreshes the preview.")
         except Exception as error:
             self.message.config(text="Preview failed. Your scene is still open.")
             messagebox.showerror("NativeViewer preview", str(error), parent=self.root)

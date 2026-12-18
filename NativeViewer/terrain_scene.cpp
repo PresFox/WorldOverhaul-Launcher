@@ -1319,6 +1319,11 @@ void TerrainScene::append_scene_audio(SceneAudio& audio)const{
     auto voices=s.motion?s.motion->film_voices():std::vector<FilmVoice>{};
     audio.append(s.position.x,s.position.y,s.position.z,s.yaw,voices);
 }
+std::span<const char> TerrainScene::mix_scene_audio(SceneAudio& audio)const{
+    const auto& s=*impl_;
+    const auto voices=s.motion?s.motion->film_voices():std::vector<FilmVoice>{};
+    return audio.mix(s.position.x,s.position.y,s.position.z,s.yaw,voices);
+}
 void TerrainScene::set_vehicle_sound(const std::string& role,std::optional<float> volume,const std::string& vehicle){
     auto& s=*impl_;
     if(!s.motion)throw std::invalid_argument("Load a vehicle script before changing its sound");

@@ -206,14 +206,18 @@ struct SceneAudio::Impl {
     std::map<std::filesystem::path,Sample> samples;
     std::set<std::string> workshop_resolved;
     std::map<std::string,VoiceState> active;
+    std::vector<double> left_buffer,right_buffer;
+    std::vector<char> pcm_buffer;
     std::uint64_t frame{}, data_bytes{};
     Vec camera{};
     bool have_camera{}, finished{};
     Vec camera_velocity{};
 
-    Impl(const std::filesystem::path& m,const std::filesystem::path& output,int f):media(m),fps(f) {
+    Impl(const std::filesystem::path& m,int f):media(m),fps(f) {
         if (fps<1 || fps>240) throw std::invalid_argument("Scene audio frame rate must be from 1 through 240");
         bank=read_bank(media);
+    }
+    Impl(const std::filesystem::path& m,const std::filesystem::path& output,int f):Impl(m,f) {
         if (!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path());
         out.open(output,std::ios::binary|std::ios::trunc);
         if (!out) throw std::runtime_error("Cannot create scene audio output: "+output.string());
@@ -229,6 +233,7 @@ struct SceneAudio::Impl {
     }
     void finish() {
         if(finished) return;
+        if(!out.is_open()) { finished=true; return; }
         if(data_bytes>std::numeric_limits<std::uint32_t>::max()-36) throw std::runtime_error("Scene WAV exceeds RIFF size limit");
         out.seekp(4); put32(out,static_cast<std::uint32_t>(36+data_bytes)); out.seekp(40); put32(out,static_cast<std::uint32_t>(data_bytes));
         out.flush(); if(!out) throw std::runtime_error("Failed to finalize scene WAV");
@@ -236,13 +241,15 @@ struct SceneAudio::Impl {
     }
 };
 
+SceneAudio::SceneAudio(const std::filesystem::path& media,int fps)
+    :impl_(std::make_unique<Impl>(media,fps)) {}
 SceneAudio::SceneAudio(const std::filesystem::path& media,const std::filesystem::path& output,int fps)
     :impl_(std::make_unique<Impl>(media,output,fps)) {}
 SceneAudio::~SceneAudio() { if(impl_ && !impl_->finished) { try { impl_->finish(); } catch(...) {} } }
 
-void SceneAudio::append(float cx,float cy,float cz,float yaw,std::span<const FilmVoice> voices) {
+std::span<const char> SceneAudio::mix(float cx,float cy,float cz,float yaw,std::span<const FilmVoice> voices) {
     auto& s=*impl_;
-    if(s.finished) throw std::logic_error("Cannot append after scene audio finish");
+    if(s.finished) throw std::logic_error("Cannot mix after scene audio finish");
     if(!std::isfinite(cx)||!std::isfinite(cy)||!std::isfinite(cz)||!std::isfinite(yaw))
         throw std::invalid_argument("Scene audio camera values must be finite");
     const Vec cam{cx,cy,cz};
@@ -252,9 +259,10 @@ void SceneAudio::append(float cx,float cy,float cz,float yaw,std::span<const Fil
     const std::uint64_t start=(s.frame*kRate)/static_cast<unsigned>(s.fps);
     const std::uint64_t stop=((s.frame+1)*kRate)/static_cast<unsigned>(s.fps);
     const auto count=static_cast<std::size_t>(stop-start);
-    if((s.data_bytes+count*4)>kMaxDataBytes || (s.data_bytes+count*4)>std::numeric_limits<std::uint32_t>::max()-36)
-        throw std::runtime_error("Scene audio output exceeds the supported WAV size limit");
-    std::vector<double> left(count),right(count);
+    auto& left=s.left_buffer;
+    auto& right=s.right_buffer;
+    left.assign(count,0.0);
+    right.assign(count,0.0);
     std::set<std::string> seen;
     for(const auto& input:voices) {
         if(input.id.empty() || !seen.insert(input.id).second) continue;
@@ -332,7 +340,8 @@ void SceneAudio::append(float cx,float cy,float cz,float yaw,std::span<const Fil
         state.left=gl;state.right=gr;state.step=step;state.have_gain=true;
     }
     for(auto it=s.active.begin();it!=s.active.end();) { if(!seen.contains(it->first)) it=s.active.erase(it); else ++it; }
-    std::vector<char> pcm(count*4);
+    auto& pcm=s.pcm_buffer;
+    pcm.resize(count*4);
     const auto encode=[](double v) {
         v=std::clamp(v,-2.0,2.0);
         const double a=std::abs(v);
@@ -345,9 +354,19 @@ void SceneAudio::append(float cx,float cy,float cz,float yaw,std::span<const Fil
         pcm[i*4]=static_cast<char>(l); pcm[i*4+1]=static_cast<char>(l>>8);
         pcm[i*4+2]=static_cast<char>(r); pcm[i*4+3]=static_cast<char>(r>>8);
     }
+    ++s.frame; s.camera=cam; s.have_camera=true;
+    return pcm;
+}
+void SceneAudio::append(float cx,float cy,float cz,float yaw,std::span<const FilmVoice> voices) {
+    auto& s=*impl_;
+    if(s.finished) throw std::logic_error("Cannot append after scene audio finish");
+    if(!s.out.is_open()) throw std::logic_error("Scene audio append requires a WAV output");
+    const auto pcm=mix(cx,cy,cz,yaw,voices);
+    if((s.data_bytes+pcm.size())>kMaxDataBytes || (s.data_bytes+pcm.size())>std::numeric_limits<std::uint32_t>::max()-36)
+        throw std::runtime_error("Scene audio output exceeds the supported WAV size limit");
     s.out.write(pcm.data(),static_cast<std::streamsize>(pcm.size()));
     if(!s.out) throw std::runtime_error("Failed while writing scene audio samples");
-    s.data_bytes+=pcm.size(); ++s.frame; s.camera=cam; s.have_camera=true;
+    s.data_bytes+=pcm.size();
 }
 void SceneAudio::finish() { impl_->finish(); }
 

@@ -28,6 +28,19 @@ int main(){
     assert(rejects([&]{clock.configure(241);}));
     assert(rejects([&]{clock.seek(-1);}));
     assert(clock.state().frame==60 && clock.state().fps==60);
+    clock.begin_recording();
+    assert(clock.sample(start).frame==30 && clock.state().fps==30);
+    for(int i=1;i<=30;++i)assert(clock.sample(start+1h).frame==30+i);
+    clock.end_recording(start);
+    assert(!clock.state().playing && clock.state().frame==120 && clock.state().fps==60);
+    clock.configure(120,481);
+    clock.play(true,start);
+    clock.begin_recording();
+    assert(clock.sample(start).frame==120);
+    assert(clock.sample(start+3s).delta==1);
+    clock.end_recording(start+3s);
+    assert(clock.state().playing && clock.state().realtime && clock.state().fps==120);
+    assert(clock.sample(start+3500ms).frame==544);
     clock.reset();
     assert(!clock.sample().controlled);
 }
