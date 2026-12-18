@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -18,6 +19,8 @@ public:
     std::string resolve(std::string_view game_name) const;
     std::string fallback(std::string_view game_name) const;
     bool lit(std::string_view game_name) const;
+    bool selected(std::string_view name) const { return lit_effects_.contains(name); }
+    const std::set<std::string>& rejected() const { return rejected_; }
 
 private:
     struct StagedEffect {
@@ -29,6 +32,7 @@ private:
     };
 
     std::map<std::string, StagedEffect, std::less<>> lit_effects_;
+    std::set<std::string> rejected_;
     std::filesystem::path shader_directory_;
     std::filesystem::path installed_road_;
     std::filesystem::path private_road_;

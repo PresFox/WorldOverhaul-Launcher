@@ -1,5 +1,20 @@
 # NativeViewer status
 
+## Core world-light contract 3 (18 December 2026)
+
+[Fixture lighting](../native-viewer.md#fixture-lighting) requires contract 3.
+The viewer reports rejected cached shaders to the editor and accepts
+`noShadows` on standalone lamps, attached lamps and group edits. These lamps
+use no atlas tiles or depth draws. The terrain test stays enabled when configured.
+
+The RelWithDebInfo build passed six focused CTest checks and the installed
+cache selector test. The selector rejected all eight gameDev contract 2
+effects. Disposable copies exercised version selection only. No replacement
+shaders were compiled or installed. The editor and viewer showed the warning
+together using gameDev’s cache. Installed viewer SHA-256 starts with
+`690F2B1F214D`. The game was not started. Actual contract 3 illumination awaits
+a map load with the updated Core.
+
 ## 25× optical and audio zoom (18 December 2026)
 
 [Audio zoom](../native-viewer-scenes.md#audio-zoom) starts enabled for

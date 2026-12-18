@@ -15,6 +15,7 @@ public:
     WorldLightRenderer(EngineHost& host, const std::filesystem::path& mod);
     ~WorldLightRenderer();
     bool attach(const std::string& name, void* effect);
+    void reject_shader(const std::string& name);
     void set_forest(void* native, SceneSeason season);
     void detach_forest(void* native);
     void replace(std::vector<WorldLight> lights, std::vector<WorldLightCaster> casters);

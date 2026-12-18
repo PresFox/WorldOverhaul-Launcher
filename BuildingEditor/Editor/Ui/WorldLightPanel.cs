@@ -26,9 +26,11 @@ internal sealed partial class WorldLightPanel : Grid
     readonly TextBox[] _position = [Field("X"), Field("Y"), Field("Z")];
     readonly TextBox[] _rotation = [Field("Yaw"), Field("Pitch"), Field("Roll")];
     readonly TextBox _swivel = Field("Swivel"), _tilt = Field("Tilt");
+    readonly TextBox _rpm = Field("Rpm");
+    readonly CheckBox _noShadows = new() { Name = "LampNoShadows", Content = "No shadows", FontSize = 12 };
     readonly TextBox _horizontal = Field("Horizontal"), _vertical = Field("Vertical");
     readonly TextBox[] _rgb = [Field("Red"), Field("Green"), Field("Blue")];
-    IEnumerable<TextBox> Fields => [.. _position, .. _rotation, .. _rgb, _strength, _swivel, _tilt, _horizontal, _vertical];
+    IEnumerable<TextBox> Fields => [.. _position, .. _rotation, .. _rgb, _strength, _swivel, _tilt, _rpm, _horizontal, _vertical];
     readonly TextBlock _count = EditorControls.Caption("");
     readonly TextBlock _notice = EditorControls.Caption("");
     readonly TextBlock _details = EditorControls.Label("");
@@ -41,7 +43,7 @@ internal sealed partial class WorldLightPanel : Grid
     readonly Button _new, _remove, _apply, _revert, _pick;
     readonly Grid _angles, _turn;
     readonly Control _body;
-    readonly Control _verticalField, _swivelField;
+    readonly Control _verticalField, _swivelField, _rpmField;
     readonly TextBlock _horizontalName;
     readonly ScrollViewer _scroll;
     EditorSession? _session;
@@ -140,7 +142,11 @@ internal sealed partial class WorldLightPanel : Grid
         var intro = Row("Auto,*", _preview,
             EditorControls.Vertical(_details, Row("*,*", Named("Preview era", _era), Named("Placed in", _placed))));
         _swivelField = Named("Swivel °", _swivel);
-        _turn = Row("*,*", _swivelField, Named("Tilt °", _tilt));
+        _rpmField = Named("Rotation · rpm", _rpm);
+        ToolTip.SetTip(_rpm, "−120 to 120 turns per minute in the game. The editor shows the starting angle. Use No shadows to reduce redraws.");
+        ToolTip.SetTip(_noShadows, "Only terrain blocks this light. Rotating lamps can skip redrawing their shadows.");
+        _noShadows.IsCheckedChanged += (_, _) => Edit();
+        _turn = Row("*,*,*", _swivelField, Named("Tilt °", _tilt), _rpmField);
         _horizontalName = EditorControls.Caption("Horizontal °");
         _verticalField = Named("Vertical °", _vertical);
         _angles = Row("*,*", EditorControls.Vertical(_horizontalName, _horizontal), _verticalField);
@@ -151,7 +157,7 @@ internal sealed partial class WorldLightPanel : Grid
             Row("*,*,*", Named("Yaw °", _rotation[0]), Named("Pitch °", _rotation[1]), Named("Roll °", _rotation[2])),
             _turn, _limits, Row("*,Auto", Named("Strength", _strength), Named("Mode", BuildModes())),
             Row("*,*,*,46", Named("Red", _rgb[0]), Named("Green", _rgb[1]), Named("Blue", _rgb[2]), _colour),
-            _angles, EditorControls.Caption("Requires building power. Mirrored buildings mirror the lamp automatically."));
+            _angles, _noShadows);
         _scroll = new ScrollViewer
         {
             Content = EditorControls.Vertical(_notice, _groupPanel, _body),
@@ -185,7 +191,7 @@ internal sealed partial class WorldLightPanel : Grid
             _draftTurns = null;
             _binding = true;
             _horizontal.Text = _vertical.Text = "";
-            _swivel.Text = _tilt.Text = "0";
+            _swivel.Text = _tilt.Text = _rpm.Text = "0";
             _binding = false;
             ShowVariant();
             Edit();
@@ -312,6 +318,9 @@ internal sealed partial class WorldLightPanel : Grid
         _strength.Text = Number(current.Strength);
         _swivel.Text = Number(current.Turn.X);
         _tilt.Text = Number(current.Turn.Y);
+        _rpm.Text = Number(current.TurnsPerMinute);
+        _noShadows.IsChecked = current.NoShadows;
+        _noShadows.IsEnabled = Writable;
         _rgb[0].Text = current.Color.R.ToString();
         _rgb[1].Text = current.Color.G.ToString();
         _rgb[2].Text = current.Color.B.ToString();
@@ -406,6 +415,8 @@ internal sealed partial class WorldLightPanel : Grid
         ToolTip.SetTip(_details, fixture?.Id);
         _turn.IsVisible = variant?.Pitch != null || variant?.Yaw != null;
         _swivelField.IsVisible = variant?.Yaw != null;
+        _rpmField.IsVisible = fixture?.Mount == WorldLightMount.PanRotate;
+        _turn.ColumnDefinitions[2].Width = _rpmField.IsVisible ? GridLength.Star : new GridLength(0);
         _turn.ColumnDefinitions[0].Width = _swivelField.IsVisible ? GridLength.Star : new GridLength(0);
         _turn.Children[1].Margin = _swivelField.IsVisible ? new Thickness(7, 0, 0, 0) : default;
         _angles.IsVisible = variant?.HorizontalAngle != null;
@@ -556,6 +567,9 @@ internal sealed partial class WorldLightPanel : Grid
         return new WorldLightLamp(fixture.Id, Vector(_position), Value(_strength))
         {
             Rotation = Vector(_rotation),
+            TurnsPerMinute = fixture.Mount == WorldLightMount.PanRotate ? Value(_rpm) :
+                Block?.Lamp.Fixture == fixture.Id ? Block.Lamp.TurnsPerMinute : 0,
+            NoShadows = _noShadows.IsChecked == true,
             Turn = new Vector2(variant.Yaw != null ? Value(_swivel) : 0, variant.Pitch != null ? Value(_tilt) : 0),
             Color = new(Channel(_rgb[0]), Channel(_rgb[1]), Channel(_rgb[2])),
             Angle = angle,

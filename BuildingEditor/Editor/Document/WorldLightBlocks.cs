@@ -23,6 +23,8 @@ public sealed record WorldLightLamp(string Fixture, Vector3 Position, float Stre
     public WorldLightAngle? Angle { get; init; }
     public WorldLightMode Mode { get; init; } = WorldLightMode.Night;
     public string Group { get; init; } = "";
+    public float TurnsPerMinute { get; init; }
+    public bool NoShadows { get; init; }
 }
 
 /// <summary>A lamp block in a specific document snapshot. Line indices are zero-based.</summary>
@@ -62,12 +64,13 @@ public static class WorldLightBlocks
     const string Close = "$WORLDLIGHT.LAMP_ADD";
     const string EndSuffix = "_ADD";
     const string Fixture = "$FIXTURE", Position = "$POSITION", Strength = "$STRENGTH", Rotation = "$ROTATION",
-        Turn = "$TURN", Color = "$COLOR", Angle = "$ANGLE", Mode = "$MODE", Group = "$GROUP";
+        Turn = "$TURN", Color = "$COLOR", Angle = "$ANGLE", Mode = "$MODE", Group = "$GROUP",
+        Rotate = "$ROTATE", NoShadows = "$NO_SHADOWS";
     static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase;
     static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     static readonly char[] WordBlanks = [' ', '\t', '\r', '\n'];
     static readonly char[] CoreBlanks = [' ', '\t', '\r', '\n', '\v', '\f'];
-    static readonly string[] Fields = [Fixture, Position, Strength, Rotation, Turn, Color, Angle, Mode, Group];
+    static readonly string[] Fields = [Fixture, Position, Strength, Rotation, Turn, Color, Angle, Mode, Group, Rotate, NoShadows];
 
     public static IReadOnlyList<WorldLightBlock> Read(BuildingDocument document) => Scan(document).Blocks;
 
@@ -85,7 +88,7 @@ public static class WorldLightBlocks
         foreach (string field in Fields)
         {
             string? operands = Render(field, lamp);
-            if (operands != null) lines.Add(field + " " + operands);
+            if (operands != null) lines.Add(FieldLine(field, operands));
         }
         lines.Add(Close);
         return document.InsertLines(at, lines);
@@ -177,14 +180,14 @@ public static class WorldLightBlocks
             }
             else if (matches == null)
             {
-                added.Add(FieldIndent(document, fields, block.StartLine) + field + " " + after);
+                added.Add(FieldIndent(document, fields, block.StartLine) + FieldLine(field, after));
             }
             else
             {
                 int i = matches[0];
                 string text = document.Text.Lines[i].Text;
                 var part = Parts(text);
-                var rewritten = new List<string> { text[..part.OperandStart] +
+                var rewritten = new List<string> { after.Length == 0 ? text[..part.TokenEnd] : text[..part.OperandStart] +
                     (part.OperandStart == part.TokenEnd ? " " : "") + after + text[part.OperandEnd..] };
                 rewritten.InsertRange(0, KeepComment(text));
                 edits[i] = rewritten;
@@ -355,6 +358,12 @@ public static class WorldLightBlocks
             case Group when words.Length == 1 && IsName(words[0]):
                 lamp = current with { Group = words[0].ToUpperInvariant() };
                 return true;
+            case Rotate when TryNumbers(words, 1, out var speed) && ValidSpeed(speed[0]):
+                lamp = current with { TurnsPerMinute = speed[0] };
+                return true;
+            case NoShadows when words.Length == 0:
+                lamp = current with { NoShadows = true };
+                return true;
             default:
                 return false;
         }
@@ -381,6 +390,8 @@ public static class WorldLightBlocks
         if (lamp.Angle is { } angle && (!ValidAngle(angle.Horizontal) || (angle.Vertical is float v && !ValidAngle(v))))
             throw new ArgumentException("Each beam angle must be greater than 0 and less than 180 degrees.", nameof(lamp));
         if (!Enum.IsDefined(lamp.Mode)) throw new ArgumentException("Choose Night, Always or Off.", nameof(lamp));
+        if (!ValidSpeed(lamp.TurnsPerMinute))
+            throw new ArgumentException("Rotation speed must be between -120 and 120 turns per minute.", nameof(lamp));
         ValidateGroup(lamp.Group);
     }
 
@@ -393,6 +404,7 @@ public static class WorldLightBlocks
     static bool IsName(string? name) => name is { Length: > 0 and <= 63 } &&
         name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
     static bool ValidAngle(float number) => number is > 0 and < 180;
+    static bool ValidSpeed(float number) => number is >= -120 and <= 120;
     static bool Finite(Vector3 vector) => float.IsFinite(vector.X) && float.IsFinite(vector.Y) && float.IsFinite(vector.Z);
     static string Numbers(params float[] values) => string.Join(" ", values.Select(value => value == 0 ? "0" : value.ToString("R", Invariant)));
 
@@ -421,6 +433,9 @@ public static class WorldLightBlocks
         if (duplicate != null) throw new InvalidOperationException(DuplicatePlacement(duplicate.StartLine));
     }
 
+    // Null omits a field. Empty operands write a bare flag.
+    static string FieldLine(string field, string operands) => operands.Length == 0 ? field : field + " " + operands;
+
     static string? Render(string field, WorldLightLamp lamp) => field switch
     {
         Fixture => lamp.Fixture,
@@ -432,6 +447,8 @@ public static class WorldLightBlocks
         Angle when lamp.Angle is { } angle => angle.Vertical is float vertical ? Numbers(angle.Horizontal, vertical) : Numbers(angle.Horizontal),
         Mode when lamp.Mode != WorldLightMode.Night => lamp.Mode.ToString().ToUpperInvariant(),
         Group when lamp.Group.Length > 0 => lamp.Group.ToUpperInvariant(),
+        Rotate when lamp.TurnsPerMinute != 0 => Numbers(lamp.TurnsPerMinute),
+        NoShadows when lamp.NoShadows => "",
         _ => null
     };
 

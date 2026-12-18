@@ -10,6 +10,7 @@ internal static class WorldLightBlockTests
     internal static void Run()
     {
         RoundTrip();
+        RotationAndShadows();
         SafeBoundaries();
         ValidateEdits();
         BatchEdits();
@@ -60,6 +61,44 @@ internal static class WorldLightBlockTests
         Check.Require(!Problems.Analyse(inserted, EditorMode.WorldOverhaul).Any(p =>
             p.Kind == "worldlight" || p.Kind == "unknown" && p.Line >= WorldLightBlocks.Read(inserted).Single().StartLine),
             "a valid component block produces no native token noise");
+    }
+
+    static void RotationAndShadows()
+    {
+        var empty = Parse("$NAME Hall\nend");
+        var lamp = new WorldLightLamp("spot_service_large", Vector3.One, 1000)
+            { TurnsPerMinute = -12.5f, NoShadows = true };
+        var added = WorldLightBlocks.Add(empty, lamp);
+        Check.Require(added.ToPlainText().Contains("$ROTATE -12.5\n$NO_SHADOWS\n$WORLDLIGHT.LAMP_ADD"),
+            "rotation uses invariant decimals and no shadows is a bare flag");
+        var block = WorldLightBlocks.Read(Parse(added.ToPlainText())).Single();
+        Check.Require(block.Problems.Count == 0 && block.Lamp == lamp, "reopen a rotating lamp without shadows");
+        const string start = "$WORLDLIGHT.LAMP\n  $FIXTURE spot_service_large\n  $POSITION 1 1 1\n  $STRENGTH 1000\n";
+        const string end = "$WORLDLIGHT.LAMP_ADD\nend";
+        var plain = Parse(start + end);
+        var enabled = WorldLightBlocks.Update(plain, WorldLightBlocks.Read(plain).Single(), lamp);
+        Check.Equal(start + "  $ROTATE -12.5\n  $NO_SHADOWS\n" + end, enabled.ToPlainText(), "adding optional lines keeps the indent");
+
+        const string original = start + "  $rotate\t-120.00\r\n  $ROTATE 5\n  $no_shadows\n  $NO_SHADOWS\n" + end;
+        var doc = Parse(original);
+        block = WorldLightBlocks.Read(doc).Single();
+        Check.Require(block.Lamp.TurnsPerMinute == -120 && block.Lamp.NoShadows && block.Problems.Count == 2,
+            "first rotation and no-shadows entries win");
+        var changed = WorldLightBlocks.Update(doc, block, block.Lamp with { Strength = 500 });
+        Check.Require(changed.Text.Encode().SequenceEqual(Parse(original.Replace("1000", "500")).Text.Encode()),
+            "unrelated edits preserve original spelling, spacing and inactive entries");
+        var cleared = WorldLightBlocks.Update(doc, block, block.Lamp with { TurnsPerMinute = 0, NoShadows = false });
+        Check.Equal(start + end, cleared.ToPlainText(), "restoring defaults also removes duplicate lines");
+
+        var bad = Parse(start + "  $ROTATE 121\n  $NO_SHADOWS 1 # terrain only\n" + end);
+        var invalid = WorldLightBlocks.Read(bad).Single();
+        Check.Require(invalid.HasRequiredFields && invalid.Problems.Count == 2 &&
+            invalid.Lamp.TurnsPerMinute == 0 && !invalid.Lamp.NoShadows, "invalid options keep a stationary lamp with shadows");
+        var fixedLamp = WorldLightBlocks.Update(bad, invalid, lamp with { TurnsPerMinute = 120 });
+        Check.Equal(start + "  $ROTATE 120\n  # terrain only\n  $NO_SHADOWS\n" + end, fixedLamp.ToPlainText(),
+            "repairing a flag removes its operands and keeps the note");
+        foreach (float speed in new[] { -120.01f, 120.01f, float.NaN, float.PositiveInfinity })
+            Reject(() => WorldLightBlocks.Add(empty, lamp with { TurnsPerMinute = speed }), "invalid rotation speed");
     }
 
     static void SafeBoundaries()

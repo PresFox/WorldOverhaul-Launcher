@@ -170,12 +170,24 @@ std::optional<unsigned> world_light_shader_contract(std::string_view text) {
 
 void CoreEffects::initialize(const fs::path& game_root, const fs::path& private_directory) {
     lit_effects_.clear();
+    rejected_.clear();
     unlit_road_.reset();
     shader_directory_ = game_root / L"media_soviet/shaders_d3d11";
     const auto world_overhaul = game_root / L"WorldOverhaul";
     const auto core_cache = world_overhaul / L"cache/core";
     installed_road_ = world_overhaul / L"vfx/infrastructure/shaders" / road_name;
     private_road_ = private_directory / L"road-unlit.ini";
+
+    // A stock game has no Core cache. Only report an attempted substitution
+    // if the installation actually supplied a shader or its compiled half.
+    const auto candidate = [&](std::string_view name, const fs::path& text) {
+        auto binary = text;
+        binary += L"x";
+        if (last_write(text) || last_write(binary)) rejected_.emplace(name);
+    };
+    for (const auto& stock : stock_effects)
+        candidate(stock.name, core_cache / L"shaders/core" / ("wo_" + std::string(stock.name)));
+    candidate(road_name, core_cache / L"shaders/infrastructure" / road_name);
 
     const auto add_effect = [&](std::string_view game_name, const fs::path& text, const auto& is_current) {
         auto name = c3d_name(shader_directory_, text);
@@ -196,6 +208,7 @@ void CoreEffects::initialize(const fs::path& game_root, const fs::path& private_
         }
         if (!has_light_variables(read_file(binary), true) ||
             text_time != last_write(text) || binary_time != last_write(binary)) return;
+        rejected_.erase(std::string(game_name));
         lit_effects_.emplace(game_name, StagedEffect{std::move(name), text, std::move(binary), *text_time, *binary_time});
     };
 

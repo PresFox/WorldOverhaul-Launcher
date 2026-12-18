@@ -30,11 +30,14 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 ## Fixture lighting
 
 The viewer checks `WO_WORLD_LIGHT_CONTRACT` in each composed Core shader.
-It supplies contract 2 lamp data. An unmarked effect uses contract 1.
+It requires contract 3. An unmarked effect uses contract 1.
 If the version differs or the declaration is invalid, the viewer reports the
 effect and versions on standard error and draws that surface without world
-lights. Compatible surfaces keep their lighting. The viewer reads Core's
-installed cache and never edits it.
+lights. Compatible surfaces keep their lighting. `worldLights.rowContract`
+reports the required version and `worldLights.rejectedShaders` lists rejected
+effects. The Building Editor shows a warning when the list is nonempty.
+Run the game once with WorldOverhaul, load a map and reopen the editor to
+use the refreshed shaders. Only Core writes its cache.
 
 Pass this JSON to `--world-lights` or send it with `command` set to
 `replaceWorldLights`. The example uses the late pan-and-tilt spotlight.
@@ -84,7 +87,11 @@ Positions are in the parent's model space. Pivots, lamp positions, directions
 and up vectors are in the selected mesh's rest space. Rotation and turn use
 yaw, pitch and roll in degrees. Positive pitch tilts a +Z beam down.
 
-Every part blocks light except the exact part named by that lamp's `part`.
+By default every part blocks light except the exact part named by that lamp's `part`.
+Set `"noShadows": true` on a lamp to skip all shadow pictures for it. Terrain
+blocking still uses the configured heightmap test. The face count in texel
+6.y is zero in this case, one for ordinary spots and rectangular lights,
+and six for ordinary point lights.
 A lamp without a binding uses fixture coordinates and skips no blocker.
 A missing binding suppresses the lamp and increments `worldLights.missingBindings`.
 Use `shadow: true` on a part to also cast a sun shadow.
@@ -97,7 +104,7 @@ Use `shadow: true` on a part to also cast a sun shadow.
 ```
 
 A turn replaces all three angles, with omitted axes set to zero. Group edits
-apply `mode`, `colorSrgb` or linear `color`, `strength` or `needsPower` to all matching lamps at
+apply `mode`, `colorSrgb` or linear `color`, `strength`, `needsPower` or `noShadows` to all matching lamps at
 once. Group names accept up to 63 letters, digits and underscores, ignoring
 ASCII case. Power can target a `buildingId` or reset all buildings and fixtures.
 As in Core, a power cut affects power-dependent lamps only while it is dark.

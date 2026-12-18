@@ -356,11 +356,14 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
         const WorldLight& light = candidate.light;
         const Beam& beam = candidate.beam;
         const float z_near = std::max(near_plane, candidate.lens), z_far = candidate.lens + candidate.range;
-        const unsigned edge = tile_edge(light, beam, z_far, candidate.distance_squared);
-        const unsigned count = light.shape == WorldLightShape::Point ? max_faces : 1;
-        const float guard = static_cast<float>(edge - 2) / static_cast<float>(edge);
-        const float x_scale = guard / beam.tan_x, y_scale = guard / beam.tan_y;
-        const Basis first = face_basis(light, 0);
+        // Core packs the unscaled light basis with zero edge and faces when no picture is needed.
+        const bool pictures = !light.no_shadows;
+        const unsigned edge = pictures ? tile_edge(light, beam, z_far, candidate.distance_squared) : 0;
+        const unsigned count = !pictures ? 0 : light.shape == WorldLightShape::Point ? max_faces : 1;
+        const float guard = pictures ? static_cast<float>(edge - 2) / static_cast<float>(edge) : 1.f;
+        const float x_scale = pictures ? guard / beam.tan_x : 1.f, y_scale = pictures ? guard / beam.tan_y : 1.f;
+        const Basis first = !pictures && light.shape == WorldLightShape::Point
+            ? Basis{{0,0,1},{1,0,0},{0,1,0}} : face_basis(light, 0);
         Vec3 apex = light.position;
         for (unsigned axis = 0; axis < 3; ++axis) apex[axis] -= first.forward[axis] * candidate.lens;
         PackedLight entry{candidate.index, candidate.reach, {}, {}, count};
@@ -368,8 +371,8 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
         for (unsigned face = 0; face < count; ++face)
             faces[face] = {face_matrix(apex, face == 0 ? first : face_basis(light, face), x_scale, y_scale, z_near, z_far),
                 0, 0, edge, light.fixture_part};
-        if (!std::ranges::all_of(faces, [](const auto& face) { return all_finite(face.view_projection); }) ||
-            !atlas.allocate(edge, faces))
+        if (pictures && (!std::ranges::all_of(faces, [](const auto& face) { return all_finite(face.view_projection); }) ||
+            !atlas.allocate(edge, faces)))
             continue;
 
         entry.row = {

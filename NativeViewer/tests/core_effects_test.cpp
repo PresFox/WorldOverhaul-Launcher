@@ -16,6 +16,7 @@ constexpr std::string_view road = "world_overhaul_road.ini";
 constexpr std::string_view stock_road = "default_road.ini";
 constexpr std::string_view water = "default_water.ini";
 constexpr auto staged_water = "WorldOverhaul/cache/core/shaders/core/wo_default_water.ini";
+constexpr auto composed_water = "WorldOverhaul/cache/core/world_light/wo_default_water.ini";
 constexpr std::string_view stock_effects[] = {
     "default_perpixel.ini", "default_perpixel2.ini", "default_trees.ini",
     "default_grass.ini", "default_terrain.ini", "default_terrain_old.ini"
@@ -44,10 +45,34 @@ void write(const fs::path& path, std::string_view bytes) {
     check(static_cast<bool>(output), "Could not write temporary test file");
 }
 
-void copy(const fs::path& root, const fs::path& fixture, const fs::path& relative) {
+void copy_fixture(const fs::path& root, const fs::path& fixture, const fs::path& relative) {
     const auto destination = fixture / relative;
     fs::create_directories(destination.parent_path());
     fs::copy_file(root / relative, destination, fs::copy_options::overwrite_existing);
+}
+
+std::string read(const fs::path& file) {
+    std::ifstream input(file, std::ios::binary);
+    check(input.is_open(), "Missing installed effect");
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+// Exercise the selector on disposable copies only. These versions change the
+// declaration without executing the shader or testing its compiled behaviour.
+void stage_contract(const fs::path& game, const fs::path& root, const fs::path& relative, std::string_view version) {
+    auto source = read(game / relative);
+    constexpr std::string_view prefix = "#define WO_WORLD_LIGHT_CONTRACT ";
+    const auto marker = source.find(prefix);
+    check(marker != std::string::npos, "Missing installed contract marker");
+    const auto end = source.find('\n', marker);
+    check(end != std::string::npos, "Missing end of contract line");
+    source.replace(marker, end + 1 - marker, version.empty() ? "" : std::string(prefix) + std::string(version) + "\r\n");
+    const auto text = root / relative;
+    write(text, source);
+    if (relative != staged_road) write(root / "WorldOverhaul/cache/core/world_light" / relative.filename(), source);
+    auto binary = text;
+    binary += "x";
+    fs::last_write_time(binary, fs::last_write_time(text) + 2s);
 }
 
 void test_contract() {
@@ -58,8 +83,10 @@ void test_contract() {
           "A comment changed the shader contract");
     check(world_light_shader_contract("header\n#define WO_WORLD_LIGHT_CONTRACT 2\nblock") == 2,
           "Core receiver contract without a road define was missed");
-    check(world_light_shader_contract("#define WO_WORLD_LIGHT 1\r\n#define WO_WORLD_LIGHT_CONTRACT 2\r\n"
-                                      "#define WO_WORLD_LIGHT_GLINT 1\r\n") == 2,
+    check(world_light_shader_contract("header\n#define WO_WORLD_LIGHT_CONTRACT 3\nblock") == 3,
+          "Core contract for lamps without pictures was missed");
+    check(world_light_shader_contract("#define WO_WORLD_LIGHT 1\r\n#define WO_WORLD_LIGHT_CONTRACT 3\r\n"
+                                      "#define WO_WORLD_LIGHT_GLINT 1\r\n") == 3,
           "Versioned Infrastructure contract was missed");
     check(world_light_shader_contract(" \t# define WO_WORLD_LIGHT_CONTRACT\t17") == 17,
           "Future shader contract was missed");
@@ -73,6 +100,7 @@ void test_fallback(const fs::path& root) {
     fs::create_directories(staging);
     CoreEffects effects;
     effects.initialize(root, staging);
+    check(effects.rejected().empty(), "Missing optional cache caused a shader rejection warning");
     for (const auto name : stock_effects)
         check(!effects.lit(name) && effects.resolve(name) == name, "Missing cache should leave stock effects unchanged");
     check(effects.resolve("default_sky.ini") == "default_sky.ini", "Unrelated effect name changed");
@@ -95,80 +123,77 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
     const auto staging = root / "private";
     fs::create_directories(staging);
     effects.initialize(game, staging);
+    const auto check_installed = [&](std::string_view name, const std::string& relative) {
+        const auto contract = native_viewer::world_light_shader_contract(read(game / relative));
+        if (contract == 3) {
+            check(effects.lit(name) && effects.resolve(name) == "../../" + relative,
+                  "Installed contract 3 receiver was not selected");
+        } else {
+            check(!effects.lit(name), "Incompatible installed receiver accepted");
+            check(effects.rejected().contains(std::string(name)), "Unreported contract mismatch");
+            if (name != road) check(effects.resolve(name) == name, "Incompatible receiver did not use stock effect");
+        }
+    };
+    copy_fixture(game, root, "C3DDLL64.dll");
+    copy_fixture(game, root, "media_soviet/shaders_d3d11/default_perpixel_body.ini");
     for (const auto name : stock_effects) {
-        check(effects.lit(name), "The supplied installation is missing a supported Core effect");
-        check(effects.resolve(name) == "../../WorldOverhaul/cache/core/shaders/core/wo_" + std::string(name),
-              "Core effect returned an unexpected C3D token");
+        const auto staged = "WorldOverhaul/cache/core/shaders/core/wo_" + std::string(name);
+        const auto stock = "media_soviet/shaders_d3d11/" + std::string(name);
+        check_installed(name, staged);
+        if (fs::exists(game / stock)) copy_fixture(game, root, stock);
+        copy_fixture(game, root, stock + "x");
+        copy_fixture(game, root, staged + "x");
+        stage_contract(game, root, staged, "3");
     }
-    check(effects.lit(road) && effects.resolve(road) == std::string("../../") + staged_road,
-          "Core's staged Infrastructure road was not selected");
+    check_installed(road, staged_road);
     check(fs::is_empty(staging), "Selecting a staged Core effect created a private copy");
-    if (fs::exists(game / staged_water)) {
+    const bool has_water = fs::exists(game / staged_water);
+    if (has_water) {
+        check_installed(water, staged_water);
+        for (const auto file : {"media_soviet/shaders_d3d11/default_water.inix",
+                               "WorldOverhaul/cache/core/shaders/core/wo_default_water.inix"}) copy_fixture(game, root, file);
+        stage_contract(game, root, staged_water, "3");
+        effects.initialize(root, staging);
         check(effects.lit(water) && effects.resolve(water) == std::string("../../") + staged_water,
-              "Core's staged water was not selected");
-        for (const auto file : {"C3DDLL64.dll", "media_soviet/shaders_d3d11/default_water.inix",
-                               "WorldOverhaul/cache/core/world_light/wo_default_water.ini", staged_water,
-                               "WorldOverhaul/cache/core/shaders/core/wo_default_water.inix"}) copy(game, root, file);
-        effects.initialize(root, staging);
-        check(effects.lit(water), "The disposable Core water pair was not accepted");
-        // The marker itself does not change compiled bytes. Version both texts
-        // together so this exercises contract selection, not the freshness check.
-        std::ifstream input(root / staged_water, std::ios::binary);
-        const std::string original{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-        input.close();
-        auto marked = original;
-        const auto marker = marked.find("#define WO_WORLD_LIGHT_CONTRACT 2");
-        check(marker != std::string::npos, "Installed water did not declare contract 2");
-        marked.replace(marker, std::string("#define WO_WORLD_LIGHT_CONTRACT 2").size(), "#define WO_WORLD_LIGHT_CONTRACT 3");
-        write(root / staged_water, marked);
-        write(root / "WorldOverhaul/cache/core/world_light/wo_default_water.ini", marked);
-        fs::last_write_time(root / (std::string(staged_water) + "x"), fs::last_write_time(root / staged_water) + 2s);
-        effects.initialize(root, staging);
-        check(!effects.lit(water) && effects.resolve(water) == water, "Future contract water received contract 2 rows");
-        write(root / staged_water, original);
-        fs::last_write_time(root / (std::string(staged_water) + "x"), fs::last_write_time(root / staged_water) + 2s);
-        write(root / "WorldOverhaul/cache/core/world_light/wo_default_water.ini", "mismatched composition");
+              "The disposable contract 3 water pair was not accepted");
+        write(root / composed_water, "mismatched composition");
         effects.initialize(root, staging);
         check(!effects.lit(water) && effects.resolve(water) == water, "Mismatched Core water was accepted");
+        for (const auto version : {"2", "4"}) {
+            stage_contract(game, root, staged_water, version);
+            effects.initialize(root, staging);
+            check(!effects.lit(water) && effects.resolve(water) == water, "Unsupported Core water was accepted");
+        }
+        stage_contract(game, root, staged_water, "3");
     } else {
         check(!effects.lit(water) && effects.resolve(water) == water, "Legacy cache did not keep stock water");
     }
 
     // Copy only the files needed to test bytecode invalidation. The production
     // selector can validate the copies without loading the game DLL.
-    for (const auto file : {"C3DDLL64.dll", installed_road, staged_road, staged_road_binary}) copy(game, root, file);
+    for (const auto file : {installed_road, staged_road_binary}) copy_fixture(game, root, file);
     const auto text = root / staged_road;
     const auto binary = root / staged_road_binary;
-    const auto text_time = fs::last_write_time(text);
-    fs::last_write_time(binary, text_time + 2s);
+    stage_contract(game, root, staged_road, "3");
     effects.initialize(root, staging);
-    check(effects.lit(road), "The fresh disposable Core road pair was not accepted");
+    check(effects.lit(road) && effects.resolve(road) == std::string("../../") + staged_road,
+          "The fresh contract 3 road pair was not accepted");
+    check(effects.rejected().empty(), "Compatible shaders produced a rejection warning");
+    for (const auto name : stock_effects)
+        check(effects.lit(name) && effects.resolve(name) == "../../WorldOverhaul/cache/core/shaders/core/wo_" + std::string(name),
+              "A disposable contract 3 receiver was rejected");
 
-    std::ifstream input_road(text, std::ios::binary);
-    std::string marked_road{std::istreambuf_iterator<char>(input_road), std::istreambuf_iterator<char>()};
-    input_road.close();
-    // The installed road also quotes the define in an earlier comment.
-    const auto directive = marked_road.find("\n#define WO_WORLD_LIGHT 1");
-    check(directive != std::string::npos, "Missing Infrastructure world-light directive");
-    const auto marker = marked_road.find("#define WO_WORLD_LIGHT_CONTRACT 2", directive);
-    check(marker != std::string::npos, "Missing Infrastructure contract marker");
-    const auto select_road = [&](unsigned contract) {
-        auto source = marked_road;
-        source.replace(marker, source.find('\n', marker) + 1 - marker,
-                       contract ? "#define WO_WORLD_LIGHT_CONTRACT " + std::to_string(contract) + "\r\n" : "");
-        write(text, source);
-        fs::last_write_time(binary, fs::last_write_time(text) + 2s);
+    for (const auto version : {"", "1", "2", "invalid", "4"}) {
+        stage_contract(game, root, staged_road, version);
         effects.initialize(root, staging);
-    };
-    select_road(0);
-    check(!effects.lit(road) && effects.resolve(road).starts_with("../../private/"),
-          "An unmarked legacy road received contract 2 rows");
-    select_road(3);
-    check(!effects.lit(road) && effects.resolve(road).starts_with("../../private/"),
-          "A future road contract did not select the unlit Infrastructure effect");
-    copy(game, root, staged_road);
-    fs::last_write_time(text, text_time);
-    fs::last_write_time(binary, text_time + 2s);
+        check(!effects.lit(road) && effects.resolve(road).starts_with("../../private/"),
+              "Unsupported or invalid road contract did not select the unlit Infrastructure effect");
+        check(effects.rejected().size() == 1 && effects.rejected().contains(std::string(road)),
+              "Incorrect shader rejection list for partially compatible cache");
+        if (has_water) check(effects.lit(water), "Unsupported road contract disabled compatible water");
+    }
+    stage_contract(game, root, staged_road, "3");
+    const auto text_time = fs::last_write_time(text);
     effects.initialize(root, staging);
     check(effects.lit(road), "Restoring the matching Core road did not restore lighting");
 

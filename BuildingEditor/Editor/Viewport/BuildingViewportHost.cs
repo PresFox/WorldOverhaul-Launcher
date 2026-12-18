@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using WorldOverhaul.BuildingEditor.Ui;
 using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.BuildingEditor.Viewport;
@@ -19,6 +22,7 @@ public sealed class BuildingViewportHost : Grid
     DispatcherTimer? _watchdog;
 
     readonly bool useGameRenderer;
+    Border? shaderWarning;
     NativeViewerSeason season = NativeViewerSeason.Spring;
     NativeViewerTerrainPreset terrain = NativeViewerTerrainPreset.BuildingPlain;
     float hour = 12;
@@ -65,10 +69,50 @@ public sealed class BuildingViewportHost : Grid
     internal void StartGameRenderer(string gameRoot)
     {
         if (!useGameRenderer || Viewport.GameRenderer != null) return;
-        Viewport.GameRenderer = new BuildingGameView(gameRoot, Viewport, text => NativeStatusChanged?.Invoke(text));
+        Viewport.GameRenderer = new BuildingGameView(gameRoot, Viewport, text => NativeStatusChanged?.Invoke(text), CheckShaders);
         Viewport.GameRenderer.SetTerrain(terrain);
         Viewport.GameRenderer.SetLighting(hour, season);
         Viewport.GameRenderer.Invalidate();
+    }
+
+    // The viewer checks the actual cache and compiled effects. A renderer error,
+    // missing model or absent optional component alone is not a shader rejection.
+    internal void CheckShaders(JsonElement status)
+    {
+        if (!status.TryGetProperty("worldLights", out var lights) || lights.ValueKind != JsonValueKind.Object ||
+            !lights.TryGetProperty("rejectedShaders", out var rejected) || rejected.ValueKind != JsonValueKind.Array ||
+            rejected.GetArrayLength() == 0) return;
+        var names = string.Join(", ", rejected.EnumerateArray().Select(value => value.ToString()));
+        if (shaderWarning != null)
+        {
+            if (shaderWarning.IsVisible) ToolTip.SetTip(shaderWarning, names);
+            return;
+        }
+
+        EditorLog.Write("WorldLight shaders rejected by NativeViewer: " + names);
+        var title = EditorControls.Label("Some lighting shaders couldn’t load");
+        title.FontWeight = FontWeight.SemiBold;
+        var message = EditorControls.Label("Run the game once with WorldOverhaul and load a map to update the shaders. Then reopen the editor.");
+        var card = new Border
+        {
+            Name = "ShaderWarning", Background = EditorTheme.Warning, BorderBrush = EditorTheme.WarningBorder,
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(70, 50, 20, 0), Padding = new Thickness(12, 8), MaxWidth = 475,
+        };
+        var close = EditorControls.Button("Dismiss", () => card.IsVisible = false);
+        close.Name = "DismissShaderWarning";
+        close.VerticalAlignment = VerticalAlignment.Center;
+        close.Margin = new Thickness(12, 0, 0, 0);
+        Grid.SetColumn(close, 1);
+        card.Child = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Children = { new StackPanel { Spacing = 3, Children = { title, message } }, close },
+        };
+        ToolTip.SetTip(card, names);
+        shaderWarning = card;
+        AddControls(card);
     }
 
     internal void SetTimeOfDay(float value)
@@ -95,6 +139,8 @@ public sealed class BuildingViewportHost : Grid
         if (Viewport.GameRenderer is not { } renderer) return;
         await renderer.DisposeAsync();
         Viewport.GameRenderer = null;
+        if (shaderWarning != null) Children.Remove(shaderWarning);
+        shaderWarning = null;
     }
 
     /// <summary>The share of the host's height a floating control panel gets (the user's feedback

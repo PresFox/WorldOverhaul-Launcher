@@ -11,7 +11,8 @@ namespace WorldOverhaul.BuildingEditor.Viewport;
 
 /// <summary>The building editor owns camera and input. C3D renders its current scene into a
 /// shared frame so Avalonia can composite the editing controls directly over the building.</summary>
-internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewport, Action<string> setStatus) : IAsyncDisposable
+internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewport, Action<string> setStatus,
+    Action<JsonElement> checkShaders) : IAsyncDisposable
 {
     readonly CancellationTokenSource lifetime = new();
     readonly List<Action<WriteableBitmap?>> screenshots = [];
@@ -189,7 +190,9 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                         NativeViewerLocator.Resolve(gameRoot), gameRoot, Width: pixels.Width, Height: pixels.Height,
                         Hidden: true, CameraMode: NativeViewerCameraMode.Off, Terrain: requestedTerrain,
                         ContentRoot: Path.Combine(gameRoot, "WorldOverhaul"), TimeOfDay: 12), token);
-                    siteElevation = (await client.GetStateAsync(token)).GetProperty("groundElevation").GetSingle();
+                    var initial = await client.GetStateAsync(token);
+                    checkShaders(initial);
+                    siteElevation = initial.GetProperty("groundElevation").GetSingle();
                     nativeTerrain = requestedTerrain;
                     nativeSize = pixels;
                     client.Diagnostic += text => EditorLog.Write("C3D: " + text);
@@ -257,10 +260,11 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                     if (!await frames!.CaptureAsync(client, token)) return;
                     // The atlas is built during drawing. Inspect it only after
                     // a new fixture set has actually reached the renderer.
-                    if (checkLamps)
+                    if (checkLamps || presented == null || state.Model != presented.Model || terrainChanged)
                     {
                         var status = await client.GetStateAsync(token);
-                        if (status.TryGetProperty("worldLights", out var lights))
+                        checkShaders(status);
+                        if (checkLamps && status.TryGetProperty("worldLights", out var lights))
                         {
                             if (lights.TryGetProperty("error", out var error) && error.GetString() is { Length: > 0 } reason)
                                 lampError = "WorldLight · " + reason;

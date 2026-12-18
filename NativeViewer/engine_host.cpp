@@ -92,6 +92,7 @@ void EngineHost::initialize(HWND window, const std::filesystem::path& game_root,
         impl_->graphics = GraphicsSettings::load(root / L"media_soviet");
         impl_->effects.initialize(root,impl_->private_log.parent_path());
         impl_->lamps=std::make_unique<WorldLightRenderer>(*this, root / "WorldOverhaul");
+        for(const auto& name : impl_->effects.rejected()) impl_->lamps->reject_shader(name);
         resolve<void(*)(bool)>("?Optimization_EnableLowMTLTextures@@YAX_N@Z")(impl_->graphics.save_vram_textures != 0);
         resolve<void*(*)(void*)>("??0C3D_MIDDLEPOINT@@QEAA@XZ")(middlepoint());
         impl_->device = resolve<void*(*)(void*,int)>(
@@ -166,7 +167,11 @@ void* EngineHost::create_shader(const char* relative_name) {
                 if (auto* shader=load(path); shader && impl_->lamps->attach(relative_name,shader)) return shader;
             }
         }
+        impl_->lamps->reject_shader(relative_name);
         std::cerr << "Core lighting unavailable for " << relative_name << ", using an unlit effect\n";
+    } else if (effects.selected(relative_name)) {
+        // A selected shader can become stale before its first draw.
+        impl_->lamps->reject_shader(relative_name);
     }
     const auto fallback=effects.fallback(relative_name);
     if (auto* shader=load(fallback)) return shader;

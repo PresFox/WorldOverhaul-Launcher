@@ -73,6 +73,7 @@ internal static class WorldLightPreview
             strength = settings.EffectiveStrength(lamp.Strength, fixture.Size, era, placed),
             mode = lamp.Mode switch { WorldLightMode.Always => "always", WorldLightMode.Off => "off", _ => "night" },
             group = lamp.Group,
+            noShadows = lamp.NoShadows,
             needsPower = true,
         };
     }

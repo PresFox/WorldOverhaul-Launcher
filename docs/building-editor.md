@@ -14,6 +14,8 @@ Open a building in WorldOverhaul mode and choose **WorldLight** between **Effect
 
 The editor rereads `WorldOverhaul/config/worldlight/settings.ini` when you open the panel. The three fixture size limits and three era reductions control both the displayed strength and the light’s reach. Hover over the strength summary to see the settings. **Placed in** defaults to **New here**, which uses the preview era’s maximum. Select an earlier placement era to see how the lamp keeps its original percentage of the maximum as the eras advance. Both era choices affect only the preview.
 
+**Rotation · rpm** sets `$ROTATE` on fixtures with a full swivel. Enter −120 to 120 turns per minute. Zero stops rotation. The editor shows the starting angle. The game advances the head while the light shines. **No shadows** writes `$NO_SHADOWS`. Only terrain can then block that light. This saves shadow redraws on rotating lamps.
+
 ### Aim a beam
 
 **Show beam handles** starts on. A spotlight shows a cone, a floodlight a pyramid and a point light a ball and a ground disc. The guides use the preview era’s reach, angles and fixture joints. They stay visible through the building and in daylight. A lamp without a colour uses yellow for the guide. Click the four-arrow button to hide the guides.
@@ -28,7 +30,9 @@ Press **Esc** to cancel a drag. Releasing the mouse records one undo step for th
 2. Enter a group name of up to 63 ASCII letters, digits or underscores and click the folder with a plus. The arrow adds checked lights to an existing group. The cross removes checked lights from their groups. Each operation takes one undo step. Saving writes one `$GROUP` per grouped lamp.
 3. Select any member to aim the whole group. Drag an orange handle or edit swivel or tilt. Lamps across the centre swivel in reverse, central lamps only tilt, and inverted fixtures compensate for their orientation. Each lamp keeps its own travel limits. Moving the mount or changing other fields affects only the selected lamp. An ungrouped lamp always aims alone.
 
-The normal building view keeps the fixtures visible. The Native, underground and wireframe views hide them. Beam guides use the installed meshes in `WorldOverhaul/vfx/worldlight/shapes` and the game’s editor sphere. Illumination uses the selected installation’s [Core effects](native-viewer.md#fixture-lighting). If the installed building shader is missing or incompatible, the status bar reports the problem and the model remains visible. The editor never rewrites the shader cache.
+The normal building view keeps the fixtures visible. The Native, underground and wireframe views hide them. Beam guides use the installed meshes in `WorldOverhaul/vfx/worldlight/shapes` and the game’s editor sphere. Illumination uses the selected installation’s [Core effects](native-viewer.md#fixture-lighting).
+
+If a cached shader is rejected, the viewport shows **Some lighting shaders couldn’t load**. Hover over the warning to see which files were rejected. **Dismiss** hides the warning for this session. You can continue to edit the building. Run the game once with WorldOverhaul and load a map to update the shaders. Then reopen the editor. The editor never rewrites the shader cache.
 
 Each lamp uses one `$WORLDLIGHT.LAMP` to `$WORLDLIGHT.LAMP_ADD` block in the building INI. A missing fixture ID, position or strength makes WorldLight skip the lamp. Mistyped optional fields use their defaults. Repair unclosed or nested blocks in **Edit ini** before saving. Core rejects buildings with broken block structure. [Block reader and writer](../BuildingEditor/Editor/Document/WorldLightBlocks.cs) · [Settings and catalogue](../BuildingEditor/Editor/Document/WorldLightCatalogue.cs)
 

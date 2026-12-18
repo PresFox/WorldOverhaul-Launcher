@@ -54,6 +54,20 @@ internal static partial class UiSmokeTests
             era.SelectedIndex = (int)WorldLightEra.Old;
             Check.Require(!panel.Pending, "changing era alone must not author a lamp");
             var lighting = (Flyout)Find<DropDownButton>(window, "PreviewLighting").Flyout!;
+            using (var ok = JsonDocument.Parse("""{"worldLights":{"rejectedShaders":[],"missingBindings":1}}"""))
+                window.Host.CheckShaders(ok.RootElement);
+            Check.Require(!window.Host.Children.Any(c => c.Name == "ShaderWarning"), "unrelated errors must not warn about shaders");
+            using (var bad = JsonDocument.Parse("""{"worldLights":{"rejectedShaders":["default_water.ini"]}}"""))
+            {
+                window.Host.CheckShaders(bad.RootElement);
+                ForceLayout(window);
+                var warning = Find<Border>(window, "ShaderWarning");
+                Check.Require(warning.IsEffectivelyVisible && warning.GetVisualDescendants().OfType<TextBlock>()
+                    .Any(t => t.Text?.Contains("Run the game once") == true), "one rejected shader shows the recovery instructions");
+                Click("DismissShaderWarning");
+                window.Host.CheckShaders(bad.RootElement);
+                Check.Require(!warning.IsVisible, "repeated frames respect dismissal");
+            }
             var time = Find<Slider>((Control)lighting.Content!, "TimeOfDaySlider");
             Click("LampNight");
             Check.Equal(22d, time.Value, "night preview");
@@ -190,6 +204,12 @@ internal static partial class UiSmokeTests
             Check.Require(pair[0].Lamp.Group == "" && pair.Skip(1).All(b => b.Lamp.Group == "PAIR"),
                 "grouping affects only checked lamps");
             var selection = Find<ComboBox>(window, "LampSelection");
+            Find<TextBox>(window, "LampRpm").Text = "-12.5";
+            Find<CheckBox>(window, "LampNoShadows").IsChecked = true;
+            Click("LampApply");
+            Check.Require(WorldLightBlocks.Read(session.Document)[1].Lamp is { TurnsPerMinute: -12.5f, NoShadows: true },
+                "rotation and shadows belong to the selected fixture");
+            window.UndoEdit();
             selection.SelectedIndex = 0;
             Check.Equal(1, view.BeamTool!.Beams.Count, "ungrouped lamps aim alone");
             selection.SelectedIndex = 2;

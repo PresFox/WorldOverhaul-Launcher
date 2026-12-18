@@ -117,6 +117,7 @@ internal static class WorldLightCatalogueTests
             Angle = new(85f),
             Mode = WorldLightMode.Always,
             Group = "YARD",
+            NoShadows = true,
         };
         var second = spot with { Position = Vector3.Zero, Angle = new(28f), Mode = WorldLightMode.Off };
         using var oldScene = JsonDocument.Parse(WorldLightPreview.Serialize(catalogue,
@@ -157,6 +158,7 @@ internal static class WorldLightCatalogueTests
         Check.Equal("always", light.GetProperty("mode").GetString(), "always mode");
         Check.Equal("YARD", light.GetProperty("group").GetString(), "group is carried to the viewer");
         Check.Require(light.GetProperty("needsPower").GetBoolean(), "the mounted lamp needs building power");
+        Check.Require(light.GetProperty("noShadows").GetBoolean(), "the fixture uses the Core shadow option");
         var off = fixtures[1].GetProperty("lights")[0];
         Check.Equal("off", off.GetProperty("mode").GetString(), "off mode keeps the fixture in the scene");
         Check.Equal(28f, off.GetProperty("coneAngle").GetSingle(), "an authored beam below its limit is used");

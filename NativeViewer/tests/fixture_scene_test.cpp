@@ -48,6 +48,9 @@ void run() {
             frame.lights[1].position[0]==21 && frame.lights[0].up[1]==1,"turn or instance isolation");
     const auto& beam=frame.lights[0];
     require(beam.horizontal_angle==50 && beam.vertical_angle==20,"lost rectangular optics");
+    require(!beam.no_shadows, "existing lamp lost its shadows");
+    require(edit(R"({"command":"setWorldLightGroup","group":"west_1","noShadows":true})")==2 &&
+            scene.place(anchors,true).lights[1].no_shadows, "group noShadows");
     edit(R"({"command":"setWorldLightPower","buildingId":"house","powered":false})");
     require(scene.place(anchors,true).lights.empty() && scene.place(anchors,false).lights.size()==2,"power gating");
     require(edit(R"({"command":"setWorldLightGroup","group":"west_1","needsPower":false,"strength":17})")==2,"group");
@@ -64,10 +67,10 @@ void run() {
     reject([&]{read(fixture("A",parts+R"(,{"id":"light","node":"x"})",lamp));});
     reject([&]{edit(R"({"command":"setFixtureTurn","fixture":"A","part":"light","turn":{"x":90}})");});
     require(read_fixture_scene(Json::Parse(R"({"lights":[]})")).replace_authored,"explicit clear");
-    const auto spot = R"({"part":"light","shape":"spot","coneAngle":55,"strength":1150,"apertureRadius":0.08,
+    const auto spot = R"({"part":"light","shape":"spot","coneAngle":55,"strength":1150,"apertureRadius":0.08,"noShadows":true,
         "colorSrgb":{"r":128,"g":0,"b":255},"position":{"x":0,"y":1,"z":0},"direction":{"x":0,"y":0,"z":1}})";
     auto mounted = read(fixture("spot",parts,spot)).place(anchors,true);
-    require(mounted.lights.size()==1 && mounted.lights[0].range==0 && mounted.lights[0].strength==1150 &&
+    require(mounted.lights.size()==1 && mounted.lights[0].no_shadows && mounted.lights[0].range==0 && mounted.lights[0].strength==1150 &&
         mounted.lights[0].aperture_radius==.08f && std::abs(mounted.lights[0].color[0]-.21586f)<.00001f,
         "mounted light uses physical aperture and linearized sRGB");
     std::string full;

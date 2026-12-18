@@ -18,6 +18,7 @@ struct WorldLight {
     bool operator==(const WorldLight&) const = default;
     std::uint64_t fixture_part{}; // Resolved instance, owner and part identity. Zero is unbound.
     float aperture_radius{}, aperture_width{}, aperture_height{}; // Spot radius or full Rect dimensions, metres.
+    bool no_shadows{}; // Core contract 3 skips pictures but keeps terrain occlusion.
 };
 
 struct WorldLightFace {
@@ -30,7 +31,7 @@ struct WorldLightFace {
     }
 };
 
-inline constexpr unsigned world_light_row_contract = 2;
+inline constexpr unsigned world_light_row_contract = 3;
 inline constexpr unsigned world_light_atlas_size = 4096;
 inline constexpr unsigned world_light_grid_cells = 128;
 inline constexpr unsigned world_light_grid_width = world_light_grid_cells * 2;

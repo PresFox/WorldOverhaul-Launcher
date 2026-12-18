@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <set>
 
 namespace native_viewer {
 namespace {
@@ -65,6 +66,7 @@ struct WorldLightRenderer::Impl {
     WorldLightHeight ground;
     int terrain_mode{};
     std::vector<Receiver> receivers;
+    std::set<std::string> rejected;
     void* building{};
     void* trees{};
     void* forest{};
@@ -124,16 +126,16 @@ struct WorldLightRenderer::Impl {
         if(!gpu)gpu=std::make_unique<Buffers>(frame);
         const auto ctx=gpu->context.Get();
         constexpr float far_depth[]{1.e9f,1.e9f,1.e9f,1.e9f};
-        ctx->ClearRenderTargetView(gpu->clear_target.Get(),far_depth);
+        if(!layout.faces.empty())ctx->ClearRenderTargetView(gpu->clear_target.Get(),far_depth);
         // Only a compatible composed tree effect authorizes reading this
         // version of the native forest. Keep tree pointers local to the draw.
         std::vector<WorldLightCaster> combined;
-        if(trees && forest){
+        if(!layout.faces.empty() && trees && forest){
             combined=read_world_light_trees(forest,season);
             tree_count=static_cast<unsigned>(combined.size());
             combined.insert(combined.end(),casters.begin(),casters.end());
         }
-        if(!casters.empty() || tree_count){
+        if(!layout.faces.empty() && (!casters.empty() || tree_count)){
             if(!gpu->depth){
                 auto depth=std::make_unique<WorldLightDepth>();
                 depth->initialize(host,gpu->device.Get());
@@ -158,6 +160,9 @@ WorldLightRenderer::WorldLightRenderer(EngineHost& host,const std::filesystem::p
 WorldLightRenderer::~WorldLightRenderer(){
     end();
     for(const auto& r:impl_->receivers)impl_->bind(r,nullptr);
+}
+void WorldLightRenderer::reject_shader(const std::string& name) {
+    impl_->rejected.insert(name);
 }
 bool WorldLightRenderer::attach(const std::string& name,void* effect) {
     auto& s=*impl_;
@@ -244,6 +249,10 @@ updater::Json WorldLightRenderer::status()const{
     auto result=Json::Object(), effects=Json::Array();
     for(const auto& r:s.receivers)effects.push(Json::String(r.name));
     result.set("effects",std::move(effects));
+    auto rejected=Json::Array();
+    for(const auto& name:s.rejected)rejected.push(Json::String(name));
+    result.set("rejectedShaders",std::move(rejected));
+    result.set("rowContract",Json::Integer(world_light_row_contract));
     result.set("requested",Json::Integer(static_cast<int>(s.lights.size())));
     result.set("published",Json::Integer(s.published));
     const auto parts=std::ranges::count_if(s.casters,[](const WorldLightCaster& c){return c.fixture_part!=0;});

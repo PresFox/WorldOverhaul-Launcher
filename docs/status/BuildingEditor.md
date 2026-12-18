@@ -3,6 +3,24 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## Rejected shader warning and lamp options (2026-12-18)
+
+The editor shows a dismissible warning with recovery instructions when
+NativeViewer reports a rejected world-light shader. The tooltip lists the
+files. The lamp editor now reads and writes eleven fields including `$ROTATE`
+and the bare `$NO_SHADOWS` flag. It previews the starting swivel and passes
+the shadow choice to NativeViewer.
+
+The isolated win-x64 Release build passed 47 offline checks with 32 fixture
+skips. The WorldLight UI check passed including dismissal and the new fields.
+The other 17 failures in the 44 UI checks matched the previous run. A separate
+C3D check on a temporary substation copy showed one warning for the eight
+rejected gameDev shaders. Capture in
+`build/building-editor/contract3-1218/roof/pair.png`. Installed EXE and DLL
+hashes match the publication (`0962D108ACBB` and `E0731FD19227`). No game
+launch, cache rewrite or installed content edit. Contract 3 lighting still
+needs a refreshed game cache for visual verification.
+
 ## WorldLight mounting, controls and era settings (2026-12-18)
 
 The [WorldLight panel](../building-editor.md#worldlight) reads the installed

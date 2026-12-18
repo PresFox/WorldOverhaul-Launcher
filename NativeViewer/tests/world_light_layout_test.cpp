@@ -194,7 +194,7 @@ void test_grid() {
 }
 
 void test_lenses_and_reach() {
-    static_assert(world_light_row_contract == 2);
+    static_assert(world_light_row_contract == 3);
     auto spot = make_light(WorldLightShape::Spot, 1);
     spot.position = {1027, 0, 8};
     spot.aperture_radius = 4;
@@ -278,6 +278,31 @@ void test_fixture_part_exclusion() {
         !layout.faces.back().excludes_caster(housing.fixture_part), "an unbound lamp excludes a caster");
 }
 
+void test_no_shadows() {
+    auto spot = make_light(WorldLightShape::Spot, 10);
+    spot.aperture_radius = .2f;
+    auto point = make_light(WorldLightShape::Point, 10);
+    auto rect = make_light(WorldLightShape::Rect, 10);
+    const auto normal = build_world_light_layout(std::array{spot,point,rect},0,0);
+    spot.no_shadows = point.no_shadows = rect.no_shadows = true;
+    const auto bare = build_world_light_layout(std::array{spot,point,rect},0,0);
+    check(bare.count == 3 && bare.faces.empty() && bare.grid == normal.grid, "noShadows changed light coverage");
+    for (unsigned i = 0; i < bare.count; ++i) {
+        const auto row = std::span(bare.rows).subspan(i * world_light_row_floats, world_light_row_floats);
+        check(row[11] == 1 && row[15] == 1 && row[24] == 0 && row[25] == 0 &&
+              row[27] == normal.rows[i * world_light_row_floats + 27], "incorrect pictureless lamp row");
+    }
+    point.no_shadows = false;
+    rect.no_shadows = false;
+    const auto mixed = build_world_light_layout(std::array{spot,point,rect},0,0);
+    check(mixed.faces.size() == 7 && mixed.rows[25] == 0 && mixed.rows[world_light_row_floats + 25] == 6 &&
+          mixed.rows[2 * world_light_row_floats + 25] == 1, "incorrect mixed face counts");
+    std::vector<WorldLight> many(300,spot);
+    many.push_back(point);
+    const auto busy = build_world_light_layout(many,0,0);
+    check(busy.count == many.size() && busy.faces.size() == 6, "pictureless lamps exhausted the atlas");
+}
+
 void test_atlas_limits() {
     const auto spot = make_light(WorldLightShape::Spot, 20);
     std::array<WorldLight, 4> lod{spot, spot, spot, spot};
@@ -328,6 +353,7 @@ int main() {
         test_lenses_and_reach();
         test_legacy_range();
         test_fixture_part_exclusion();
+        test_no_shadows();
         test_atlas_limits();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
