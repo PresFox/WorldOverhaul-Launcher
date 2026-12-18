@@ -152,8 +152,22 @@ public sealed partial class BuildingViewport : Grid
     internal OverlayBatch? DisplayedOverlay => legacyRoutingGraph != null ? (showLegacyRouting ? legacyRoutingOverlay?.Guides : null) : routingGraph != null
         ? (showRoutingGraph ? routingOverlay?.Guides : null) : Overlay;
     internal Bounds3 RoutingBounds => legacyRoutingOverlay?.Bounds ?? routingOverview?.Bounds ?? Bounds3.Empty;
-    internal bool PickModelOnly { get; set; }
-    IViewportInputHandler? ActiveInputHandler => ViewingRoutingGraph || legacyPositionPick != null || PickModelOnly ? null : _inputHandler;
+    bool _pickModelOnly;
+    internal bool PickModelOnly
+    {
+        get => _pickModelOnly;
+        set
+        {
+            if (_pickModelOnly == value) return;
+            _pickModelOnly = value;
+            BeamTool?.Cancel();
+            RefreshBeams();
+        }
+    }
+    internal WorldLightBeamTool? BeamTool { get; set; }
+    internal void RefreshBeams() => frameSurface?.InvalidateVisual();
+    IViewportInputHandler? ActiveInputHandler => ViewingRoutingGraph || legacyPositionPick != null ? null :
+        PickModelOnly ? BeamTool : _inputHandler;
 
     internal void SetRoutingGraph(BuildingGraphSnapshot? graph, bool visible = true, RoutingLayers layers = RoutingLayers.All)
     {
@@ -451,6 +465,7 @@ public sealed partial class BuildingViewport : Grid
         if (GameRenderer?.Bitmap is not { } bitmap) return;
         context.DrawImage(bitmap, rect);
         DrawNativeEditorOverlays(context, DisplayProjection);
+        if (PickModelOnly) BeamTool?.Draw(context);
     }
 
     protected override void OnSizeChanged(SizeChangedEventArgs e)
@@ -627,6 +642,7 @@ public sealed partial class BuildingViewport : Grid
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
+        BeamTool?.Cancel();
         positionPressArmed = false;
         CancelBayGesture();
         if (_digStroke) CancelTerrainStroke();

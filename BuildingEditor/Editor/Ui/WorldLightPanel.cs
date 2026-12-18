@@ -7,11 +7,12 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using WorldOverhaul.BuildingEditor.Document;
+using WorldOverhaul.BuildingEditor.Viewport;
 
 namespace WorldOverhaul.BuildingEditor.Ui;
 
 /// <summary>One draft at a time. Apply, leaving the panel or saving commits it to the session.</summary>
-internal sealed class WorldLightPanel : Grid
+internal sealed partial class WorldLightPanel : Grid
 {
     readonly WorldLightCatalogue _catalogue;
     readonly Action _changed;
@@ -60,7 +61,7 @@ internal sealed class WorldLightPanel : Grid
     {
         var bulb = new PathIcon
         {
-            Data = Geometry.Parse("M9,21 L15,21 L15,23 L9,23 Z M9,19 L9,17 C9,14 5,13 5,8 A7,7 0 1 1 19,8 C19,13 15,14 15,17 L15,19 Z"),
+            Data = Avalonia.Media.Geometry.Parse("M9,21 L15,21 L15,23 L9,23 Z M9,19 L9,17 C9,14 5,13 5,8 A7,7 0 1 1 19,8 C19,13 15,14 15,17 L15,19 Z"),
             Width = 22, Height = 26, Foreground = EditorTheme.ButtonText,
         };
         var button = new ToggleButton
@@ -85,13 +86,14 @@ internal sealed class WorldLightPanel : Grid
     }
 
     public WorldLightPanel(WorldLightCatalogue catalogue, Action changed, Action<Vector3?> mount,
-        Action<string?> previewScene, Action<double> setHour)
+        BuildingViewport viewport, string gameRoot, Action<double> setHour)
     {
         Name = "WorldLightPanel";
         _catalogue = catalogue;
         _changed = changed;
         _mount = mount;
-        _previewScene = previewScene;
+        _previewScene = viewport.SetLampPreview;
+        viewport.BeamTool = _beams = new WorldLightBeamTool(viewport, gameRoot, Aim);
         _new = EditorControls.DarkButton("+ New lamp", () => Bind(_blocks.Count));
         _remove = EditorControls.DangerButton("Remove", Remove);
         _apply = EditorControls.PrimaryButton("Add lamp", () => Commit());
@@ -131,7 +133,7 @@ internal sealed class WorldLightPanel : Grid
         ToolTip.SetTip(day, "View the building at noon. Night lamps are off.");
         ToolTip.SetTip(night, "View the building at 22:00. Night and Always lamps are on.");
         var top = EditorControls.Vertical(header, Row("*,Auto", _lamps, _new),
-            Row("*,Auto,Auto", Heading("Preview lighting"), day, night));
+            BuildSelection(), Row("*,Auto,Auto", _showBeams, day, night));
         var intro = Row("Auto,*", _preview,
             EditorControls.Vertical(_details, Row("Auto,*", EditorControls.Label("Preview era"), _era)));
         _swivelField = Named("Swivel °", _swivel);
@@ -149,7 +151,7 @@ internal sealed class WorldLightPanel : Grid
             _angles, EditorControls.Caption("Requires building power. Mirrored buildings mirror the lamp automatically."));
         _scroll = new ScrollViewer
         {
-            Content = EditorControls.Vertical(_notice, _body),
+            Content = EditorControls.Vertical(_notice, _groupPanel, _body),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Margin = new Thickness(0, 7),
         };
@@ -162,7 +164,11 @@ internal sealed class WorldLightPanel : Grid
         Children.Add(footer);
         _lamps.SelectionChanged += (_, _) =>
         {
-            if (!_binding && !Pending && _lamps.SelectedIndex >= 0) Bind(_lamps.SelectedIndex);
+            if (!_binding && !Pending && _lamps.SelectedIndex >= 0)
+            {
+                _selected.Clear();
+                Bind(_lamps.SelectedIndex);
+            }
         };
         _era.SelectionChanged += (_, _) => { if (!_binding) ShowVariant(); };
         _fixture.SelectionChanged += (_, _) =>
@@ -220,6 +226,8 @@ internal sealed class WorldLightPanel : Grid
         _source = null;
         _session = null;
         _blocks = [];
+        _selected.Clear();
+        _beams.Show([], new HashSet<int>(), false, false);
         _index = 0;
         Pending = false;
         IsEnabled = false;
@@ -232,11 +240,13 @@ internal sealed class WorldLightPanel : Grid
         if (session == null) return;
         if (session.Mode != EditorMode.WorldOverhaul) { ClearBuilding(); return; }
         if (ReferenceEquals(_source, session.Document)) { ShowMount(); return; }
-        if (!ReferenceEquals(_session, session)) _index = 0;
+        if (!ReferenceEquals(_session, session)) { _index = 0; _selected.Clear(); _groupPanel.IsVisible = false; }
         _session = session;
         _source = session.Document;
         IsEnabled = true;
-        _blocks = WorldLightBlocks.Read(_source);
+        var blocks = WorldLightBlocks.Read(_source);
+        if (_blocks.Count != blocks.Count) _selected.Clear();
+        _blocks = blocks;
         Bind(Math.Clamp(_index, 0, Math.Max(0, _blocks.Count - 1)));
     }
 
@@ -253,6 +263,8 @@ internal sealed class WorldLightPanel : Grid
         _binding = true;
         _index = index;
         Pending = false;
+        if (Block == null) { _selected.Clear(); _groupPanel.IsVisible = false; }
+        else if (_selected.Count == 0) _selected.Add(index);
         Picking(false);
         _error.IsVisible = false;
         var block = Block;
@@ -299,6 +311,7 @@ internal sealed class WorldLightPanel : Grid
         ToolTip.SetTip(_notice, string.Join("\n", notices.Concat(_catalogue.Warnings.Skip(1))));
         _scroll.Offset = default;
         _binding = false;
+        BindSelection();
         ShowVariant();
         Actions();
     }
@@ -308,6 +321,7 @@ internal sealed class WorldLightPanel : Grid
         _new.IsEnabled = !Pending && _blocks.Count < WorldLightBlocks.MaximumLamps && _blocks.All(b => b.CanEdit);
         _lamps.IsEnabled = !Pending && _blocks.Count > 0;
         _remove.IsEnabled = !Pending;
+        _selection.IsEnabled = _groupsButton.IsEnabled = _groupPanel.IsEnabled = !Pending && Block != null;
         _revert.IsVisible = Pending || Block == null && _blocks.Count > 0;
         _revert.Content = Block == null && _blocks.Count > 0 ? "Cancel" : "Reset";
         _apply.IsEnabled = Writable && Fixture != null && (Block == null || Pending || !Block.HasRequiredFields);
@@ -318,6 +332,7 @@ internal sealed class WorldLightPanel : Grid
     {
         _picking = enabled;
         _pick.Content = enabled ? "Cancel pick" : "Pick on model";
+        if (!_binding) PreviewScene();
         if (enabled)
         {
             _error.Text = "Click a surface in the building view to place the mount.";
@@ -451,9 +466,14 @@ internal sealed class WorldLightPanel : Grid
         PreviewScene();
     }
 
-    void PreviewScene()
+    void PreviewScene(IReadOnlyDictionary<int, Vector2>? turns = null)
     {
-        if (_source == null || _catalogue.Error != null) { _previewScene(null); return; }
+        if (_source == null || _catalogue.Error != null)
+        {
+            _beams.Show([], new HashSet<int>(), false, false);
+            _previewScene(null);
+            return;
+        }
         WorldLightLamp? draft = null;
         if (Pending)
         {
@@ -464,18 +484,31 @@ internal sealed class WorldLightPanel : Grid
                 draft = ReadForm();
                 WorldLightBlocks.Validate(draft);
             }
-            catch (Exception ex) when (ex is FormatException or ArgumentException) { return; }
+            catch (Exception ex) when (ex is FormatException or ArgumentException)
+            {
+                _beams.Show([], new HashSet<int>(), false, false);
+                return;
+            }
         }
         var lamps = new List<WorldLightLamp>();
-        for (int i = 0; i < _blocks.Count; ++i)
+        var beams = new List<WorldLightBeam>();
+        var uncolored = new HashSet<int>();
+        int count = _blocks.Count + (Block == null && draft != null ? 1 : 0);
+        for (int i = 0; i < count && lamps.Count < WorldLightBlocks.MaximumLamps; ++i)
         {
-            var block = _blocks[i];
-            if (i == _index && draft != null) lamps.Add(draft);
-            else if (block.CanEdit && block.HasRequiredFields) lamps.Add(block.Lamp);
+            var block = i < _blocks.Count ? _blocks[i] : null;
+            var lamp = i == _index && draft != null ? draft :
+                block is { CanEdit: true, HasRequiredFields: true } ? block.Lamp : null;
+            if (lamp == null) continue;
+            if (turns != null && turns.TryGetValue(i, out var turn)) lamp = lamp with { Turn = turn };
+            lamps.Add(lamp);
+            if (_showBeams.IsChecked != true || !(Pending ? i == _index : _selected.Contains(i))) continue;
+            if (WorldLightBeam.Create(i, lamp, _catalogue, Era) is not { } beam) continue;
+            beams.Add(beam);
+            if (block?.HasColor != true && lamp.Color == WorldLightColor.White) uncolored.Add(i);
         }
-        if (Block == null && draft != null) lamps.Add(draft);
-        _previewScene(lamps.Count == 0 ? null :
-            WorldLightPreview.Serialize(_catalogue, lamps.Take(WorldLightBlocks.MaximumLamps), Era));
+        _beams.Show(beams, uncolored, !_picking && _session?.IsWritable == true, turns != null);
+        _previewScene(lamps.Count == 0 ? null : WorldLightPreview.Serialize(_catalogue, lamps, Era));
     }
 
     WorldLightLamp ReadForm()
@@ -509,6 +542,7 @@ internal sealed class WorldLightPanel : Grid
 
     public bool FinishEdits()
     {
+        _beams.Cancel();
         Picking(false);
         return !Pending || Commit();
     }
@@ -528,9 +562,7 @@ internal sealed class WorldLightPanel : Grid
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException)
         {
-            _error.Text = ex.Message.Split(Environment.NewLine)[0];
-            _error.Foreground = EditorTheme.ErrorText;
-            _error.IsVisible = true;
+            ReportError(ex);
             return false;
         }
     }

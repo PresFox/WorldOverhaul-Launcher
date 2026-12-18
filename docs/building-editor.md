@@ -12,7 +12,21 @@ Open a building in WorldOverhaul mode and choose **WorldLight** between **Effect
 4. Choose **Day** (noon) or **Night** (22:00), or use **Lighting & season** for another time. Night lamps follow the clock. Always lamps also shine by day. Off leaves the housing in place. The preview assumes the building has power and uses the strength cap for a newly placed building in the selected era.
 5. Valid changes update the model and light immediately. A partial number keeps the last valid preview. **Add lamp** or **Apply** puts the change in the building’s undo history. Switching panels or pressing **Save** also applies a valid draft. **Reset** or **Cancel** discards the draft. Only **Save** writes the building. A lamp occupies one of 64 shared part slots. Other components can use some of those slots.
 
-The normal building view keeps the fixtures visible. The Native, underground and wireframe views hide them. Illumination uses the selected installation’s [Core effects](native-viewer.md#fixture-lighting). If the installed building shader is missing or incompatible, the status bar reports the problem and the model remains visible. The editor never rewrites the shader cache.
+### Aim a beam
+
+**Show beams** starts on. A spotlight shows a cone, a floodlight a pyramid and a point light a ball and a ground disc. The guides use the preview era’s reach, angles and fixture joints. They stay visible through the building and in daylight. A lamp without a colour uses yellow for the guide. Uncheck **Show beams** to see just the lighting.
+
+Drag the four-way orange handle on a spotlight to aim it across a level plane. Drag its middle handle to tilt it up or down, including above the horizon. A floodlight has only the tilt handle. A fixed point lamp has none. A handle turns white under the pointer. Red indicates that a fixture has reached its limit. The other lamps can keep moving.
+
+Press **Esc** to cancel a drag. Releasing the mouse records one undo step for the selection. Only `$TURN` changes, in tenths of a degree. The mount position and rotation identify the lamp in existing saves. For a new lamp or an uncommitted form edit, dragging updates the draft until you apply it.
+
+### Group lights
+
+1. Choose **Groups** and tick the lamps to aim together. You can drag the selection immediately without naming it.
+2. To keep the group, enter a name, choose **Group**, then save the building. The editor writes the same `$GROUP` to each checked lamp. Each lamp can belong to one named group. Use an existing name to add members or **Ungroup** to remove checked lamps. Grouping and ungrouping each take one undo step.
+3. Use **Aim** to switch between **This lamp**, **All lamps** and a named group. Drag any adjustable member. The farthest pair of mounts defines the two sides. Lamps across the centre swivel in reverse, central lamps only tilt, and inverted fixtures compensate for their orientation. Each lamp keeps its own travel limits. The fixture and light fields still edit the individual lamp at the top. Apply or reset a draft before changing the selection.
+
+The normal building view keeps the fixtures visible. The Native, underground and wireframe views hide them. Beam guides use the installed meshes in `WorldOverhaul/vfx/worldlight/shapes` and the game’s editor sphere. Illumination uses the selected installation’s [Core effects](native-viewer.md#fixture-lighting). If the installed building shader is missing or incompatible, the status bar reports the problem and the model remains visible. The editor never rewrites the shader cache.
 
 Each lamp uses one `$WORLDLIGHT.LAMP` to `$WORLDLIGHT.LAMP_ADD` block in the building INI. A missing fixture ID, position or strength makes WorldLight skip the lamp. Mistyped optional fields use their defaults. Repair unclosed or nested blocks in **Edit ini** before saving. Core rejects buildings with broken block structure. [Block reader and writer](../BuildingEditor/Editor/Document/WorldLightBlocks.cs) · [Settings and catalogue](../BuildingEditor/Editor/Document/WorldLightCatalogue.cs)
 

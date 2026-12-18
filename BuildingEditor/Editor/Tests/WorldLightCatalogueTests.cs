@@ -74,6 +74,7 @@ internal static class WorldLightCatalogueTests
                 "a fully limited era produces no light");
             Check.Equal(6, catalogue.Warnings.Count, "three settings warnings, duplicate ID, missing preview and invalid path");
             FixturePreview(catalogue, old);
+            WorldLightBeamTests.PlacementAndAiming(catalogue);
 
             File.WriteAllText(jsonPath, """{"schemaVersion":"1","fixtures":[]}""");
             var invalid = WorldLightCatalogue.Load(game);

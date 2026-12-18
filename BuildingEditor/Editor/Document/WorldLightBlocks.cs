@@ -28,7 +28,7 @@ public sealed record WorldLightLamp(string Fixture, Vector3 Position, float Stre
 public sealed class WorldLightBlock
 {
     internal WorldLightBlock(BuildingDocument document, int startLine, int? endLine,
-        WorldLightLamp lamp, IReadOnlyList<string> problems, bool canEdit, bool hasRequiredFields)
+        WorldLightLamp lamp, IReadOnlyList<string> problems, bool canEdit, bool hasRequiredFields, bool hasColor)
     {
         Document = document;
         StartLine = startLine;
@@ -37,6 +37,7 @@ public sealed class WorldLightBlock
         Problems = problems;
         CanEdit = canEdit;
         HasRequiredFields = hasRequiredFields;
+        HasColor = hasColor;
     }
 
     internal BuildingDocument Document { get; }
@@ -46,6 +47,8 @@ public sealed class WorldLightBlock
     public IReadOnlyList<string> Problems { get; }
     public bool CanEdit { get; }
     public bool HasRequiredFields { get; }
+    /// <summary>True for an authored, valid first $COLOR, including explicit white.</summary>
+    public bool HasColor { get; }
 }
 
 /// <summary>Reads and edits WorldLight's authored blocks without re-rendering the rest of the INI.</summary>
@@ -92,18 +95,62 @@ public static class WorldLightBlocks
         int end = RequireEditable(document, block);
         Validate(lamp);
         RequireUniquePlacement(Read(document), lamp, block.StartLine);
-        var fields = FieldLines(document, block.StartLine, end);
         var edits = new Dictionary<int, IReadOnlyList<string>>();
+        CollectEdits(document, block, end, lamp, edits);
+        return Apply(document, edits);
+    }
+
+    internal static BuildingDocument UpdateGroups(BuildingDocument document, IReadOnlyCollection<int> indices, string group)
+    {
+        ValidateGroup(group);
+        return UpdateSelected(document, indices, Group, (_, lamp) => lamp with { Group = group });
+    }
+
+    internal static BuildingDocument UpdateTurns(BuildingDocument document, IReadOnlyDictionary<int, Vector2> turns) =>
+        UpdateSelected(document, turns.Keys, Turn, (index, lamp) => lamp with { Turn = turns[index] });
+
+    // All indices refer to Read(document). Plan the complete gesture against one snapshot
+    // so inserting or removing a line never shifts the other selected lamps.
+    static BuildingDocument UpdateSelected(BuildingDocument document, IEnumerable<int> indices, string field,
+        Func<int, WorldLightLamp, WorldLightLamp> change)
+    {
+        var blocks = Read(document);
+        var duplicates = blocks.Where(b => b.CanEdit && b.HasRequiredFields)
+            .GroupBy(b => PlacementKey.From(b.Lamp)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        var edits = new Dictionary<int, IReadOnlyList<string>>();
+        foreach (int index in indices.Distinct())
+        {
+            if (index < 0 || index >= blocks.Count)
+                throw new InvalidOperationException("The lamp selection is out of date. Select the lamps again.");
+            var block = blocks[index];
+            int end = RequireEditable(document, block);
+            if (!block.HasRequiredFields)
+                throw new InvalidOperationException($"Repair the required fields of lamp {index + 1} first.");
+            if (duplicates.Contains(PlacementKey.From(block.Lamp)))
+                throw new InvalidOperationException($"Lamp {index + 1} duplicates another fixture placement. Resolve the duplicate first.");
+            var lamp = change(index, block.Lamp);
+            Validate(lamp);
+            CollectEdits(document, block, end, lamp, edits, field);
+        }
+        return Apply(document, edits);
+    }
+
+    static void CollectEdits(BuildingDocument document, WorldLightBlock block, int end, WorldLightLamp lamp,
+        Dictionary<int, IReadOnlyList<string>> edits, string? onlyField = null)
+    {
+        var fields = FieldLines(document, block.StartLine, end);
         var added = new List<string>();
         foreach (string field in Fields)
         {
+            if (onlyField != null && field != onlyField) continue;
             string? before = Render(field, block.Lamp);
             string? after = Render(field, lamp);
             fields.TryGetValue(field, out var matches);
             // A missing or invalid required field can have the same value as the UI's default.
             bool repair = Required(field) && (matches == null || !TryReadField(field,
                 Parts(document.Text.Lines[matches[0]].Text).Operands, block.Lamp, out _));
-            if (before == after && !repair) continue;
+            bool ungroup = onlyField == Group && after == null && matches != null;
+            if (before == after && !repair && !ungroup) continue;
 
             if (after == null)
             {
@@ -127,7 +174,6 @@ public static class WorldLightBlocks
             }
         }
         if (added.Count > 0) edits[end] = [.. added, document.Text.Lines[end].Text];
-        return Apply(document, edits);
     }
 
     public static BuildingDocument Delete(BuildingDocument document, WorldLightBlock block)
@@ -245,7 +291,8 @@ public static class WorldLightBlocks
             if (placements.TryGetValue(placement, out int first)) problems.Add($"Line {start + 1}: {DuplicatePlacement(first)}");
             else placements.Add(placement, start);
         }
-        return new WorldLightBlock(document, start, end, lamp, problems.AsReadOnly(), structureProblem == null, missing.Length == 0);
+        return new WorldLightBlock(document, start, end, lamp, problems.AsReadOnly(), structureProblem == null,
+            missing.Length == 0, valid.Contains(Color));
     }
 
     static bool Required(string field) => field is Fixture or Position or Strength;
@@ -317,8 +364,13 @@ public static class WorldLightBlocks
         if (lamp.Angle is { } angle && (!ValidAngle(angle.Horizontal) || (angle.Vertical is float v && !ValidAngle(v))))
             throw new ArgumentException("Each beam angle must be greater than 0 and less than 180 degrees.", nameof(lamp));
         if (!Enum.IsDefined(lamp.Mode)) throw new ArgumentException("Choose Night, Always or Off.", nameof(lamp));
-        if (lamp.Group != "" && !IsName(lamp.Group))
-            throw new ArgumentException("Group names can have up to 63 letters, digits or underscores.", nameof(lamp));
+        ValidateGroup(lamp.Group);
+    }
+
+    static void ValidateGroup(string group)
+    {
+        if (group != "" && !IsName(group))
+            throw new ArgumentException("Group names can have up to 63 letters, digits or underscores.", nameof(group));
     }
 
     static bool IsName(string? name) => name is { Length: > 0 and <= 63 } &&

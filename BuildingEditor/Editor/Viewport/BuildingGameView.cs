@@ -48,6 +48,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     public WriteableBitmap? Bitmap => presented is { } frame &&
         ReferenceEquals(frame.Model.Main?.Building, viewport.Scene?.Building) ? frames?.Bitmap : null;
     public Matrix4x4? DisplayedProjection { get; private set; }
+    public Vector3? DisplayedEye => presented is { } frame
+        ? new Vector3(frame.Camera.X, frame.Camera.Y - frame.SiteElevation, frame.Camera.Z) : null;
 
     public Ray? DisplayedPickRay(Vector2 uv)
     {

@@ -1,0 +1,191 @@
+using System.Numerics;
+using Avalonia;
+using Avalonia.Input;
+using Avalonia.Media;
+using WorldOverhaul.BuildingEditor.Document;
+
+namespace WorldOverhaul.BuildingEditor.Viewport;
+
+/// <summary>One reversible aiming gesture, measured from the displayed frame at the press.</summary>
+internal sealed class WorldLightBeamTool : IViewportInputHandler
+{
+    readonly BuildingViewport _view;
+    readonly WorldLightBeamOverlay _overlay;
+    readonly Action<IReadOnlyDictionary<int, Vector2>, bool> _update;
+    readonly Dictionary<int, string> _warnings = [];
+    readonly Dictionary<int, Vector2> _turns = [];
+    IReadOnlySet<int> _uncolored = new HashSet<int>();
+    bool _editable;
+    Point? _mouse;
+    Grip? _hover;
+    Press? _press;
+    Vector3? _held;
+
+    sealed record Grip(WorldLightBeam Beam, bool Aim, Vector3 Position);
+    sealed record Press(Grip Grip, Point Pointer, IReadOnlyList<WorldLightBeam> Beams, Vector3 Offset, float TiltOffset);
+
+    internal IReadOnlyList<WorldLightBeam> Beams { get; private set; } = [];
+    Vector3 Eye => _view.GameRenderer?.DisplayedEye ?? _view.Camera.Eye;
+    bool Visible => _view.PickModelOnly && !_view.Wireframe && !_view.ShowUnderground &&
+        !_view.ViewingRoutingGraph && _view.VisibleScene != null && Beams.Count > 0;
+
+    internal WorldLightBeamTool(BuildingViewport view, string root, Action<IReadOnlyDictionary<int, Vector2>, bool> update)
+    {
+        _view = view;
+        _overlay = new(root);
+        _update = update;
+        view.PointerExited += (_, _) => { if (_press == null) Hover(null, null); };
+    }
+
+    internal void Show(IReadOnlyList<WorldLightBeam> beams, IReadOnlySet<int> uncolored, bool editable, bool dragging)
+    {
+        if (!dragging) Clear();
+        Beams = beams;
+        _uncolored = uncolored;
+        _editable = editable;
+        _view.RefreshBeams();
+    }
+
+    internal void Draw(DrawingContext context)
+    {
+        if (!Visible) return;
+        string? hint = null;
+        if (_hover is { } grip)
+        {
+            var turn = _turns.GetValueOrDefault(grip.Beam.Index, grip.Beam.Turn);
+            hint = $"Lamp {grip.Beam.Index + 1}  ·  " + (grip.Aim
+                ? $"Aim   {turn.X:0.#}° / {turn.Y:0.#}°" : $"Tilt   {turn.Y:0.#}°");
+        }
+        _overlay.Draw(context, _view.Bounds.Size, _view.DisplayProjection, Eye, Beams, _uncolored,
+            _warnings, _hover?.Beam.Index ?? -1, _hover?.Aim ?? false, _mouse, hint, _held);
+    }
+
+    Grip? Nearest(Point at)
+    {
+        if (!Visible || !_editable) return null;
+        float best = 24 * 24;
+        Grip? grip = null;
+        var pixel = new Vector2((float)at.X, (float)at.Y);
+        foreach (var beam in Beams)
+        {
+            void Test(Vector3? position, bool aim)
+            {
+                if (position is not { } p || _view.ToScreen(p) is not { } screen) return;
+                float d = Vector2.DistanceSquared(pixel, screen);
+                if (d > best) return;
+                best = d;
+                grip = new(beam, aim, p);
+            }
+            Test(beam.Aim, true);
+            Test(beam.Tilt, false);
+        }
+        return grip;
+    }
+
+    void Hover(Grip? grip, Point? at)
+    {
+        if (_hover == null && grip == null) return;
+        _hover = grip;
+        _mouse = at;
+        _view.RefreshBeams();
+    }
+
+    Vector3 OnLevel(Vector3 direction, float height)
+    {
+        float distance = Math.Abs(direction.Y) > 1e-5f ? (height - Eye.Y) / direction.Y : -1;
+        if (distance is > 0 and < 10000) return Eye + direction * distance;
+        direction.Y = 0;
+        return new Vector3(Eye.X, height, Eye.Z) + Pick.Normalised(direction) * 10000;
+    }
+
+    public bool OnPointerPressed(ViewportPointerEvent e)
+    {
+        if (_press != null) return true;
+        if (e.Button != MouseButton.Left || e.Modifiers.HasFlag(KeyModifiers.Alt) || Nearest(e.Position) is not { } grip)
+            return false;
+        var direction = _view.PickRay(e.Position).Direction;
+        var beam = grip.Beam;
+        _press = new(grip, e.Position, Beams,
+            grip.Aim ? grip.Position - OnLevel(direction, grip.Position.Y) : default,
+            grip.Aim ? 0 : beam.Turn.Y - WorldLightBeam.FitTilt(beam, Eye, direction, beam.Turn.Y));
+        Hover(grip, e.Position);
+        return true;
+    }
+
+    public bool OnPointerMoved(ViewportPointerEvent e)
+    {
+        if (_press is not { } press)
+        {
+            Hover(e.Button == MouseButton.Left && !e.Modifiers.HasFlag(KeyModifiers.Alt) ? Nearest(e.Position) : null, e.Position);
+            return false;
+        }
+        if (!Visible || !_editable) { Cancel(); return true; }
+        var delta = e.Position - press.Pointer;
+        if (_held == null && delta.X * delta.X + delta.Y * delta.Y <= 16) return true;
+        var grip = press.Grip;
+        var beam = grip.Beam;
+        var direction = _view.PickRay(e.Position).Direction;
+        float metres = Vector3.Distance(beam.Light, grip.Position);
+        Vector2 requested;
+        if (grip.Aim)
+        {
+            var target = OnLevel(direction, grip.Position.Y) + press.Offset;
+            metres = Math.Min(500, Vector3.Distance(beam.Light, target));
+            if (metres < .5f) return true;
+            requested = WorldLightBeam.AimAt(beam, target);
+        }
+        else requested = new(beam.Turn.X, WorldLightBeam.FitTilt(beam, Eye, direction, beam.Turn.Y) + press.TiltOffset);
+
+        _mouse = e.Position;
+        _turns.Clear();
+        _warnings.Clear();
+        var result = WorldLightBeam.Turns(press.Beams, beam.Index, requested);
+        foreach (var original in press.Beams)
+        {
+            if (!result.TryGetValue(original.Index, out var value)) continue;
+            if (value.Turn != original.Turn) _turns[original.Index] = value.Turn;
+            if (value.Warning != null) _warnings[original.Index] = value.Warning;
+        }
+        _update(_turns, false);
+        var current = Beams.FirstOrDefault(b => b.Index == beam.Index) ?? beam;
+        _held = current.Light + current.Direction * metres;
+        _view.RefreshBeams();
+        return true;
+    }
+
+    public bool OnPointerReleased(ViewportPointerEvent e)
+    {
+        if (_press == null) return false;
+        if (e.Position != _mouse) OnPointerMoved(e);
+        var changes = new Dictionary<int, Vector2>(_turns);
+        bool moved = _held != null;
+        Clear();
+        if (moved) _update(changes, true);
+        Hover(Nearest(e.Position), e.Position);
+        return true;
+    }
+
+    void Clear()
+    {
+        _press = null;
+        _held = null;
+        _warnings.Clear();
+        _turns.Clear();
+        Hover(null, null);
+    }
+
+    internal void Cancel()
+    {
+        bool moved = _held != null;
+        Clear();
+        if (moved) _update(_turns, false);
+    }
+
+    public bool OnWheel(ViewportPointerEvent e, float delta) => _press != null;
+    public bool OnKeyDown(Key key, KeyModifiers modifiers)
+    {
+        if (_press == null) return false;
+        if (key == Key.Escape) Cancel();
+        return true;
+    }
+}

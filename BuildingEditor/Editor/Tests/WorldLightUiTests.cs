@@ -146,6 +146,93 @@ internal static partial class UiSmokeTests
             window.SetEditorMode(EditorMode.WorldOverhaul);
             Check.Equal(recoloured, view.LampPreview, "WorldOverhaul restores fixtures");
             Capture(window, Path.Combine(output, "worldlight-dock.png"), "WorldLight dock");
+            if (catalogue.Find("spot_service_large") == null) return;
+
+            window.Width = 1500;
+            window.Height = 950;
+            window.SetMode(WorkspaceMode.WorldLight);
+            era.SelectedIndex = (int)WorldLightEra.Late;
+            foreach (float x in new[] { -5f, 5f })
+                session.Apply(WorldLightBlocks.Add(session.Document, new("spot_service_large", new(x, 10, 0), 4000)
+                    { Turn = new(0, 40), Angle = new(20) }), "Place test spotlight");
+            Find<ComboBox>(window, "LampSelection").SelectedIndex = 1;
+            Click("LampGroups");
+            Find<CheckBox>(window, "LampMember2").IsChecked = true;
+            Find<TextBox>(window, "LampGroupName").Text = "pair";
+            Dispatcher.UIThread.RunJobs();
+            Click("LampAssignGroup");
+            var pair = WorldLightBlocks.Read(session.Document);
+            Check.Require(pair[0].Lamp.Group == "YARD" && pair.Skip(1).All(b => b.Lamp.Group == "PAIR"),
+                "grouping affects only checked lamps");
+            var selection = Find<ComboBox>(window, "LampBeamSelection");
+            selection.SelectedIndex = 0;
+            Check.Equal(1, view.BeamTool!.Beams.Count, "aim a single group member");
+            selection.SelectedIndex = 2;
+            Check.Equal(2, view.BeamTool.Beams.Count, "choose the named group");
+            view.Camera.Target = new(0, 5, 6);
+            view.Camera.Distance = 42;
+            view.Camera.Yaw = .4f;
+            view.Camera.Pitch = .55f;
+            view.RequestNextFrameRendering();
+            ForceLayout(window);
+            Point Screen(Vector3 target)
+            {
+                var p = view.ToScreen(target) ?? throw new Exception("Test handle behind camera");
+                return view.TranslatePoint(new Point(p.X, p.Y), window) ?? throw new Exception("Missing viewport");
+            }
+            var originalBeam = view.BeamTool.Beams.First();
+            var from = Screen(originalBeam.Aim!.Value);
+            var to = Screen(originalBeam.Aim.Value + new Vector3(3, 0, 4));
+            var before = session.Document;
+            var beforeScene = view.LampPreview;
+            window.MouseDown(from, MouseButton.Left);
+            window.MouseMove(from + new Point(2, 1));
+            Check.Equal(beforeScene, view.LampPreview, "ignore a slight wobble");
+            window.MouseMove(to);
+            Check.Require(view.LampPreview != beforeScene && session.Document == before, "live beam drag leaves history untouched");
+            window.MouseUp(to, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            var changed = WorldLightBlocks.Read(session.Document);
+            Check.Require(changed[1].Lamp.Turn.X > 0 && changed[1].Lamp.Turn.Y < 40 &&
+                Math.Abs(changed[1].Lamp.Turn.X + changed[2].Lamp.Turn.X - 360) < .01f &&
+                changed[1].Lamp.Turn.Y == changed[2].Lamp.Turn.Y, "paired beams aim in opposite directions");
+            Check.Require(changed.Zip(pair).All(p => p.First.Lamp with { Turn = p.Second.Lamp.Turn } == p.Second.Lamp),
+                "aiming leaves the mounts and other fields alone");
+            window.UndoEdit();
+            Check.Equal(beforeScene, view.LampPreview, "one undo restores the entire group");
+            window.MouseDown(from, MouseButton.Left);
+            window.MouseMove(to);
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            window.MouseUp(to, MouseButton.Left);
+            Check.Equal(beforeScene, view.LampPreview, "escape cancels the gesture");
+            var tilt = Screen(originalBeam.Tilt!.Value);
+            var tiltTarget = Screen(originalBeam.Light + Vector3.Normalize(new Vector3(0, -.3f, 1)) *
+                Vector3.Distance(originalBeam.Light, originalBeam.Tilt.Value));
+            window.MouseDown(tilt, MouseButton.Left);
+            window.MouseMove(tiltTarget);
+            window.MouseUp(tiltTarget, MouseButton.Left);
+            var tilted = WorldLightBlocks.Read(session.Document);
+            Check.Require(tilted.Skip(1).All(b => b.Lamp.Turn.X == 0 && b.Lamp.Turn.Y < 40),
+                "the middle handle tilts both spots without changing swivel");
+            window.UndoEdit();
+            Check.Equal(beforeScene, view.LampPreview, "undo paired tilt");
+            Capture(window, Path.Combine(output, "worldlight-groups.png"), "WorldLight group selection");
+            Click("LampUngroup");
+            Check.Require(WorldLightBlocks.Read(session.Document).Skip(1).All(b => b.Lamp.Group == ""), "ungroup selection");
+            window.UndoEdit();
+            Check.Equal(beforeScene, view.LampPreview, "one undo restores both memberships");
+            Find<TextBox>(window, "LampStrength").Text = "3500";
+            var beforeDraft = session.Document;
+            window.MouseDown(from, MouseButton.Left);
+            window.MouseMove(to);
+            window.MouseUp(to, MouseButton.Left);
+            Check.Require(panel.Pending && session.Document == beforeDraft && Find<TextBox>(window, "LampSwivel").Text != "0",
+                "dragging a draft updates the fields until Apply");
+            panel.Revert();
+            Check.Equal(beforeScene, view.LampPreview, "cancel restores the group preview");
+            Find<CheckBox>(window, "LampShowBeams").IsChecked = false;
+            Check.Require(view.BeamTool.Beams.Count == 0 && view.LampPreview == beforeScene, "hiding guides preserves lighting");
         }
         finally
         {

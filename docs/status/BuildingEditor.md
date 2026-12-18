@@ -3,6 +3,29 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## WorldLight beams and groups (2026-12-18)
+
+The [WorldLight panel](../building-editor.md#aim-a-beam) draws the installed beam
+and handle meshes over the displayed C3D frame. A drag previews the light and
+turns the selected fixtures together, with mirrored swivel and per-fixture era
+limits. The editor records one undo step for the changed `$TURN` fields and
+leaves the mounts intact. **Groups** assigns or removes `$GROUP` for checked
+lamps. The checklist also works as a temporary selection.
+
+An isolated Windows x64 Release publication passed 47 offline checks with 32
+fixture skips, including the beam placement examples and block edits. The
+headless WorldLight check passed grouping, mirrored aiming, tilt, draft edits,
+Escape, undo and ungrouping. The full UI run passed 27 of 44 checks. Its 17
+failure messages matched the previous publication on the same fixtures.
+
+A separate headless integration check used gameDev's NativeViewer, installed
+fixture catalogue and a temporary copy of the small combined substation.
+Day, night, spot, flood, point and 55° limit captures are under
+`build/building-editor/beams-1218/substation`. The installed gameDev EXE and
+hosted DLL matched the tested publication (SHA-256 prefixes `D5A175EAACD2`
+and `38A925AC98FD`). NativeViewer stayed at `9FB8FA4B2E89`. No game launch
+or changes to installed buildings, settings, shaders or catalogue data.
+
 ## Mounted WorldLight fixtures in the viewport (2026-12-17)
 
 The [WorldLight panel](../building-editor.md#worldlight) previews valid drafts

@@ -12,6 +12,7 @@ internal static class WorldLightBlockTests
         RoundTrip();
         SafeBoundaries();
         ValidateEdits();
+        BatchEdits();
     }
 
     static void RoundTrip()
@@ -112,6 +113,61 @@ internal static class WorldLightBlockTests
             many = WorldLightBlocks.Add(many, first with { Position = new Vector3(i, 0, 0) });
         Check.Equal(WorldLightBlocks.MaximumLamps, WorldLightBlocks.Read(many).Count, "a building can have sixty-four lamps");
         Reject(() => WorldLightBlocks.Add(many, first), "adding beyond the public lamp limit");
+    }
+
+    static void BatchEdits()
+    {
+        const string left = "$WORLDLIGHT.LAMP\n  $FIXTURE spot\n  $POSITION -5.00 10 0\r\n  $STRENGTH 1000\n" +
+            "  $ROTATION 0 0 180.000\n  $COLOR 255 255 255\n  # aim from here\n";
+        const string end = "$WORLDLIGHT.LAMP_ADD\n";
+        const string middle = "$WORLDLIGHT.LAMP\n$FIXTURE flood\n$POSITION 0 10 0\n$STRENGTH 1000\n" +
+            "$COLOR 300 0 0\n$COLOR 255 200 200\n$GROUP Other\n" + end;
+        const string right = "$WORLDLIGHT.LAMP\n$FIXTURE spot\n$POSITION 5 10 0\n$STRENGTH 1000\n" +
+            "$turn\t10.0 -3  \r\n$TURN 12 3\n$group\told\n$GROUP ignored\n" + end;
+        const string input = left + end + middle + right + "end";
+        var doc = Parse(input);
+        var blocks = WorldLightBlocks.Read(doc);
+        Check.Require(blocks[0].HasColor && !blocks[1].HasColor && !blocks[2].HasColor,
+            "only a valid first colour operand counts, including explicit white");
+        var grouped = WorldLightBlocks.UpdateGroups(doc, [2, 0, 0], "Yard_2");
+        const string groupLine = "  $GROUP YARD_2\n";
+        string groupedRight = right.Replace("$group\told", "$group\tYARD_2");
+        Check.Require(grouped.Text.Encode().SequenceEqual(Parse(left + groupLine + end + middle + groupedRight + "end").Text.Encode()),
+            "grouping inserts once using the block indent and replaces only the active group operand");
+        Check.Require(ReferenceEquals(grouped, WorldLightBlocks.UpdateGroups(grouped, [0, 2], "yard_2")),
+            "grouping is case-insensitive and a no-op preserves the snapshot");
+
+        var turns = new Dictionary<int, Vector2> { [0] = new(24.2f, -10.5f), [2] = new(335.8f, 10.5f) };
+        var aimed = WorldLightBlocks.UpdateTurns(grouped, turns);
+        const string turnLine = "  $TURN 24.2 -10.5\n";
+        string aimedRight = groupedRight.Replace("10.0 -3", "335.8 10.5");
+        Check.Require(aimed.Text.Encode().SequenceEqual(Parse(left + groupLine + turnLine + end + middle + aimedRight + "end").Text.Encode()),
+            "a drag only edits selected turns and preserves mount identity, notes, inactive duplicates and line endings");
+        Check.Require(ReferenceEquals(aimed, WorldLightBlocks.UpdateTurns(aimed, turns)), "repeating a drag creates no edit");
+        var history = new EditHistory(doc);
+        history.Push(grouped, "Group lamps");
+        history.Push(aimed, "Aim lamps");
+        Check.Require(ReferenceEquals(grouped, history.Undo()) && ReferenceEquals(doc, history.Undo()),
+            "one undo restores each multi-lamp operation");
+        var ungrouped = WorldLightBlocks.UpdateGroups(aimed, [0, 2], "");
+        var reset = WorldLightBlocks.UpdateTurns(ungrouped, new Dictionary<int, Vector2> { [0] = default, [2] = default });
+        string originalMount = right[..right.IndexOf("$turn", StringComparison.Ordinal)];
+        Check.Require(reset.Text.Encode().SequenceEqual(Parse(left + end + middle + originalMount + end + "end").Text.Encode()),
+            "clearing turns and groups never activates ignored duplicates or touches an unselected group");
+        var invalidGroup = Parse(left + "  $GROUP bad name # bay one\n  $GROUP ignored\n" + end + "end");
+        var cleared = WorldLightBlocks.UpdateGroups(invalidGroup, [0], "");
+        Check.Equal(left.Replace("\r\n", "\n") + "  # bay one\n" + end + "end", cleared.ToPlainText(),
+            "ungrouping removes malformed and duplicate group lines but retains their notes");
+
+        Reject(() => WorldLightBlocks.UpdateGroups(doc, [0], "Bad name"), "grouping with spaces");
+        Reject(() => WorldLightBlocks.UpdateGroups(doc, [0], new string('A', 64)), "using a 64-character group");
+        Reject(() => WorldLightBlocks.UpdateGroups(doc, [0, 3], "A"), "using a stale group index");
+        Reject(() => WorldLightBlocks.UpdateTurns(doc, new Dictionary<int, Vector2> { [2] = new(float.NaN, 0) }),
+            "writing a non-finite turn");
+        var damaged = Parse(input.Replace("$POSITION 5 10 0", "$POSITION bad"));
+        Reject(() => WorldLightBlocks.UpdateTurns(damaged, turns), "aiming a selection with incomplete mount data");
+        var duplicate = Parse(left + end + left + end);
+        Reject(() => WorldLightBlocks.UpdateGroups(duplicate, [0], "YARD"), "grouping an ambiguous duplicate placement");
     }
 
     static void Reject(Action action, string operation)
