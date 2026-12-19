@@ -179,7 +179,6 @@ internal sealed class DefinitionSave
             }
         }
         string runtime=Directory.GetParent(root)!.Parent!.FullName;
-        if(family!="footpaths")RoadMarkingLibrary.GenerateProfiles(runtime);
         if(librarySource!=null) {
             string library=Path.Combine(runtime,"vfx/infrastructure/content/road_bridges");
             Configuration.Within(library,Path.GetRelativePath(library,librarySource.Path));

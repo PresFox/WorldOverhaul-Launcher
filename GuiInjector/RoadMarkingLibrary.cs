@@ -23,9 +23,15 @@ internal sealed class RoadMarkingDraft
 }
 internal sealed class RoadMarkingLibrary
 {
-    private readonly string runtime,folder,jsonPath,profilePath,vfx;
+    private readonly string runtime,folder,jsonPath;
     private string cachedPath=""; private long cachedLength,cachedStamp; private byte[] cachedBytes=[]; private SKColor cachedColour;
-    internal RoadMarkingLibrary(string runtime){this.runtime=Path.GetFullPath(runtime);vfx=Configuration.Within(this.runtime,"vfx/infrastructure");folder=Configuration.Within(vfx,"content/markings");jsonPath=Configuration.Within(folder,"markings.json");profilePath=Configuration.Within(this.runtime,"config/infrastructure/_profiles/line_profiles.ini");}
+    internal RoadMarkingLibrary(string runtime)
+    {
+        this.runtime=Path.GetFullPath(runtime);
+        string vfx=Configuration.Within(this.runtime,"vfx/infrastructure");
+        folder=Configuration.Within(vfx,"content/markings");
+        jsonPath=Configuration.Within(folder,"markings.json");
+    }
     internal IReadOnlyList<RoadMarkingEntry> Load()=>Items().OfType<JsonObject>().Where(j=>j["token"]!=null).Select(j=>new RoadMarkingEntry(CatalogueIdentity.Reference(j),j["name"]?.GetValue<string>()??CatalogueIdentity.Reference(j),RoadCatalogue.Local(EntryFolder(j),S(j,"preview")),j["source"] is JsonValue source?!string.Equals(source.GetValue<string>(),"Native",StringComparison.OrdinalIgnoreCase):j["native"]?.GetValue<bool>()==false)).ToList();
     internal string GameRoot=>Path.GetDirectoryName(runtime)!;
     internal NativeAssetScene NativePreview(RoadMarkingDraft d)
@@ -123,7 +129,8 @@ internal sealed class RoadMarkingLibrary
         j["width_m"]=d.Width;j["stripe_length_m"]=d.StripeLength;j["gap_length_m"]=d.GapLength;j["texture"]=textureName;j["preview"]=preview;
         if(d.Existing==null){j["native"]=false;j["source"]="Custom";}
         if(existing!=null)items[items.IndexOf(existing)]=j;else items.Add(j);
-        var changes=new Dictionary<string,byte[]?>{[jsonPath]=Encoding.UTF8.GetBytes(root.ToJsonString(new(){WriteIndented=true})),[profilePath]=Encoding.UTF8.GetBytes(Profiles(items)),[Configuration.Within(targetFolder,textureName)]=Texture(d.TexturePath)};
+        ValidateLines(items);
+        var changes=new Dictionary<string,byte[]?>{[jsonPath]=Encoding.UTF8.GetBytes(root.ToJsonString(new(){WriteIndented=true})),[Configuration.Within(targetFolder,textureName)]=Texture(d.TexturePath)};
         if(d.IsCopy&&d.OriginalFolder!=null)foreach(var pair in d.OriginalFiles){string target=Configuration.Within(targetFolder,Path.GetRelativePath(d.OriginalFolder,pair.Key));changes.TryAdd(target,pair.Value);}
         if(d.BlueprintTexturePath.Length>0)changes[Configuration.Within(targetFolder,d.BlueprintTextureName)]=Texture(d.BlueprintTexturePath);
         if(changed||!File.Exists(Configuration.Within(targetFolder,preview)))changes[Configuration.Within(targetFolder,preview)]=Preview(d);
@@ -133,9 +140,19 @@ internal sealed class RoadMarkingLibrary
     internal void Remove(RoadMarkingEntry entry)
     {
         var current=Load().Single(e=>e.Id==entry.Id);if(!current.IsCustom)throw new IOException("Native markings cannot be removed.");var d=Edit(current);
-        string config=Configuration.Within(runtime,"config/infrastructure");foreach(string file in Directory.EnumerateFiles(config,"*.ini",SearchOption.AllDirectories)){Configuration.Within(config,Path.GetRelativePath(config,file));if(RoadText.Tokens(RoadText.BoundedText(file)).Any(t=>t.Key=="ADD_LINES"&&t.Value.Equals(d.Profile,StringComparison.OrdinalIgnoreCase)))throw new IOException("This marking is used by an infrastructure definition. Remove that use first.");}
-        var root=JsonNode.Parse(d.OriginalJson)!;var items=root["markings"]!.AsArray();items.Remove(items.Single(j=>CatalogueIdentity.Reference(j!.AsObject())==entry.Id));string profiles=Profiles(items);
-        var changes=new Dictionary<string,byte[]?>{[jsonPath]=Encoding.UTF8.GetBytes(root.ToJsonString(new(){WriteIndented=true})),[profilePath]=Encoding.UTF8.GetBytes(profiles)};
+        string config=Configuration.Within(runtime,"config/infrastructure");
+        if(Directory.Exists(config))
+        {
+            foreach(string file in Directory.EnumerateFiles(config,"*.ini",SearchOption.AllDirectories))
+            {
+                Configuration.Within(config,Path.GetRelativePath(config,file));
+                if(RoadText.Tokens(RoadText.BoundedText(file)).Any(t=>t.Key=="ADD_LINES"&&t.Value.Equals(d.Profile,StringComparison.OrdinalIgnoreCase)))
+                    throw new IOException("This marking is used by an infrastructure definition. Remove that use first.");
+            }
+        }
+        var root=JsonNode.Parse(d.OriginalJson)!;var items=root["markings"]!.AsArray();items.Remove(items.Single(j=>CatalogueIdentity.Reference(j!.AsObject())==entry.Id));
+        ValidateLines(items);
+        var changes=new Dictionary<string,byte[]?>{[jsonPath]=Encoding.UTF8.GetBytes(root.ToJsonString(new(){WriteIndented=true}))};
         if(d.OriginalFolder!=null&&!Path.GetFullPath(d.OriginalFolder).Equals(Path.GetFullPath(folder),StringComparison.OrdinalIgnoreCase)){
             string prefix=Path.TrimEndingDirectorySeparator(d.OriginalFolder)+Path.DirectorySeparatorChar;
             if(items.OfType<JsonObject>().Any(j=>EntryFolder(j).Equals(d.OriginalFolder,StringComparison.OrdinalIgnoreCase)||EntryFolder(j).StartsWith(prefix,StringComparison.OrdinalIgnoreCase)))throw new IOException("Marking assets are shared by another entry.");
@@ -144,9 +161,8 @@ internal sealed class RoadMarkingLibrary
         Commit(changes,()=>CheckOriginal(d));
     }
     private static double Number(JsonNode j,string key)=>j[key]?.GetValue<double>()??throw new IOException("Missing marking "+key);
-    private string Profiles(JsonArray items)
+    private static void ValidateLines(JsonArray items)
     {
-        var output=new StringBuilder("# Generated from vfx/infrastructure/content/markings/markings.json. Edit the catalogue.\n");
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var j in items.OfType<JsonObject>().Where(j=>j["token"]!=null))
         {
@@ -154,25 +170,7 @@ internal sealed class RoadMarkingLibrary
             if(parts.Length!=2||parts[0]!="$ADD_LINES"||!Regex.IsMatch(parts[1],@"^[A-Za-z0-9_-]+$")||!names.Add(parts[1]))throw new IOException("Invalid or duplicate marking profile: "+token);
             string style=S(j,"style").ToUpperInvariant();double width=Number(j,"width_m"),stripe=Number(j,"stripe_length_m"),gap=Number(j,"gap_length_m");
             if(style is not ("SOLID" or "DASHED")||!double.IsFinite(width)||width<=0||width>10||!double.IsFinite(stripe)||stripe<=0||stripe>1000||!double.IsFinite(gap)||gap<=0||gap>1000)throw new IOException("Invalid marking profile values: "+parts[1]);
-            string texture=RoadCatalogue.Local(EntryFolder(j),S(j,"texture"));
-            string relative=Path.GetRelativePath(vfx,texture).Replace('\\','/');
-            if(relative.Any(char.IsWhiteSpace)||relative.Contains('"'))throw new IOException("Marking texture filenames cannot contain whitespace or quotes.");
-            output.Append("\n$LINE_PROFILE ").Append(parts[1]).Append("\n$STYLE ").Append(style).Append("\n$WIDTH ").Append(RoadText.Number(width)).Append('\n');
-            if(style=="DASHED")output.Append("$STRIPE_LENGTH ").Append(RoadText.Number(stripe)).Append("\n$GAP_LENGTH ").Append(RoadText.Number(gap)).Append('\n');
-            output.Append("$TEXTURE ").Append(relative).Append("\n$LINE_PROFILE_ADD\n");
         }
-        return output.ToString();
-    }
-    internal static void GenerateProfiles(string runtime)
-    {
-        var library=new RoadMarkingLibrary(runtime);
-        if(!File.Exists(library.jsonPath))return;
-        string text=library.Profiles(library.Items());
-        if(File.Exists(library.profilePath)&&File.ReadAllText(library.profilePath)==text)return;
-        Directory.CreateDirectory(Path.GetDirectoryName(library.profilePath)!);
-        string temporary=library.profilePath+"."+Guid.NewGuid().ToString("N")+".tmp";
-        try{File.WriteAllText(temporary,text,new UTF8Encoding(false));File.Move(temporary,library.profilePath,true);}
-        finally{if(File.Exists(temporary))File.Delete(temporary);}
     }
     private void CheckOriginal(RoadMarkingDraft d){if(File.ReadAllText(jsonPath)!=d.OriginalJson)throw new IOException("The marking catalogue changed outside the editor. Reopen it before saving.");if(d.OriginalFolder!=null&&Directory.EnumerateFiles(d.OriginalFolder,"*",SearchOption.AllDirectories).Count()!=d.OriginalFiles.Count)throw new IOException("Marking assets changed outside the editor. Reopen it before saving.");foreach(var pair in d.OriginalFiles)if(!File.Exists(pair.Key)||!File.ReadAllBytes(pair.Key).AsSpan().SequenceEqual(pair.Value))throw new IOException("Marking assets changed outside the editor. Reopen it before saving.");}
     private void Commit(Dictionary<string,byte[]?> files,Action unchanged)

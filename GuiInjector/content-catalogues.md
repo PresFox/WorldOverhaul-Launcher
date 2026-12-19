@@ -81,7 +81,7 @@ Model material adjustments are scoped to the selected role, named submaterial an
 
 Era-enabled records expose Old, Mid and Late. The game also reads `era.default` with eras disabled and as its fallback. Saving writes Mid into that slot. Old and Late keep their own assets and recipes. Construction amounts retain their authored quantity basis, such as a metre of span, a fence mesh quantity or a bridge support.
 
-The existing marking profile editor continues to handle line width, colour, texture and dash spacing. It generates `config/infrastructure/_profiles/line_profiles.ini`. Road definitions continue to own their exported asset copies and use their existing confirmation and propagation paths.
+Infrastructure reads `$ADD_LINES` entries directly from `vfx/infrastructure/content/markings/markings.json`. The marking editor saves changes to the catalogue and its assets. The definition and marking editors leave any existing `config/infrastructure/_profiles/line_profiles.ini` untouched. Road definitions continue to own their exported asset copies and use their existing confirmation and propagation paths.
 
 ## Bridge type offsets
 
