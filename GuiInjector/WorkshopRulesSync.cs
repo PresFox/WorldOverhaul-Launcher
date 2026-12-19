@@ -95,7 +95,6 @@ public sealed partial class MainWindow
             log.Run("workshop.sync-policy",() => RequiredPreparation.SyncRequiredContent(RuntimeRoot,settings));
             GameLaunch.EnsureNotRunning(gameRoot);
             log.Run("loader.prepare-policy",() => RequiredRuntime.PreparePolicy(RuntimeRoot));
-            log.Run("catalogue.generate-marking-profiles",() => RoadMarkingLibrary.GenerateProfiles(RuntimeRoot));
             log.Run("installation.validate-game",() => GameLaunch.ValidateGameFiles(gameRoot));
         },token);
         CheckConfiguration();

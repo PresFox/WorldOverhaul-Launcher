@@ -161,7 +161,6 @@ public sealed partial class MainWindow : Window
         // Launch flags may be edited while the launcher is open. Keep prepared
         // branch/package settings intact, but use the current debugger opt-in.
         var launchSettings = InjectorConfiguration.Parse(File.ReadAllText(injectorConfig.FilePath));
-        RoadMarkingLibrary.GenerateProfiles(RuntimeRoot);
         return GameLaunch.Start(gameRoot, SetStatus,ObserveGame,lifetime.Token,StartInGameReports,launchSettings.LaunchDebug,launchSettings.DebuggerStartup);
     }));
 
