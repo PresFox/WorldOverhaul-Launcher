@@ -5,13 +5,26 @@ namespace WorldOverhaul.BuildingEditor.Viewport;
 /// <summary>Ground guides are native surface geometry so the building occludes them.</summary>
 internal static class BuildingEditorGrid
 {
-    internal static IReadOnlyList<NativeViewerSurfaceLayer> Layers(string gameRoot, Bounds3 bounds, bool show, float siteElevation)
+    internal static IReadOnlyList<NativeViewerSurfaceLayer> Layers(string gameRoot, Bounds3 bounds, bool show, float siteElevation) =>
+        Layers(gameRoot, bounds, show, new BuildingSite(new(0, siteElevation, 0), 0));
+
+    internal static IReadOnlyList<NativeViewerSurfaceLayer> Layers(string gameRoot, Bounds3 bounds, bool show, BuildingSite site)
     {
-        if (!show || bounds.IsEmpty) return [];
-        double left = Math.Floor((bounds.Min.X - 10d) / 10) * 10;
-        double right = Math.Ceiling((bounds.Max.X + 10d) / 10) * 10;
-        double near = Math.Floor((bounds.Min.Z - 10d) / 10) * 10;
-        double far = Math.Ceiling((bounds.Max.Z + 10d) / 10) * 10;
+        if (!show) return [];
+        double left, right, near, far;
+        if (site.Size > 0)
+        {
+            left = near = -site.Size / 2d;
+            right = far = site.Size / 2d;
+        }
+        else
+        {
+            if (bounds.IsEmpty) return [];
+            left = Math.Floor((bounds.Min.X - 10d) / 10) * 10;
+            right = Math.Ceiling((bounds.Max.X + 10d) / 10) * 10;
+            near = Math.Floor((bounds.Min.Z - 10d) / 10) * 10;
+            far = Math.Ceiling((bounds.Max.Z + 10d) / 10) * 10;
+        }
         double span = Math.Max(right - left, far - near);
         if (!double.IsFinite(span) || span <= 0) return [];
         // Keep oversized imported sites inside the viewer command budget. Ordinary sites
@@ -19,9 +32,13 @@ internal static class BuildingEditorGrid
         double spacing = Math.Pow(10, Math.Max(0, Math.Ceiling(Math.Log10(span / 1000))));
         var vertices = new List<NativeViewerSurfaceVertex>();
         var indices = new List<uint>();
-        float y = siteElevation + 0.012f;
+        float y = site.Origin.Y + 0.012f;
         void Strip(double x0, double z0, double x1, double z1, float alpha)
         {
+            x0 += site.Origin.X;
+            x1 += site.Origin.X;
+            z0 += site.Origin.Z;
+            z1 += site.Origin.Z;
             uint start = (uint)vertices.Count;
             vertices.Add(new((float)x0, y, (float)z0, 0, 0, Alpha: alpha));
             vertices.Add(new((float)x0, y, (float)z1, 0, 1, Alpha: alpha));
@@ -40,8 +57,10 @@ internal static class BuildingEditorGrid
                 bool major = cell % 10 == 0;
                 double half = (major ? 0.044 : 0.02) * spacing;
                 float alpha = major ? 0.95f : 0.65f;
-                if (alongZ) Strip(centre - half, near, centre + half, far, alpha);
-                else Strip(left, centre - half, right, centre + half, alpha);
+                double start = site.Size > 0 ? Math.Max(min, centre - half) : centre - half;
+                double end = site.Size > 0 ? Math.Min(max, centre + half) : centre + half;
+                if (alongZ) Strip(start, near, end, far, alpha);
+                else Strip(left, start, right, end, alpha);
             }
         }
         Axis(left, right, true);

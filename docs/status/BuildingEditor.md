@@ -3,6 +3,18 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## Building site placement (2026-12-19)
+
+Create new building now goes from the map picker to a vertical C3D view of
+the whole 4 km square. The grid follows the pointer. The wheel zooms around
+the pointer and a click places the site at the ground surface or waterline.
+Building site opens the same map to move the site or resize the square
+in place. Escape cancels. The initial square is 100 m across.
+
+Site placement is local to the editing session. The renderer translates the
+building, guides and camera together. The saved model and definition keep
+their local coordinates. Debug build only, tests skipped for rapid iteration.
+
 ## Map menu and building browser (2026-12-19)
 
 The standalone editor starts on its main screen with the menu open. Escape

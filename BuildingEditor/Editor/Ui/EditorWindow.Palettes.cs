@@ -78,7 +78,15 @@ public sealed partial class EditorWindow
         ToolTip.SetTip(_wireToggle, "Wireframe: the building as its edge lines only (X)");
 
         var digSettings = BuildDigSettings(out _digToggle);
-        var row = EditorControls.Horizontal(_snapEnabled, _snapBox, _undergroundToggle, _wireToggle, _digToggle);
+        var site = EditorControls.Button("Building site", ChangeBuildingSite);
+        site.Name = "BuildingSite";
+        site.FontSize = 11;
+        site.Height = 22;
+        site.MinHeight = 0;
+        site.Padding = new Thickness(7, 0);
+        site.IsVisible = Host.Viewport.UsesGameRenderer;
+        ToolTip.SetTip(site, "Move the building or change its grid size on this map.");
+        var row = EditorControls.Horizontal(site, _snapEnabled, _snapBox, _undergroundToggle, _wireToggle, _digToggle);
         row.Spacing = 6;
 
         var card = new Border

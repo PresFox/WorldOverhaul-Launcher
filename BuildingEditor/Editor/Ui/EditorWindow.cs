@@ -386,10 +386,13 @@ public sealed partial class EditorWindow : Window
 
     async Task<bool> ChooseNewBuildingAsync()
     {
+        if (_browsing) return false;
         var start = new StartBuildingWindow(_environment);
         await start.ShowDialog(this);
-        return !IsClosed && !_stoppingRenderer && start.Choice is { } choice &&
-            await OpenLocationAsync(choice.Location, choice.Terrain);
+        if (IsClosed || _stoppingRenderer || start.Choice is not { } choice) return false;
+        var site = await ChooseSiteAsync(choice.Terrain, null);
+        return site.HasValue && !IsClosed && !_stoppingRenderer &&
+            await OpenLocationAsync(choice.Location, choice.Terrain, site);
     }
 
     /// <summary>Browse in the viewport, then use the normal unsaved-changes guard before switching.</summary>
@@ -441,7 +444,8 @@ public sealed partial class EditorWindow : Window
     /// session is dirty; returns false (leaving the current building) when the discard is refused.</summary>
     public Task<bool> OpenLocationAsync(BuildingLocation location) => OpenLocationAsync(location, null);
 
-    async Task<bool> OpenLocationAsync(BuildingLocation location, NativeViewerTerrainPreset? island)
+    async Task<bool> OpenLocationAsync(BuildingLocation location, NativeViewerTerrainPreset? island,
+        BuildingSite? site = null)
     {
         if (_session?.IsDirty == true || IsModelDirty || HasLampDraft)
         {
@@ -452,11 +456,14 @@ public sealed partial class EditorWindow : Window
         }
         if (_location.IsNew && _location != location) ReleaseDraft(_location);
         _location = location;
+        Host.Viewport.Site = site;
         if (island is { } terrain)
         {
             Host.Viewport.ResetAllTerrainEdits();
             SelectTerrain(terrain);
             _undergroundToggle.IsChecked = false;
+            _gridToggle.IsChecked = true;
+            Host.Viewport.Camera.Pitch = .85f;
             SetMode(WorkspaceMode.Building);
         }
         Title = BaseTitle;

@@ -12,18 +12,18 @@ internal sealed class BuildingEditorSurfaces(string gameRoot) : IDisposable
     static readonly Vector2[] RotatedUvs = [new(1, 1), new(1, 0), new(0, 0), new(0, 1)];
     Bounds3? loadedBounds;
     bool loadedGrid;
-    float loadedSiteElevation;
+    BuildingSite loadedSite;
     OverlayBatch? loaded;
 
     public async Task UpdateAsync(NativeViewerClient client, Bounds3 bounds, bool grid, OverlayBatch? overlay,
-        float siteElevation, CancellationToken token)
+        BuildingSite site, CancellationToken token)
     {
-        if (loadedBounds == bounds && loadedGrid == grid && loadedSiteElevation == siteElevation && SameFaces(loaded, overlay)) return;
-        var layers = await Task.Run(() => Build(bounds, grid, overlay, siteElevation), token);
+        if (loadedBounds == bounds && loadedGrid == grid && loadedSite == site && SameFaces(loaded, overlay)) return;
+        var layers = await Task.Run(() => Build(bounds, grid, overlay, site), token);
         await client.ReplaceSurfaceLayersAsync(layers, token);
         loadedBounds = bounds;
         loadedGrid = grid;
-        loadedSiteElevation = siteElevation;
+        loadedSite = site;
         loaded = overlay;
     }
 
@@ -46,10 +46,10 @@ internal sealed class BuildingEditorSurfaces(string gameRoot) : IDisposable
         return true;
     }
 
-    IReadOnlyList<NativeViewerSurfaceLayer> Build(Bounds3 bounds, bool grid, OverlayBatch? batch, float siteElevation)
+    IReadOnlyList<NativeViewerSurfaceLayer> Build(Bounds3 bounds, bool grid, OverlayBatch? batch, BuildingSite site)
     {
-        var layers = new List<NativeViewerSurfaceLayer>(BuildingEditorGrid.Layers(gameRoot, bounds, grid, siteElevation));
-        if (batch == null || bounds.IsEmpty) return layers;
+        var layers = new List<NativeViewerSurfaceLayer>(BuildingEditorGrid.Layers(gameRoot, bounds, grid, site));
+        if (batch == null || (bounds.IsEmpty && site.Size <= 0)) return layers;
         List<NativeViewerSurfaceVertex> vertices = [];
         List<uint> indices = [];
         string? activeTexture = null;
@@ -66,8 +66,8 @@ internal sealed class BuildingEditorSurfaces(string gameRoot) : IDisposable
             uint start = (uint)vertices.Count;
             for (int i = 0; i < points.Length; i++)
             {
-                var p = points[i];
-                vertices.Add(new(p.X, p.Y + siteElevation, p.Z, uv[i].X, uv[i].Y));
+                var p = points[i] + site.Origin;
+                vertices.Add(new(p.X, p.Y, p.Z, uv[i].X, uv[i].Y));
             }
             indices.AddRange([start, start + 1, start + 2]);
             if (points.Length == 4) indices.AddRange([start, start + 2, start + 3]);

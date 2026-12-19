@@ -96,12 +96,14 @@ public sealed class ViewportCamera
             : Matrix4x4.CreatePerspectiveFieldOfView(FovY, aspect, Near, Far);
     }
 
-    internal NativeViewerCamera ToNativeCamera(float siteElevation)
+    internal NativeViewerCamera ToNativeCamera(float siteElevation) => ToNativeCamera(new Vector3(0, siteElevation, 0));
+
+    internal NativeViewerCamera ToNativeCamera(Vector3 origin)
     {
-        var eye = Eye;
+        var eye = Eye + origin;
         // Orbit yaw and pitch describe the eye as seen from its target. C3D
         // describes the opposite vector, looking from that eye to the target.
-        return new NativeViewerCamera(eye.X, eye.Y + siteElevation, eye.Z,
+        return new NativeViewerCamera(eye.X, eye.Y, eye.Z,
             MathF.IEEERemainder(_yaw + MathF.PI, 2f * MathF.PI), -_pitch);
     }
 

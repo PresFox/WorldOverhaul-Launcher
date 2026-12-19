@@ -76,6 +76,7 @@ public sealed partial class BuildingViewport : Grid
         public override void Render(DrawingContext context) => owner.DrawNativeFrame(context);
     }
     internal BuildingGameView? GameRenderer { get; set; }
+    internal BuildingSite? Site { get; set; }
     internal string? LampPreview { get; private set; }
     internal void SetLampPreview(string? value)
     {
@@ -330,6 +331,8 @@ public sealed partial class BuildingViewport : Grid
     public void Fit()
     {
         var bounds = (VisibleScene?.ViewBounds ?? Bounds3.Empty).Union(RoutingBounds);
+        if (Site is { } site && VisibleScene?.Bounds.IsEmpty != false)
+            bounds = site.Bounds.Union(RoutingBounds);
         if (bounds.IsEmpty) return;
         _camera.Fit(bounds);
         RequestNextFrameRendering();
