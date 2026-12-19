@@ -5,10 +5,11 @@ missing so the next phase knows where it starts.
 
 ## Map menu and building browser (2026-12-19)
 
-The startup menu opens after the first terrain frame. Escape brings it back.
-It offers Create new building, Open building, Settings and Exit. Settings
-adjusts view and snapping options for this session. Direct launches still
-open their specified building.
+The standalone editor starts on its main screen with the menu open. Escape
+brings it back. Create new building opens the map picker. Open building goes
+straight to the browser. Cancelling either returns to the menu. Settings adjusts
+view and snapping options for this session. Direct launches still open their
+specified building.
 
 The browser replaces the viewport while choosing a building. Sofia's four
 source illustrations are embedded. The list uses packaged imagegui pictures

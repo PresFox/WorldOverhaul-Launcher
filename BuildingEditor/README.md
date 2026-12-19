@@ -5,13 +5,12 @@ A native replacement for the browser tool that lived in `tools\nmf_viewer` and h
 3D viewport. Mesh picking, cut height, underground geometry and transform tools operate in that
 same viewport. The standalone App project hosts the shared editor library during development.
 
-Choose a map when starting the standalone editor. Once the map appears, choose
-**Create new building**, **Open building**, **Settings** or **Exit**. Press **Esc**
-to open or dismiss this menu. An active placement or drag takes Escape first.
-**Settings** controls the grid, snap distance, labels, effects and wireframe for
-the current session. Cancelling the startup catalogue returns to these choices
-on the same map. **Menu → Start new building…**
-still starts a blank building on the island you pick. The first save creates a folder under
+The standalone editor opens on the main screen with its menu visible. **Create new
+building** opens the map picker. **Open building** goes directly to the building
+browser. Cancelling either returns to the menu. **Settings** controls the grid,
+snap distance, labels, effects and wireframe for the current session. **Exit**
+closes the editor. Press **Esc** to open or dismiss this menu. An active placement
+or drag takes Escape first. The first save of a new building creates a folder under
 `media_soviet\buildingeditor\userbuildings`.
 
 The **Terrain** selector beside **Lighting & season** offers four islands in a 4 × 4 km

@@ -5,7 +5,6 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using WorldOverhaul.BuildingEditor.Sources;
-using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.BuildingEditor.Ui;
 
@@ -13,26 +12,14 @@ public sealed partial class EditorWindow
 {
     enum StartAction { Resume, Create, Open, Settings, Exit }
 
-    void PromptWhenMapOpens()
+    /// <summary>Start the standalone editor with its menu while the default map renders behind it.</summary>
+    public EditorWindow(EditorEnvironment environment)
+        : this(environment, BuildingStore.NewLocation(environment.GameRoot))
     {
-        // The empty draft has no files. Keep it untouched while the selected island loads.
-        var root = (Control)Content!;
-        root.IsEnabled = false;
-        Host.Viewport.FrameRendered += FirstMapFrame;
-
-        void FirstMapFrame()
-        {
-            if (Host.Viewport.GameRenderer?.Bitmap == null) return;
-            Host.Viewport.FrameRendered -= FirstMapFrame;
-            Dispatcher.UIThread.Post(() =>
-            {
-                root.IsEnabled = true;
-                ShowStartActions(startup: true);
-            }, DispatcherPriority.Background);
-        }
+        Opened += (_, _) => Dispatcher.UIThread.Post(ShowStartActions, DispatcherPriority.Loaded);
     }
 
-    async void ShowStartActions(bool startup = false)
+    async void ShowStartActions()
     {
         while (IsVisible && !IsClosed && !_stoppingRenderer)
         {
@@ -88,10 +75,8 @@ public sealed partial class EditorWindow
             }
             if (action == StartAction.Create)
             {
-                if (startup) return;
-                if (_terrainSelector.SelectedItem is ComboBoxItem { Tag: NativeViewerTerrainPreset terrain })
-                    await OpenLocationAsync(BuildingStore.NewLocation(_gameRoot), terrain);
-                return;
+                if (await ChooseNewBuildingAsync()) return;
+                continue;
             }
             // Cancelling the catalogue returns here without changing the map or draft.
             if (await ChooseBuildingAsync(BuildingSource.Editor)) return;

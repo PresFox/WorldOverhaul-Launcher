@@ -91,7 +91,6 @@ public sealed partial class EditorWindow : Window
     public EditorWindow(EditorEnvironment environment, BuildingLocation initial, NativeViewerTerrainPreset island)
         : this(environment, initial, startGameRenderer: true, island)
     {
-        if (initial.IsNew) PromptWhenMapOpens();
     }
 
     internal EditorWindow(EditorEnvironment environment, BuildingLocation initial, bool startGameRenderer,
@@ -383,11 +382,13 @@ public sealed partial class EditorWindow : Window
     string LocationPath() => _location.IsNew ? "Unsaved building" :
         _location.Source == BuildingSource.Native ? _location.IniPath : _location.Folder;
 
-    internal async void StartNewBuilding()
+    internal async void StartNewBuilding() => await ChooseNewBuildingAsync();
+
+    async Task<bool> ChooseNewBuildingAsync()
     {
-        var start = new StartBuildingWindow(_environment, startup: false);
+        var start = new StartBuildingWindow(_environment);
         await start.ShowDialog(this);
-        if (start.Choice is { } choice)
+        return !IsClosed && !_stoppingRenderer && start.Choice is { } choice &&
             await OpenLocationAsync(choice.Location, choice.Terrain);
     }
 

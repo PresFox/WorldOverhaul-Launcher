@@ -49,15 +49,7 @@ public sealed class EditorApp : Application
             {
                 var environment = new EditorEnvironment(Program.Argument(args, "--game-root") ?? GameRoot.Discover(),
                     WorkshopCachePath: Program.WorkshopCache(args));
-                var start = new StartBuildingWindow(environment);
-                start.Chosen += () =>
-                {
-                    if (start.Choice is not { } choice) return;
-                    var editor = new EditorWindow(environment, choice.Location, choice.Terrain);
-                    desktop.MainWindow = editor;
-                    editor.Show();
-                };
-                desktop.MainWindow = start;
+                desktop.MainWindow = new EditorWindow(environment);
             }
         }
         base.OnFrameworkInitializationCompleted();

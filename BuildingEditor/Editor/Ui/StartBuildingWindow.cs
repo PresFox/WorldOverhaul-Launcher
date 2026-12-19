@@ -18,18 +18,17 @@ public sealed class StartBuildingWindow : Window
     readonly List<Bitmap> _previews = [];
 
     public (BuildingLocation Location, NativeViewerTerrainPreset Terrain)? Choice { get; private set; }
-    public event Action? Chosen;
 
-    public StartBuildingWindow(EditorEnvironment environment, bool startup = true)
+    public StartBuildingWindow(EditorEnvironment environment)
     {
         _environment = environment;
         Name = "StartBuildingWindow";
-        Title = startup ? "Choose a map" : "Start new building";
+        Title = "Choose a map";
         Width = 1170;
         Height = 550;
         MinWidth = 440;
         MinHeight = 390;
-        WindowStartupLocation = startup ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
         EditorTheme.Apply(this);
 
         var heading = new StackPanel
@@ -157,7 +156,6 @@ public sealed class StartBuildingWindow : Window
     {
         if (Choice.HasValue) return;
         Choice = (location, terrain);
-        Chosen?.Invoke();
         Close();
     }
 
