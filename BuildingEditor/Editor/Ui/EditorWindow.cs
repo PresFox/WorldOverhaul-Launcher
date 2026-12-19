@@ -88,6 +88,7 @@ public sealed partial class EditorWindow : Window
     public EditorWindow(EditorEnvironment environment, BuildingLocation initial, NativeViewerTerrainPreset island)
         : this(environment, initial, startGameRenderer: true, island)
     {
+        if (initial.IsNew) PromptWhenMapOpens();
     }
 
     internal EditorWindow(EditorEnvironment environment, BuildingLocation initial, bool startGameRenderer,
@@ -381,7 +382,7 @@ public sealed partial class EditorWindow : Window
 
     internal async void StartNewBuilding()
     {
-        var start = new StartBuildingWindow(_environment, allowOpenExisting: false);
+        var start = new StartBuildingWindow(_environment, startup: false);
         await start.ShowDialog(this);
         if (start.Choice is { } choice)
             await OpenLocationAsync(choice.Location, choice.Terrain);
@@ -390,17 +391,21 @@ public sealed partial class EditorWindow : Window
     /// <summary>Opens the Open dialog and, when a building is chosen, swaps the session to it
     /// (asking first when the current one has unsaved changes). <paramref name="source"/> preselects
     /// the source column in the dialog.</summary>
-    internal async void OpenBuilding(BuildingSource source = BuildingSource.Editor)
+    internal async void OpenBuilding(BuildingSource source = BuildingSource.Editor) =>
+        await ChooseBuildingAsync(source);
+
+    async Task<bool> ChooseBuildingAsync(BuildingSource source)
     {
         try
         {
             var dialog = new OpenBuildingDialog(_environment, source);
             var chosen = await dialog.ShowAsync(this);
-            if (chosen is { } location) await OpenLocationAsync(location);
+            return chosen is { } location && await OpenLocationAsync(location);
         }
         catch (Exception ex)
         {
             EditorLog.WriteException("Open building failed", ex);
+            return false;
         }
     }
 

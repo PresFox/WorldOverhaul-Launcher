@@ -53,9 +53,7 @@ public sealed class EditorApp : Application
                 start.Chosen += () =>
                 {
                     if (start.Choice is not { } choice) return;
-                    var editor = choice.Terrain is { } island
-                        ? new EditorWindow(environment, choice.Location, island)
-                        : new EditorWindow(environment, choice.Location);
+                    var editor = new EditorWindow(environment, choice.Location, choice.Terrain);
                     desktop.MainWindow = editor;
                     editor.Show();
                 };

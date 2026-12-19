@@ -17,19 +17,19 @@ public sealed class StartBuildingWindow : Window
     readonly EditorEnvironment _environment;
     readonly List<Bitmap> _previews = [];
 
-    public (BuildingLocation Location, NativeViewerTerrainPreset? Terrain)? Choice { get; private set; }
+    public (BuildingLocation Location, NativeViewerTerrainPreset Terrain)? Choice { get; private set; }
     public event Action? Chosen;
 
-    public StartBuildingWindow(EditorEnvironment environment, bool allowOpenExisting = true)
+    public StartBuildingWindow(EditorEnvironment environment, bool startup = true)
     {
         _environment = environment;
         Name = "StartBuildingWindow";
-        Title = "Start new building";
+        Title = startup ? "Choose a map" : "Start new building";
         Width = 1170;
         Height = 550;
         MinWidth = 440;
         MinHeight = 390;
-        WindowStartupLocation = allowOpenExisting ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
+        WindowStartupLocation = startup ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
         EditorTheme.Apply(this);
 
         var heading = new StackPanel
@@ -86,10 +86,8 @@ public sealed class StartBuildingWindow : Window
             Content = cards,
         };
 
-        var secondary = allowOpenExisting
-            ? EditorControls.Button("Open existing building…", OpenExisting)
-            : EditorControls.Button("Cancel", Close);
-        secondary.Name = allowOpenExisting ? "StartBuildingOpenExisting" : "StartBuildingCancel";
+        var secondary = EditorControls.Button("Cancel", Close);
+        secondary.Name = "StartBuildingCancel";
         secondary.Padding = new Thickness(16, 7);
         secondary.FontSize = 14;
         secondary.HorizontalAlignment = HorizontalAlignment.Right;
@@ -155,14 +153,7 @@ public sealed class StartBuildingWindow : Window
         return card;
     }
 
-    async void OpenExisting()
-    {
-        var dialog = new OpenBuildingDialog(_environment);
-        if (await dialog.ShowAsync(this) is { } location)
-            Choose(location, null);
-    }
-
-    void Choose(BuildingLocation location, NativeViewerTerrainPreset? terrain)
+    void Choose(BuildingLocation location, NativeViewerTerrainPreset terrain)
     {
         if (Choice.HasValue) return;
         Choice = (location, terrain);

@@ -3,6 +3,14 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## Map startup (2026-12-19)
+
+The standalone editor waits for the selected map’s first frame, then offers
+**Create new building**, **Open building** and **Exit**. Cancelling the
+catalogue returns to the choices. Direct building launches skip the prompt.
+The Debug application and shared editor DLL were built and installed in
+`gameDev`. The standalone editor was launched. Tests and checks were skipped.
+
 ## WorldLight selection and placement (2026-12-18)
 
 Lights now appear as grouped icons. Each selected light has a numbered marker
