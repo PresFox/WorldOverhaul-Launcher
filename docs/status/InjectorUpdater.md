@@ -1,3 +1,30 @@
+## Proton shortcut repair (19 December 2026)
+
+After verifying the parent and update package, the non-elevated updater checks
+the current installation's Protontricks script before it signals readiness.
+The old session may end when the launcher closes. Only the next invocation
+uses the repaired command. The new updater must actually start to do this.
+
+The [repair](../../InjectorUpdater/src/proton_shortcut.cpp) derives the
+installer's `launch-<key>.sh` name from the game path and Steam app ID. It
+matches the ownership marker, launcher, game, prefix and command. It edits
+the existing file in place, keeping byte offsets and executable permissions.
+The manifest cannot supply the shortcut path or replacement text. Missing,
+inaccessible or unrecognized wrappers do not block the update. Check
+`logs/updater/updater.log` for the outcome.
+
+The shared desktop, menu and Steam shortcut now runs
+`wine ./worldOverhaul.exe` followed by `"${WINESERVER:-wineserver}" -w`
+inside Protontricks. Other processes in the same Wine prefix can extend
+this wait. The installer and plain Wine launch commands are unchanged.
+
+An isolated x64 Release build passed 189 updater checks. Temporary copies
+from the installer covered the reported layout and quoted library names.
+Ten simulated Wine path cases passed. In Ubuntu under WSL, both native
+and Flatpak script forms passed a wait check and propagated launcher and
+wait failures with stand-in runners. A live Workshop update under Proton
+with the repaired script remains unverified.
+
 ## Shared release version (12 December 2026)
 
 The [launcher release preset](../../tools/BUILD_SCRIPTS.md#launcher-release-preset)

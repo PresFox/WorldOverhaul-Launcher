@@ -9,6 +9,7 @@
 #include "json.h"
 #include "log.h"
 #include "manifest.h"
+#include "proton_shortcut.h"
 #include "transaction.h"
 #include "util.h"
 #include <shellapi.h>
@@ -696,6 +697,10 @@ int RunWorker(const Options& options, Logger& logger) {
         logger.Error("preflight failed: " + error);
         return kExitPreflight;
     }
+
+    // The old Protontricks wrapper can close the runtime as soon as the
+    // parent exits. Repair its next invocation while the parent is alive.
+    if (!options.elevated) RepairProtonShortcut(options.install_root, logger);
 
     if (!WriteReadyFile(options, plan, error)) {
         logger.Error(error);

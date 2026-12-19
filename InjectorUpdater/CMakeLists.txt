@@ -21,6 +21,7 @@ set(_updater_sources
     src/log.cpp
     src/util.cpp
     src/manifest.cpp
+    src/proton_shortcut.cpp
     src/settings.cpp
     src/transaction.cpp
     src/self_test.cpp

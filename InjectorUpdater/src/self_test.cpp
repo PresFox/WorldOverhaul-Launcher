@@ -11,6 +11,7 @@
 #include "json.h"
 #include "log.h"
 #include "manifest.h"
+#include "proton_shortcut.h"
 #include "settings.h"
 #include "transaction.h"
 #include "updater.h"
@@ -104,6 +105,55 @@ void TestDirectoryHelpers() {
     Check(!FileExists(CombinePath(tree, L"one.bin")) && !DirectoryExists(tree),
           "dirs: recursive removal left nothing behind");
     Check(DeleteDirectoryRecursively(tree), "dirs: removing a missing directory is a no-op");
+}
+
+void TestProtonShortcut() {
+    TempDirectory temp;
+    using Result = ProtonShortcut::Result;
+    // Installer fixture with a quoted path and a prefix outside the game library.
+    const ProtonShortcut shortcut{"/games/My Library/SOVIET64.exe", "/steam/compatdata/784150/pfx", "784150"};
+    Check(shortcut.Key() == "a1a5cee396354b63", "shortcut: Linux installer key");
+    const auto path = CombinePath(temp.path(), ToWide("launch-" + shortcut.Key() + ".sh"));
+    const auto header = "#!/usr/bin/env bash\n# WorldOverhaul installer integration " + shortcut.Key() +
+        "\nset -eu\nexport WO_EXPECTED_PREFIX=/steam/compatdata/784150/pfx\n"
+        "export WO_GAME_EXE='/games/My Library/SOVIET64.exe'\n"
+        "export WO_INJECTOR='/games/My Library/WorldOverhaul/worldOverhaul.exe'\n"
+        "export STEAM_DIR=/steam\nexport STEAM_COMPAT_DATA_PATH=/steam/compatdata/784150\n"
+        "protontricks -c '\nset -eu\n";
+    const std::string launch = R"sh(winebin=${WO_WINE:-wine}
+winepathbin=${WO_WINEPATH:-winepath}
+
+cd -- "$(dirname -- "$WO_INJECTOR")"
+exec "$winebin" start /wait /unix "$WO_INJECTOR")sh";
+    const std::string suffix = "\n' 784150 >\"$log\" 2>&1\n\ncode=$?\nexit \"$code\"\n";
+    const auto script = header + launch + suffix;
+    WriteFileBytes(path, script);
+    Check(shortcut.Repair(path) == Result::Repaired, "shortcut: recognized Proton wrapper");
+    const auto repaired = ReadFileBytes(path);
+    Check(repaired.starts_with(header) && repaired.ends_with(suffix) && repaired.size() == script.size() &&
+          repaired.find("wine ./worldOverhaul.exe || launcher_rc=$?\n\"${WINESERVER:-wineserver}\" -w\n"
+                        "exit \"$launcher_rc\"") != std::string::npos,
+          "shortcut: wait in the same command, preserving the launch status and wrapper offsets");
+    Check(shortcut.Repair(path) == Result::Current && ReadFileBytes(path) == repaired,
+          "shortcut: a second pass leaves the repaired file alone");
+    auto skipped = [&](const std::string& input, const char* reason) {
+        WriteFileBytes(path, input);
+        Check(shortcut.Repair(path) == Result::Skipped && ReadFileBytes(path) == input, reason);
+    };
+    skipped(script.substr(script.find("set -eu")), "shortcut: foreign wrapper");
+    skipped(std::string(script).replace(script.find("/pfx"), 4, "/other"), "shortcut: other prefix");
+    skipped(std::string(script).replace(script.find("My Library"), 10, "Other"), "shortcut: other game");
+    skipped(std::string(script).replace(script.find("worldOverhaul.exe"), 17, "other.exe"), "shortcut: other launcher");
+    skipped(std::string(script).replace(script.find("protontricks"), 12, "bash"), "shortcut: plain Wine");
+    skipped(header + "wine ./custom.exe" + suffix, "shortcut: customized command");
+    skipped(header + launch + "\n" + launch + suffix, "shortcut: ambiguous launch commands");
+    skipped(header + launch + "\n' 1234\n", "shortcut: wrong Steam app");
+    WriteFileBytes(path, script);
+    const auto link = CombinePath(temp.path(), L"alias.sh");
+    if (CreateHardLinkW(link.c_str(), path.c_str(), nullptr)) {
+        Check(shortcut.Repair(path) == Result::Skipped && ReadFileBytes(link) == script,
+              "shortcut: shared file is untouched");
+    }
 }
 
 void TestReadyText() {
@@ -528,6 +578,7 @@ int RunSelfTests() {
     TestDirectoryHelpers();
     TestReadOnlyReplacement();
     TestDirectApply();
+    TestProtonShortcut();
     TestReadyText();
     TestJson();
     TestVersions();

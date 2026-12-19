@@ -9,8 +9,9 @@
 //       --branch <stable|beta> --version <expected> --ready-file <absolute handshake file>
 //
 // The handshake file is pinned to <install-root>\cache\gui_injector\<name>.ready:
-// the updater writes it before anything else, so the launcher's own handshake
-// folder is the only place it may create or replace.
+// the package cannot select a handshake location. After preflight the updater
+// may repair the matching installer-owned Proton wrapper before signalling
+// readiness. That path is independent of the manifest and command line.
 //
 // The launcher waits until the ready file appears or the updater exits, and only
 // then closes itself. The updater writes the ready file only after process
