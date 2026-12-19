@@ -1,5 +1,23 @@
 # Building Editor status
 
+## Building placement and independent light controls (2026-12-19)
+
+The site picker loads an existing building before placement, follows the
+cursor and locks the location on click. Turn, raise, lower or resize before
+confirming. The preview uses the mean dry height of the rotated grid.
+Harbor, extended land and mountain footprints are advisory. The saved site
+keeps rotation and height offset while preserving authored coordinates.
+
+WorldLight shows selectable numbered mounts and keeps other selected beams
+visible. Only named groups link aiming. Each selected group or ungrouped
+light has its own controls. Spot and flood guides stop across their full
+width at the first contact with the visible mesh. The viewport publishes
+the image together with its camera and separates navigation from light drags.
+
+Published Debug and installed in gameDev with the rebuilt NativeViewer.
+Verified the installed files and restarted the standalone editor. Skipped
+tests and visual walkthrough at Martijn's request for rapid iteration.
+
 ## Direct WorldLight placement and group selection (2026-12-19)
 
 The fixture follows the pointer over the building or dry terrain. Click to

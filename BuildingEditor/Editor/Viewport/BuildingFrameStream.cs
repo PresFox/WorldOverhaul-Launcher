@@ -16,6 +16,7 @@ internal sealed class BuildingFrameStream : IDisposable
     readonly MemoryMappedViewAccessor view;
     readonly int stride;
     byte[]? pendingPixels;
+    WriteableBitmap? spare;
     bool disposed;
 
     public int Width { get; }
@@ -49,8 +50,18 @@ internal sealed class BuildingFrameStream : IDisposable
         var reply = await client.SendAsync("captureEditorFrame", cancellationToken: token);
         if (disposed) return false;
         token.ThrowIfCancellationRequested();
-        ReadFrame(reply);
+        ReadPublishedPixels(reply);
         return true;
+    }
+
+    // Keep the frame still being composited untouched until the matching
+    // projection and all of its overlays can be published together.
+    internal void PresentFrame()
+    {
+        var next = spare ?? NewBitmap();
+        using (var destination = next.Lock()) CopyToBitmap(pendingPixels!, destination);
+        spare = Bitmap;
+        Bitmap = next;
     }
 
     internal async Task<byte[]> CapturePreviewImageAsync(NativeViewerClient client, string command, long sceneRevision, CancellationToken token)
@@ -155,6 +166,8 @@ internal sealed class BuildingFrameStream : IDisposable
         if (disposed) return;
         disposed = true;
         Bitmap?.Dispose();
+        spare?.Dispose();
+        spare = null;
         Bitmap = null;
         pendingPixels = null;
         view.Dispose();

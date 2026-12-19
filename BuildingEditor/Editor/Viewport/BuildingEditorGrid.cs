@@ -32,18 +32,18 @@ internal static class BuildingEditorGrid
         double spacing = Math.Pow(10, Math.Max(0, Math.Ceiling(Math.Log10(span / 1000))));
         var vertices = new List<NativeViewerSurfaceVertex>();
         var indices = new List<uint>();
-        float y = site.Origin.Y + 0.012f;
+        void Vertex(double x, double z, float u, float v, float alpha)
+        {
+            var world = site.ToWorld(new((float)x, 0.012f, (float)z));
+            vertices.Add(new(world.X, world.Y, world.Z, u, v, Alpha: alpha));
+        }
         void Strip(double x0, double z0, double x1, double z1, float alpha)
         {
-            x0 += site.Origin.X;
-            x1 += site.Origin.X;
-            z0 += site.Origin.Z;
-            z1 += site.Origin.Z;
             uint start = (uint)vertices.Count;
-            vertices.Add(new((float)x0, y, (float)z0, 0, 0, Alpha: alpha));
-            vertices.Add(new((float)x0, y, (float)z1, 0, 1, Alpha: alpha));
-            vertices.Add(new((float)x1, y, (float)z1, 1, 1, Alpha: alpha));
-            vertices.Add(new((float)x1, y, (float)z0, 1, 0, Alpha: alpha));
+            Vertex(x0, z0, 0, 0, alpha);
+            Vertex(x0, z1, 0, 1, alpha);
+            Vertex(x1, z1, 1, 1, alpha);
+            Vertex(x1, z0, 1, 0, alpha);
             indices.AddRange([start, start + 1, start + 2, start, start + 2, start + 3]);
         }
         void Axis(double min, double max, bool alongZ)

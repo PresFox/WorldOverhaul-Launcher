@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using WorldOverhaul.BuildingEditor.Viewport;
 
 namespace WorldOverhaul.BuildingEditor.Document;
 
@@ -13,7 +14,7 @@ internal static class WorldLightPreview
     };
 
     internal static string Serialize(WorldLightCatalogue catalogue, IEnumerable<WorldLightLamp> lamps, WorldLightEra era,
-        WorldLightEra? placed = null, Vector3? siteWithoutModel = null)
+        WorldLightEra? placed = null, BuildingSite? siteWithoutModel = null)
     {
         var fixtures = new List<object>();
         foreach (var lamp in lamps)
@@ -39,8 +40,8 @@ internal static class WorldLightPreview
                 buildingId = siteWithoutModel == null ? "building" : null,
                 model = variant.ModelPath,
                 material = variant.MaterialPath,
-                position = Coordinates(lamp.Position + siteWithoutModel.GetValueOrDefault()),
-                rotation = new { yaw = lamp.Rotation.X, pitch = lamp.Rotation.Y, roll = lamp.Rotation.Z },
+                position = Coordinates(siteWithoutModel?.ToWorld(lamp.Position) ?? lamp.Position),
+                rotation = new { yaw = lamp.Rotation.X + (siteWithoutModel?.Yaw ?? 0), pitch = lamp.Rotation.Y, roll = lamp.Rotation.Z },
                 parts,
                 lights = new[] { Light(fixture, variant, emitter, lamp, catalogue.Settings, era, placed ?? era) },
             });

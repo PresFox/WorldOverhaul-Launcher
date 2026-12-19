@@ -6,7 +6,11 @@ Start the editor with `gameDev/WorldOverhaul/buildingEditor.exe`. The launcher c
 
 Press **Esc** for the menu. Choose **Create new building** or **Open building**. When the building has no saved editor state, choose a map and place the site. The centre of the site anchors the model's original (0, 0, 0), preserving any offset in the model.
 
-The map and site stay temporary until **Save building** or **Save as…** succeeds. Closing or reloading before that first save discards the choice. After saving, the editor automatically remembers the map, site position and size, era, season and time in `WorldOverhaul/state/building_editor`. **Save as…** carries the current settings to the copy. Opening a native or subscribed original always asks for a fresh map and site. Terrain sculpting lasts only for the session.
+An existing model follows the pointer on the overhead map. Use the wheel to zoom, then click to lock the location. Click elsewhere to move it. **Q / E** turn the building by 15° and **Page Down / Page Up** lower or raise it by 1 m. Hold **Shift** for 1° or 0.1 m steps. Press **Enter** with the map focused or choose **Place building** to confirm. A new empty site still takes one click.
+
+The base starts at the average height of dry terrain under the rotated grid. With no land under the grid it starts at sea level. The height offset is relative to that base. For harbors, blue marks required water, green marks required land and orange marks the flexible shoreline. Purple marks mountain areas from `$CORE.INSIDE_TERRAIN`. Use these areas as placement guides. The editor allows placement without checking the terrain requirements or collisions.
+
+The map and site stay temporary until **Save building** or **Save as…** succeeds. Closing or reloading before that first save discards the choice. After saving, the editor automatically remembers the map, site position, size, rotation, height offset, era, season and time in `WorldOverhaul/state/building_editor`. These placement adjustments preserve the model and its local coordinates. **Save as…** carries the current settings to the copy. Opening a native or subscribed original always asks for a fresh map and site. Terrain sculpting lasts only for the session.
 
 In **Open building**, choose the source, then combine text search with **All types** and **All buildings**. The first list contains the building types in that source. Search also matches subtypes, internal names, selected translations and model details. The second list shows all buildings, **WorldOverhaul only** or **Without WorldOverhaul**. A small WorldOverhaul logo at the bottom right of a row marks a building with WorldOverhaul directives. This includes optional features such as lamps.
 
@@ -26,7 +30,7 @@ Edits and imports stay in a private working copy until you save. Switching build
 
 Choose **Old**, **Mid** or **Late** at the top of the viewer to preview an era. Click the selected era again to turn eras off. The WorldLight preview follows the same selection. The **Season** buttons and **Time** slider beside the eras change the preview in place. The clock moves in 15-minute steps.
 
-Choose **Terrain** in the bottom row to change the map. **Building site** moves the building or resizes its grid. **Dig terrain** reveals the brush radius, depth and reset controls. Leaving Terrain turns the brush off.
+Choose **Terrain** in the bottom row to change the map. **Building site** reopens the placement map for moving, turning, adjusting height or resizing the grid. **Dig terrain** reveals the brush radius, depth and reset controls. Leaving Terrain turns the brush off.
 
 Buildings open in **Building**, even when a routing file is present. Select **Routing** for vehicle bays, parking, waypoints and routes. Select **Connections** for connection icons, paired rail links, worker areas, secondary roads and ground textures. Pavement stays visible throughout the editor. Its selection and editing handles are available only in **Connections**. Select **WorldLight** for fixtures, their light and aiming guides. Leaving a tab hides its guides and stops them from receiving clicks, wheel changes or Delete.
 
@@ -34,7 +38,7 @@ Buildings open in **Building**, even when a routing file is present. Select **Ro
 
 Open a building in WorldOverhaul mode and choose **WorldLight** between **Effects** and **Edit ini**. The button appears when the selected installation contains `WorldOverhaul/bin/wo_worldlight.dll`. The editor checks for the file without loading the component. It reads `config/worldlight/settings.ini` and `vfx/worldlight/content/lightfixtures/lightfixtures.json` under that installation’s `WorldOverhaul` directory. Missing settings use the component defaults. The panel reports catalogue errors.
 
-1. Click a light icon to see its model preview and a matching numbered marker on the building. **Change model** opens the gallery for that row. **+ Add light** opens the same gallery for a new light. Click a model and **Select model**, or double-click it.
+1. Click a numbered light in the viewport or a light icon in the panel. Nearby icons spread apart with a line to the mount. The light you last clicked or adjusted is active and highlighted in gold. Other selected lights keep their beams and controls. **Change model** opens the gallery for that row. **+ Add light** opens the same gallery for a new light. Click a model and **Select model**, or double-click it.
 2. Move the pointer over the building or dry ground. The chosen light follows it. A green ring means the base fits. A red barred ring means the spot cannot support it. Click once to place the light or press **Esc** to put it away. Drag the numbered marker to move a placed light. You can also drag its preview from the panel. The mount follows walls, sloped roofs and terrain. A building face under the cursor takes priority, even if it is too narrow for the base. Move clear of the model to place the light on the ground.
 3. Choose off, at night or day and night. Use the two colour sliders for hue and saturation. Spotlights have a beam width slider. Floodlights have separate width and height sliders. Hover over **Strength** to see each light’s effective strength, maximum and reach.
 4. Choose **Day** (noon) or **Night** (22:00), or use the **Time** slider above the viewer for another time. Night lamps follow the clock. Off leaves the housing in place. The preview assumes the building has power.
@@ -46,7 +50,7 @@ The editor rereads `WorldOverhaul/config/worldlight/settings.ini` when you open 
 
 ### Aim a beam
 
-**Show beam handles** starts on. A spotlight shows a cone, a floodlight a pyramid and a point light a ball and a ground disc. The guides use the preview era’s reach, angles and fixture joints. They stay visible through the building and in daylight. A lamp without a colour uses yellow for the guide. Click the four-arrow button to hide the guides.
+**Show beam handles** starts on. A spotlight shows a cone, a floodlight a pyramid and a point light a ball and a ground disc. The guides use the preview era’s reach, angles and fixture joints. The spot and flood guides end at the first contact anywhere across the beam with the visible building mesh. This shortens the whole guide and its handles, leaving the actual light settings intact. The guides remain visible in daylight. A lamp without a colour uses yellow for the guide. Click the four-arrow button to hide the guides.
 
 Drag the four-way orange handle on a spotlight to aim it across a level plane. Drag its middle handle to tilt it up or down, including above the horizon. A floodlight has only the tilt handle. A fixed point lamp has none. A handle turns white under the pointer. Red indicates that a fixture has reached its limit. The other lamps can keep moving.
 
@@ -54,10 +58,10 @@ Press **Esc** to cancel a drag. Releasing the mouse records one undo step for th
 
 ### Group lights
 
-1. Click several ungrouped light icons to select them together. Click again to deselect one. The first icon under **Ungrouped** selects or clears all ungrouped lights. Hover over a light to see its number and model.
+1. Click several light icons to select them together. Click an already selected light to activate it. Click the active light's panel icon again to deselect it. The first icon under **Ungrouped** selects or clears all ungrouped lights. Hover over a panel icon to see its number and model.
 2. Open **Add to group** and select a group to move the selected lights into it immediately. To start a group, choose **Create new** at the bottom, enter a name of up to 63 ASCII letters, digits or underscores and press **Enter** or click **Create**. You can also choose the group before placing a new light. The small cross on a light takes it out of its group and leaves it on the building. Saving writes one `$GROUP` per grouped light.
 3. Click the group selector in the bottom right corner of a group to edit all its members together. Each light has its own preview and **Change model** button. Shared sliders start at the selection average. Moving one adjusts only that setting on compatible lights. Click a single member to edit its settings alone.
-4. Aiming any member always moves the whole group. Lights across the centre swivel in reverse, central lights only tilt, and inverted fixtures compensate for their orientation. Each light keeps its own travel limits. Ungrouped lights can also aim together while selected together.
+4. Aiming any member always moves the whole named group. Lights across the centre swivel in reverse, central lights only tilt, and inverted fixtures compensate for their orientation. Each light keeps its own travel limits. Separate groups and individual ungrouped lights have independent controls and aim independently.
 
 The panel uses the icons, slider artwork and mounting marker in the selected installation’s `WorldOverhaul/vfx/worldlight/panel` folder.
 

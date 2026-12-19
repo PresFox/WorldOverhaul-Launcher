@@ -103,13 +103,12 @@ internal sealed partial class WorldLightPanel
             else Message("Switch to the solid above-ground view to place lights.");
             return true;
         }
-        foreach (int i in _selected)
-        {
-            if (_view.ToScreen(Lamp(i).Position) is not { } mount) continue;
-            var offset = new Point(mount.X, mount.Y) - at;
-            if (offset.X * offset.X + offset.Y * offset.Y <= 14 * 14) return StartSlide(i, at, offset);
-        }
-        return false;
+        if (_markers.Pick(_view, at) is not int i || _view.ToScreen(Lamp(i).Position) is not { } mount) return false;
+        ActivateBeam(i);
+        // A click selects. Dragging uses the actual attachment point, even when
+        // this icon has been displaced to keep nearby lights accessible.
+        StartSlide(i, at, new Point(mount.X, mount.Y) - at);
+        return true;
     }
 
     bool StartSlide(int i, Point? press, Point offset)
@@ -239,7 +238,7 @@ internal sealed partial class WorldLightPanel
         EndSlide();
         _beams.Cancel();
         _beams.Show([], new HashSet<int>(), false, false);
-        _mount([]);
+        _markers.Set([]);
         _view.SetLampPreview(null);
     }
 
@@ -247,10 +246,17 @@ internal sealed partial class WorldLightPanel
     public void ShowMount()
     {
         if (!PreviewActive) { ClearPreview(); return; }
-        var markers = new List<(int, Vector3)>();
-        foreach (int i in _selected)
-            if (_placementIndex != i && Displayed(i) is { } lamp) markers.Add((i + 1, lamp.Position));
-        _mount(markers);
+        var markers = new List<WorldLightMarkers.Mount>();
+        for (int i = 0; i < _blocks.Count; ++i)
+        {
+            if (_placementIndex == i || Displayed(i) is not { } lamp) continue;
+            bool selected = _selected.Contains(i);
+            string stem = "lamp_" + Fixture(i)?.Shape.ToString().ToLowerInvariant();
+            var image = _icons.Picture(stem + (selected ? "_selected" : "_normal")) ?? _icons.Picture("marker");
+            markers.Add(new(i, lamp.Position, image, selected, selected && i == _selected[0]));
+        }
+        _markers.Set(markers);
+        _view.RefreshBeams();
     }
 
     void PreviewScene(IReadOnlyDictionary<int, Vector2>? turns = null)
@@ -261,19 +267,19 @@ internal sealed partial class WorldLightPanel
         var beams = new List<WorldLightBeam>();
         var uncolored = new HashSet<int>();
         int count = _catalogue.Error != null ? 0 : _blocks.Count + (Adding ? 1 : 0);
-        string group = _selected.Count == 0 ? "" : Lamp(_selected[0]).Group;
+        var groups = _selected.Select(i => Lamp(i).Group).Where(name => name.Length > 0).ToHashSet();
         for (int i = 0; i < count && lamps.Count < WorldLightBlocks.MaximumLamps; ++i)
         {
             if (Displayed(i) is not { } lamp) continue;
             if (turns != null && turns.TryGetValue(i, out var turn)) lamp = lamp with { Turn = turn };
             lamps.Add(lamp);
-            if (_showBeams.IsChecked != true || !(_selected.Contains(i) || group.Length > 0 && lamp.Group == group)) continue;
+            if (_showBeams.IsChecked != true || !(_selected.Contains(i) || groups.Contains(lamp.Group))) continue;
             if (WorldLightBeam.Create(i, lamp, _catalogue, Era, Placed) is not { } beam) continue;
             beams.Add(beam);
             if ((i == _blocks.Count || !_blocks[i].HasColor) && lamp.Color == WorldLightColor.White) uncolored.Add(i);
         }
         _beams.Show(beams, uncolored, Writable && _placementIndex == null, turns != null);
-        Vector3? siteWithoutModel = _view.Scene is { Meshes.Count: 0 } ? _view.GameRenderer?.CurrentSite.Origin : null;
+        BuildingSite? siteWithoutModel = _view.Scene is { Meshes.Count: 0 } ? _view.GameRenderer?.CurrentSite : null;
         _view.SetLampPreview(lamps.Count == 0 ? null :
             WorldLightPreview.Serialize(_catalogue, lamps, Era, Placed, siteWithoutModel));
     }

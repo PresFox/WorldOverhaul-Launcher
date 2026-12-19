@@ -15,6 +15,12 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     readonly Func<Point, bool> _beginPlacement;
     readonly Action<Point?, bool> _place;
     readonly Action<Point?> _hoverPlacement;
+    readonly WorldLightMarkers _markers;
+    readonly Action<int> _activate;
+    WorldLightObstacles? _obstacles;
+    BuildingScene? _scene;
+    float _cut;
+    IReadOnlyList<WorldLightBeam> _full = [];
     static readonly Cursor HiddenCursor = new(StandardCursorType.None);
     static readonly Pen Outline = new(Brushes.Black, 4), Accepted = new(Brushes.LightGreen, 2),
         Rejected = new(Brushes.OrangeRed, 2), Checking = new(Brushes.White, 2);
@@ -41,7 +47,8 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         !_view.ViewingRoutingGraph && _view.VisibleScene != null && Beams.Count > 0;
 
     internal WorldLightBeamTool(BuildingViewport view, string root, Action<IReadOnlyDictionary<int, Vector2>, bool> update,
-        Func<Point, bool> beginPlacement, Action<Point?, bool> place, Action<Point?> hoverPlacement)
+        Func<Point, bool> beginPlacement, Action<Point?, bool> place, Action<Point?> hoverPlacement,
+        WorldLightMarkers markers, Action<int> activate)
     {
         _view = view;
         _overlay = new(root);
@@ -49,6 +56,8 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         _beginPlacement = beginPlacement;
         _place = place;
         _hoverPlacement = hoverPlacement;
+        _markers = markers;
+        _activate = activate;
         view.PointerExited += (_, _) =>
         {
             if (!_placing) _hoverPlacement(null);
@@ -89,15 +98,30 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     internal void Show(IReadOnlyList<WorldLightBeam> beams, IReadOnlySet<int> uncolored, bool editable, bool dragging)
     {
         if (!dragging) Clear();
-        Beams = beams;
+        _full = beams;
+        ClipBeams();
         _uncolored = uncolored;
         _editable = editable;
         _view.RefreshBeams();
     }
 
+    void ClipBeams()
+    {
+        // Camera motion only reprojects the result. Rebuild the spatial index
+        // on mesh changes, and use the same clipped grips for drawing and input.
+        if (_scene != _view.Scene) { _obstacles = null; _scene = _view.Scene; }
+        _cut = _view.CutHeight;
+        Beams = _full;
+        if (_full.Count == 0 || _scene == null) return;
+        var index = _obstacles ??= new WorldLightObstacles(_scene);
+        Beams = _full.Select(beam => beam.StopAt(index.BeamLength(beam, _cut))).ToArray();
+    }
+
     internal void Draw(DrawingContext context)
     {
+        if (_cut != _view.CutHeight || _scene != _view.Scene) ClipBeams();
         if (Visible) DrawBeams(context);
+        _markers.Draw(context, _view);
         if (_contact is { } at) DrawPlacementCursor(context, at);
     }
 
@@ -126,7 +150,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
             {
                 if (position is not { } p || _view.ToScreen(p) is not { } screen) return;
                 float d = Vector2.DistanceSquared(pixel, screen);
-                if (d > best) return;
+                if (d > best || (grip != null && best - d < 1 && _markers.IsActive(grip.Beam.Index))) return;
                 best = d;
                 grip = new(beam, aim, p);
             }
@@ -154,17 +178,22 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
 
     public bool OnPointerPressed(ViewportPointerEvent e)
     {
-        if (_press != null || _placing) return true;
         if (e.Button != MouseButton.Left || e.Modifiers.HasFlag(KeyModifiers.Alt))
         {
+            Cancel();
             _hoverPlacement(null);
             return false;
         }
+        if (_press != null || _placing) return true;
         if (_beginPlacement(e.Position)) return _placing = true;
         if (Nearest(e.Position) is not { } grip) return false;
         var direction = _view.PickRay(e.Position).Direction;
         var beam = grip.Beam;
-        _press = new(grip, e.Position, Beams,
+        _activate(beam.Index);
+        // Selection controls visibility. A nonempty group alone links movement.
+        var linked = Beams.Where(b => b.Index == beam.Index ||
+            beam.Lamp.Group.Length > 0 && b.Lamp.Group == beam.Lamp.Group).ToArray();
+        _press = new(grip, e.Position, linked,
             grip.Aim ? grip.Position - OnLevel(direction, grip.Position.Y) : default,
             grip.Aim ? 0 : beam.Turn.Y - WorldLightBeam.FitTilt(beam, Eye, direction, beam.Turn.Y));
         Hover(grip, e.Position);
@@ -173,12 +202,18 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
 
     public bool OnPointerMoved(ViewportPointerEvent e)
     {
+        if (e.Button != MouseButton.Left || e.Modifiers.HasFlag(KeyModifiers.Alt))
+        {
+            if (_press != null || _placing) Cancel();
+            _hoverPlacement(null);
+            Hover(null, null);
+            return false;
+        }
         if (_placing) { _place(e.Position, false); return true; }
         if (_press is not { } press)
         {
-            bool pointing = e.Button == MouseButton.Left && !e.Modifiers.HasFlag(KeyModifiers.Alt);
-            _hoverPlacement(pointing ? e.Position : null);
-            Hover(pointing ? Nearest(e.Position) : null, e.Position);
+            _hoverPlacement(e.Position);
+            Hover(Nearest(e.Position), e.Position);
             return false;
         }
         if (!Visible || !_editable) { Cancel(); return true; }
@@ -210,13 +245,14 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         }
         _update(_turns, false);
         var current = Beams.FirstOrDefault(b => b.Index == beam.Index) ?? beam;
-        _held = current.Light + current.Direction * metres;
+        _held = current.Light + current.Direction * Math.Min(metres, current.Scale.Z);
         _view.RefreshBeams();
         return true;
     }
 
     public bool OnPointerReleased(ViewportPointerEvent e)
     {
+        if (e.Button != MouseButton.Left || e.Modifiers.HasFlag(KeyModifiers.Alt)) { Cancel(); return true; }
         if (_placing) { _placing = false; _place(e.Position, true); return true; }
         if (_press == null) return false;
         if (e.Position != _mouse) OnPointerMoved(e);

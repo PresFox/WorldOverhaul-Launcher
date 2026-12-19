@@ -15,7 +15,7 @@ internal sealed partial class WorldLightPanel : Grid
 {
     readonly WorldLightCatalogue _catalogue;
     readonly Action _changed;
-    readonly Action<IReadOnlyList<(int Number, Vector3 Position)>> _mount;
+    readonly WorldLightMarkers _markers;
     readonly WorldLightIcons _icons;
     readonly WorldLightBeamTool _beams;
     readonly BuildingViewport _view;
@@ -25,6 +25,7 @@ internal sealed partial class WorldLightPanel : Grid
     readonly TextBlock _error = EditorControls.Label("");
     readonly Button _new, _remove;
     readonly StackPanel _models = new() { Spacing = 4 };
+    readonly Dictionary<int, Border> _modelRows = [];
     readonly Dictionary<string, Bitmap> _pictures = [];
     readonly List<int> _selected = [];
     readonly Dictionary<int, WorldLightLamp> _drafts = [];
@@ -85,16 +86,17 @@ internal sealed partial class WorldLightPanel : Grid
     }
 
     public WorldLightPanel(WorldLightCatalogue catalogue, WorldLightIcons icons, Action changed,
-        Action<IReadOnlyList<(int Number, Vector3 Position)>> mount, BuildingViewport viewport,
+        WorldLightMarkers markers, BuildingViewport viewport,
         string gameRoot, Action<double> setHour)
     {
         Name = "WorldLightPanel";
         _catalogue = catalogue;
         _changed = changed;
-        _mount = mount;
+        _markers = markers;
         _icons = icons;
         _view = viewport;
-        viewport.BeamTool = _beams = new WorldLightBeamTool(viewport, gameRoot, Aim, BeginPlacement, MovePlacement, HoverPlacement);
+        viewport.BeamTool = _beams = new WorldLightBeamTool(viewport, gameRoot, Aim, BeginPlacement, MovePlacement,
+            HoverPlacement, markers, ActivateBeam);
         viewport.FrameRendered += RefreshPlacement;
         _new = EditorControls.DarkButton("+ Add light", () => ChooseModel(null));
         _remove = EditorControls.DangerButton("Remove light", Remove);
@@ -313,6 +315,7 @@ internal sealed partial class WorldLightPanel : Grid
     void ChangeModel(int i, WorldLightFixture fixture)
     {
         if (!_selected.Contains(i) || !Editable(i) || Fixture(i) == fixture) return;
+        MakeActive(i);
         var lamp = Lamp(i);
         var rotation = Fixture(i) is { } previous ?
             WorldLightMountPlacement.ChangeSurface(lamp.Rotation, previous.Surface, fixture.Surface) : lamp.Rotation;
@@ -332,6 +335,7 @@ internal sealed partial class WorldLightPanel : Grid
     void ReleasePictures()
     {
         EndSlide();
+        _modelRows.Clear();
         _models.Children.Clear();
         foreach (var picture in _pictures.Values) picture.Dispose();
         _pictures.Clear();
@@ -356,6 +360,7 @@ internal sealed partial class WorldLightPanel : Grid
 
     void BindModels()
     {
+        _modelRows.Clear();
         _models.Children.Clear();
         foreach (int i in _selected)
         {
@@ -374,13 +379,18 @@ internal sealed partial class WorldLightPanel : Grid
             var labels = EditorControls.Vertical(name, details);
             labels.Spacing = 1;
             labels.VerticalAlignment = VerticalAlignment.Center;
-            _models.Children.Add(new Border
+            var row = new Border
             {
                 Background = EditorTheme.SectionBody, BorderBrush = EditorTheme.CardBorder, BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(3), Padding = new Thickness(7, 3),
                 Child = Row("Auto,Auto,*,Auto", Heading($"#{i + 1}"), preview, labels, change)
-            });
+            };
+            row.AddHandler(PointerPressedEvent, (_, _) => MakeActive(i),
+                Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+            _models.Children.Add(row);
+            _modelRows[i] = row;
         }
+        ShowActive();
     }
 
     public void Revert()

@@ -52,6 +52,8 @@
 #include <fstream>
 #include <memory>
 #include <limits>
+#include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -326,6 +328,60 @@ float preview_site_elevation(native_viewer::TerrainPreset preset) {
     return native_viewer::is_building_terrain(preset)
         ? native_viewer::building_terrain_pad_elevation(preset)
         : native_viewer::preview_ground_elevation;
+}
+void get_building_site(const native_viewer::TerrainScene& scene,const Json& request,Json& response) {
+    if(!native_viewer::is_building_terrain(scene.terrain_preset()))
+        throw std::invalid_argument("A building site requires a building terrain");
+    float x=number(request,"x"),z=number(request,"z");
+    const float size=number(request,"size"),yaw=number(request,"yaw",true);
+    if(size<0.f)throw std::invalid_argument("Building site size cannot be negative");
+    const float half=scene.terrain_extent()*.5f;
+    const auto water=scene.water();
+    const auto land=[&](float px,float pz)->std::optional<float>{
+        // The ocean extends past the native heightfield. Never sample beyond its edge.
+        if(std::max(std::abs(px),std::abs(pz))>half)return std::nullopt;
+        const float y=scene.terrain_height(px,pz);
+        if(!std::isfinite(y)||(water.enabled&&y<=water.level))return std::nullopt;
+        return y;
+    };
+    if(request.has("projected")&&request.at("projected").as_bool()){
+        // On the overview, (x,z) is the camera ray's intercept with the sea plane.
+        // Locate its centre on the terrain before measuring the surrounding grid.
+        constexpr float camera_height=1600.f;
+        float low=0.f,high=native_viewer::terrain_preset_scale(scene.terrain_preset());
+        for(int i=0;i<14;++i){
+            const float y=(low+high)*.5f,scale=1.f-y/camera_height;
+            const float ground=land(x*scale,z*scale).value_or(0.f);
+            if(std::abs(y-ground)<.01f){low=high=y;break;}
+            if(y>ground)high=y;else low=y;
+        }
+        const float scale=1.f-(low+high)*.5f/camera_height;
+        x*=scale;
+        z*=scale;
+    }
+
+    // Sample equal-area cell centres in the grid's local axes. Positive yaw
+    // turns +X towards -Z, matching Matrix4x4.CreateRotationY in the editor.
+    const float angle=std::remainder(yaw,360.f)*std::numbers::pi_v<float>/180.f;
+    const float c=std::cos(angle),s=std::sin(angle);
+    const int count=std::clamp(static_cast<int>(std::ceil(size)),1,256);
+    const float step=size/static_cast<float>(count);
+    double sum=0;
+    int samples=0;
+    for(int row=0;row<count;++row){
+        const float v=(static_cast<float>(row)+.5f)*step-size*.5f;
+        for(int column=0;column<count;++column){
+            const float u=(static_cast<float>(column)+.5f)*step-size*.5f;
+            if(const auto y=land(x+c*u+s*v,z-s*u+c*v)){
+                sum+=*y;
+                ++samples;
+            }
+        }
+    }
+    response.set("x",Json::Number(x));
+    response.set("y",Json::Number(samples?sum/samples:0.));
+    response.set("z",Json::Number(z));
+    response.set("landSamples",Json::Integer(samples));
 }
 Json camera_json(const native_viewer::CameraState& value){
     auto result=Json::Object();
@@ -2660,6 +2716,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                         response.set("nz",Json::Number(hit->normal.z));
                     }
                 }
+                else if(command=="getBuildingSite")get_building_site(scene,request,response);
                 else if(command=="getTerrainHeight"){
                     const float x=number(request,"x"),z=number(request,"z");
                     if(!std::isfinite(x)||!std::isfinite(z)||std::max(std::abs(x),std::abs(z))>scene.terrain_extent()*.5f)
@@ -2894,6 +2951,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             capabilities.push(Json::String("setFrameStream"));
             capabilities.push(Json::String("digTerrain"));
             capabilities.push(Json::String("pickBuildingTerrain"));
+            capabilities.push(Json::String("getBuildingSite"));
             capabilities.push(Json::String("getTerrainHeight"));
             capabilities.push(Json::String("resetTerrainEdits"));
             capabilities.push(Json::String("setBridgeAssetPreview"));

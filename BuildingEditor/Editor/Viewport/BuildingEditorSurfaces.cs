@@ -66,7 +66,7 @@ internal sealed class BuildingEditorSurfaces(string gameRoot) : IDisposable
             uint start = (uint)vertices.Count;
             for (int i = 0; i < points.Length; i++)
             {
-                var p = points[i] + site.Origin;
+                var p = site.ToWorld(points[i]);
                 vertices.Add(new(p.X, p.Y, p.Z, uv[i].X, uv[i].Y));
             }
             indices.AddRange([start, start + 1, start + 2]);

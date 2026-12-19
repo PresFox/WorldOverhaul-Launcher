@@ -87,22 +87,53 @@ internal sealed partial class WorldLightPanel
             var row = new WrapPanel();
             var all = new ToggleButton { Name = "LampAll", IsChecked = selected == loose.Length, IsEnabled = !Adding };
             _icons.Apply(all, "lamp_all", "All", "Select all ungrouped lights", 38);
-            all.Click += (_, _) => Select(selected == loose.Length ? [] : loose);
+            all.Click += (_, _) => ToggleSelection(loose);
             row.Children.Add(all);
             foreach (int i in loose) row.Children.Add(Member(i, false));
             _members.Children.Add(row);
         }
         _group.ItemsSource = choices;
-        _group.SelectedIndex = _selected.Count > 0 && selected == 0 ? choices.IndexOf(Lamp(_selected[0]).Group) : 0;
+        var groups = _selected.Select(i => Lamp(i).Group).Distinct().ToArray();
+        _group.SelectedIndex = groups.Length == 1 && groups[0] != "" ? choices.IndexOf(groups[0]) : 0;
         _group.IsEnabled = _selected.Count > 0 && _selected.All(Editable);
         _showBeams.IsEnabled = _selected.Count > 0;
+        ShowActive();
+    }
+
+    void ShowActive()
+    {
         _summary.Text = _selected.Count switch
         {
-            0 => count == 0 ? "No lights" : "Select a light",
+            0 => _blocks.Count == 0 ? "No lights" : "Select a light",
             1 => Adding ? "New light" : $"Light #{_selected[0] + 1}",
-            _ when selected == 0 => $"{Lamp(_selected[0]).Group} · {_selected.Count} lights",
-            _ => $"{selected} lights selected",
+            _ => $"#{_selected[0]+1} active · {_selected.Count} selected",
         };
+        foreach (var (index, row) in _modelRows)
+        {
+            bool active = _selected.Count > 1 && _selected[0] == index;
+            row.BorderBrush = active ? Brush.Parse("#D99825") : EditorTheme.CardBorder;
+            row.Background = active ? Brush.Parse("#F8E7CC") : EditorTheme.SectionBody;
+        }
+    }
+
+    void MakeActive(int index)
+    {
+        if (_selected.Count == 0 || _selected[0] == index || !_selected.Remove(index)) return;
+        _selected.Insert(0, index);
+        ShowActive();
+        ShowMount();
+    }
+
+    void ActivateBeam(int index)
+    {
+        if (_selected.Contains(index)) MakeActive(index);
+        else Select([index, .. _selected]);
+    }
+
+    void ToggleSelection(int[] indices)
+    {
+        var others = _selected.Except(indices);
+        Select(indices.All(_selected.Contains) ? others.ToArray() : [.. indices, .. others]);
     }
 
     Control GroupCard(string name, int[] indices)
@@ -119,7 +150,7 @@ internal sealed partial class WorldLightPanel
         while (tiles.Children.Count % 3 != 2) tiles.Children.Add(new Border { Width = 49, Height = 48 });
         var select = new ToggleButton { Name = "LampGroup_" + name, IsChecked = whole, IsEnabled = !Adding };
         _icons.Apply(select, "group_select", "All", $"Select the whole group · {name}", 38);
-        select.Click += (_, _) => Select(whole ? [] : indices);
+        select.Click += (_, _) => ToggleSelection(indices);
         tiles.Children.Add(new Border { Width = 49, Height = 48, Child = select });
         var content = EditorControls.Vertical(title, tiles);
         content.Spacing = 1;
@@ -139,15 +170,17 @@ internal sealed partial class WorldLightPanel
         {
             Name = "LampMember" + i, IsChecked = _selected.Contains(i), IsEnabled = !Adding || i == _blocks.Count,
         };
-        string tip = $"#{i + 1} · {fixture?.Name ?? Lamp(i).Fixture}";
+        string tip = $"#{i + 1} · {fixture?.Name ?? Lamp(i).Fixture}\nClick to activate. Click the active light to deselect.";
         _icons.Apply(member, "lamp_" + fixture?.Shape.ToString().ToLowerInvariant(), (i+1).ToString(), tip, 38);
         member.Click += (_, _) =>
         {
             if (Adding) { member.IsChecked = true; return; }
-            if (grouped) { Select([i]); return; }
-            var next = _selected.Where(n => Lamp(n).Group == "").ToList();
-            if (!next.Remove(i)) next.Insert(0, i);
-            Select(next);
+            if (_selected.Count > 0 && _selected[0] == i) ToggleSelection([i]);
+            else
+            {
+                member.IsChecked = true;
+                ActivateBeam(i);
+            }
         };
         var cell = new Grid { Width = grouped ? 49 : 44, Height = grouped ? 48 : 40, Children = { member } };
         if (grouped && Editable(i))

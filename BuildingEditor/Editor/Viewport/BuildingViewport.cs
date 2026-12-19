@@ -609,7 +609,8 @@ public sealed partial class BuildingViewport : Grid
         var handler = ActiveInputHandler;
         if (_handlerGesture && handler != null)
         {
-            handler.OnPointerReleased(ToEvent(e));
+            if (handler == BeamTool && e.InitialPressMouseButton != MouseButton.Left) BeamTool?.Cancel();
+            else handler.OnPointerReleased(ToEvent(e));
             _handlerGesture = false;
             var p = e.GetCurrentPoint(this);
             if (!p.Properties.IsLeftButtonPressed && !p.Properties.IsMiddleButtonPressed && !p.Properties.IsRightButtonPressed)

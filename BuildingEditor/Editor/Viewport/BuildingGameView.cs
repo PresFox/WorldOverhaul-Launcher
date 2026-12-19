@@ -30,7 +30,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     NativeViewerSeason nativeSeason = NativeViewerSeason.SummerFall;
     GeometryState? loaded;
     IReadOnlyList<NativeViewerModelInstance> localModels = [];
-    Vector3? loadedOrigin;
+    BuildingSite? loadedSite;
     string? submittedLamps, lampError;
     FrameState? presented;
     GeometryState? rejected;
@@ -39,6 +39,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     NativeViewerSeason season = NativeViewerSeason.Spring;
     NativeViewerTerrainPreset terrain = NativeViewerTerrainPreset.BuildingPlain;
     NativeViewerTerrainPreset? overview;
+    BuildingScene? previewScene;
+    BuildingSite previewSite;
     bool pending, scheduled, failed, disposed, hasReportedReady;
 
     sealed record GeometryState(BuildingScene? Main, BuildingScene? Underground, float Cut, bool Wire);
@@ -51,16 +53,17 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
         ReferenceEquals(frame.Model.Main?.Building, viewport.Scene?.Building) ? frames?.Bitmap : null;
     public WriteableBitmap? MapBitmap => presented is { Overview: true } frame && frame.Terrain == overview
         ? frames?.Bitmap : null;
+    public BuildingSite? MapSite => presented is { Overview: true } frame && frame.Terrain == overview && frame.Site.Size > 0
+        ? frame.Site : null;
     public BuildingSite CurrentSite => viewport.Site ?? new BuildingSite(new(0, siteElevation, 0), 0);
     public Matrix4x4? DisplayedProjection { get; private set; }
     public Vector3? DisplayedEye => presented is { Overview: false } frame
-        ? new Vector3(frame.Camera.X, frame.Camera.Y, frame.Camera.Z) - frame.Site.Origin : null;
+        ? new Vector3(frame.Camera.X, frame.Camera.Y, frame.Camera.Z) : null;
 
     public Ray? DisplayedPickRay(Vector2 uv)
     {
-        if (presented is not { Overview: false } frame || DisplayedEye is not { } eye) return null;
-        var localEye = frame.Camera with { X = eye.X, Y = eye.Y, Z = eye.Z };
-        return ViewportCamera.GamePickRay(localEye, uv, (float)frame.Pixels.Width / frame.Pixels.Height);
+        if (presented is not { Overview: false } frame) return null;
+        return ViewportCamera.GamePickRay(frame.Camera, uv, (float)frame.Pixels.Width / frame.Pixels.Height);
     }
 
     // Send the displayed ray, not a screen coordinate. The native camera may already
@@ -69,9 +72,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     {
         if (client == null || disposed || failed || presented is not { Overview: false, Underground: false } frame ||
             frame.Site != CurrentSite || frame.Terrain != nativeTerrain || overview != null) return null;
-        var origin = frame.Site.Origin;
-        var start = ray.Origin + origin;
-        var direction = ray.Direction;
+        var start = frame.Site.ToWorld(ray.Origin);
+        var direction = frame.Site.WorldDirection(ray.Direction);
         var reply = await client.SendAsync("pickBuildingTerrain", new
         {
             x = start.X, y = start.Y, z = start.Z, dx = direction.X, dy = direction.Y, dz = direction.Z, radius
@@ -79,39 +81,37 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
         if (!reply.GetProperty("hit").GetBoolean() || disposed || frame.Site != CurrentSite ||
             frame.Terrain != nativeTerrain || overview != null) return null;
         float Read(string key) => reply.GetProperty(key).GetSingle();
-        return (new Vector3(Read("x"), Read("y"), Read("z")) - origin, new Vector3(Read("nx"), Read("ny"), Read("nz")));
+        return (frame.Site.ToLocal(new(Read("x"), Read("y"), Read("z"))),
+            frame.Site.LocalDirection(new(Read("nx"), Read("ny"), Read("nz"))));
     }
 
     public void ShowSiteMap(NativeViewerTerrainPreset? preset)
     {
         viewport.CancelTerrainStroke();
         overview = preset;
+        previewScene = null;
+        previewSite = default;
         Invalidate();
     }
 
-    async Task<float> GroundAsync(float x, float z, CancellationToken token)
+    public void PreviewSite(BuildingScene? scene, BuildingSite site)
     {
-        if (Math.Max(Math.Abs(x), Math.Abs(z)) > BuildingSite.TerrainWidth / 2) return 0;
-        var reply = await client!.SendAsync("getTerrainHeight", new { x, z }, token);
-        return Math.Max(0, reply.GetProperty("y").GetSingle());
+        if (overview == null || previewScene == scene && previewSite == site) return;
+        previewScene = scene;
+        previewSite = site;
+        Invalidate();
     }
 
-    public async Task<BuildingSite> PickSiteAsync(Vector2 point, float size, CancellationToken token)
+    public async Task<(BuildingSite Site, bool HasLand)> PickSiteAsync(Vector2 point, float size, float yaw,
+        float heightOffset, CancellationToken token, bool projected = true)
     {
-        // The map camera is vertical but perspective. Intersect the cursor ray
-        // with the actual terrain instead of treating a ridge as sea level.
-        float low = 0, high = 256;
-        for (int i = 0; i < 14; i++)
+        var reply = await client!.SendAsync("getBuildingSite", new
         {
-            float y = (low + high) / 2;
-            var p = point * (1 - y / BuildingSite.CameraHeight);
-            float ground = await GroundAsync(p.X, p.Y, token);
-            if (Math.Abs(y - ground) < .01f) break;
-            if (y > ground) high = y;
-            else low = y;
-        }
-        var hit = point * (1 - (low + high) / (2 * BuildingSite.CameraHeight));
-        return new BuildingSite(new(hit.X, await GroundAsync(hit.X, hit.Y, token), hit.Y), size);
+            x = point.X, z = point.Y, size, yaw, projected
+        }, token);
+        float Read(string key) => reply.GetProperty(key).GetSingle();
+        var site = new BuildingSite(new(Read("x"), Read("y") + heightOffset, Read("z")), size, yaw, heightOffset);
+        return (site, reply.GetProperty("landSamples").GetInt32() > 0);
     }
 
     public void SetTerrain(NativeViewerTerrainPreset value)
@@ -141,7 +141,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
 
     bool CanDig(FrameState frame) => viewport.TerrainDigEnabled && !disposed && !failed &&
         !frame.Overview && overview == null && !frame.Underground && !viewport.ShowUnderground && frame.Terrain == terrain &&
-        frame.Pixels == ViewSize() && frame.Site == CurrentSite && frame.Camera == viewport.Camera.ToNativeCamera(frame.Site.Origin) &&
+        frame.Pixels == ViewSize() && frame.Site == CurrentSite && frame.Camera == viewport.Camera.ToNativeCamera(0) &&
         ReferenceEquals(frame.Model.Main?.Building, viewport.Scene?.Building);
 
     public bool QueueTerrainDab(Point position, float radius, float depth)
@@ -214,13 +214,13 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     FrameState ReadState(PixelSize pixels)
     {
         if (overview is { } preset)
-            return new FrameState(new(null, null, float.PositiveInfinity, false), false, false,
+            return new FrameState(new(previewScene, null, float.PositiveInfinity, false), false, false,
                 new(0, BuildingSite.CameraHeight, 0, 0, -MathF.PI / 2),
-                new PixelSize(2048, 2048), 12, season, preset, default, null, Bounds3.Empty, null, Overview: true);
+                new PixelSize(2048, 2048), 12, season, preset, previewSite, null, Bounds3.Empty, null, Overview: true);
         var geometry = new GeometryState(viewport.Scene, viewport.ShowUnderground ? viewport.UndergroundScene : null,
             viewport.CutHeight, viewport.Wireframe);
         var site = CurrentSite;
-        return new FrameState(geometry, viewport.ShowGrid, viewport.ShowUnderground, viewport.Camera.ToNativeCamera(site.Origin),
+        return new FrameState(geometry, viewport.ShowGrid, viewport.ShowUnderground, viewport.Camera.ToNativeCamera(0),
             pixels, hour, season, terrain, site, viewport.DisplayedOverlay,
             (viewport.VisibleScene?.ViewBounds ?? Bounds3.Empty).Union(viewport.RoutingBounds),
             geometry.Main == null || geometry.Wire || viewport.ShowUnderground ? null : viewport.LampPreview);
@@ -269,9 +269,10 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                 if (overview == null && terrainChanged && viewport.Site is { } previous)
                 {
                     var p = previous.Origin;
-                    p.Y = await GroundAsync(p.X, p.Z, token);
-                    if (terrain == nativeTerrain && viewport.Site == previous)
-                        viewport.UpdateSiteHeight(previous with { Origin = p });
+                    var adjusted = await PickSiteAsync(new(p.X, p.Z), previous.Size, previous.Yaw,
+                        previous.HeightOffset, token, projected: false);
+                    if (overview == null && terrain == nativeTerrain && viewport.Site == previous)
+                        viewport.UpdateSiteHeight(adjusted.Site);
                 }
                 if ((overview ?? terrain) != nativeTerrain) continue;
                 var state = ReadState(pixels);
@@ -283,9 +284,9 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                 {
                     if (frames == null || frames.Width != state.Pixels.Width || frames.Height != state.Pixels.Height)
                         await ResizeAsync(client, state.Pixels, token);
-                    if (loaded != state.Model || loadedOrigin != state.Site.Origin)
+                    if (loaded != state.Model || loadedSite != state.Site)
                     {
-                        try { await LoadModelAsync(client, state.Model, state.Site.Origin, token); }
+                        try { await LoadModelAsync(client, state.Model, state.Site, token); }
                         catch (Exception error) when (!token.IsCancellationRequested &&
                             error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                         {
@@ -304,7 +305,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                         await UpdateLampsAsync(client, state.Lamps, token);
                         checkLamps = state.Lamps != null && lampError == null;
                     }
-                    await surfaces.UpdateAsync(client, state.GuideBounds, state.Grid, state.Overlay, state.Site, token);
+                    await surfaces.UpdateAsync(client, state.GuideBounds, state.Grid, state.Overlay,
+                        state.Overview ? default : state.Site, token);
                     if (state.Underground != nativeUnderground)
                     {
                         await client.SetUndergroundAsync(state.Underground, token);
@@ -321,6 +323,14 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                         nativeSeason = state.Season;
                     }
                     var c = state.Camera;
+                    // Keep the frame and input rays local. Only the game renderer sees
+                    // the world transform. The map camera already uses world coordinates.
+                    if (!state.Overview)
+                    {
+                        var eye = state.Site.ToWorld(new(c.X, c.Y, c.Z));
+                        c = c with { X = eye.X, Y = eye.Y, Z = eye.Z,
+                            Yaw = MathF.IEEERemainder(c.Yaw + state.Site.Radians, MathF.Tau) };
+                    }
                     await client.SendAsync("setEditorCamera", new
                     {
                         x = c.X, y = c.Y, z = c.Z, yaw = c.Yaw, pitch = c.Pitch,
@@ -345,6 +355,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                                 lampError = "WorldLight · A fixture could not attach to this building.";
                         }
                     }
+                    if (disposed || token.IsCancellationRequested) return;
+                    frames.PresentFrame();
                     presented = state;
                     DisplayedProjection = state.Overview ? null : projection;
                     if (!hasReportedReady)
@@ -413,7 +425,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
         frames = next;
     }
 
-    async Task LoadModelAsync(NativeViewerClient ready, GeometryState geometry, Vector3 origin, CancellationToken token)
+    async Task LoadModelAsync(NativeViewerClient ready, GeometryState geometry, BuildingSite site, CancellationToken token)
     {
         // A transformed BuildingScene retains the LoadedBuilding owning the document.
         // A reopen or reimport gets a new owner, including for the same file path.
@@ -427,15 +439,19 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                     ? await Task.Run(() => next!.Stage(scene, geometry.Underground, geometry.Cut), token) : [];
             // Keep the exact current NMF (including an unsaved transform or cut) on a terrain
             // change. Only its world placement changes. Picking and camera orbit stay local.
-            var placed = models.Select(m => m with { Position = m.Position with
-                { X = m.Position.X + origin.X, Y = m.Position.Y + origin.Y, Z = m.Position.Z + origin.Z } });
+            var placed = models.Select(m =>
+            {
+                var p = site.ToWorld(new(m.Position.X, m.Position.Y, m.Position.Z));
+                return m with { Position = new(p.X, p.Y, p.Z),
+                    Rotation = m.Rotation with { Y = m.Rotation.Y + site.Radians } };
+            });
             await ready.ReplaceModelInstancesAsync(placed, token);
             next?.Commit(models);
             if (!reuse) staging?.Dispose();
             staging = next;
             loaded = geometry;
             localModels = models;
-            loadedOrigin = origin;
+            loadedSite = site;
             rejected = null;
         }
         catch

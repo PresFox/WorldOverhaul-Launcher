@@ -1,5 +1,18 @@
 # NativeViewer status
 
+## Building site sampling (19 December 2026)
+
+`getBuildingSite` resolves a cursor on the overhead map or accepts a world
+position. It returns the mean dry terrain height under the rotated grid
+and the number of land samples. Empty grids return sea level. The Building
+Editor applies the height offset and sends the model, camera and surfaces
+in the site's world pose.
+
+Built RelWithDebInfo, verified the installed gameDev executable against the
+build and restarted the standalone editor. No test suite or visual checks.
+The deployment helper left the previous viewer as a file ending in
+`73d151c8a5584ec5b768d791ba564710.old` after Windows denied cleanup.
+
 ## Terrain contact for building lights (19 December 2026)
 
 `pickBuildingTerrain` uses C3D terrain collisions to find a dry contact

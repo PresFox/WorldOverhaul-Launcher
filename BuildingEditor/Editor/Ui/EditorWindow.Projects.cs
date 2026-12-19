@@ -6,6 +6,7 @@ using WorldOverhaul.BuildingEditor.Objects;
 using WorldOverhaul.BuildingEditor.Roads;
 using WorldOverhaul.BuildingEditor.Sources;
 using WorldOverhaul.BuildingEditor.Viewport;
+using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.BuildingEditor.Ui;
 
@@ -143,24 +144,24 @@ public sealed partial class EditorWindow
     {
         if (_projectBusy || _browsing || IsClosed || _stoppingRenderer) return false;
         var state = BuildingEditorState.Read(EnvironmentFileFor(location));
+        NativeViewerTerrainPreset? chooseOn = null;
         if (state == null && Host.Viewport.UsesGameRenderer)
         {
             var maps = new StartBuildingWindow(_environment);
             await maps.ShowDialog(this);
             if (IsClosed || _stoppingRenderer || maps.Choice is not { } choice) return false;
-            var site = await ChooseSiteAsync(choice.Terrain, null);
-            if (site == null || IsClosed || _stoppingRenderer) return false;
-            state = BuildingEditorState.Create(choice.Terrain, site.Value);
+            chooseOn = choice.Terrain;
         }
-        return await OpenLocationAsync(location, state);
+        return await OpenLocationAsync(location, state, chooseOn);
     }
 
-    async Task<bool> OpenLocationAsync(BuildingLocation location, BuildingEditorState? state)
+    async Task<bool> OpenLocationAsync(BuildingLocation location, BuildingEditorState? state,
+        NativeViewerTerrainPreset? chooseOn = null)
     {
         FlushPendingText();
         if (HasChanges && !await (ConfirmDiscard?.Invoke() ?? ShowDiscardDialogAsync())) return false;
         if (IsClosed || _stoppingRenderer) return false;
-        return await LoadSceneAsync(location, state);
+        return await LoadSceneAsync(location, state, chooseOn);
     }
 
     public async void BeginLoad()
@@ -183,7 +184,8 @@ public sealed partial class EditorWindow
         return new(project, session, scene, graph, converts);
     }
 
-    async Task<bool> LoadSceneAsync(BuildingLocation source, BuildingEditorState? state)
+    async Task<bool> LoadSceneAsync(BuildingLocation source, BuildingEditorState? state,
+        NativeViewerTerrainPreset? chooseOn = null)
     {
         if (_projectBusy) return false;
         int generation = ++_loadGeneration;
@@ -200,6 +202,13 @@ public sealed partial class EditorWindow
                 return PrepareProject(next);
             });
             if (IsClosed || generation != _loadGeneration) return false;
+            if (chooseOn is { } terrain)
+            {
+                IsEnabled = true;
+                var site = await ChooseSiteAsync(terrain, null, ready.Scene, ready.Session.Document);
+                if (site == null || IsClosed || _stoppingRenderer || generation != _loadGeneration) return false;
+                state = BuildingEditorState.Create(terrain, site.Value);
+            }
             ActivateProject(ready, state);
             return true;
         }

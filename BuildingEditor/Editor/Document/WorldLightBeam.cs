@@ -17,10 +17,24 @@ internal sealed record WorldLightBeam
     public Vector3 Direction { get; }
     public Vector3 Up { get; }
     public float Reach { get; }
-    public Vector3 Scale { get; }
+    public Vector3 Scale { get; private init; }
     public float DiscDiameter { get; }
-    public Vector3? Aim { get; }
-    public Vector3? Tilt { get; }
+    public Vector3? Aim { get; private init; }
+    public Vector3? Tilt { get; private init; }
+
+    // Clip only the drawing and its grips. Authored strength and reach stay unchanged.
+    internal WorldLightBeam StopAt(float length)
+    {
+        if (Shape == WorldLightShape.Point || length >= Scale.Z || Scale.Z <= 0) return this;
+        Vector3? Limit(Vector3? grip, float limit) => grip is { } p && Vector3.Distance(Light, p) > limit
+            ? Light + Direction * limit : grip;
+        return this with
+        {
+            Scale = Scale * (length / Scale.Z),
+            Aim = Limit(Aim, length),
+            Tilt = Limit(Tilt, Aim == null ? length : length / 2),
+        };
+    }
 
     public static WorldLightBeam? Create(int index, WorldLightLamp lamp, WorldLightCatalogue catalogue, WorldLightEra era,
         WorldLightEra? placed = null)

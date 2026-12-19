@@ -11,7 +11,8 @@ namespace WorldOverhaul.BuildingEditor.Sources;
 
 /// <summary>Local preview settings and the metadata needed to list a marked building without opening its INI.</summary>
 internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
-    float OriginX, float OriginY, float OriginZ, float Size, WorldLightEra Era, NativeViewerSeason Season, float Hour)
+    float OriginX, float OriginY, float OriginZ, float Size, WorldLightEra Era, NativeViewerSeason Season, float Hour,
+    float Yaw = 0, float HeightOffset = 0)
 {
     // Keep the untranslated name ID so changing languages still works on a cache hit.
     sealed record Listing(string InternalName, int? NameId, string? LiteralName, string[] Types,
@@ -45,7 +46,7 @@ internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
         [property: JsonRequired] float X,
         [property: JsonRequired] float Y,
         [property: JsonRequired] float Z,
-        [property: JsonRequired] float Size);
+        [property: JsonRequired] float Size, float Yaw = 0, float HeightOffset = 0);
 
     sealed record SavedState(
         [property: JsonRequired] int Version,
@@ -64,17 +65,18 @@ internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false) },
     };
 
-    internal BuildingSite Site => new(new(OriginX, OriginY, OriginZ), Size);
+    internal BuildingSite Site => new(new(OriginX, OriginY, OriginZ), Size, Yaw, HeightOffset);
 
     internal static BuildingEditorState Create(NativeViewerTerrainPreset terrain, BuildingSite site) =>
         new(terrain, site.Origin.X, site.Origin.Y, site.Origin.Z, site.Size,
-            WorldLightEra.Default, NativeViewerSeason.Spring, 12);
+            WorldLightEra.Default, NativeViewerSeason.Spring, 12, site.Yaw, site.HeightOffset);
 
     bool Valid =>
         Terrain is NativeViewerTerrainPreset.BuildingPlain or NativeViewerTerrainPreset.BuildingCoast
             or NativeViewerTerrainPreset.BuildingMountains or NativeViewerTerrainPreset.BuildingBorder &&
         Math.Abs(OriginX) <= BuildingSite.MapWidth / 2 && Math.Abs(OriginZ) <= BuildingSite.MapWidth / 2 &&
-        OriginY is >= 0 and <= 256 && Size is >= 20 and <= 1000 && Hour is >= 0 and <= 24 &&
+        HeightOffset is >= -100 and <= 100 && Yaw is >= 0 and < 360 &&
+        OriginY is >= -100 and <= 356 && Size is >= 20 and <= 1000 && Hour is >= 0 and <= 24 &&
         Enum.IsDefined(Era) && Enum.IsDefined(Season);
 
     // An editor draft keeps its folder name on promotion to userbuildings. Workshop and WIP
@@ -121,7 +123,7 @@ internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
                 DateTimeStyles.None, out var clock)) hour = clock.Hour + clock.Minute / 60f;
             else return null;
             var state = new BuildingEditorState(saved.Map, site.X, site.Y, site.Z, site.Size,
-                saved.Era, saved.Season, hour)
+                saved.Era, saved.Season, hour, site.Yaw, site.HeightOffset)
             {
                 WorldOverhaulOnly = string.Equals(saved.WorldOverhaulOnly?.Trim(), "yes", StringComparison.OrdinalIgnoreCase),
                 Browser = saved.Browser,
@@ -142,7 +144,7 @@ internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
         {
             int minutes = (int)Math.Round(Hour * 60);
             string time = FormattableString.Invariant($"{minutes / 60:00}:{minutes % 60:00}");
-            var saved = new SavedState(1, Terrain, new SavedSite(OriginX, OriginY, OriginZ, Size), Era, Season, time,
+            var saved = new SavedState(1, Terrain, new SavedSite(OriginX, OriginY, OriginZ, Size, Yaw, HeightOffset), Era, Season, time,
                 WorldOverhaulOnly ? "yes" : "no", Browser);
             AtomicFile.Save(path, JsonSerializer.SerializeToUtf8Bytes(saved, Json), null);
             return true;

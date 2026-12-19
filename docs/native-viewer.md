@@ -27,6 +27,20 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 - **Building terrain and editing.** The plain, coast, mountain and border islands retain their heightmap edits for the viewer session. The helper supplies the building scene and camera. The Building Editor owns XML interpretation, component selection, undo and saving. It projects routing guides against the displayed frame so a click can select a bay or place a waypoint. [Building Editor routing](../BuildingEditor/README.md) · [Terrain presets](../NativeViewer/README.md#water-and-terrain-presets)
 - **Material comparison.** The same helper photographs a road at dawn, day, dusk and night. For an NMF and MTL pair, it takes ten daytime views and one right-side night view. A named road comparison produces twelve full-resolution PNGs, a contact sheet, per-frame metadata and the material and light reports. The reports distinguish the C3D readbacks from the calibrated luminance the road sheet uses for bloom. Keep the game root, graphics settings, material, camera and phase with comparison evidence. [Capture commands and metadata](../NativeViewer/README.md#generate-a-road-or-model-sheet)
 
+## Building site placement
+
+On a building map, `getBuildingSite` takes centre `x` and `z`, square grid
+`size` in metres and optional `yaw` in degrees. Positive yaw turns +X toward
+−Z. For a cursor on the Building Editor's overhead map, set `projected` to
+true and supply the ray's intersection with sea level. The viewer finds the
+terrain beneath that cursor first. Omit the flag for an existing world position.
+
+The reply gives the resolved `x`, `z`, mean dry height `y` and `landSamples`.
+The viewer samples equal-area cell centres at about one metre spacing, up to
+256 × 256 cells. Water and positions outside the heightfield contribute
+nothing. With no dry samples, `y` is zero. The editor applies the user's
+height offset after sampling and rotates the model about its authored origin.
+
 ## Fixture lighting
 
 On a building map, `pickBuildingTerrain` checks the current terrain, including
