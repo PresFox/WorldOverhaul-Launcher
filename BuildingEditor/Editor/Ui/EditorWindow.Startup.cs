@@ -20,6 +20,9 @@ public sealed partial class EditorWindow
     // The start and Escape menus share the same seven illustrations. Keep labels
     // and button states live, including when a screen reader announces a command.
     static readonly Dictionary<StartAction, Bitmap> StartArt = new();
+    static readonly IBrush StartHover = Brush.Parse("#F2CD7B");
+    static readonly IBrush StartPressed = Brush.Parse("#D9A54E");
+    static readonly IBrush StartGoldEdge = Brush.Parse("#89632D");
 
     static Image StartIllustration(StartAction action, bool enabled, double size)
     {
@@ -73,43 +76,62 @@ public sealed partial class EditorWindow
             Button ActionButton(StartAction action, string text, bool enabled = true, string? detail = null)
             {
                 void Choose() => dialog.Close(action);
-                var button = action == StartAction.Create
-                    ? EditorControls.PrimaryButton(text, Choose)
-                    : EditorControls.Button(text, Choose);
+                var button = EditorControls.DarkButton(text, Choose);
                 button.Name = "Start" + action;
                 button.IsEnabled = enabled;
                 button.HorizontalAlignment = HorizontalAlignment.Stretch;
                 button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                button.VerticalContentAlignment = VerticalAlignment.Center;
-                button.Padding = new Thickness(roomy ? 9 : 11, compact ? 3 : 5, 15, compact ? 3 : 5);
+                button.VerticalContentAlignment = VerticalAlignment.Stretch;
+                button.Padding = new Thickness(0);
                 button.CornerRadius = new CornerRadius(4);
+                button.BorderThickness = new Thickness(1, 1, 1, enabled ? 3 : 1);
+                button.BorderBrush = EditorTheme.Band;
                 button.MinHeight = roomy ? 72 : compact ? 48 : 60;
                 button.FocusAdorner = new FuncTemplate<Control>(() => new Border
                 {
                     Margin = new Thickness(-4), CornerRadius = new CornerRadius(6),
-                    BorderBrush = EditorTheme.InputFocus, BorderThickness = new Thickness(2),
+                    BorderBrush = EditorTheme.Dark, BorderThickness = new Thickness(2),
                     IsHitTestVisible = false,
                 });
-                // Keep the cream surface under disabled artwork. Only the contents fade.
+                // Keep every available action equal. Gold follows the pointer across the whole row.
+                button.Resources["ButtonBackgroundPointerOver"] = StartHover;
+                button.Resources["ButtonBorderBrushPointerOver"] = StartGoldEdge;
+                button.Resources["ButtonBackgroundPressed"] = StartPressed;
+                button.Resources["ButtonBorderBrushPressed"] = EditorTheme.TextMuted;
                 button.Resources["ButtonBackgroundDisabled"] = EditorTheme.Button;
                 button.Resources["ButtonBorderBrushDisabled"] = EditorTheme.ButtonBorder;
-                if (action == StartAction.Create)
-                    button.Resources["ButtonBackgroundPressed"] = Brush.Parse("#8B2F26");
                 if (enabled) button.Cursor = new Cursor(StandardCursorType.Hand);
                 AutomationProperties.SetName(button, text);
 
+                var artwork = new Border
+                {
+                    Width = iconSize + (roomy ? 18 : 20), CornerRadius = new CornerRadius(3, 0, 0, 3),
+                    Background = enabled ? EditorTheme.SectionBody : EditorTheme.Button,
+                    BorderBrush = enabled ? EditorTheme.Gold : EditorTheme.CardBorder,
+                    BorderThickness = new Thickness(0, 0, 1, 0),
+                    Child = StartIllustration(action, enabled, iconSize),
+                };
+                var label = new TextBlock
+                {
+                    Text = text, FontSize = compact ? 16 : 18,
+                    FontWeight = enabled ? FontWeight.SemiBold : FontWeight.Normal,
+                    Foreground = enabled ? EditorTheme.TabSelectedText : EditorTheme.TextMuted,
+                };
+                if (enabled)
+                {
+                    button.PropertyChanged += (_, e) =>
+                    {
+                        if (e.Property != Button.IsPressedProperty && e.Property != InputElement.IsPointerOverProperty) return;
+                        bool highlighted = button.IsPointerOver || button.IsPressed;
+                        label.Foreground = highlighted ? EditorTheme.TextStrong : EditorTheme.TabSelectedText;
+                        artwork.Background = highlighted ? EditorTheme.Row : EditorTheme.SectionBody;
+                    };
+                }
                 var labels = new StackPanel
                 {
                     VerticalAlignment = VerticalAlignment.Center,
-                    Opacity = enabled ? 1 : .55,
-                    Children =
-                    {
-                        new TextBlock
-                        {
-                            Text = text, FontSize = compact ? 16 : 18, FontWeight = FontWeight.Normal,
-                            Foreground = action == StartAction.Create ? EditorTheme.AccentText : EditorTheme.Text,
-                        },
-                    },
+                    Margin = new Thickness(0, 0, 8, 0),
+                    Children = { label },
                 };
                 if (detail != null)
                 {
@@ -123,8 +145,8 @@ public sealed partial class EditorWindow
                 Grid.SetColumn(labels, 1);
                 button.Content = new Grid
                 {
-                    ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = roomy ? 14 : 16,
-                    Children = { StartIllustration(action, enabled, iconSize), labels },
+                    ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 14,
+                    Children = { artwork, labels },
                 };
                 return button;
             }
