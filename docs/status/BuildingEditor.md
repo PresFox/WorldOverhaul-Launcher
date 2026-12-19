@@ -1,5 +1,17 @@
 # Building Editor status
 
+## Viewport guides by tab (2026-12-19)
+
+Buildings open in Building even when a routing file is present. Routing
+owns vehicle bays, route points and roads. Connections owns connection
+icons and paired rail links. WorldLight owns fixtures, light, beam guides
+and mount markers. Switching tabs cancels active placement and keeps
+hidden guides out of viewport picking, labels and keyboard edits.
+Save as keeps the current tab.
+
+Published Debug, installed in `gameDev/WorldOverhaul` and relaunched the
+standalone editor. No tests or visual walkthrough were run.
+
 ## Building browser index and WorldOverhaul filter (2026-12-19)
 
 The Open browser shares a session index between visits. Each source builds

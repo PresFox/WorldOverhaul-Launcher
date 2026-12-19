@@ -40,6 +40,7 @@ internal sealed partial class WorldLightPanel
 
     bool BeginPlacement(Point at)
     {
+        if (!PreviewActive) return false;
         if (_unplaced)
         {
             if (StartSlide(_blocks.Count, null, default)) MovePlacement(at, false);
@@ -56,7 +57,7 @@ internal sealed partial class WorldLightPanel
 
     bool StartSlide(int i, Point? press, Point offset)
     {
-        if (!Editable(i) || Fixture(i) is not { } fixture || _view.ShowUnderground ||
+        if (!PreviewActive || !Editable(i) || Fixture(i) is not { } fixture || _view.ShowUnderground ||
             _view.Wireframe || _view.ViewingRoutingGraph) return false;
         _slide = new(i, fixture, press, offset);
         return true;
@@ -65,7 +66,7 @@ internal sealed partial class WorldLightPanel
     // Only a supported release can change history. Invalid drops leave all prior drafts intact.
     void MovePlacement(Point? at, bool finish)
     {
-        if (_slide is not { } slide) return;
+        if (!PreviewActive || _slide is not { } slide) return;
         if (slide.Proposed == null && slide.Press is { } press && at is { } cursor)
         {
             var delta = cursor - press;
@@ -130,22 +131,33 @@ internal sealed partial class WorldLightPanel
         return Lamp(i);
     }
 
+    void ClearPreview()
+    {
+        _slide = null;
+        _beams.Cancel();
+        _beams.Show([], new HashSet<int>(), false, false);
+        _mount([]);
+        _view.SetLampPreview(null);
+    }
+
+    // The editor calls this immediately after changing workspace visibility.
     public void ShowMount()
     {
+        if (!PreviewActive) { ClearPreview(); return; }
         var markers = new List<(int, Vector3)>();
-        if (IsVisible && _source != null)
-            foreach (int i in _selected)
-                if (Displayed(i) is { } lamp) markers.Add((i + 1, lamp.Position));
+        foreach (int i in _selected)
+            if (Displayed(i) is { } lamp) markers.Add((i + 1, lamp.Position));
         _mount(markers);
     }
 
     void PreviewScene(IReadOnlyDictionary<int, Vector2>? turns = null)
     {
+        if (!PreviewActive) return;
         ShowMount();
         var lamps = new List<WorldLightLamp>();
         var beams = new List<WorldLightBeam>();
         var uncolored = new HashSet<int>();
-        int count = _source == null || _catalogue.Error != null ? 0 : _blocks.Count + (Adding ? 1 : 0);
+        int count = _catalogue.Error != null ? 0 : _blocks.Count + (Adding ? 1 : 0);
         string group = _selected.Count == 0 ? "" : Lamp(_selected[0]).Group;
         for (int i = 0; i < count && lamps.Count < WorldLightBlocks.MaximumLamps; ++i)
         {
@@ -163,7 +175,7 @@ internal sealed partial class WorldLightPanel
 
     void Aim(IReadOnlyDictionary<int, Vector2> turns, bool commit)
     {
-        if (!Writable || _session == null || _source != _session.Document || _unplaced) return;
+        if (!PreviewActive || !Writable || _session == null || _source != _session.Document || _unplaced) return;
         if (!commit) { PreviewScene(turns); return; }
         if (Pending)
         {

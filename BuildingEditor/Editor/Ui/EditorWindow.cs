@@ -747,11 +747,10 @@ public sealed partial class EditorWindow : Window
         _workspaceMode = mode;
         foreach (var (m, button) in _modeButtons) button.IsChecked = m == mode;
 
-        _toolState?.CancelTool();
+        _toolState?.SetWorkspace(mode);
         Host.Viewport.PickModelOnly = mode == WorkspaceMode.WorldLight;
         if (Host.Viewport.PickModelOnly) _digToggle.IsChecked = false;
         _digToggle.IsEnabled = !Host.Viewport.PickModelOnly && _undergroundToggle.IsChecked != true;
-        if (_toolState != null) _toolState.MeshMode = mode == WorkspaceMode.Mesh;
         if (mode != WorkspaceMode.Mesh) LeaveMeshMode();
 
         ShowModePanel(mode);
@@ -886,8 +885,6 @@ public sealed partial class EditorWindow : Window
         RefreshProblems();
         RefreshText();
         RefreshRoadsTab();
-        // Saved fixtures also belong in the normal building view. Refresh on
-        // load, raw INI edits, undo and redo, even with the lamp panel closed.
         _lights?.Refresh(_session);
         if (_workspaceMode == WorkspaceMode.Routing && _buildingGraph != null && _legacyRoutingPanel.IsVisible)
             RefreshLegacyRoutingPanel();

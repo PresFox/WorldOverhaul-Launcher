@@ -100,12 +100,15 @@ public sealed partial class ToolState : IViewportInputHandler
     bool _undergroundView;
     bool _connectUnderground;
     bool _showEffects = true;
+    WorkspaceMode _workspace;
 
-    public ToolState(EditorSession session, BuildingViewport viewport, ViewportOverlay overlay)
+    public ToolState(EditorSession session, BuildingViewport viewport, ViewportOverlay overlay,
+        WorkspaceMode workspace = WorkspaceMode.Building)
     {
         _session = session;
         _viewport = viewport;
         _overlay = overlay;
+        _workspace = workspace;
         _session.Changed += OnSessionChanged;
         Refresh();
     }
@@ -121,22 +124,22 @@ public sealed partial class ToolState : IViewportInputHandler
     public bool UndergroundView
     {
         get => _undergroundView;
-        set { if (_undergroundView == value) return; _undergroundView = value; Rebuild(); }
+        set { if (_undergroundView == value) return; _undergroundView = value; RefreshVisibility(); }
     }
 
     public bool ConnectUnderground
     {
         get => _connectUnderground;
-        set { if (_connectUnderground == value) return; _connectUnderground = value; Rebuild(); }
+        set { if (_connectUnderground == value) return; _connectUnderground = value; RefreshVisibility(); }
     }
 
-    /// <summary>Whether the particle preview (and later lights) shows. False hides markers whose
+    /// <summary>Whether the particle preview shows. False hides markers whose
     /// spatial style is "particle" from the overlay, the world labels and hit-testing; they stay in
     /// the Outline and Inspector. Default true.</summary>
     public bool ShowEffects
     {
         get => _showEffects;
-        set { if (_showEffects == value) return; _showEffects = value; Rebuild(); }
+        set { if (_showEffects == value) return; _showEffects = value; RefreshVisibility(); }
     }
 
     public float SnapStep { get; set; }
@@ -145,7 +148,14 @@ public sealed partial class ToolState : IViewportInputHandler
     /// <summary>Mesh mode: while true, a left press returns false so the viewport picks meshes
     /// (and orbits on empty space) instead of hit-testing spatial objects; the right press keeps
     /// its cancel behaviour.</summary>
-    public bool MeshMode { get; set; }
+    public bool MeshMode => _workspace == WorkspaceMode.Mesh;
+
+    internal void SetWorkspace(WorkspaceMode mode)
+    {
+        CancelTool();
+        _workspace = mode;
+        RefreshVisibility();
+    }
 
     /// <summary>The bounding box and axis-size labels drawn for the selected mesh, or null.</summary>
     public (Bounds3 Box, string[] Labels)? MeshHighlight { get; set; }
@@ -165,6 +175,7 @@ public sealed partial class ToolState : IViewportInputHandler
 
     public void ArmConnection(string type)
     {
+        if (_workspace != WorkspaceMode.Connections) return;
         LeaveRoadTool();
         _tool = ToolKind.PlaceConnection;
         _armedKey = type.ToUpperInvariant();
@@ -192,7 +203,7 @@ public sealed partial class ToolState : IViewportInputHandler
         string name = token.ToUpperInvariant();
         var spec = _session.Schema.Token(name);
         var spatial = spec != null ? SpatialSpec.From(spec.Spatial) : null;
-        if (spec == null || spatial == null) return;
+        if (spec == null || spatial == null || !MarkerInWorkspace(spec, spatial.Style)) return;
         LeaveRoadTool();
         _tool = ToolKind.PlaceMarker;
         _armedKey = name;
@@ -240,6 +251,12 @@ public sealed partial class ToolState : IViewportInputHandler
         _assemblies = AssemblyModel.Parse(document.Text.Texts);
         _markers = MarkerModel.MarkersFrom(document, bounds.IsEmpty ? null : bounds, AssemblyModel.BuiltInLines(_connections, _assemblies));
         DeriveRoads(document);
+        RefreshVisibility();
+    }
+
+    // Keep the text/outline selection, but never let the wheel or Delete act on a hidden guide.
+    void RefreshVisibility()
+    {
         var selected = _session.Selected;
         _selection = selected != null ? ResolveSelection(selected.Line) : null;
         Rebuild();
@@ -266,9 +283,10 @@ public sealed partial class ToolState : IViewportInputHandler
 
     SpatialSelection? ResolveSelection(int line)
     {
-        foreach (var r in _roads) if (r.Line == line) return new RoadSelection(r, null);
-        foreach (var m in _markers) if (m.Line == line) return new MarkerSelection(m, null);
-        foreach (var c in _connections) if (c.DirectiveLine == line) return new ConnectionSelection(c);
+        if (RoadsVisible)
+            foreach (var r in _roads) if (r.Line == line) return new RoadSelection(r, null);
+        foreach (var m in _markers) if (m.Line == line && MarkerVisible(m)) return new MarkerSelection(m, null);
+        foreach (var c in _connections) if (c.DirectiveLine == line && ConnectionVisible(c)) return new ConnectionSelection(c);
         foreach (var a in _assemblies)
             if (a.DirectiveLine == line || a.SecondDirectiveLine == line) return new AssemblySelection(a, null);
         return null;
@@ -288,10 +306,20 @@ public sealed partial class ToolState : IViewportInputHandler
     readonly HashSet<string> _missingIcons = new();
     readonly HashSet<string> _missingBays = new();
 
+    // Entry and detour points are filed under connections in the schema but belong to vehicle routes.
+    bool MarkerInWorkspace(TokenSpec spec, string style)
+    {
+        if (spec.Category == "stations" || style is "station" or "entry" or "detour")
+            return _workspace == WorkspaceMode.Routing;
+        return spec.Category != "connections" || _workspace == WorkspaceMode.Connections;
+    }
+
     bool MarkerVisible(Marker marker) =>
-        !UndergroundView && (ShowEffects || !string.Equals(marker.Style, "particle", StringComparison.OrdinalIgnoreCase));
+        !UndergroundView && MarkerInWorkspace(marker.Spec, marker.Style) &&
+        (ShowEffects || !string.Equals(marker.Style, "particle", StringComparison.OrdinalIgnoreCase));
 
     bool ConnectionVisible(Connection c) =>
+        _workspace == WorkspaceMode.Connections &&
         ConnectionModel.VisibleForMode(c, UndergroundView, ConnectUnderground, _viewport.UndergroundScene?.Bounds);
 
     Bounds3? PlacementBounds()
@@ -645,7 +673,7 @@ public sealed partial class ToolState : IViewportInputHandler
                 result.Add((marker.Points[1] + new Vector3(0f, 0.5f, 0f), "2 - turn point", true));
             }
         }
-        if (_session.Mode == EditorMode.WorldOverhaul && !_undergroundView)
+        if (RoadsVisible)
         {
             var currentRoad = SelectedRoad;
             foreach (var road in _roads)

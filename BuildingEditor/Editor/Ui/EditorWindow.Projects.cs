@@ -242,16 +242,18 @@ public sealed partial class EditorWindow
         _statusFolder.Text = LocationPath();
         ToolTip.SetTip(_statusFolder, _statusFolder.Text);
         if (savedCopy) SwitchEditorStateIdentity(_location);
-        else if (state != null)
+        else
         {
-            ApplyEditorState(_location, state);
-            Host.Viewport.Camera.Pitch = .85f;
+            if (state != null)
+            {
+                ApplyEditorState(_location, state);
+                Host.Viewport.Camera.Pitch = .85f;
+            }
             SetMode(WorkspaceMode.Building);
         }
         ShowLoadedModel(_session.Building, ready.Scene);
-        _toolState = new ToolState(_session, Host.Viewport, Host.Overlay);
+        _toolState = new ToolState(_session, Host.Viewport, Host.Overlay, _workspaceMode);
         _toolState.SnapStep = SnapStepSetting;
-        _toolState.MeshMode = _workspaceMode == WorkspaceMode.Mesh;
         _toolState.ShowEffects = _effectsToggle.IsChecked == true;
         SetUndergroundView(_undergroundToggle.IsChecked == true);
         _toolState.Changed += OnToolChanged;
@@ -263,12 +265,6 @@ public sealed partial class EditorWindow
         _modeButtons[WorkspaceMode.Routing].IsEnabled = true;
         if (_modeButtons.TryGetValue(WorkspaceMode.WorldLight, out var lightButton))
             lightButton.IsEnabled = true;
-        if (!savedCopy && (graph.HasLegacyFile || graph.Graph != null && _editorMode == EditorMode.WorldOverhaul))
-        {
-            SetMode(WorkspaceMode.Routing);
-            Host.Viewport.FitRoutingGraph();
-        }
-        if (graph.Error != null) _statusFolder.Text = $"{LocationPath()} — {graph.Error}";
         previous?.Dispose();
     }
 }

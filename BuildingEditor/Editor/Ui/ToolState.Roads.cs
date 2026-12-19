@@ -129,7 +129,7 @@ public sealed partial class ToolState
     /// handle instead of starting a sketch, and the current selection is kept.</summary>
     public void ArmRoadTool(RoadTool tool)
     {
-        if (_session.Mode != EditorMode.WorldOverhaul) return; // hidden in Native mode
+        if (!RoadsVisible) return;
         _tool = tool == RoadTool.Select ? ToolKind.Select : ToolKind.PlaceRoad;
         _roadTool = tool;
         _sketch = null; _snap = null; _cursor = null; _flash = null; _drag = null;
@@ -537,11 +537,13 @@ public sealed partial class ToolState
 
     // ---- drawing ------------------------------------------------------------------------
 
+    bool RoadsVisible => _workspace == WorkspaceMode.Routing && _session.Mode == EditorMode.WorldOverhaul && !UndergroundView;
+
     void AddRoads(OverlayBatch batch)
     {
         _roadScreenSegments.Clear();
         _roadScreenHandles.Clear();
-        if (_session.Mode != EditorMode.WorldOverhaul || _undergroundView) return;
+        if (!RoadsVisible) return;
         var current = SelectedRoad;
         foreach (var road in _roads) AddRoad(batch, road, ReferenceEquals(road, current), false);
         foreach (var edge in _graph.Edges) AddLaneEdge(batch, edge);
@@ -701,7 +703,7 @@ public sealed partial class ToolState
 
     SpatialSelection? HitTestRoad(Point logical)
     {
-        if (_session.Mode != EditorMode.WorldOverhaul) return null;
+        if (!RoadsVisible) return null;
         var pointer = Pointer(logical);
         foreach (var h in _roadScreenHandles)
         {

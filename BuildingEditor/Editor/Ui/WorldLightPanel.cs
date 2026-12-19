@@ -33,6 +33,8 @@ internal sealed partial class WorldLightPanel : Grid
     IReadOnlyList<WorldLightBlock> _blocks = [];
     bool _binding, _unplaced;
     public bool Pending => _drafts.Count > 0;
+    bool PreviewActive => IsVisible && _session is { Mode: EditorMode.WorldOverhaul } session &&
+        ReferenceEquals(_source, session.Document);
     bool Adding => _drafts.ContainsKey(_blocks.Count);
     bool Writable => _session is { IsWritable: true, Mode: EditorMode.WorldOverhaul } && _catalogue.Error == null;
     bool Editable(int i) => Writable && (i == _blocks.Count || _blocks[i] is { CanEdit: true, HasRequiredFields: true });
@@ -136,7 +138,7 @@ internal sealed partial class WorldLightPanel : Grid
         {
             if (_binding || _era.SelectedIndex < 0) return;
             PlacementChoices();
-            if (_session != null) Bind();
+            if (PreviewActive) Bind();
             PreviewEraChanged?.Invoke(Era);
         };
         _placed.SelectionChanged += (_, _) => { if (!_binding) Bind(); };
@@ -182,16 +184,13 @@ internal sealed partial class WorldLightPanel : Grid
         _blocks = [];
         _selected.Clear();
         _drafts.Clear();
-        _slide = null;
         _unplaced = false;
         // A simulated placement year belongs to this preview, never to the next building.
         _binding = true;
         _placed.SelectedIndex = 0;
         _binding = false;
-        _beams.Show([], new HashSet<int>(), false, false);
         IsEnabled = false;
-        _mount([]);
-        _view.SetLampPreview(null);
+        ClearPreview();
         ReleasePictures();
     }
 
@@ -208,8 +207,9 @@ internal sealed partial class WorldLightPanel : Grid
 
     public void Refresh(EditorSession? session, bool entering = false)
     {
-        if (session == null) return;
-        if (session.Mode != EditorMode.WorldOverhaul) { ClearBuilding(); return; }
+        if (session == null || session.Mode != EditorMode.WorldOverhaul) { ClearBuilding(); return; }
+        // Re-read the current document on entry. Edits in other workspaces need no light preview.
+        if (!IsVisible) return;
         bool opening = !ReferenceEquals(_session, session);
         if (entering || opening) _catalogue.ReloadSettings();
         if (!opening && ReferenceEquals(_source, session.Document))
@@ -301,7 +301,7 @@ internal sealed partial class WorldLightPanel : Grid
         var picker = new WorldLightModelPicker(_catalogue, Era, current);
         if (index == null) picker.Title = "Add light";
         var fixture = await picker.ShowDialog<WorldLightFixture?>(owner);
-        if (fixture == null || snapshot != _source) return;
+        if (fixture == null || snapshot != _source || !PreviewActive) return;
         if (index is int target) ChangeModel(target, fixture);
         else BeginNew(fixture);
     }
