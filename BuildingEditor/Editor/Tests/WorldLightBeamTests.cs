@@ -34,7 +34,8 @@ internal static class WorldLightBeamTests
         var old = WorldLightBeam.Create(5, new("test_spot", Vector3.Zero, 6000) { Turn = new(365, -40), Angle = new(80) },
             catalogue, WorldLightEra.Old) ?? throw new Exception("Missing catalogue beam.");
         Check.Equal(new Vector2(5, -10), old.Turn, "overlay follows the same era limits as the mounted model");
-        Check.Require(MathF.Abs(old.Reach - MathF.Sqrt(1500 / 0.3f - 1)) < 0.001f, "overlay uses era-limited strength");
+        double concentrated = 1500 / (2 * (1 - Math.Cos(Math.PI / 8)));
+        Check.Require(Math.Abs(old.Reach - Math.Sqrt(concentrated / 0.3 - 1)) < 0.001, "overlay concentrates the era-limited strength into the allowed cone");
         Check.Require(MathF.Abs(old.Scale.X / old.Scale.Z - MathF.Tan(MathF.PI / 8)) < 0.001f, "overlay uses era cone limit");
         Check.Require(WorldLightBeam.Create(6, new("missing", Vector3.Zero, 4000), catalogue, WorldLightEra.Old) == null,
             "an unknown fixture cannot place a beam");
@@ -43,13 +44,13 @@ internal static class WorldLightBeamTests
         CheckPose(down, new(0.042f, 10.174f, 0.072f), new(0.383f, -0.643f, 0.663f), new(3.533f, 3.533f, 20.039f),
             new(6.104f, 0, 10.573f), new(3.073f, 5.087f, 5.323f));
         var up = Service(4, new(0, 10, 16), new(0, -20));
-        CheckPose(up, new(0, 10.282f, 16.103f), new(0, 0.342f, 0.940f), new(20.360f, 20.360f, 115.466f),
+        CheckPose(up, new(0, 10.282f, 16.103f), new(0, 0.342f, 0.940f), new(35.265f, 35.265f, 199.9975f),
             new(0, 27.383f, 63.087f), new(0, 18.832f, 39.595f));
         var hanging = Service(5, new(0, 10, 8), new(30, -40), 180);
         CheckPose(hanging, new(-0.042f, 9.685f, 8.072f), new(-0.383f, -0.643f, 0.663f), new(3.364f, 3.364f, 19.076f),
             new(-5.813f, 0, 18.069f), new(-2.927f, 4.843f, 13.071f));
         CheckPose(Yard(6, new(5, 8, -2), 25), new(5.139f, 8.285f, -2), new(0.906f, -0.423f, 0),
-            new(99.616f, 47.518f, 91.282f), null, new(22.907f, 0, -2));
+            new(149.7915f, 71.4523f, 137.2586f), null, new(22.907f, 0, -2));
 
         var point = new WorldLightBeam(7, new("point", new(0, 3, 0), 7.8f), WorldLightShape.Point,
             new(WorldLightEra.Late, "", "", null, [], null, null, null, null)

@@ -14,6 +14,8 @@ namespace WorldOverhaul.BuildingEditor.Viewport;
 /// <summary>A single pick: the mesh under the cursor, the triangle, the hit point and its distance.</summary>
 public readonly record struct PickResult(SceneMeshData Mesh, int Triangle, Vector3 Point, float Distance);
 
+internal readonly record struct FixtureTurn(string Fixture, string Part, float Yaw);
+
 /// <summary>
 /// Shares the editor camera, hit testing and tools across viewport consumers. The building editor
 /// presents native C3D frames. Asset thumbnail consumers can attach the OpenGL surface.
@@ -85,10 +87,12 @@ public sealed partial class BuildingViewport : Grid
         SiteHeightChanged?.Invoke();
     }
     internal string? LampPreview { get; private set; }
-    internal void SetLampPreview(string? value)
+    internal IReadOnlyList<FixtureTurn>? LampTurns { get; private set; }
+    internal void SetLampPreview(string? value, IReadOnlyList<FixtureTurn>? turns = null)
     {
-        if (LampPreview == value) return;
+        if (LampPreview == value && LampTurns == turns) return;
         LampPreview = value;
+        LampTurns = turns;
         GameRenderer?.Invalidate();
     }
     internal bool UsesGameRenderer { get; }

@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <functional>
+#include <numbers>
 #include <queue>
 #include <stdexcept>
 
@@ -16,6 +17,7 @@ constexpr float cell_size = 16.0f;
 constexpr float near_plane = 0.1f;
 constexpr float end_brightness = 0.3f;
 constexpr float max_strength = 12000.0f;
+constexpr float reference_beam = 3.14159265f; // Solid angle of Core's 120-degree reference cone.
 constexpr float max_aperture = 10.0f;
 constexpr float texel_target = 0.025f;
 constexpr float pi = 3.14159265358979f;
@@ -115,6 +117,20 @@ Basis look_at(const Vec3& forward, const Vec3& up_reference) {
 struct Beam {
     float tan_x{1.0f}, tan_y{1.0f}, cos_outer{-1.0f}, cos_inner{-1.0f};
 };
+
+// Core light_math.cpp BeamStrength. Compute the solid angle in double precision
+// so narrow beams get the same gain as in the game.
+float beam_strength(const WorldLight& light) {
+    if (light.shape == WorldLightShape::Point) return light.strength;
+    constexpr double half_radians = std::numbers::pi / 360.0;
+    const double beam = light.shape == WorldLightShape::Spot
+        ? 2.0 * std::numbers::pi * (1.0 - std::cos(light.cone_angle * half_radians))
+        : 4.0 * std::asin(std::sin(light.horizontal_angle * half_radians) *
+                          std::sin(light.vertical_angle * half_radians));
+    if (!(beam > 0.0) || !std::isfinite(beam)) return light.strength;
+    const double gain = std::max(1.0, static_cast<double>(reference_beam) / beam);
+    return static_cast<float>(std::min(static_cast<double>(light.strength) * gain, static_cast<double>(max_strength)));
+}
 
 Beam beam_angles(const WorldLight& light) {
     if (light.shape == WorldLightShape::Spot) {
@@ -327,6 +343,8 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
         WorldLight light = checked_light(lights[index]);
         if (light.range > 0) // Core's migration for a legacy explicit reach.
             light.strength = std::min(max_strength, end_brightness * (light.range * light.range + 1));
+        // Concentrate the local copy once, before the reach cutoff and colour packing.
+        light.strength = beam_strength(light);
         if (light.strength <= end_brightness) continue;
         const float range = std::sqrt(light.strength / end_brightness - 1);
         const Beam beam = beam_angles(light);

@@ -1,5 +1,17 @@
 # NativeViewer status
 
+## Core beam strength (19 December 2026)
+
+NativeViewer uses Core contract 4 for brightness and reach, including
+the solid angle of spot and rectangular beams. Shader markers 3 and 4
+share the same layout and shader. Both work with the new calculation.
+The Building Editor uses setFixtureTurn to preview automatic rotation.
+
+Built RelWithDebInfo and verified the installed gameDev executable. The
+Building Editor opened the local 8647 Headquarters with two published
+lamps and no missing bindings using the existing contract 3 cache.
+Updated earlier contract and beam expectations. No tests or game launch.
+
 ## Building Editor night materials (19 December 2026)
 
 `replaceModelInstances` accepts `emissiveMaterial` and optional

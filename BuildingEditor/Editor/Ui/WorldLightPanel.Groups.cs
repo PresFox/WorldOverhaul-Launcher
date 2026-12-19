@@ -96,7 +96,6 @@ internal sealed partial class WorldLightPanel
         var groups = _selected.Select(i => Lamp(i).Group).Distinct().ToArray();
         _group.SelectedIndex = groups.Length == 1 && groups[0] != "" ? choices.IndexOf(groups[0]) : 0;
         _group.IsEnabled = _selected.Count > 0 && _selected.All(Editable);
-        _showBeams.IsEnabled = _selected.Count > 0;
     }
 
     void ShowActive()
@@ -114,6 +113,7 @@ internal sealed partial class WorldLightPanel
         if (_selected.Count == 0 || _selected[0] == index || !_selected.Remove(index)) return;
         _selected.Insert(0, index);
         _groundTurn = null;
+        StopRotation();
         // Rebind without ending the marker or beam gesture that activated this lamp.
         _binding = true;
         try { _error.IsVisible = false; BindActiveLight(); }

@@ -31,7 +31,7 @@ struct WorldLightFace {
     }
 };
 
-inline constexpr unsigned world_light_row_contract = 3;
+inline constexpr unsigned world_light_row_contract = 4;
 inline constexpr unsigned world_light_atlas_size = 4096;
 inline constexpr unsigned world_light_grid_cells = 128;
 inline constexpr unsigned world_light_grid_width = world_light_grid_cells * 2;

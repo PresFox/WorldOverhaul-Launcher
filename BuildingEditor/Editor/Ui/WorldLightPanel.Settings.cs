@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using WorldOverhaul.BuildingEditor.Document;
 
 namespace WorldOverhaul.BuildingEditor.Ui;
@@ -11,6 +13,47 @@ internal sealed partial class WorldLightPanel
 {
     LampSettings _settings = null!;
     bool _adjustingSettings;
+    readonly DispatcherTimer _rotationTimer = new() { Interval = TimeSpan.FromSeconds(1d / 30) };
+    readonly Dictionary<int, double> _rotationDegrees = [];
+    long _rotationTime;
+    Button _testRotation = null!;
+
+    void ToggleRotation()
+    {
+        if (_rotationTimer.IsEnabled) { StopRotation(); return; }
+        if (!PreviewActive || _placementIndex != null || _slide != null) return;
+        foreach (int i in ControlTargets())
+            if (Fixture(i)?.Mount == WorldLightMount.PanRotate) _rotationDegrees[i] = 0;
+        if (_rotationDegrees.Count == 0) return;
+        _rotationTime = Stopwatch.GetTimestamp();
+        _testRotation.Content = "Stop rotation";
+        _rotationTimer.Start();
+        PreviewScene();
+    }
+
+    void AdvanceRotation()
+    {
+        if (!_rotationTimer.IsEnabled) return;
+        if (!PreviewActive || !IsEffectivelyVisible) { StopRotation(); return; }
+        long now = Stopwatch.GetTimestamp();
+        double seconds = Stopwatch.GetElapsedTime(_rotationTime, now).TotalSeconds;
+        _rotationTime = now;
+        // Integrate signed rpm, so changing speed never jumps back to the starting angle.
+        foreach (int i in _rotationDegrees.Keys)
+            _rotationDegrees[i] = (_rotationDegrees[i] + Lamp(i).TurnsPerMinute * 6 * seconds) % 360;
+        PreviewScene();
+    }
+
+    void StopRotation(bool redraw = true)
+    {
+        if (!_rotationTimer.IsEnabled) return;
+        _rotationTimer.Stop();
+        _rotationDegrees.Clear();
+        _testRotation.Content = "Test rotation";
+        if (!redraw) return;
+        if (PreviewActive) { _settings.UpdateRotationButton(); PreviewScene(); }
+        else PublishFixtures();
+    }
 
     sealed class Setting : StackPanel
     {
@@ -49,6 +92,11 @@ internal sealed partial class WorldLightPanel
 
     Control BuildSettings()
     {
+        _testRotation = EditorControls.Button("Test rotation", ToggleRotation);
+        _testRotation.Name = "LampTestRotation";
+        _testRotation.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _testRotation.HorizontalContentAlignment = HorizontalAlignment.Center;
+        _rotationTimer.Tick += (_, _) => AdvanceRotation();
         _settings = new LampSettings(this) { IsVisible = false };
         // A whole slider gesture is one undo step. Keyboard changes and toggle
         // clicks can commit at once without waiting for a separate panel action.
@@ -157,7 +205,6 @@ internal sealed partial class WorldLightPanel
                     float cap = _panel._catalogue.Settings.MaximumStrength(fixture.Size, _panel.Placed);
                     return cap > 0 ? lamp with { Strength = cap * percent / 100f } : lamp;
                 });
-                if (!_panel._binding) ShowStrength();
             }, fitCaption: true);
             _spot = new(icons, "Spot", "Spot beam", "°", 5, 179, value =>
                 EditSelection((lamp, f) => f.Shape == WorldLightShape.Spot ? lamp with { Angle = new(value) } : lamp));
@@ -166,7 +213,7 @@ internal sealed partial class WorldLightPanel
             _rpm = new(icons, "Rpm", "Rotation", " rpm", -120, 120, value =>
                 EditSelection((lamp, f) => f.Mount == WorldLightMount.PanRotate ? lamp with { TurnsPerMinute = value } : lamp));
             _rpm.Slider.TickFrequency = _rpm.Slider.SmallChange = .5;
-            ToolTip.SetTip(_rpm, "Rotating fixtures turn in the game. The editor shows the starting angle.");
+            ToolTip.SetTip(_rpm, "Turns per minute. Negative speeds reverse the direction. Zero holds the head still.");
             ToolTip.SetTip(_noShadows, "Only terrain blocks this light.");
             _noShadows.IsCheckedChanged += (_, _) =>
             {
@@ -174,7 +221,19 @@ internal sealed partial class WorldLightPanel
             };
             Children.Add(Row("*,*", _spot, _strength));
             Children.Add(Row("*,*", _width, _height));
-            Children.Add(Row("*,*", _rpm, _noShadows));
+            Children.Add(Row("*,*", _rpm, panel._testRotation));
+            Children.Add(_noShadows);
+        }
+
+        public void UpdateRotationButton()
+        {
+            bool running = _panel._rotationTimer.IsEnabled;
+            bool hasSpeed = _members.Any(i => _panel.Fixture(i)?.Mount == WorldLightMount.PanRotate &&
+                _panel.Lamp(i).TurnsPerMinute != 0);
+            _panel._testRotation.IsEnabled = running || (_panel._placementIndex == null && hasSpeed);
+            ToolTip.SetTip(_panel._testRotation, running ? "Stop and restore the starting angle." :
+                _panel._placementIndex != null ? "Place the light first." :
+                hasSpeed ? "Preview this rotation without changing the saved aim." : "Choose a nonzero rotation speed first.");
         }
 
         public void ShowMembers(int[] members, string? title)
@@ -195,7 +254,9 @@ internal sealed partial class WorldLightPanel
             ShowStrength();
             var rotating = _members.Where(i => _panel.Fixture(i)!.Mount == WorldLightMount.PanRotate).ToArray();
             _rpm.IsVisible = rotating.Length > 0;
+            if (_rpm.Parent is Grid rotationRow) rotationRow.IsVisible = _rpm.IsVisible;
             if (_rpm.IsVisible) _rpm.Set(rotating.Average(i => _panel.Lamp(i).TurnsPerMinute), 120);
+            UpdateRotationButton();
             var spots = _members.Where(i => _panel.Fixture(i)!.Shape == WorldLightShape.Spot).ToArray();
             var floods = _members.Where(i => _panel.Fixture(i)!.Shape == WorldLightShape.Flood).ToArray();
             _spot.Label = floods.Length > 0 ? "Spot beam" : "Beam width";
@@ -206,8 +267,6 @@ internal sealed partial class WorldLightPanel
             Grid.SetColumn(_strength, spots.Length > 0 ? 1 : 0);
             Grid.SetColumnSpan(_strength, spots.Length > 0 ? 1 : 2);
             _strength.Margin = new Thickness(spots.Length > 0 ? 7 : 0, 0, 0, 0);
-            Grid.SetColumn(_noShadows, rotating.Length > 0 ? 1 : 0);
-            _noShadows.Margin = new Thickness(rotating.Length > 0 ? 7 : 0, 0, 0, 0);
             if (_width.Parent is Grid floodRow) floodRow.IsVisible = floods.Length > 0;
             var colors = _members.Select(i => _panel.Lamp(i).Color).ToArray();
             double red = Math.Round(colors.Average(c => c.R), MidpointRounding.AwayFromZero);
@@ -267,10 +326,13 @@ internal sealed partial class WorldLightPanel
             // Report the full reach even when the aiming guide ends at a nearby wall.
             var readings = _members.Select(i =>
             {
-                var size = _panel.Fixture(i)!.Size;
-                float effective = settings.EffectiveStrength(_panel.Lamp(i).Strength, size, _panel.Era, _panel.Placed);
-                float reach = MathF.Sqrt(Math.Max(0, effective / .3f - 1));
-                return (Reach: reach, Tip: $"#{i+1} · {effective:0.##} of {settings.MaximumStrength(size, _panel.Era):0.##} · Reach {reach:0.#} m");
+                var fixture = _panel.Fixture(i)!;
+                var lamp = _panel.Lamp(i);
+                var angle = WorldLightBeam.Opening(fixture.Shape, fixture.GetVariant(_panel.Era)!, lamp.Angle);
+                float effective = settings.EffectiveStrength(lamp.Strength, fixture.Size, _panel.Era, _panel.Placed);
+                float beam = WorldLightBeam.BeamStrength(effective, angle);
+                float reach = WorldLightBeam.LightReach(beam);
+                return (Reach: reach, Tip: $"#{i+1} · {effective:0.##} of {settings.MaximumStrength(fixture.Size, _panel.Era):0.##} · Beam {beam:0.##} · Reach {reach:0.#} m");
             }).ToArray();
             string near = readings.Min(r => r.Reach).ToString("0.#");
             string far = readings.Max(r => r.Reach).ToString("0.#");
@@ -303,6 +365,8 @@ internal sealed partial class WorldLightPanel
         {
             if (_panel._binding || !IsEnabled || !IsVisible || Parent == null) return;
             _panel.EditSettings(_members, change);
+            ShowStrength();
+            UpdateRotationButton();
         }
     }
 }

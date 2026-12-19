@@ -45,6 +45,33 @@ internal sealed record WorldLightBeam
         return new(index, lamp, fixture.Shape, variant, catalogue.Settings.EffectiveStrength(lamp.Strength, fixture.Size, era, placed ?? era));
     }
 
+    // Use the same full angles for the renderer, overlay and reach readout.
+    internal static WorldLightAngle? Opening(WorldLightShape shape, WorldLightVariant variant, WorldLightAngle? requested)
+    {
+        if (shape == WorldLightShape.Point || variant.HorizontalAngle is not float width) return null;
+        bool flood = shape == WorldLightShape.Flood;
+        if (flood != (requested?.Vertical != null)) requested = null;
+        static float Limit(float? value, float maximum) => value is > 0 ? Math.Min(value.Value, maximum) : maximum;
+        return new(Limit(requested?.Horizontal, width), flood && variant.VerticalAngle is float height
+            ? Limit(requested?.Vertical, height) : null);
+    }
+
+    // Core's BeamStrength, applied after era limits. Only NativeViewer applies
+    // this gain to the light sent to the shader. Here it sizes the guide.
+    internal static float BeamStrength(float strength, WorldLightAngle? opening)
+    {
+        if (opening is not { } angle) return strength;
+        const double halfRadians = Math.PI / 360;
+        double h = angle.Horizontal * halfRadians;
+        double solidAngle = angle.Vertical is float v
+            ? 4 * Math.Asin(Math.Sin(h) * Math.Sin(v * halfRadians))
+            : 2 * Math.PI * (1 - Math.Cos(h));
+        if (!(solidAngle > 0) || !double.IsFinite(solidAngle)) return strength;
+        return (float)Math.Min(WorldLightSettings.MaximumAuthoredStrength, strength * Math.Max(1, MathF.PI / solidAngle));
+    }
+
+    internal static float LightReach(float strength) => strength > .3f ? MathF.Sqrt(strength / .3f - 1f) : 0f;
+
     internal static Vector2 HeldTurn(WorldLightVariant variant, WorldLightLamp lamp)
     {
         // A nonzero swivel invalidates both operands of $TURN on a tilt-only mount.
@@ -75,7 +102,8 @@ internal sealed record WorldLightBeam
         Light = Vector3.Transform(emitter.Offset, pose) + lamp.Position;
         Direction = Vector3.TransformNormal(emitter.Direction ?? Vector3.UnitZ, pose);
         Up = Vector3.TransformNormal(emitter.Up ?? Vector3.UnitY, pose);
-        Reach = strength > 0.3f ? MathF.Sqrt(strength / 0.3f - 1f) : 0f;
+        var angle = Opening(shape, variant, lamp.Angle);
+        Reach = LightReach(BeamStrength(strength, angle));
         if (shape == WorldLightShape.Point)
         {
             Scale = new(1.2f);
@@ -83,13 +111,9 @@ internal sealed record WorldLightBeam
             return;
         }
 
-        static float Slope(float? angle, float? maximum) =>
-            MathF.Tan((angle is > 0f ? Math.Min(angle.Value, maximum ?? 0f) : maximum ?? 0f) * Radians / 2f);
         bool spot = shape == WorldLightShape.Spot;
-        var angle = lamp.Angle;
-        if (spot != (angle?.Vertical == null)) angle = null;
-        float across = Slope(angle?.Horizontal, variant.HorizontalAngle);
-        float upward = spot ? across : Slope(angle?.Vertical, variant.VerticalAngle);
+        float across = MathF.Tan((angle?.Horizontal ?? 0) * Radians / 2);
+        float upward = spot ? across : MathF.Tan((angle?.Vertical ?? 0) * Radians / 2);
         // End at the ground only if even the shallowest ray would pass through it.
         float side = Vector3.Cross(Up, Direction).Y;
         float spread = spot ? across * MathF.Sqrt(side * side + Up.Y * Up.Y)

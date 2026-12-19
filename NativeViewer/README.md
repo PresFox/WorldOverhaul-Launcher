@@ -420,8 +420,11 @@ leaves the previous list in place.
 
 Coordinates are world metres. Flat preview ground is at Y = 10. Use
 `colorSrgb` for integer RGB channels from 0 to 255 or `color` for linear RGB
-from 0 to 1. Strength runs from 0 to 12000. Core contract 3 lights reach
-`sqrt(strength / 0.3 - 1)` metres and go dark at or below 0.3. Omit `range`
+from 0 to 1. Strength runs from 0 to 12000. Core contract 4 concentrates
+spot and rectangular beams by `max(1, π / solidAngle)`, capped at 12000.
+Point lamps keep their strength. The resulting beam strength sets the colour
+and reach of `sqrt(beamStrength / 0.3 - 1)` metres. The light goes dark at
+or below 0.3 after concentration. Omit `range`
 for new lights. A legacy positive range of up to 200 metres sets the strength
 to `min(12000, 0.3 * (range² + 1))` on import.
 `night` follows the viewer clock's darkness. `always` also lights daytime
@@ -433,7 +436,8 @@ between 0 and 180, exclusive. For a finite lens, give a spot its
 `apertureHeight` in metres. The distance falloff starts at the lens.
 
 Set `"noShadows": true` on a lamp to skip shadow pictures. Terrain still blocks
-the beam when terrain blocking is enabled. The viewer requires Core contract 3.
+the beam when terrain blocking is enabled. The viewer accepts Core shader
+markers 3 and 4, which use the same shader and row layout.
 If `worldLights.rejectedShaders` lists older effects, run the game once with
 WorldOverhaul, load a map and restart the viewer.
 

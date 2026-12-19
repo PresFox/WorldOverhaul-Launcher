@@ -674,6 +674,7 @@ public sealed partial class EditorWindow : Window
     /// toggle keeps it checked.</summary>
     public void SetMode(WorkspaceMode mode)
     {
+        bool enteringLights = mode == WorkspaceMode.WorldLight && _workspaceMode != mode;
         if (mode == WorkspaceMode.WorldLight && (_lights == null || _editorMode != EditorMode.WorldOverhaul))
             return;
         if (_workspaceMode == WorkspaceMode.EditIni && mode != WorkspaceMode.EditIni)
@@ -703,7 +704,7 @@ public sealed partial class EditorWindow : Window
             case WorkspaceMode.Construction: ScrollOutlineToCategory("construction"); break;
             case WorkspaceMode.Storage: ScrollOutlineToCategory("storage"); break;
             case WorkspaceMode.Effects: ScrollOutlineToCategory("visualization"); break;
-            case WorkspaceMode.WorldLight: _lights!.Refresh(_session, entering: true); break;
+            case WorkspaceMode.WorldLight: _lights!.Refresh(_session, entering: enteringLights); break;
             case WorkspaceMode.Building: ScrollOutlineToTop(); break;
         }
     }

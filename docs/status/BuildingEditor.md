@@ -1,5 +1,21 @@
 # Building Editor status
 
+## WorldLight rotation preview and beam strength (2026-12-19)
+
+Entering WorldLight clears selection and enables beam view. Test rotation
+uses the active selection's signed speeds on full-swivel fixtures. It moves
+the yaw joints and beam guides without editing the saved aim. Stopping or
+leaving the panel restores the authored pose.
+
+The reach readout and guide use Core's concentrated beam strength after
+the fixture and era limits. The slider still edits a percentage. The editor
+sends the unboosted strength to NativeViewer, which applies the gain once.
+
+Published Debug and checked the installed gameDev editor and viewer against
+their builds. The local 8647 Headquarters displayed a C3D frame at midnight
+with two lamps and no missing bindings. Updated the existing expected beam
+dimensions. No test suite, interactive checks or game launch.
+
 ## WorldLight placement and duplication (2026-12-19)
 
 The last light touched owns the model preview and settings. Selected beams
@@ -14,8 +30,7 @@ a supported placement enters the document.
 Published Debug and checked the installed gameDev editor EXE and DLL against
 the build. Reopened the local 8647 Headquarters. The C3D frame at 24:00
 reported both lamps and no missing bindings. No interaction tests or game
-launch. The installed shader cache still declares contract 3. Core's new
-contract 4 beam scaling is separate viewer work.
+launch.
 
 ## Night windows and persistent WorldLight fixtures (2026-12-19)
 

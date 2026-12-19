@@ -120,6 +120,7 @@ internal sealed partial class WorldLightPanel
     bool RotateMount(float degrees)
     {
         if (!CanPlace || !Writable || _selected.Count == 0) return false;
+        if (_rotationTimer.IsEnabled) StopRotation();
         if (_slide is { Released: true } || Pending) return true;
         int i = _slide?.Index ?? _placementIndex ?? _selected[0];
         if (!Editable(i) || Fixture(i) is not { } fixture) return false;
@@ -206,6 +207,7 @@ internal sealed partial class WorldLightPanel
     bool StartSlide(int i, Point? press, Point offset)
     {
         if (!CanPlace || !Editable(i) || Fixture(i) is not { } fixture) return false;
+        if (_rotationTimer.IsEnabled) StopRotation();
         EndSlide();
         _slide = new(i, fixture, press, offset);
         return true;
@@ -352,6 +354,7 @@ internal sealed partial class WorldLightPanel
 
     void ClearGuides()
     {
+        StopRotation(redraw: false);
         EndSlide();
         _beams.Cancel();
         _beams.Show([], new HashSet<int>(), false, false);
@@ -386,28 +389,38 @@ internal sealed partial class WorldLightPanel
         if (!PreviewActive) return;
         ShowMount();
         var lamps = new List<WorldLightLamp>();
+        List<FixtureTurn>? joints = _rotationTimer.IsEnabled ? [] : null;
         var beams = new List<WorldLightBeam>();
         var uncolored = new HashSet<int>();
         int count = _catalogue.Error != null ? 0 : _blocks.Count + (Adding ? 1 : 0);
         var groups = _selected.Select(i => Lamp(i).Group).Where(name => name.Length > 0).ToHashSet();
         for (int i = 0; i < count && lamps.Count < WorldLightBlocks.MaximumLamps; ++i)
         {
-            if (Displayed(i) is not { } lamp) continue;
+            if (Displayed(i) is not { } lamp || Fixture(i)?.GetVariant(Era) is not { Emitter: not null } variant) continue;
             if (turns != null && turns.TryGetValue(i, out var turn)) lamp = lamp with { Turn = turn };
+            // The serialised fixture remains at its authored aim. Only the displayed
+            // guide and the matching live yaw joint get the temporary turn.
             lamps.Add(lamp);
+            if (joints != null && _rotationDegrees.TryGetValue(i, out var degrees))
+            {
+                var axis = variant.Parts.First(p => p.Motion?.Axis == WorldLightTurnAxis.Yaw);
+                float yaw = axis.Motion!.Limit.Hold(lamp.Turn.X + (float)degrees);
+                joints.Add(new(WorldLightPreview.FixtureId(lamps.Count), axis.Node, yaw));
+                lamp = lamp with { Turn = new(yaw, lamp.Turn.Y) };
+            }
             if (_showBeams.IsChecked != true || !(_selected.Contains(i) || groups.Contains(lamp.Group))) continue;
             if (WorldLightBeam.Create(i, lamp, _catalogue, Era, Placed) is not { } beam) continue;
             beams.Add(beam);
             if ((i == _blocks.Count || !_blocks[i].HasColor) && lamp.Color == WorldLightColor.White) uncolored.Add(i);
         }
-        _beams.Show(beams, uncolored, Writable && _placementIndex == null, turns != null);
-        PublishFixtures(lamps);
+        _beams.Show(beams, uncolored, Writable && _placementIndex == null && joints == null, turns != null);
+        PublishFixtures(lamps, joints);
     }
 
     BuildingSite? _fixtureSite;
     BuildingSite? SiteWithoutModel => _view.Scene is { Meshes.Count: 0 } ? _view.GameRenderer?.CurrentSite : null;
 
-    void PublishFixtures(IReadOnlyCollection<WorldLightLamp>? lamps = null)
+    void PublishFixtures(IReadOnlyCollection<WorldLightLamp>? lamps = null, IReadOnlyList<FixtureTurn>? joints = null)
     {
         if (!HasLightScene || _catalogue.Error != null)
         {
@@ -419,7 +432,7 @@ internal sealed partial class WorldLightPanel
             .Take(WorldLightBlocks.MaximumLamps).Select(b => b.Lamp).ToArray();
         _fixtureSite = SiteWithoutModel;
         _view.SetLampPreview(lamps.Count == 0 ? null :
-            WorldLightPreview.Serialize(_catalogue, lamps, Era, Placed, _fixtureSite));
+            WorldLightPreview.Serialize(_catalogue, lamps, Era, Placed, _fixtureSite), joints);
     }
 
     void Aim(IReadOnlyDictionary<int, Vector2> turns, bool commit)

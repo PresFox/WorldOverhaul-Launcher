@@ -13,6 +13,8 @@ internal static class WorldLightPreview
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    internal static string FixtureId(int number) => "lamp_" + number.ToString(CultureInfo.InvariantCulture);
+
     internal static string Serialize(WorldLightCatalogue catalogue, IEnumerable<WorldLightLamp> lamps, WorldLightEra era,
         WorldLightEra? placed = null, BuildingSite? siteWithoutModel = null)
     {
@@ -35,7 +37,7 @@ internal static class WorldLightPreview
 
             fixtures.Add(new
             {
-                id = "lamp_" + (fixtures.Count + 1).ToString(CultureInfo.InvariantCulture),
+                id = FixtureId(fixtures.Count + 1),
                 // A new site can have a lamp before its first building mesh is imported.
                 buildingId = siteWithoutModel == null ? "building" : null,
                 model = variant.ModelPath,
@@ -55,9 +57,7 @@ internal static class WorldLightPreview
     {
         bool spot = fixture.Shape == WorldLightShape.Spot;
         bool flood = fixture.Shape == WorldLightShape.Flood;
-        var angle = lamp.Angle;
-        // The component ignores the entire angle when its operand count does not match the shape.
-        if (spot && angle?.Vertical != null || flood && angle?.Vertical == null) angle = null;
+        var angle = WorldLightBeam.Opening(fixture.Shape, variant, lamp.Angle);
         return new
         {
             shape = spot ? "spot" : flood ? "rect" : "point",
@@ -65,9 +65,9 @@ internal static class WorldLightPreview
             position = Coordinates(emitter.Offset),
             direction = emitter.Direction is { } direction ? Coordinates(direction) : null,
             up = emitter.Up is { } up ? Coordinates(up) : null,
-            coneAngle = spot ? Beam(angle?.Horizontal, variant.HorizontalAngle) : null,
-            horizontalAngle = flood ? Beam(angle?.Horizontal, variant.HorizontalAngle) : null,
-            verticalAngle = flood ? Beam(angle?.Vertical, variant.VerticalAngle) : null,
+            coneAngle = spot ? angle?.Horizontal : null,
+            horizontalAngle = flood ? angle?.Horizontal : null,
+            verticalAngle = flood ? angle?.Vertical : null,
             apertureRadius = spot ? (float?)(Math.Min(emitter.ApertureWidth, emitter.ApertureHeight) / 2f) : null,
             apertureWidth = flood ? (float?)emitter.ApertureWidth : null,
             apertureHeight = flood ? (float?)emitter.ApertureHeight : null,
@@ -87,9 +87,6 @@ internal static class WorldLightPreview
         float pitch = mount == WorldLightMount.Pan && turn.X != 0f ? 0f : turn.Y;
         return new { pitch = motion.Limit.Hold(pitch) };
     }
-
-    private static float? Beam(float? authored, float? maximum) =>
-        authored is > 0f && maximum is { } widest ? Math.Min(authored.Value, widest) : maximum;
 
     private static object Coordinates(Vector3 vector) => new { x = vector.X, y = vector.Y, z = vector.Z };
 }

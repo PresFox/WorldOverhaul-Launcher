@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -41,6 +42,12 @@ WorldLight make_light(WorldLightShape shape, float range) {
     light.cone_angle = 90;
     light.horizontal_angle = 90;
     light.vertical_angle = 60;
+    // Keep the requested reach after Core concentrates the beam. These are the
+    // solid angles of the fixed 90° cone and 90° x 60° rectangle, divided by pi.
+    if (shape == WorldLightShape::Spot)
+        light.strength = static_cast<float>(light.strength * (2.0 - std::numbers::sqrt2));
+    if (shape == WorldLightShape::Rect)
+        light.strength = static_cast<float>(light.strength * 4.0 * std::asin(std::numbers::sqrt2 / 4.0) / std::numbers::pi);
     return light;
 }
 
@@ -120,8 +127,9 @@ void test_rows_and_projection() {
     const auto row = std::span(layout.rows).first(world_light_row_floats);
     check(row[0] == 2 && row[1] == 1 && row[2] == 4 && near(row[3], 20) && row[7] == 0,
         "incorrect spot position, strength-derived range or shape");
-    check(near(row[4], 0.00303527f * spot.strength) && near(row[5], 0.2158605f * spot.strength) &&
-        near(row[6], spot.strength), "incorrect sRGB transfer or strength scaling");
+    constexpr float beam_strength = 0.3f * (20 * 20 + 1);
+    check(near(row[4], 0.00303527f * beam_strength) && near(row[5], 0.2158605f * beam_strength) &&
+        near(row[6], beam_strength), "incorrect sRGB transfer or beam strength scaling");
     check(row[8] == 0 && row[9] == 1 && row[10] == 0, "spot direction was not normalized");
     check(row[12] == -1 && row[13] == 0 && row[14] == 0, "spot vertical look-at did not use world Z");
     check(row[16] == 0 && row[17] == 0 && row[18] == 1 && row[19] == 0.1f, "incorrect spot up or near plane");
@@ -187,6 +195,7 @@ void test_grid() {
     check(cell(layout, center + 1, center + 1).front() == 0, "range circle filled a diagonal corner");
 
     light.position = {8, -500, 8};
+    light.cone_angle = 130; // No gain or rounding at exact tangency.
     light.strength = 0.3f * (8 * 8 + 1);
     auto tangent = build_world_light_layout(std::array{light}, 0, 0);
     check(cell(tangent, center, center)[0] == 1 && cell(tangent, center, center)[1] == 0 &&
@@ -194,7 +203,7 @@ void test_grid() {
 }
 
 void test_lenses_and_reach() {
-    static_assert(world_light_row_contract == 3);
+    static_assert(world_light_row_contract == 4);
     auto spot = make_light(WorldLightShape::Spot, 1);
     spot.position = {1027, 0, 8};
     spot.aperture_radius = 4;
@@ -203,6 +212,7 @@ void test_lenses_and_reach() {
     rect.aperture_width = 2;
     rect.aperture_height = 4;
     auto dark = spot;
+    dark.cone_angle = 130; // Keep the zero-reach threshold exact.
     dark.strength = 0.3f;
     dark.always = true;
     const auto layout = build_world_light_layout(std::array{spot, rect, dark}, 0, 0);

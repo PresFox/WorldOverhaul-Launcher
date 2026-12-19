@@ -67,14 +67,21 @@ night rendering as XML scene buildings. Both paths appear in `getState`
 when supplied.
 
 The viewer checks `WO_WORLD_LIGHT_CONTRACT` in each composed Core shader.
-It requires contract 3. An unmarked effect uses contract 1.
-If the version differs or the declaration is invalid, the viewer reports the
+It accepts markers 3 and 4. Core changed how it computes light strength
+on the CPU in contract 4. The shader and row layout stayed the same.
+An unmarked effect uses contract 1.
+If the version is unsupported or the declaration is invalid, the viewer reports the
 effect and versions on standard error and draws that surface without world
 lights. Compatible surfaces keep their lighting. `worldLights.rowContract`
-reports the required version and `worldLights.rejectedShaders` lists rejected
+reports 4 and `worldLights.rejectedShaders` lists rejected
 effects. The Building Editor shows a warning when the list is nonempty.
 Run the game once with WorldOverhaul, load a map and reopen the editor to
 use the refreshed shaders. Only Core writes its cache.
+
+Supply strength before beam concentration. For a spot or rectangular beam
+the viewer multiplies strength by `max(1, π / solidAngle)`, capped at 12000.
+Both colour and reach use that result. The reference is a 120° cone.
+Point lights retain their input strength.
 
 Pass this JSON to `--world-lights` or send it with `command` set to
 `replaceWorldLights`. The example uses the late pan-and-tilt spotlight.

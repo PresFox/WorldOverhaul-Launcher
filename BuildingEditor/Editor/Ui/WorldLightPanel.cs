@@ -214,14 +214,18 @@ internal sealed partial class WorldLightPanel : Grid
         if (session == null || session.Mode != EditorMode.WorldOverhaul) { ClearBuilding(); return; }
         // The building owns the fixtures. Only their editing controls depend on the active tab.
         bool opening = !ReferenceEquals(_session, session);
-        if (entering || opening) _catalogue.ReloadSettings();
+        if (entering || opening)
+        {
+            _catalogue.ReloadSettings();
+            _selected.Clear();
+            _showBeams.IsChecked = true;
+        }
         if (!opening && ReferenceEquals(_source, session.Document))
         {
             if (entering) Bind();
             else if (IsVisible) ShowMount();
             return;
         }
-        if (opening) _selected.Clear();
         _session = session;
         _source = session.Document;
         IsEnabled = true;
@@ -251,11 +255,11 @@ internal sealed partial class WorldLightPanel : Grid
         _beforePlacement = null;
         _placementTwist = 0;
         _selected.RemoveAll(i => i >= _blocks.Count);
-        if (_selected.Count == 0 && _blocks.Count > 0) _selected.Add(0);
     }
 
     void Bind()
     {
+        StopRotation(redraw: false);
         EndSlide();
         _binding = true;
         try
@@ -367,6 +371,7 @@ internal sealed partial class WorldLightPanel : Grid
 
     void ReleasePictures()
     {
+        StopRotation(redraw: false);
         EndSlide();
         _model.Child = null;
         foreach (var picture in _pictures.Values) picture.Dispose();

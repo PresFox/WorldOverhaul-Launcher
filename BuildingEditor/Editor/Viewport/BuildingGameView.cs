@@ -47,7 +47,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     sealed record GeometryState(BuildingScene? Main, BuildingScene? Underground, float Cut, bool Wire);
     sealed record FrameState(GeometryState Model, bool Grid, bool Underground, NativeViewerCamera Camera,
         PixelSize Pixels, float Hour, NativeViewerSeason Season, NativeViewerTerrainPreset Terrain, BuildingSite Site,
-        OverlayBatch? Overlay, Bounds3 GuideBounds, string? Lamps, BuildingMapCamera? Map = null)
+        OverlayBatch? Overlay, Bounds3 GuideBounds, string? Lamps, BuildingMapCamera? Map = null,
+        IReadOnlyList<FixtureTurn>? Turns = null)
     {
         public bool Overview => Map.HasValue;
     }
@@ -238,10 +239,11 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
         var geometry = new GeometryState(viewport.Scene, viewport.ShowUnderground ? viewport.UndergroundScene : null,
             viewport.CutHeight, viewport.Wireframe);
         var site = CurrentSite;
+        var lamps = geometry.Main == null || geometry.Wire || viewport.ShowUnderground ? null : viewport.LampPreview;
         return new FrameState(geometry, viewport.ShowGrid, viewport.ShowUnderground, viewport.Camera.ToNativeCamera(0),
             pixels, hour, season, terrain, site, viewport.DisplayedOverlay,
             (viewport.VisibleScene?.ViewBounds ?? Bounds3.Empty).Union(viewport.RoutingBounds),
-            geometry.Main == null || geometry.Wire || viewport.ShowUnderground ? null : viewport.LampPreview);
+            lamps, Turns: lamps == null ? null : viewport.LampTurns);
     }
 
     async Task UpdateAsync()
@@ -325,10 +327,28 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                             continue;
                         }
                     }
-                    if (state.Lamps != submittedLamps)
+                    // Rotation tests move only yaw joints. Restore the authored
+                    // fixture set once at stop instead of reloading meshes every frame.
+                    bool replaceLamps = state.Lamps != submittedLamps || state.Turns == null && presented?.Turns != null;
+                    if (replaceLamps)
                     {
                         await UpdateLampsAsync(client, state.Lamps, token);
                         checkLamps = state.Lamps != null && lampError == null;
+                    }
+                    if (state.Turns != null && lampError == null && (replaceLamps || state.Turns != presented?.Turns))
+                    {
+                        try
+                        {
+                            foreach (var joint in state.Turns)
+                                await client.SendAsync("setFixtureTurn", new
+                                {
+                                    fixture = joint.Fixture, part = joint.Part, turn = new { yaw = joint.Yaw }
+                                }, token);
+                        }
+                        catch (IOException ex) when (!token.IsCancellationRequested)
+                        {
+                            lampError = "Cannot preview lamp rotation · " + ex.Message;
+                        }
                     }
                     await surfaces.UpdateAsync(client, state.GuideBounds, state.Grid, state.Overlay,
                         state.Overview ? default : state.Site, token);
