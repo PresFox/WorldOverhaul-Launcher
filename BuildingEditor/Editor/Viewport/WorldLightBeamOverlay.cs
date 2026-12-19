@@ -9,7 +9,7 @@ using WorldOverhaul.BuildingEditor.Ui;
 namespace WorldOverhaul.BuildingEditor.Viewport;
 
 /// <summary>Project worldLight's own NMF guides on the displayed frame, above the building.</summary>
-internal sealed class WorldLightBeamOverlay(string gameRoot)
+internal sealed partial class WorldLightBeamOverlay(string gameRoot)
 {
     static readonly Color DefaultBeam = Color.FromRgb(255, 214, 51);
     static readonly Color Limit = Color.FromRgb(232, 40, 28);
@@ -46,8 +46,10 @@ internal sealed class WorldLightBeamOverlay(string gameRoot)
             {
                 bool spot = beam.Shape == WorldLightShape.Spot;
                 var transform = Matrix4x4.CreateScale(beam.Scale) * Axes(beam, beam.Light);
-                Paint(beam.Index, spot ? "beam_cone" : "beam_pyramid", transform, color, 31);
-                Paint(beam.Index, spot ? "beam_cone_edges" : "beam_pyramid_edges", transform, color, 191);
+                string shape = spot ? "beam_cone" : "beam_pyramid";
+                if (DrawClipped(context, beam, shape, transform, projection, size, color)) continue;
+                Paint(beam.Index, shape, transform, color, 31);
+                Paint(beam.Index, shape + "_edges", transform, color, 191);
             }
         }
 

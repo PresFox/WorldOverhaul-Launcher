@@ -17,20 +17,21 @@ internal sealed record WorldLightBeam
     public Vector3 Direction { get; }
     public Vector3 Up { get; }
     public float Reach { get; }
-    public Vector3 Scale { get; private init; }
+    public Vector3 Scale { get; }
+    public float AxisLength { get; private init; }
     public float DiscDiameter { get; }
     public Vector3? Aim { get; private init; }
     public Vector3? Tilt { get; private init; }
 
-    // Clip only the drawing and its grips. Authored strength and reach stay unchanged.
-    internal WorldLightBeam StopAt(float length)
+    // Grips follow the central ray. The outer rays of the guide have their own limits.
+    internal WorldLightBeam LimitGrips(float length)
     {
         if (Shape == WorldLightShape.Point || length >= Scale.Z || Scale.Z <= 0) return this;
         Vector3? Limit(Vector3? grip, float limit) => grip is { } p && Vector3.Distance(Light, p) > limit
             ? Light + Direction * limit : grip;
         return this with
         {
-            Scale = Scale * (length / Scale.Z),
+            AxisLength = length,
             Aim = Limit(Aim, length),
             Tilt = Limit(Tilt, Aim == null ? length : length / 2),
         };
@@ -87,6 +88,7 @@ internal sealed record WorldLightBeam
             : across * MathF.Abs(side) + upward * MathF.Abs(Up.Y);
         float sinks = -(Direction.Y + spread);
         float length = sinks > 0 && Light.Y > 0 ? Math.Min(Reach, Light.Y / sinks) : Reach;
+        AxisLength = length;
         Scale = new Vector3(across, upward, 1f) * length;
 
         if (variant.Pitch == null) return;

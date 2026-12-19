@@ -92,6 +92,16 @@ internal sealed class EditorGuidePainter(DrawingContext drawing, Matrix4x4 proje
         if (LineEnds(ref a, ref b)) drawing.DrawLine(Pen(color), Pixel(a, size), Pixel(b, size));
     }
 
+    internal void Segment(StreamGeometryContext path, Vector3 from, Vector3 to)
+    {
+        var a = Clip(from, projection);
+        var b = Clip(to, projection);
+        if (!LineEnds(ref a, ref b)) return;
+        path.BeginFigure(Pixel(a, size), false);
+        path.LineTo(Pixel(b, size));
+        path.EndFigure(false);
+    }
+
     internal StreamGeometry WireEdges(BuildingScene scene, float cut)
     {
         var geometry = new StreamGeometry();
@@ -157,7 +167,7 @@ internal sealed class EditorGuidePainter(DrawingContext drawing, Matrix4x4 proje
         return count;
     }
 
-    bool Polygon(StreamGeometryContext path, ReadOnlySpan<Vector3> world)
+    internal bool Polygon(StreamGeometryContext path, ReadOnlySpan<Vector3> world)
     {
         Span<Point> screen = stackalloc Point[world.Length + 2];
         int count = ProjectPolygon(world, projection, size, screen);

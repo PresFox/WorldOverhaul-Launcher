@@ -118,6 +118,9 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     public async Task<(BuildingSite Site, bool HasLand)> PickSiteAsync(Vector2 point, float size, float yaw,
         float heightOffset, CancellationToken token, BuildingMapCamera? projection = null)
     {
+        // Zoom samples a single point with size zero.
+        if (!float.IsFinite(size) || size is < 0 or > BuildingSite.MaximumSize)
+            throw new ArgumentOutOfRangeException(nameof(size));
         var camera = projection ?? BuildingMapCamera.Full;
         var reply = await client!.SendAsync("getBuildingSite", new
         {
@@ -281,13 +284,20 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                     await client.ResetTerrainEditsAsync(token);
                     terrainChanged = true;
                 }
-                if (overview == null && terrainChanged && viewport.Site is { } previous)
+                if (overview == null && viewport.Site is { } previous)
                 {
-                    var p = previous.Origin;
-                    var adjusted = await PickSiteAsync(new(p.X, p.Z), previous.Size, previous.Yaw,
-                        previous.HeightOffset, token);
-                    if (overview == null && terrain == nativeTerrain && viewport.Site == previous)
-                        viewport.UpdateSiteHeight(adjusted.Site);
+                    // Reopened sites and model imports can outgrow the previous grid.
+                    // Preserve a larger user selection and sample only when the area changes.
+                    var scene = viewport.Scene;
+                    float size = Math.Clamp(previous.Size, BuildingSite.MinimumSize(scene), BuildingSite.MaximumSize);
+                    if (terrainChanged || size != previous.Size)
+                    {
+                        var p = previous.Origin;
+                        var adjusted = await PickSiteAsync(new(p.X, p.Z), size, previous.Yaw,
+                            previous.HeightOffset, token);
+                        if (overview == null && terrain == nativeTerrain && viewport.Site == previous && viewport.Scene == scene)
+                            viewport.UpdateSiteHeight(adjusted.Site);
+                    }
                 }
                 if ((overview ?? terrain) != nativeTerrain) continue;
                 var state = ReadState(pixels);

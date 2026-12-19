@@ -19,13 +19,17 @@ internal sealed partial class WorldLightPanel
         readonly TextBlock _caption = Heading("");
         readonly string _unit;
         public Setting(WorldLightIcons icons, string key, string label, string unit, int minimum, int maximum,
-            Action<float> changed)
+            Action<float> changed, bool fitCaption = false)
         {
             Label = label;
             _unit = unit;
             Slider = new WorldLightSlider(icons) { Name = "Lamp" + key, Maximum = maximum, Minimum = minimum };
             Avalonia.Automation.AutomationProperties.SetName(Slider, label);
-            Children.Add(_caption);
+            Children.Add(fitCaption ? new Viewbox
+            {
+                Child = _caption, StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Left,
+            } : _caption);
             Children.Add(Slider);
             Slider.ValueChanged += (_, _) =>
             {
@@ -34,7 +38,7 @@ internal sealed partial class WorldLightPanel
             };
             UpdateLabel();
         }
-        void UpdateLabel() => _caption.Text = $"{Label} · {Slider.Value:0.#}{_unit}";
+        public void UpdateLabel(string detail = "") => _caption.Text = $"{Label} · {Slider.Value:0.#}{_unit}{detail}";
         public void Set(double value, double maximum)
         {
             Slider.Maximum = maximum;
@@ -156,7 +160,7 @@ internal sealed partial class WorldLightPanel
                     return cap > 0 ? lamp with { Strength = cap * percent / 100f } : lamp;
                 });
                 if (!_panel._binding) ShowStrength();
-            });
+            }, fitCaption: true);
             _spot = new(icons, "Spot" + suffix, "Spot beam", "°", 5, 179, value =>
                 EditSelection((lamp, f) => f.Shape == WorldLightShape.Spot ? lamp with { Angle = new(value) } : lamp));
             _width = new(icons, "Horizontal" + suffix, "Beam width", "°", 5, 179, value => ChangeFlood(value, false));
@@ -262,13 +266,18 @@ internal sealed partial class WorldLightPanel
         void ShowStrength()
         {
             var settings = _panel._catalogue.Settings;
-            ToolTip.SetTip(_strength, string.Join("\n", _members.Select(i =>
+            // Report the full reach even when the aiming guide ends at a nearby wall.
+            var readings = _members.Select(i =>
             {
                 var size = _panel.Fixture(i)!.Size;
                 float effective = settings.EffectiveStrength(_panel.Lamp(i).Strength, size, _panel.Era, _panel.Placed);
                 float reach = MathF.Sqrt(Math.Max(0, effective / .3f - 1));
-                return $"#{i+1} · {effective:0.##} of {settings.MaximumStrength(size, _panel.Era):0.##} · Reach {reach:0.#} m";
-            })));
+                return (Reach: reach, Tip: $"#{i+1} · {effective:0.##} of {settings.MaximumStrength(size, _panel.Era):0.##} · Reach {reach:0.#} m");
+            }).ToArray();
+            string near = readings.Min(r => r.Reach).ToString("0.#");
+            string far = readings.Max(r => r.Reach).ToString("0.#");
+            _strength.UpdateLabel(near == far ? $" · {near} m" : $" · {near}–{far} m");
+            ToolTip.SetTip(_strength, string.Join("\n", readings.Select(r => r.Tip)));
         }
 
         // Same hue and white ramps as worldLight's lamp_controls.cpp. Intensity is independent.

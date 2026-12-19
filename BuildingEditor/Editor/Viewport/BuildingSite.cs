@@ -17,6 +17,19 @@ internal readonly record struct BuildingSite(Vector3 Origin, float Size, float Y
 
     // The full sea is 4 km wide. Only the inner 2 km has a native heightfield.
     public const float MapWidth = 4000, TerrainWidth = 2000, CameraHeight = 1600;
+    public const float MaximumSize = MapWidth;
+
+    public static float MinimumSize(BuildingScene? scene)
+    {
+        if (scene == null || scene.Bounds.IsEmpty) return 20;
+        // The grid rotates with the building. In local space its half-width must
+        // cover both the longest footprint dimension and any off-centre origin.
+        var bounds = scene.Bounds;
+        float span = Math.Max(bounds.Extent.X, bounds.Extent.Z);
+        float reach = Math.Max(Math.Max(-bounds.Min.X, bounds.Max.X), Math.Max(-bounds.Min.Z, bounds.Max.Z));
+        float half = Math.Max(span, reach);
+        return float.IsNaN(half) ? 20 : Math.Clamp(MathF.Ceiling(half / 10) * 20, 20, MaximumSize);
+    }
 }
 
 /// <summary>Square overhead view. Width is the visible span in metres at sea level.</summary>

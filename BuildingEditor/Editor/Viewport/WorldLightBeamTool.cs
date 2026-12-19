@@ -112,9 +112,12 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         if (_scene != _view.Scene) { _obstacles = null; _scene = _view.Scene; }
         _cut = _view.CutHeight;
         Beams = _full;
-        if (_full.Count == 0 || _scene == null) return;
-        var index = _obstacles ??= new WorldLightObstacles(_scene);
-        Beams = _full.Select(beam => beam.StopAt(index.BeamLength(beam, _cut))).ToArray();
+        if (_scene != null && _full.Any(b => b.Shape != WorldLightShape.Point && !b.Lamp.NoShadows))
+            _obstacles ??= new WorldLightObstacles(_scene);
+        _overlay.SetObstacles(_obstacles, _cut);
+        if (_obstacles is not { } index || _full.Count == 0) return;
+        Beams = _full.Select(beam => beam.Shape == WorldLightShape.Point || beam.Lamp.NoShadows ? beam :
+            beam.LimitGrips(beam.Scale.Z * index.VisibleFraction(beam.Light, beam.Direction * beam.Scale.Z, _cut))).ToArray();
     }
 
     internal void Draw(DrawingContext context)
@@ -245,7 +248,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         }
         _update(_turns, false);
         var current = Beams.FirstOrDefault(b => b.Index == beam.Index) ?? beam;
-        _held = current.Light + current.Direction * Math.Min(metres, current.Scale.Z);
+        _held = current.Light + current.Direction * Math.Min(metres, current.AxisLength);
         _view.RefreshBeams();
         return true;
     }

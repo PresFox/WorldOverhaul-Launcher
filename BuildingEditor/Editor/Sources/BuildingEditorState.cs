@@ -76,7 +76,7 @@ internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
             or NativeViewerTerrainPreset.BuildingMountains or NativeViewerTerrainPreset.BuildingBorder &&
         Math.Abs(OriginX) <= BuildingSite.MapWidth / 2 && Math.Abs(OriginZ) <= BuildingSite.MapWidth / 2 &&
         HeightOffset is >= -100 and <= 100 && Yaw is >= 0 and < 360 &&
-        OriginY is >= -100 and <= 356 && Size is >= 20 and <= 1000 && Hour is >= 0 and <= 24 &&
+        OriginY is >= -100 and <= 356 && Size is >= 20 and <= BuildingSite.MaximumSize && Hour is >= 0 and <= 24 &&
         Enum.IsDefined(Era) && Enum.IsDefined(Season);
 
     // An editor draft keeps its folder name on promotion to userbuildings. Workshop and WIP

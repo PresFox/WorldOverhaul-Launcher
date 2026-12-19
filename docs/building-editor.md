@@ -6,12 +6,15 @@ Start the editor with `gameDev/WorldOverhaul/buildingEditor.exe`. The launcher c
 
 Press **Esc** for the menu. Choose **Create new building** or **Open building**. When the building has no saved editor state, choose a map and place the site. The centre of the site anchors the model's original (0, 0, 0), preserving any offset in the model.
 
-An existing model follows the pointer on the overhead map. Use the wheel to zoom toward the terrain under the pointer. The camera moves closer and renders a fresh view at each zoom level. Click to lock the location, or click elsewhere to move it. Press **Enter** with the map focused or choose **Place building** to confirm. A new empty site still takes one click.
+The model follows the pointer on the overhead map. Use the wheel to zoom toward the terrain under the pointer. The camera moves closer and renders a fresh view at each zoom level. **Click once to place the building** or set the centre of an empty site. You can move it later under **Terrain → Building site**. When moving a site, **Use current location** keeps the original centre and applies your adjustments there.
+
+The band across the top of the map shows the placement controls. The square grid starts at least twice as wide as the longer side of the building footprint, rounded up to 20 m. Off-centre models get enough room for the authored offset. The grid can grow to the full 4 km width of the map. A new empty site starts at 100 m.
 
 | Site control | Action |
 |---|---|
 | **R** | Turn 90° |
 | **Ctrl + wheel** | Turn 5° per step, or 1° with **Shift** |
+| **Alt + wheel** | Enlarge or shrink the grid by 20 m, down to the building minimum |
 | **↶ / ↷** buttons | Turn 15° |
 | **Q / E** or **Page Down / Page Up** | Lower or raise by 1 m, or 0.1 m with **Shift** |
 
@@ -57,7 +60,9 @@ The editor rereads `WorldOverhaul/config/worldlight/settings.ini` when you open 
 
 ### Aim a beam
 
-**Show beam handles** starts on. A spotlight shows a cone, a floodlight a pyramid and a point light a ball and a ground disc. The guides use the preview era’s reach, angles and fixture joints. The spot and flood guides end at the first contact anywhere across the beam with the visible building mesh. This shortens the whole guide and its handles, leaving the actual light settings intact. The guides remain visible in daylight. A lamp without a colour uses yellow for the guide. Click the four-arrow button to hide the guides.
+**Show beam handles** starts on. A spotlight shows a cone, a floodlight a pyramid and a point light a ball and a ground disc. The guides use the preview era’s reach, angles and fixture joints. **Strength** shows the unobstructed reach in metres beside the percentage. On a group it shows the range of reaches. When part of a beam hits the building, the blocked sections stop there while the clear sections can extend farther. Handles follow the central ray. **No shadows** allows the guide to pass through the building.
+
+The aiming guide is visible even in daylight. A night-only fixture illuminates surfaces after dark and needs compatible Core shaders. A lamp without a colour uses yellow for the guide. Click the four-arrow button to hide the guides.
 
 Drag the four-way orange handle on a spotlight to aim it across a level plane. Drag its middle handle to tilt it up or down, including above the horizon. A floodlight has only the tilt handle. A fixed point lamp has none. A handle turns white under the pointer. Red indicates that a fixture has reached its limit. The other lamps can keep moving.
 

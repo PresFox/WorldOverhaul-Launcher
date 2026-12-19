@@ -1,5 +1,22 @@
 # Building Editor status
 
+## One-click placement and beam reach (2026-12-19)
+
+Click the map to place the building. A shortcut strip across the top shows
+the keys for rotation, height, zoom and grid size. Alt + wheel resizes the
+grid in 20 m steps. Its minimum accounts for twice the longer footprint
+dimension and the offset of the model from its origin.
+
+The Strength control shows unobstructed reach in metres. A wall clips
+only the rays it intercepts, so the open part of the guide can grow as
+strength increases. Very thin obstacles can fall between perimeter samples.
+
+Published Debug, verified the installed gameDev editor executable and DLL
+against the build and restarted with only the game root for normal menu
+startup. Skipped tests and a visual walkthrough. The installed Core shader
+cache still declares contract 2. The viewer requires contract 3 for actual
+illumination. The editor draws the guides independently.
+
 ## Native zoom and placement shortcuts (2026-12-19)
 
 The site picker moves the overhead camera and changes its field of view.

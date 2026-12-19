@@ -13,6 +13,46 @@ namespace WorldOverhaul.BuildingEditor.Ui;
 
 public sealed partial class EditorWindow
 {
+    static Border SiteShortcuts()
+    {
+        static Control Shortcut(string keys, string action) => new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 7, Margin = new Thickness(9, 3),
+            Children =
+            {
+                new Border
+                {
+                    Background = EditorTheme.Panel, CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(8, 3), MinWidth = 28,
+                    Child = new TextBlock
+                    {
+                        Text = keys, TextAlignment = TextAlignment.Center, FontSize = 13,
+                        Foreground = EditorTheme.TextStrong, FontWeight = FontWeight.Bold,
+                    },
+                },
+                new TextBlock
+                {
+                    Text = action, FontSize = 14, FontWeight = FontWeight.SemiBold,
+                    Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
+                },
+            },
+        };
+        var band = OverlayTheme.GlassPanel("SiteShortcuts", new WrapPanel
+        {
+            Children =
+            {
+                Shortcut("R", "Rotate 90°"), Shortcut("Ctrl + wheel", "Rotate 5°"),
+                Shortcut("Alt + wheel", "Grid size"), Shortcut("Q / E", "Lower / raise"),
+                Shortcut("Wheel", "Zoom"),
+            },
+        });
+        band.HorizontalAlignment = HorizontalAlignment.Center;
+        band.VerticalAlignment = VerticalAlignment.Top;
+        band.Margin = new Thickness(12);
+        band.IsHitTestVisible = false;
+        return band;
+    }
+
     async void ChangeBuildingSite()
     {
         var viewport = Host.Viewport;
@@ -108,17 +148,13 @@ public sealed partial class EditorWindow
         var legend = EditorControls.Label(requirements?.Hint ?? "");
         legend.FontSize = 14;
         legend.IsVisible = legend.Text?.Length > 0;
-        var keys = EditorControls.Caption("Wheel to zoom. Ctrl + wheel turns by 5°. Hold Shift for 1° turns or 0.1 m height steps.");
+        var keys = EditorControls.Caption("Hold Shift for 1° turns or 0.1 m height steps.");
         keys.FontSize = 13;
-        var place = EditorControls.PrimaryButton(scene is { Meshes.Count: > 0 } ? "Place building" : "Apply site", map.Place);
-        place.Name = "PlaceBuildingSite";
-        place.IsVisible = !map.ClickToPlace;
-        var move = EditorControls.Button("Follow cursor", map.FollowCursor);
-        move.IsVisible = !map.ClickToPlace;
+        ToolTip.SetTip(size, $"Minimum grid size for this site is {map.MinimumMetres:0} m.");
         var original = EditorControls.Button("Use current location", map.UseCurrentLocation);
         original.IsVisible = current.HasValue;
         var cancel = EditorControls.Button("Cancel", Cancel);
-        foreach (var button in new[] { place, move, original, cancel })
+        foreach (var button in new[] { original, cancel })
         {
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
@@ -130,17 +166,14 @@ public sealed partial class EditorWindow
             size.Text = $"{map.Metres:0} × {map.Metres:0} m";
             turn.Text = $"{map.Yaw:0.##}°";
             height.Text = $"{map.Offset:+0.0;-0.0;0.0} m";
-            smaller.IsEnabled = map.Metres > 20;
-            larger.IsEnabled = map.Metres < 1000;
+            smaller.IsEnabled = map.Metres > map.MinimumMetres;
+            larger.IsEnabled = map.Metres < BuildingSite.MaximumSize;
             lower.IsEnabled = map.Offset > -100;
             raise.IsEnabled = map.Offset < 100;
-            place.IsEnabled = map.CanPlace;
-            move.IsEnabled = map.Locked;
             hint.Foreground = map.Failed ? EditorTheme.ErrorText : EditorTheme.Text;
             hint.Text = map.Failed ? "Could not read the ground height. Click another location or cancel."
-                : map.ClickToPlace ? "Click the map to centre your grid. You can move it later with Building site."
-                : map.Locked ? "Location locked. Click elsewhere to move it, or press Enter to place it."
-                : "Move the cursor to preview the site. Click to lock the location, then adjust and place it.";
+                : scene is { Meshes.Count: > 0 } ? "Click the map to place the building. You can move it later under Terrain."
+                : "Click the map to centre your grid. You can move it later under Terrain.";
             if (map.Sample is { } site)
                 ground.Text = (map.HasLand ? $"Dry ground average {site.Origin.Y - site.HeightOffset:0.0} m"
                     : "No dry land. Using sea level (0 m).") + $"\nSite height {site.Origin.Y:0.0} m";
@@ -162,13 +195,13 @@ public sealed partial class EditorWindow
                     Foreground = EditorTheme.TextStrong,
                 },
                 hint, legend,
-                Setting("Grid size", "", smaller, size, larger),
+                Setting("Grid size", "Alt + wheel", smaller, size, larger),
                 Setting("Rotation", "R · 90°", left, turn, right),
                 Setting("Height offset", "Q / E", lower, height, raise),
                 ground, keys,
             },
         };
-        var actions = new StackPanel { Margin = new Thickness(22, 6, 22, 18), Spacing = 6, Children = { original, move, place, cancel } };
+        var actions = new StackPanel { Margin = new Thickness(22, 6, 22, 18), Spacing = 6, Children = { original, cancel } };
         Grid.SetRow(actions, 1);
         var sidebar = new Grid
         {
@@ -186,7 +219,7 @@ public sealed partial class EditorWindow
         var page = new Grid
         {
             Name = "ChooseBuildingSite", Background = EditorTheme.Band,
-            ColumnDefinitions = new ColumnDefinitions("*,346"), Children = { map, loading, sidebar },
+            ColumnDefinitions = new ColumnDefinitions("*,346"), Children = { map, loading, SiteShortcuts(), sidebar },
         };
         Grid.SetColumn(sidebar, 1);
         Grid.SetColumnSpan(page, 2);
@@ -197,7 +230,6 @@ public sealed partial class EditorWindow
             switch (e.Key)
             {
                 case Key.Escape: Cancel(); break;
-                case Key.Enter when map.IsFocused && map.CanPlace: map.Place(); break;
                 case Key.R: map.Adjust(turn: 90); break;
                 case Key.Q:
                 case Key.PageDown: map.Adjust(height: fine ? -.1f : -1); break;

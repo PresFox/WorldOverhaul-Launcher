@@ -1,5 +1,4 @@
 using System.Numerics;
-using WorldOverhaul.BuildingEditor.Document;
 
 namespace WorldOverhaul.BuildingEditor.Viewport;
 
@@ -72,128 +71,68 @@ internal sealed class WorldLightObstacles
         Build(middle, end, depth + 1);
     }
 
-    // Match the polygon used by worldLight/tools/make_shapes.py. Its first vertex is on +X.
-    // These are inward normals in the unit beam space, ordered in opposing pairs.
-    const int Segments = 48;
-    static readonly Vector3[] Cone = ConePlanes();
-    static readonly Vector3[] Pyramid = [new(1, 0, 1), new(-1, 0, 1), new(0, 1, 1), new(0, -1, 1)];
-
-    static Vector3[] ConePlanes()
+    /// <summary>Visible part of the segment from the lens to origin + delta, from zero to one.</summary>
+    internal float VisibleFraction(Vector3 origin, Vector3 delta, float cutHeight)
     {
-        var planes = new Vector3[Segments];
-        float radius = (float)Math.Cos(Math.PI / Segments);
-        for (int i = 0; i < Segments; i += 2)
-        {
-            double angle = (i + 1) * Math.PI / Segments;
-            float x = (float)Math.Cos(angle), y = (float)Math.Sin(angle);
-            planes[i] = new(x, y, radius);
-            planes[i + 1] = new(-x, -y, radius);
-        }
-        return planes;
+        if (_nodes.Count == 0) return 1f;
+        float length = delta.Length();
+        if (length <= Contact || !float.IsFinite(length)) return 1f;
+        var direction = delta / length;
+        if (origin.Y > cutHeight && direction.Y >= 0) return 1f;
+
+        // Zero marks a parallel slab. Avoid infinities when a ray lies exactly on a box face.
+        static float Inverse(float value) => MathF.Abs(value) < 1e-30f ? 0f : 1f / value;
+        var inverse = new Vector3(Inverse(direction.X), Inverse(direction.Y), Inverse(direction.Z));
+        var ray = new Ray(origin, direction);
+        float nearest = length;
+        if (Entry(_nodes[0].Bounds, origin, inverse, cutHeight, nearest) < nearest)
+            Visit(0, ray, inverse, cutHeight, ref nearest);
+        return nearest / length;
     }
 
-    /// <summary>Axial distance where the expanding beam first touches visible building geometry.</summary>
-    internal float BeamLength(WorldLightBeam beam, float cutHeight)
-    {
-        float nearest = beam.Scale.Z;
-        if (_nodes.Count == 0 || nearest <= Contact || beam.Shape == WorldLightShape.Point) return nearest;
-
-        // Transform side planes by the inverse of the guide's scaled axes. Work relative to the
-        // emitter so nearly coincident walls retain precision. One unit of depth is one metre.
-        var right = Vector3.Cross(beam.Up, beam.Direction) * (beam.Scale.X / nearest);
-        var up = beam.Up * (beam.Scale.Y / nearest);
-        var depth = Vector3.Cross(right, up);
-        float determinant = Vector3.Dot(depth, beam.Direction);
-        if (!(determinant > 0)) return nearest;
-        depth /= determinant;
-        var x = Vector3.Cross(up, beam.Direction) / determinant;
-        var y = Vector3.Cross(beam.Direction, right) / determinant;
-        Span<Plane> planes = stackalloc Plane[Segments + 2];
-        int count = 0;
-        planes[count++] = new(depth, -Contact);
-        if (!float.IsPositiveInfinity(cutHeight)) planes[count++] = new(-Vector3.UnitY, cutHeight - beam.Light.Y);
-        foreach (var normal in beam.Shape == WorldLightShape.Spot ? Cone : Pyramid)
-            planes[count++] = new(x * normal.X + y * normal.Y + depth * normal.Z, 0f);
-
-        Visit(0, beam.Light, depth, planes[..count], (1UL << count) - 1, ref nearest);
-        return nearest;
-    }
-
-    void Visit(int index, Vector3 origin, Vector3 depth, ReadOnlySpan<Plane> planes, ulong active, ref float nearest)
+    void Visit(int index, in Ray ray, Vector3 inverse, float cutHeight, ref float nearest)
     {
         var node = _nodes[index];
-        var center = node.Bounds.Center - origin;
-        var half = node.Bounds.Extent * .5f;
-        if (Vector3.Dot(center, depth) - Vector3.Dot(half, Vector3.Abs(depth)) >= nearest) return;
-
-        // Reject boxes wholly outside any plane. Descendants need only the planes that still
-        // cross their parent's box, particularly useful for the many sides of a spot.
-        for (ulong bits = active; bits != 0; bits &= bits - 1)
-        {
-            int i = BitOperations.TrailingZeroCount(bits);
-            var plane = planes[i];
-            float distance = Plane.DotCoordinate(plane, center);
-            float radius = Vector3.Dot(half, Vector3.Abs(plane.Normal));
-            if (distance < -radius) return;
-            if (distance >= radius) active &= ~(1UL << i);
-        }
         if (node.Count != 0)
         {
             for (int i = node.First; i < node.First + node.Count; i++)
-                Clip(_faces[i], origin, depth, planes, active, ref nearest);
+            {
+                ref readonly var face = ref _faces[i];
+                if (Pick.Triangle(ray, face.A, face.B, face.C, out float t) && t > Contact && t < nearest &&
+                    ray.Origin.Y + ray.Direction.Y * t <= cutHeight)
+                    nearest = t;
+            }
             return;
         }
 
-        // A hit in the nearer child shortens the search in its sibling.
+        // Test the nearer branch first so a hit there can eliminate the farther one.
         int a = index + 1, b = node.Right;
-        if (Vector3.Dot(_nodes[a].Bounds.Center - _nodes[b].Bounds.Center, depth) > 0) (a, b) = (b, a);
-        Visit(a, origin, depth, planes, active, ref nearest);
-        Visit(b, origin, depth, planes, active, ref nearest);
+        float ta = Entry(_nodes[a].Bounds, ray.Origin, inverse, cutHeight, nearest);
+        float tb = Entry(_nodes[b].Bounds, ray.Origin, inverse, cutHeight, nearest);
+        if (ta > tb) (a, b, ta, tb) = (b, a, tb, ta);
+        if (ta < nearest) Visit(a, ray, inverse, cutHeight, ref nearest);
+        if (tb < nearest) Visit(b, ray, inverse, cutHeight, ref nearest);
     }
 
-    static void Clip(in Face face, Vector3 origin, Vector3 depth, ReadOnlySpan<Plane> planes, ulong active, ref float nearest)
+    static float Entry(Bounds3 bounds, Vector3 origin, Vector3 inverse, float cutHeight, float far)
     {
-        var a = face.A - origin;
-        var b = face.B - origin;
-        var c = face.C - origin;
-        float za = Vector3.Dot(a, depth), zb = Vector3.Dot(b, depth), zc = Vector3.Dot(c, depth);
-        float first = Math.Min(za, Math.Min(zb, zc));
-        if (first >= nearest || Math.Max(za, Math.Max(zb, zc)) <= Contact ||
-            Vector3.Cross(b - a, c - a).LengthSquared() == 0) return;
-        if (active == 0) { nearest = first; return; }
+        float near = Contact;
+        var min = bounds.Min;
+        var max = bounds.Max;
+        if (min.Y > cutHeight ||
+            !Slab(min.X, max.X, origin.X, inverse.X, ref near, ref far) ||
+            !Slab(min.Y, Math.Min(max.Y, cutHeight), origin.Y, inverse.Y, ref near, ref far) ||
+            !Slab(min.Z, max.Z, origin.Z, inverse.Z, ref near, ref far))
+            return float.PositiveInfinity;
+        return near;
+    }
 
-        // Sutherland-Hodgman clipping keeps both face orientations and intersections that
-        // contain no original vertex. A convex polygon gains at most one vertex per plane.
-        Span<Vector3> input = stackalloc Vector3[3 + Segments + 2];
-        Span<Vector3> output = stackalloc Vector3[3 + Segments + 2];
-        input[0] = a;
-        input[1] = b;
-        input[2] = c;
-        int count = 3;
-        for (; active != 0; active &= active - 1)
-        {
-            var plane = planes[BitOperations.TrailingZeroCount(active)];
-            var previous = input[count - 1];
-            float from = Plane.DotCoordinate(plane, previous);
-            int written = 0;
-            for (int i = 0; i < count; i++)
-            {
-                var point = input[i];
-                float to = Plane.DotCoordinate(plane, point);
-                if (from < 0 && to > 0 || from > 0 && to < 0)
-                    output[written++] = Vector3.Lerp(previous, point, from / (from - to));
-                if (to >= 0) output[written++] = point;
-                previous = point;
-                from = to;
-            }
-            if (written == 0) return;
-            count = written;
-            var scratch = input;
-            input = output;
-            output = scratch;
-        }
-        // Axial distance is linear, so its minimum over the intersection is at a vertex.
-        for (int i = 0; i < count; i++)
-            nearest = Math.Min(nearest, Math.Max(Contact, Vector3.Dot(input[i], depth)));
+    static bool Slab(float min, float max, float origin, float inverse, ref float near, ref float far)
+    {
+        if (inverse == 0) return origin >= min && origin <= max;
+        float a = (min - origin) * inverse, b = (max - origin) * inverse;
+        near = Math.Max(near, Math.Min(a, b));
+        far = Math.Min(far, Math.Max(a, b));
+        return near <= far;
     }
 }
