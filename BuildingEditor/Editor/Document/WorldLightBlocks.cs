@@ -487,10 +487,17 @@ public static class WorldLightBlocks
 
     static void RequireUniquePlacement(IReadOnlyList<WorldLightBlock> blocks, WorldLightLamp lamp, int? current = null)
     {
+        if (PlacementConflict(blocks, lamp, current) is { } reason) throw new InvalidOperationException(reason);
+    }
+
+    internal static string? PlacementConflict(IReadOnlyList<WorldLightBlock> blocks, WorldLightLamp lamp, int? current)
+    {
         var placement = PlacementKey.From(lamp);
         var duplicate = blocks.FirstOrDefault(block => block.StartLine != current && block.CanEdit &&
-            block.HasRequiredFields && PlacementKey.From(block.Lamp) == placement);
-        if (duplicate != null) throw new InvalidOperationException(DuplicatePlacement(duplicate.StartLine));
+            block.HasRequiredFields && IgnoreCase.Equals(block.Lamp.Fixture, lamp.Fixture) &&
+            Vector3.DistanceSquared(block.Lamp.Position, lamp.Position) <= .002f * .002f &&
+            PlacementKey.From(block.Lamp) == placement);
+        return duplicate == null ? null : DuplicatePlacement(duplicate.StartLine);
     }
 
     // Null omits a field. Empty operands write a bare flag.

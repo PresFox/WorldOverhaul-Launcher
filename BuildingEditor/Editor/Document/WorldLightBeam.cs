@@ -45,6 +45,18 @@ internal sealed record WorldLightBeam
         return new(index, lamp, fixture.Shape, variant, catalogue.Settings.EffectiveStrength(lamp.Strength, fixture.Size, era, placed ?? era));
     }
 
+    internal static Vector2 HeldTurn(WorldLightVariant variant, WorldLightLamp lamp)
+    {
+        // A nonzero swivel invalidates both operands of $TURN on a tilt-only mount.
+        var asked = variant.Yaw == null && lamp.Turn.X != 0 ? Vector2.Zero : lamp.Turn;
+        return new(variant.Yaw?.Hold(asked.X) ?? 0, variant.Pitch?.Hold(asked.Y) ?? 0);
+    }
+
+    internal static Matrix4x4 PartRotation(WorldLightMotion motion, Vector2 turn) =>
+        motion.Axis == WorldLightTurnAxis.Yaw
+            ? Matrix4x4.CreateRotationY(turn.X * Radians, motion.Pivot)
+            : Matrix4x4.CreateRotationX(turn.Y * Radians, motion.Pivot);
+
     internal WorldLightBeam(int index, WorldLightLamp lamp, WorldLightShape shape, WorldLightVariant variant, float strength)
     {
         Index = index;
@@ -52,18 +64,14 @@ internal sealed record WorldLightBeam
         Shape = shape;
         _variant = variant;
         var emitter = variant.Emitter ?? throw new ArgumentException("Missing fixture emitter.", nameof(variant));
-        // A nonzero swivel invalidates both operands of $TURN on a tilt-only mount.
-        var asked = variant.Yaw == null && lamp.Turn.X != 0 ? Vector2.Zero : lamp.Turn;
-        Turn = new(variant.Yaw?.Hold(asked.X) ?? 0, variant.Pitch?.Hold(asked.Y) ?? 0);
+        Turn = HeldTurn(variant, lamp);
         var angles = lamp.Rotation * Radians;
         _mount = Matrix4x4.CreateRotationZ(angles.Z) * Matrix4x4.CreateRotationX(angles.Y) * Matrix4x4.CreateRotationY(angles.X);
         // Parts are in parent-first order. All moving parts carry the emitter.
         var pose = _mount;
         foreach (var part in variant.Parts)
             if (part.Motion is { } motion)
-                pose = (motion.Axis == WorldLightTurnAxis.Yaw
-                    ? Matrix4x4.CreateRotationY(Turn.X * Radians, motion.Pivot)
-                    : Matrix4x4.CreateRotationX(Turn.Y * Radians, motion.Pivot)) * pose;
+                pose = PartRotation(motion, Turn) * pose;
         Light = Vector3.Transform(emitter.Offset, pose) + lamp.Position;
         Direction = Vector3.TransformNormal(emitter.Direction ?? Vector3.UnitZ, pose);
         Up = Vector3.TransformNormal(emitter.Up ?? Vector3.UnitY, pose);

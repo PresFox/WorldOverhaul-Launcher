@@ -97,7 +97,6 @@ internal sealed partial class WorldLightPanel
         _group.SelectedIndex = groups.Length == 1 && groups[0] != "" ? choices.IndexOf(groups[0]) : 0;
         _group.IsEnabled = _selected.Count > 0 && _selected.All(Editable);
         _showBeams.IsEnabled = _selected.Count > 0;
-        ShowActive();
     }
 
     void ShowActive()
@@ -108,19 +107,18 @@ internal sealed partial class WorldLightPanel
             1 => Adding ? "New light" : $"Light #{_selected[0] + 1}",
             _ => $"#{_selected[0]+1} active · {_selected.Count} selected",
         };
-        foreach (var (index, row) in _modelRows)
-        {
-            bool active = _selected.Count > 1 && _selected[0] == index;
-            row.BorderBrush = active ? Brush.Parse("#D99825") : EditorTheme.CardBorder;
-            row.Background = active ? Brush.Parse("#F8E7CC") : EditorTheme.SectionBody;
-        }
     }
 
     void MakeActive(int index)
     {
         if (_selected.Count == 0 || _selected[0] == index || !_selected.Remove(index)) return;
         _selected.Insert(0, index);
-        ShowActive();
+        _groundTurn = null;
+        // Rebind without ending the marker or beam gesture that activated this lamp.
+        _binding = true;
+        try { _error.IsVisible = false; BindActiveLight(); }
+        finally { _binding = false; }
+        Actions();
         ShowMount();
     }
 

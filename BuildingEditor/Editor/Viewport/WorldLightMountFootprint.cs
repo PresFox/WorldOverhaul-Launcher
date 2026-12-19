@@ -7,8 +7,8 @@ namespace WorldOverhaul.BuildingEditor.Viewport;
 
 internal static class WorldLightMountFootprint
 {
-    // Keep only the contact outline for the lifetime of the loaded catalogue.
-    sealed record Contact(Vector3[] Hull, string Error);
+    // Keep the contact outline and unique points per part, without retaining the NMF.
+    sealed record Contact(Vector3[] Hull, string Error, Dictionary<string, HashSet<Vector3>>? Parts = null);
     static readonly ConditionalWeakTable<WorldLightVariant, Contact> Cache = new();
 
     /// <summary>The shared, read-only outline winds around the outward normal in fixture space.</summary>
@@ -47,25 +47,56 @@ internal static class WorldLightMountFootprint
         // of a multi-group node with #1, #2, etc. Ignore unreferenced vertices.
         string root = variant.Parts[0].Node;
         var points = new HashSet<Vector3>();
+        var parts = variant.Parts.ToDictionary(p => p.Node, _ => new HashSet<Vector3>());
         foreach (var mesh in model.Meshes)
         {
-            if (mesh.Name != root && !mesh.Name.StartsWith(root + "#", StringComparison.Ordinal)) continue;
+            string node = mesh.Name.Split('#', 2)[0];
+            if (!parts.TryGetValue(node, out var vertices)) continue;
             foreach (var index in mesh.Indices)
             {
                 var vertex = mesh.Positions[index];
+                if (!vertices.Add(vertex) || node != root) continue;
                 float depth = Vector3.Dot(vertex, normal);
                 if (MathF.Abs(depth) <= .0001f) points.Add(vertex - depth * normal);
             }
         }
 
-        // Monotone chain on the contact plane, enclosing all feet of a split base.
+        var hull = Outline(points, normal);
+        return hull.Length < 3
+            ? new([], "The fixture has no flat base on its mounting plane.")
+            : new(hull, "", parts);
+    }
+
+    // Enclose the whole posed fixture in screen space, including its swivel and head.
+    internal static Vector3[] ProjectOutline(BuildingViewport view, WorldLightVariant variant, WorldLightLamp lamp)
+    {
+        if (!Cache.TryGetValue(variant, out var contact) || contact.Parts is not { } parts) return [];
+        var mount = WorldLightMountPlacement.MountRotation(lamp.Rotation) * Matrix4x4.CreateTranslation(lamp.Position);
+        var turn = WorldLightBeam.HeldTurn(variant, lamp);
+        var poses = new Dictionary<string, Matrix4x4>();
+        var pixels = new List<Vector3>();
+        var size = view.Bounds.Size;
+        foreach (var part in variant.Parts)
+        {
+            var pose = part.Parent == null ? mount : poses[part.Parent];
+            if (part.Motion is { } motion) pose = WorldLightBeam.PartRotation(motion, turn) * pose;
+            poses[part.Node] = pose;
+            var matrix = pose * view.DisplayProjection;
+            foreach (var vertex in parts[part.Node])
+                if (Project.ToScreen(vertex, matrix, (float)size.Width, (float)size.Height, view.UsesGameRenderer) is { } p)
+                    pixels.Add(new(p, 0));
+        }
+        return Outline(pixels, Vector3.UnitZ);
+    }
+
+    // Monotone chain on either the contact plane or the screen.
+    static Vector3[] Outline(IEnumerable<Vector3> points, Vector3 normal)
+    {
         var sorted = points.OrderBy(p => p.X).ThenBy(p => p.Y).ThenBy(p => p.Z).ToArray();
         var hull = new List<Vector3>();
         AddHalf(sorted);
         AddHalf(sorted.Reverse());
-        return hull.Count < 3
-            ? new([], "The fixture has no flat base on its mounting plane.")
-            : new(hull.ToArray(), "");
+        return hull.ToArray();
 
         void AddHalf(IEnumerable<Vector3> vertices)
         {

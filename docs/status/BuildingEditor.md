@@ -1,5 +1,22 @@
 # Building Editor status
 
+## WorldLight placement and duplication (2026-12-19)
+
+The last light touched owns the model preview and settings. Selected beams
+stay visible. Only selected members of the active named group share sliders.
+Duplicate light starts placement with the active fixture's settings and group.
+
+The wheel turns the base 5° per notch and R turns it 90° around the contact
+normal, including on walls. Shift + wheel zooms. An unsupported face keeps
+the moving preview with a red outline and the reason at the cursor. Only
+a supported placement enters the document.
+
+Published Debug and checked the installed gameDev editor EXE and DLL against
+the build. Reopened the local 8647 Headquarters. The C3D frame at 24:00
+reported both lamps and no missing bindings. No interaction tests or game
+launch. The installed shader cache still declares contract 3. Core's new
+contract 4 beam scaling is separate viewer work.
+
 ## Night windows and persistent WorldLight fixtures (2026-12-19)
 
 The building preview stages the first skin's night material and optional

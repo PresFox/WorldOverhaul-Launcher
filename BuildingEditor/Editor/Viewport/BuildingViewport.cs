@@ -664,6 +664,12 @@ public sealed partial class BuildingViewport : Grid
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         base.OnPointerWheelChanged(e);
+        HandleWheel(e);
+    }
+
+    // A fixture dragged from the side panel keeps pointer capture on its image.
+    internal void HandleWheel(PointerWheelEventArgs e)
+    {
         var handler = TerrainDigEnabled ? null : ActiveInputHandler;
         if (handler != null && handler.OnWheel(ToEvent(e), (float)e.Delta.Y))
         {

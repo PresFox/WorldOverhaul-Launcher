@@ -873,6 +873,14 @@ public sealed partial class EditorWindow : Window
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (_browsing) { base.OnKeyDown(e); return; }
+        // A lamp tile or slider can still own keyboard focus after selection.
+        if (!e.Handled && _workspaceMode == WorkspaceMode.WorldLight && e.Key == Key.R &&
+            e.KeyModifiers == KeyModifiers.None && e.Source is not TextBox && !Host.Viewport.IsKeyboardFocusWithin &&
+            Host.Viewport.BeamTool?.OnKeyDown(e.Key, e.KeyModifiers) == true)
+        {
+            e.Handled = true;
+            return;
+        }
         if (_workspaceMode == WorkspaceMode.Routing && _legacyRoutingPanel.IsVisible)
         {
             if (e.Key == Key.Escape && IsPlacingLegacyComponent)

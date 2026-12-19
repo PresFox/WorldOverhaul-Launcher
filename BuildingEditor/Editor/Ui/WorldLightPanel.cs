@@ -23,9 +23,11 @@ internal sealed partial class WorldLightPanel : Grid
     readonly TextBlock _count = EditorControls.Caption("");
     readonly TextBlock _notice = EditorControls.Caption("");
     readonly TextBlock _error = EditorControls.Label("");
-    readonly Button _new, _remove;
-    readonly StackPanel _models = new() { Spacing = 4 };
-    readonly Dictionary<int, Border> _modelRows = [];
+    readonly Button _new, _duplicate, _remove;
+    readonly Border _model = new()
+    {
+        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3), Padding = new Thickness(7, 3),
+    };
     readonly Dictionary<string, Bitmap> _pictures = [];
     readonly List<int> _selected = [];
     readonly Dictionary<int, WorldLightLamp> _drafts = [];
@@ -34,6 +36,7 @@ internal sealed partial class WorldLightPanel : Grid
     IReadOnlyList<WorldLightBlock> _blocks = [];
     bool _binding, _committingSettings;
     int? _placementIndex;
+    int[]? _beforePlacement;
     public bool Pending => _placementIndex == null && _drafts.Count > 0;
     bool HasLightScene => _session is { Mode: EditorMode.WorldOverhaul } session &&
         ReferenceEquals(_source, session.Document);
@@ -98,14 +101,21 @@ internal sealed partial class WorldLightPanel : Grid
         _icons = icons;
         _view = viewport;
         viewport.BeamTool = _beams = new WorldLightBeamTool(viewport, gameRoot, Aim, BeginPlacement, MovePlacement,
-            HoverPlacement, markers, ActivateBeam);
+            HoverPlacement, markers, ActivateBeam, RotateMount);
         viewport.FrameRendered += RefreshPlacement;
         _new = EditorControls.DarkButton("+ Add light", () => ChooseModel(null));
+        _duplicate = EditorControls.Button("Duplicate light", Duplicate);
         _remove = EditorControls.DangerButton("Remove light", Remove);
         _new.Name = "LampNew";
+        _duplicate.Name = "LampDuplicate";
+        ToolTip.SetTip(_duplicate, "Place a copy of the active light with its settings, aim and group.");
         _remove.Name = "LampRemove";
-        _remove.HorizontalAlignment = _new.HorizontalAlignment = HorizontalAlignment.Stretch;
-        _remove.HorizontalContentAlignment = _new.HorizontalContentAlignment = HorizontalAlignment.Center;
+        foreach (var button in new[] { _remove, _duplicate, _new })
+        {
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.Padding = new Thickness(4, 5);
+        }
         _error.Name = "LampError";
         _count.Foreground = EditorTheme.DarkText;
         _count.VerticalAlignment = VerticalAlignment.Center;
@@ -121,8 +131,8 @@ internal sealed partial class WorldLightPanel : Grid
         var night = EditorControls.DarkButton("Night", () => setHour(22));
         day.Name = "LampDay";
         night.Name = "LampNight";
-        var body = EditorControls.Vertical(_notice, BuildSelection(), Row("*,*", _remove, _new),
-            Scroll(_models, 210), BuildSettings(), Named("Placed in", _placed));
+        var body = EditorControls.Vertical(_notice, BuildSelection(), Row("1.1*,1.1*,*", _remove, _duplicate, _new),
+            _model, BuildSettings(), Named("Placed in", _placed));
         var scroll = Scroll(body, double.PositiveInfinity);
         scroll.Margin = new Thickness(0, 7);
         var footer = EditorControls.Vertical(_error, Row("*,*", day, night));
@@ -176,6 +186,8 @@ internal sealed partial class WorldLightPanel : Grid
         _selected.Clear();
         _drafts.Clear();
         _placementIndex = null;
+        _beforePlacement = null;
+        _placementTwist = 0;
         // A simulated placement year belongs to this preview, never to the next building.
         _binding = true;
         _placed.SelectedIndex = 0;
@@ -236,6 +248,8 @@ internal sealed partial class WorldLightPanel : Grid
         _drafts.Clear();
         EndSlide();
         _placementIndex = null;
+        _beforePlacement = null;
+        _placementTwist = 0;
         _selected.RemoveAll(i => i >= _blocks.Count);
         if (_selected.Count == 0 && _blocks.Count > 0) _selected.Add(0);
     }
@@ -249,9 +263,7 @@ internal sealed partial class WorldLightPanel : Grid
             _error.IsVisible = false;
             _count.Text = $"{_blocks.Count} / {WorldLightBlocks.MaximumLamps} lights";
             BindMembers();
-            BindModels();
-            BindSettings();
-            ShowNotices();
+            BindActiveLight();
         }
         finally { _binding = false; }
         Actions();
@@ -262,8 +274,11 @@ internal sealed partial class WorldLightPanel : Grid
     {
         _new.IsEnabled = Writable && _blocks.Count < WorldLightBlocks.MaximumLamps &&
             _blocks.All(b => b.CanEdit) && _catalogue.Fixtures.Count > 0;
-        _remove.IsEnabled = Writable && _selected.Count > 0 && (Adding || _selected.All(i => _blocks[i].CanEdit));
-        _remove.Content = _selected.Count > 1 ? $"Remove {_selected.Count} lights" : "Remove light";
+        var targets = ControlTargets();
+        _duplicate.IsEnabled = _new.IsEnabled && _placementIndex == null && targets.Length > 0 &&
+            Editable(targets[0]) && Fixture(targets[0])?.GetVariant(Era) != null;
+        _remove.IsEnabled = Writable && targets.Length > 0 && (Adding || targets.All(i => _blocks[i].CanEdit));
+        _remove.Content = targets.Length > 1 ? $"Remove {targets.Length} lights" : "Remove light";
         _changed();
     }
 
@@ -274,7 +289,7 @@ internal sealed partial class WorldLightPanel : Grid
         if (_catalogue.Warnings.Count > 0) notices.Add(_catalogue.Warnings[0]);
         if (_session?.IsWritable != true) notices.Add("This building is read-only.");
         if (_blocks.Count >= WorldLightBlocks.MaximumLamps) notices.Add("Light limit reached. Remove a light to add another.");
-        foreach (int i in _selected.Where(i => i < _blocks.Count))
+        foreach (int i in ControlTargets().Where(i => i < _blocks.Count))
         {
             var block = _blocks[i];
             if (Fixture(i) == null) notices.Add($"Missing fixture “{block.Lamp.Fixture}”. Choose a replacement.");
@@ -308,14 +323,23 @@ internal sealed partial class WorldLightPanel : Grid
         if (_placementIndex != null) _view.Focus();
     }
 
-    void BeginNew(WorldLightFixture fixture)
+    void Duplicate()
+    {
+        if (!_duplicate.IsEnabled || _selected.Count == 0 || Fixture(_selected[0]) is not { } fixture) return;
+        BeginNew(fixture, Lamp(_selected[0]));
+        _view.Focus();
+    }
+
+    void BeginNew(WorldLightFixture fixture, WorldLightLamp? copy = null)
     {
         if (!_new.IsEnabled || !FinishEdits()) return;
         int i = _blocks.Count;
+        _beforePlacement = _selected.ToArray();
         _selected.Clear();
         _selected.Add(i);
+        _placementTwist = 0;
         _placementIndex = i;
-        _drafts[i] = new(fixture.Id, Vector3.Zero, Math.Min(1000, _catalogue.Settings.MaximumStrength(fixture.Size, Placed)));
+        _drafts[i] = copy ?? new(fixture.Id, Vector3.Zero, Math.Min(1000, _catalogue.Settings.MaximumStrength(fixture.Size, Placed)));
         Bind();
     }
 
@@ -333,6 +357,8 @@ internal sealed partial class WorldLightPanel : Grid
             return;
         }
         // A replacement with a different footprint needs its own supported contact.
+        _beforePlacement ??= _selected.ToArray();
+        _placementTwist = 0;
         _placementIndex = i;
         _selected.Clear();
         _selected.Add(i);
@@ -342,8 +368,7 @@ internal sealed partial class WorldLightPanel : Grid
     void ReleasePictures()
     {
         EndSlide();
-        _modelRows.Clear();
-        _models.Children.Clear();
+        _model.Child = null;
         foreach (var picture in _pictures.Values) picture.Dispose();
         _pictures.Clear();
     }
@@ -365,12 +390,13 @@ internal sealed partial class WorldLightPanel : Grid
         }
     }
 
-    void BindModels()
+    void BindActiveLight()
     {
-        _modelRows.Clear();
-        _models.Children.Clear();
-        foreach (int i in _selected)
+        _model.Child = null;
+        _model.IsVisible = _selected.Count > 0;
+        if (_model.IsVisible)
         {
+            int i = _selected[0];
             var fixture = Fixture(i);
             var preview = new Image { Name = "LampPreviewImage" + i, Width = 54, Height = 54,
                 Stretch = Stretch.Uniform, Source = Picture(fixture?.GetVariant(Era)?.PreviewPath) };
@@ -386,23 +412,23 @@ internal sealed partial class WorldLightPanel : Grid
             var labels = EditorControls.Vertical(name, details);
             labels.Spacing = 1;
             labels.VerticalAlignment = VerticalAlignment.Center;
-            var row = new Border
-            {
-                Background = EditorTheme.SectionBody, BorderBrush = EditorTheme.CardBorder, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(3), Padding = new Thickness(7, 3),
-                Child = Row("Auto,Auto,*,Auto", Heading($"#{i + 1}"), preview, labels, change)
-            };
-            row.AddHandler(PointerPressedEvent, (_, _) => MakeActive(i),
-                Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
-            _models.Children.Add(row);
-            _modelRows[i] = row;
+            _model.BorderBrush = _selected.Count > 1 ? Brush.Parse("#D99825") : EditorTheme.CardBorder;
+            _model.Background = _selected.Count > 1 ? Brush.Parse("#F8E7CC") : EditorTheme.SectionBody;
+            _model.Child = Row("Auto,Auto,*,Auto", Heading($"#{i + 1}"), preview, labels, change);
         }
         ShowActive();
+        BindSettings();
+        ShowNotices();
     }
 
     public void Revert()
     {
         _beams.Cancel();
+        if (_beforePlacement != null)
+        {
+            _selected.Clear();
+            _selected.AddRange(_beforePlacement);
+        }
         ResetDraft();
         Bind();
     }
@@ -448,11 +474,14 @@ internal sealed partial class WorldLightPanel : Grid
     {
         if (!_remove.IsEnabled || _session == null || _source != _session.Document) return;
         if (Adding) { Revert(); return; }
+        var targets = ControlTargets();
         if (!FinishEdits()) return;
-        var next = WorldLightBlocks.DeleteMany(_source, _selected);
-        int first = _selected.Min();
-        _selected.Clear();
-        _selected.Add(Math.Min(first, Math.Max(0, _blocks.Count - 1)));
+        var next = WorldLightBlocks.DeleteMany(_source, targets);
+        _selected.RemoveAll(targets.Contains);
+        for (int n = 0; n < _selected.Count; ++n)
+            _selected[n] -= targets.Count(i => i < _selected[n]);
+        if (_selected.Count == 0 && targets.Length < _blocks.Count)
+            _selected.Add(Math.Min(targets.Min(), _blocks.Count - targets.Length - 1));
         _session.Apply(next, "Remove WorldLight selection");
     }
 }

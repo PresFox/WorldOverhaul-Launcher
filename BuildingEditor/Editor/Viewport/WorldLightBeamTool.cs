@@ -15,6 +15,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     readonly Func<Point, bool> _beginPlacement;
     readonly Action<Point?, bool> _place;
     readonly Action<Point?> _hoverPlacement;
+    readonly Func<float, bool> _rotateMount;
     readonly WorldLightMarkers _markers;
     readonly Action<int> _activate;
     WorldLightObstacles? _obstacles;
@@ -23,10 +24,12 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     IReadOnlyList<WorldLightBeam> _full = [];
     static readonly Cursor HiddenCursor = new(StandardCursorType.None);
     static readonly Pen Outline = new(Brushes.Black, 4), Accepted = new(Brushes.LightGreen, 2),
-        Rejected = new(Brushes.OrangeRed, 2), Checking = new(Brushes.White, 2);
+        Rejected = new(Brushes.Red, 2.5), Checking = new(Brushes.White, 2);
     Point? _contact;
     IImage? _fixture;
     bool? _supported;
+    string? _placementError;
+    Vector3[]? _rejectedOutline;
     Cursor? _previousCursor;
     bool _placing;
     readonly Dictionary<int, string> _warnings = [];
@@ -48,7 +51,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
 
     internal WorldLightBeamTool(BuildingViewport view, string root, Action<IReadOnlyDictionary<int, Vector2>, bool> update,
         Func<Point, bool> beginPlacement, Action<Point?, bool> place, Action<Point?> hoverPlacement,
-        WorldLightMarkers markers, Action<int> activate)
+        WorldLightMarkers markers, Action<int> activate, Func<float, bool> rotateMount)
     {
         _view = view;
         _overlay = new(root);
@@ -56,6 +59,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         _beginPlacement = beginPlacement;
         _place = place;
         _hoverPlacement = hoverPlacement;
+        _rotateMount = rotateMount;
         _markers = markers;
         _activate = activate;
         view.PointerExited += (_, _) =>
@@ -65,7 +69,8 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         };
     }
 
-    internal void PlacementCursor(Point? at, IImage? fixture = null, bool? supported = null)
+    internal void PlacementCursor(Point? at, IImage? fixture = null, bool? supported = null,
+        string? error = null, Vector3[]? outline = null)
     {
         if (at == null && _contact == null) return;
         if (at != null && _contact == null && _view.GameRenderer?.Bitmap != null)
@@ -77,22 +82,50 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         _contact = at;
         _fixture = fixture;
         _supported = supported;
+        _placementError = error;
+        _rejectedOutline = outline;
         _view.RefreshBeams();
     }
 
     void DrawPlacementCursor(DrawingContext context, Point at)
     {
+        var viewport = _view.Bounds.Size;
+        using var clip = context.PushClip(new Rect(viewport));
+        if (_rejectedOutline is { Length: >= 3 } outline)
+        {
+            void Stroke(Pen stroke)
+            {
+                var previous = outline[^1];
+                foreach (var vertex in outline)
+                {
+                    context.DrawLine(stroke, new Point(previous.X, previous.Y), new Point(vertex.X, vertex.Y));
+                    previous = vertex;
+                }
+            }
+            Stroke(Outline);
+            Stroke(Rejected);
+        }
         // Keep the actual contact point clear, even with a very small fixture or a distant camera.
         var pen = _supported switch { true => Accepted, false => Rejected, _ => Checking };
         context.DrawEllipse(null, Outline, at, 6, 6);
         context.DrawEllipse(null, pen, at, 6, 6);
         if (_supported == false)
             context.DrawLine(pen, at - new Point(4, 4), at + new Point(4, 4));
-        if (_fixture is not { } image) return;
-        var size = image.Size * (35 / Math.Max(image.Size.Width, image.Size.Height));
-        double x = at.X + 12 + size.Width > _view.Bounds.Width ? at.X - 12 - size.Width : at.X + 12;
-        double y = at.Y + 12 + size.Height > _view.Bounds.Height ? at.Y - 12 - size.Height : at.Y + 12;
-        context.DrawImage(image, new Rect(new Point(x, y), size));
+        if (_fixture is { } image)
+        {
+            var size = image.Size * (35 / Math.Max(image.Size.Width, image.Size.Height));
+            double x = at.X + 12 + size.Width > viewport.Width ? at.X - 12 - size.Width : at.X + 12;
+            double y = at.Y + 12 + size.Height > viewport.Height ? at.Y - 12 - size.Height : at.Y + 12;
+            var rect = new Rect(new Point(x, y), size);
+            context.DrawImage(image, rect);
+            if (_supported == false) context.DrawRectangle(null, Rejected, rect.Inflate(2), 3, 3);
+        }
+        if (_placementError != null)
+        {
+            // Leave room for the thumbnail and contact ring near either edge.
+            double y = at.Y + 120 <= viewport.Height ? at.Y + 40 : at.Y - 40;
+            WorldLightBeamOverlay.Label(context, viewport, new Point(at.X, y), null, _placementError);
+        }
     }
 
     internal void Show(IReadOnlyList<WorldLightBeam> beams, IReadOnlySet<int> uncolored, bool editable, bool dragging)
@@ -284,9 +317,18 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         if (moved) _update(_turns, false);
     }
 
-    public bool OnWheel(ViewportPointerEvent e, float delta) => _placing || _press != null;
+    public bool OnWheel(ViewportPointerEvent e, float delta)
+    {
+        if (e.Modifiers.HasFlag(KeyModifiers.Shift)) return false;
+        if (_press != null) return true;
+        if (e.Button == MouseButton.Left && e.Modifiers == KeyModifiers.None &&
+            delta != 0 && _rotateMount(5 * delta)) return true;
+        return _placing;
+    }
+
     public bool OnKeyDown(Key key, KeyModifiers modifiers)
     {
+        if (key == Key.R && modifiers == KeyModifiers.None && _press == null && _rotateMount(90)) return true;
         if (_press == null && !_placing) return false;
         if (key == Key.Escape) Cancel();
         return true;

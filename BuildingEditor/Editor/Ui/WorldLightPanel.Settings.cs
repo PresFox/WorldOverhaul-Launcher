@@ -9,7 +9,7 @@ namespace WorldOverhaul.BuildingEditor.Ui;
 
 internal sealed partial class WorldLightPanel
 {
-    readonly StackPanel _settings = new() { Spacing = 6 };
+    LampSettings _settings = null!;
     bool _adjustingSettings;
 
     sealed class Setting : StackPanel
@@ -49,6 +49,7 @@ internal sealed partial class WorldLightPanel
 
     Control BuildSettings()
     {
+        _settings = new LampSettings(this) { IsVisible = false };
         // A whole slider gesture is one undo step. Keyboard changes and toggle
         // clicks can commit at once without waiting for a separate panel action.
         _settings.AddHandler(PointerPressedEvent, (_, _) => _adjustingSettings = true,
@@ -58,24 +59,23 @@ internal sealed partial class WorldLightPanel
         return _settings;
     }
 
+    // Selection keeps beams visible. Only selected members of the active named
+    // group share controls. Ungrouped lamps are always independent.
+    int[] ControlTargets()
+    {
+        if (_selected.Count == 0) return [];
+        int active = _selected[0];
+        string group = Lamp(active).Group;
+        if (group.Length == 0 || _placementIndex != null) return [active];
+        return _selected.Where(i => Lamp(i).Group == group).ToArray();
+    }
+
     void BindSettings()
     {
-        // Keep selection order. Only lamps sharing a named group share sliders.
-        var sets = _selected.GroupBy(i =>
-        {
-            string group = Lamp(i).Group;
-            return (Group: group, Single: group.Length == 0 ? i : -1);
-        }).ToArray();
-        var rows = _settings.Children;
-        while (rows.Count > sets.Length) rows.RemoveAt(rows.Count - 1);
-        for (int i = 0; i < sets.Length; ++i)
-        {
-            if (i == rows.Count) rows.Add(new LampSettings(this, i));
-            var (group, single) = sets[i].Key;
-            string? title = sets.Length == 1 ? null : single >= 0 ? $"Light #{single+1}" : group;
-            ((LampSettings)rows[i]).ShowMembers(sets[i].ToArray(), title);
-        }
-        _settings.IsVisible = rows.Any(row => row.IsVisible);
+        var targets = ControlTargets();
+        if (targets.Length == 0) { _settings.IsVisible = false; return; }
+        string? title = targets.Length > 1 ? $"{Lamp(targets[0]).Group} · {targets.Length} lights" : null;
+        _settings.ShowMembers(targets, title);
     }
 
     void EndAdjustment()
@@ -86,7 +86,6 @@ internal sealed partial class WorldLightPanel
 
     void EditSettings(int[] members, Func<WorldLightLamp, WorldLightFixture, WorldLightLamp> change)
     {
-        if (_selected.Count > 0 && !members.Contains(_selected[0])) MakeActive(members[0]);
         foreach (int i in members)
         {
             var lamp = Lamp(i);
@@ -112,13 +111,12 @@ internal sealed partial class WorldLightPanel
         readonly WorldLightSlider _hue, _saturation;
         readonly Setting _strength, _spot, _width, _height, _rpm;
 
-        public LampSettings(WorldLightPanel panel, int index)
+        public LampSettings(WorldLightPanel panel)
         {
             _panel = panel;
             Spacing = 6;
-            string suffix = index == 0 ? "" : $"_{index+1}";
-            Name = "LampSettings" + suffix;
-            _noShadows.Name = "LampNoShadows" + suffix;
+            Name = "LampSettings";
+            _noShadows.Name = "LampNoShadows";
             _title.TextTrimming = TextTrimming.CharacterEllipsis;
             _heading = new Border
             {
@@ -130,7 +128,7 @@ internal sealed partial class WorldLightPanel
             var modes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             foreach (var mode in new[] { WorldLightMode.Off, WorldLightMode.Night, WorldLightMode.Always })
             {
-                var button = new ToggleButton { Name = "LampMode" + mode + suffix };
+                var button = new ToggleButton { Name = "LampMode" + mode };
                 icons.Apply(button, "mode_" + mode.ToString().ToLowerInvariant(), mode.ToString(), ModeName(mode), 40);
                 button.Click += (_, _) =>
                 {
@@ -141,8 +139,8 @@ internal sealed partial class WorldLightPanel
                 modes.Children.Add(button);
             }
 
-            _hue = new WorldLightSlider(icons, "hue") { Name = "LampHue" + suffix, Maximum = 360 };
-            _saturation = new WorldLightSlider(icons, "white") { Name = "LampSaturation" + suffix, Maximum = 100 };
+            _hue = new WorldLightSlider(icons, "hue") { Name = "LampHue", Maximum = 360 };
+            _saturation = new WorldLightSlider(icons, "white") { Name = "LampSaturation", Maximum = 100 };
             Avalonia.Automation.AutomationProperties.SetName(_hue, "Hue");
             Avalonia.Automation.AutomationProperties.SetName(_saturation, "Saturation");
             _hue.ValueChanged += (_, _) => SetColour();
@@ -152,7 +150,7 @@ internal sealed partial class WorldLightPanel
             var colour = new StackPanel { Children = { Heading("Colour"), Row("*,Auto", tones, _colour) } };
             Children.Add(Row("137,*", EditorControls.Vertical(_modeName, modes), colour));
 
-            _strength = new(icons, "Strength" + suffix, "Strength", "%", 0, 100, percent =>
+            _strength = new(icons, "Strength", "Strength", "%", 0, 100, percent =>
             {
                 EditSelection((lamp, fixture) =>
                 {
@@ -161,11 +159,11 @@ internal sealed partial class WorldLightPanel
                 });
                 if (!_panel._binding) ShowStrength();
             }, fitCaption: true);
-            _spot = new(icons, "Spot" + suffix, "Spot beam", "°", 5, 179, value =>
+            _spot = new(icons, "Spot", "Spot beam", "°", 5, 179, value =>
                 EditSelection((lamp, f) => f.Shape == WorldLightShape.Spot ? lamp with { Angle = new(value) } : lamp));
-            _width = new(icons, "Horizontal" + suffix, "Beam width", "°", 5, 179, value => ChangeFlood(value, false));
-            _height = new(icons, "Vertical" + suffix, "Beam height", "°", 5, 179, value => ChangeFlood(value, true));
-            _rpm = new(icons, "Rpm" + suffix, "Rotation", " rpm", -120, 120, value =>
+            _width = new(icons, "Horizontal", "Beam width", "°", 5, 179, value => ChangeFlood(value, false));
+            _height = new(icons, "Vertical", "Beam height", "°", 5, 179, value => ChangeFlood(value, true));
+            _rpm = new(icons, "Rpm", "Rotation", " rpm", -120, 120, value =>
                 EditSelection((lamp, f) => f.Mount == WorldLightMount.PanRotate ? lamp with { TurnsPerMinute = value } : lamp));
             _rpm.Slider.TickFrequency = _rpm.Slider.SmallChange = .5;
             ToolTip.SetTip(_rpm, "Rotating fixtures turn in the game. The editor shows the starting angle.");

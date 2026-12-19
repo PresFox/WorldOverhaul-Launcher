@@ -151,7 +151,7 @@ internal sealed partial class WorldLightBeamOverlay(string gameRoot)
         return geometry;
     }
 
-    static void Label(DrawingContext context, Size size, Point mouse, string? tooltip, string? warning)
+    internal static void Label(DrawingContext context, Size size, Point mouse, string? tooltip, string? warning)
     {
         if (string.IsNullOrEmpty(tooltip) && string.IsNullOrEmpty(warning)) return;
         FormattedText? Text(string? value, IBrush brush) => string.IsNullOrEmpty(value) ? null :
