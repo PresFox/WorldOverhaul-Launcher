@@ -7,4 +7,4 @@ namespace WorldOverhaul.BuildingEditor.Ui;
 /// actually switches the workspace. (The palette strip that used to show above the view per mode
 /// was removed in UI-R17; the placement tools are armed through <see cref="ToolState"/> only.)
 /// </summary>
-public enum WorkspaceMode { Mesh, Building, Connections, Assembly, Routing, Construction, Effects, EditIni, Storage, WorldLight }
+public enum WorkspaceMode { Mesh, Building, Connections, Assembly, Routing, Construction, Effects, EditIni, Storage, WorldLight, Terrain }

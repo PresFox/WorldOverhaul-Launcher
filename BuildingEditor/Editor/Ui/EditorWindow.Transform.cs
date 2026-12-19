@@ -184,7 +184,7 @@ public sealed partial class EditorWindow
             IsVisible = false,
             Child = body,
         };
-        OverlayTheme.Apply(_transformPanel);
+        OverlayTheme.Apply(_transformPanel, Host.Viewport);
         _viewStrip.PropertyChanged += OnViewStripBoundsChanged;
         Host.SizeChanged += (_, _) => PlaceTransformPanel();
         PlaceTransformPanel();

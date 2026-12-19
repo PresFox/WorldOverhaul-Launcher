@@ -22,7 +22,7 @@ internal static class ImageButtons
     public static Button Button(string name, string asset, string? tooltip, double height, Action onClick, double? width = null)
     {
         if (name == "MenuButton")
-            return DockButton(new Button(), name, asset, tooltip, height, onClick, width);
+            return DockButton(new Button(), name, DockGlyph(asset, width, height), tooltip, height, onClick, width);
 
         var button = new Button
         {
@@ -46,9 +46,22 @@ internal static class ImageButtons
     }
 
     public static ToggleButton Toggle(string name, string asset, string? tooltip, double height, Action onClick, double? width = null) =>
-        DockButton(new ToggleButton(), name, asset, tooltip, height, onClick, width);
+        DockButton(new ToggleButton(), name, DockGlyph(asset, width, height), tooltip, height, onClick, width);
 
-    static T DockButton<T>(T button, string name, string asset, string? tooltip, double height, Action onClick, double? width)
+    internal static ToggleButton Terrain(Action select, double width, double height)
+    {
+        var mountains = new PathIcon
+        {
+            Width = 42, Height = 26, HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Data = Avalonia.Media.Geometry.Parse("F0 M0,26 L16,0 L25,15 L30,9 L42,26 Z " +
+                "M10,15 L16,5 L22,15 L18,13 L16,16 L14,13 Z " +
+                "M35,4 A3.5,3.5 0 1 1 28,4 A3.5,3.5 0 1 1 35,4 Z"),
+        };
+        return DockButton(new ToggleButton(), "ModeTerrain", mountains, "Terrain mode", height, select, width);
+    }
+
+    static T DockButton<T>(T button, string name, PathIcon? glyph, string? tooltip, double height, Action onClick, double? width)
         where T : Button
     {
         button.Name = name;
@@ -63,20 +76,7 @@ internal static class ImageButtons
         string title = tooltip ?? name;
         if (title.EndsWith(" mode", StringComparison.Ordinal)) title = title[..^5];
         var face = new Grid { RowDefinitions = new RowDefinitions("*,12"), IsHitTestVisible = false };
-        try
-        {
-            if (!Masks.TryGetValue(asset, out var mask)) Masks[asset] = mask = ReadMask(asset);
-            // A PathIcon inherits the presenter's current foreground, including its disabled state.
-            var glyph = new PathIcon
-            {
-                Width = button.Width - 6, Height = height - 18,
-                Data = new RectangleGeometry(new Rect(0, 0, button.Width - 6, height - 18)),
-                OpacityMask = new ImageBrush(mask) { Stretch = Stretch.Uniform },
-            };
-            RenderOptions.SetBitmapInterpolationMode(glyph, BitmapInterpolationMode.HighQuality);
-            face.Children.Add(glyph);
-        }
-        catch (Exception ex) { EditorLog.Write($"Cannot load toolbar icon {asset}. {ex.Message}"); }
+        if (glyph != null) face.Children.Add(glyph);
 
         var caption = new Viewbox
         {
@@ -90,6 +90,29 @@ internal static class ImageButtons
         if (tooltip is { Length: > 0 }) ToolTip.SetTip(button, tooltip);
         button.Click += (_, _) => onClick();
         return button;
+    }
+
+    static PathIcon? DockGlyph(string asset, double? width, double height)
+    {
+        try
+        {
+            if (!Masks.TryGetValue(asset, out var mask)) Masks[asset] = mask = ReadMask(asset);
+            double faceWidth = (width ?? height * 1.2) - 6;
+            // A PathIcon inherits the presenter's current foreground, including its disabled state.
+            var glyph = new PathIcon
+            {
+                Width = faceWidth, Height = height - 18,
+                Data = new RectangleGeometry(new Rect(0, 0, faceWidth, height - 18)),
+                OpacityMask = new ImageBrush(mask) { Stretch = Stretch.Uniform },
+            };
+            RenderOptions.SetBitmapInterpolationMode(glyph, BitmapInterpolationMode.HighQuality);
+            return glyph;
+        }
+        catch (Exception ex)
+        {
+            EditorLog.Write($"Cannot load toolbar icon {asset}. {ex.Message}");
+            return null;
+        }
     }
 
     // The topbar PNGs have a six-pixel bevel and a baked caption in their last quarter.

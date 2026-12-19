@@ -204,7 +204,7 @@ public sealed partial class EditorWindow : Window
         // no longer here — they float over the bottom centre of the view (see BuildModeDock).
         var resetView = EditorControls.Button("Fit building", FitCurrentView);
         ToolTip.SetTip(resetView, "Frame the whole building (F)");
-        var undoRedo = EditorControls.Horizontal(BuildEnvironmentControl(island), resetView, _undoButton, _redoButton);
+        var undoRedo = EditorControls.Horizontal(resetView, _undoButton, _redoButton);
         undoRedo.Spacing = 8;
         undoRedo.HorizontalAlignment = HorizontalAlignment.Right;
         undoRedo.VerticalAlignment = VerticalAlignment.Center;
@@ -237,7 +237,7 @@ public sealed partial class EditorWindow : Window
             Child = toolbarRow,
         };
 
-        _sidePanel = BuildSidePanel();
+        _sidePanel = BuildSidePanel(island);
 
         // A hairline in the side panel's own gutter separates the 3D view from the panel (UI-R13a-C).
         var panelEdge = new Border
@@ -555,7 +555,7 @@ public sealed partial class EditorWindow : Window
             VerticalAlignment = VerticalAlignment.Top,
             Child = body,
         };
-        OverlayTheme.Apply(card);
+        OverlayTheme.Apply(card, Host.Viewport);
         _viewStrip = card;   // the transform panel keeps 12 px to the right of it (UI-R20)
         return card;
     }
@@ -590,6 +590,7 @@ public sealed partial class EditorWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
         _modeButtons[WorkspaceMode.Building] = ImageButtons.Toggle("ModeBuilding", "topbar/building.png", "Building mode", ModeButtonSize, () => SetMode(WorkspaceMode.Building), ModeButtonWidth);
+        _modeButtons[WorkspaceMode.Terrain] = ImageButtons.Terrain(() => SetMode(WorkspaceMode.Terrain), ModeButtonWidth, ModeButtonSize);
         _modeButtons[WorkspaceMode.Mesh] = ImageButtons.Toggle("ModeMesh", "topbar/mesh.png", "Mesh mode", ModeButtonSize, () => SetMode(WorkspaceMode.Mesh), ModeButtonWidth);
         _modeButtons[WorkspaceMode.Connections] = ImageButtons.Toggle("ModeConnections", "topbar/connections.png", "Connections mode", ModeButtonSize, () => SetMode(WorkspaceMode.Connections), ModeButtonWidth);
         _modeButtons[WorkspaceMode.Assembly] = ImageButtons.Toggle("ModeAssembly", "topbar/assembly.png", "Assembly mode", ModeButtonSize, () => SetMode(WorkspaceMode.Assembly), ModeButtonWidth);
@@ -620,7 +621,7 @@ public sealed partial class EditorWindow : Window
             VerticalAlignment = VerticalAlignment.Bottom,
             Child = new Viewbox { Child = row, StretchDirection = StretchDirection.DownOnly },
         };
-        OverlayTheme.Apply(card);
+        OverlayTheme.Apply(card, Host.Viewport);
         return card;
     }
 
@@ -655,7 +656,7 @@ public sealed partial class EditorWindow : Window
             IsVisible = false,
             Child = row,
         };
-        OverlayTheme.Apply(_editDock);
+        OverlayTheme.Apply(_editDock, Host.Viewport);
 
         return _editDock;
     }
@@ -689,8 +690,8 @@ public sealed partial class EditorWindow : Window
 
         _toolState?.SetWorkspace(mode);
         Host.Viewport.PickModelOnly = mode == WorkspaceMode.WorldLight;
-        if (Host.Viewport.PickModelOnly) _digToggle.IsChecked = false;
-        _digToggle.IsEnabled = !Host.Viewport.PickModelOnly && _undergroundToggle.IsChecked != true;
+        if (mode != WorkspaceMode.Terrain) _digToggle.IsChecked = false;
+        _digToggle.IsEnabled = mode == WorkspaceMode.Terrain && _undergroundToggle.IsChecked != true;
         if (mode != WorkspaceMode.Mesh) LeaveMeshMode();
 
         ShowModePanel(mode);

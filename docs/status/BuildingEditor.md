@@ -1,5 +1,15 @@
 # Building Editor status
 
+## Terrain and frosted viewer controls (2026-12-19)
+
+Terrain in the bottom dock opens the map, building site and digging
+controls. Leaving Terrain stops digging. Season and Time now sit beside
+Era above the scene. The floating viewer panels blur the part of the
+displayed frame beneath each one. The road preview stays unchanged.
+
+Published Debug, installed in `gameDev/WorldOverhaul` and relaunched the
+standalone editor. No tests or visual walkthrough were run.
+
 ## Viewer controls and Environment (2026-12-19)
 
 The top of the viewer has three era buttons shared with WorldLight.

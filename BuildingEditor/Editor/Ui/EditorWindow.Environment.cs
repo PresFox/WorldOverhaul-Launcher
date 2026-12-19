@@ -24,12 +24,11 @@ public sealed partial class EditorWindow
     BuildingEditorState? CurrentEnvironment()
     {
         if (Host.Viewport.Site is not { } site ||
-            _terrainSelector.SelectedItem is not ComboBoxItem { Tag: NativeViewerTerrainPreset terrain } ||
-            _previewSeason.SelectedIndex < 0) return null;
+            _terrainSelector.SelectedItem is not ComboBoxItem { Tag: NativeViewerTerrainPreset terrain }) return null;
         var state = BuildingEditorState.Create(terrain, site) with
         {
             Era = _previewEra,
-            Season = (NativeViewerSeason)_previewSeason.SelectedIndex,
+            Season = _previewSeason,
             Hour = (float)_previewTime.Value,
         };
         return _environmentSource == null ? state : state.WithListing(_environmentSource);
@@ -55,7 +54,7 @@ public sealed partial class EditorWindow
             _environmentFile = _savedEnvironment == null ? null : file;
             Host.Viewport.Site = state.Site;
             SelectTerrain(state.Terrain);
-            _previewSeason.SelectedIndex = (int)state.Season;
+            SelectPreviewSeason(state.Season);
             _previewTime.Value = state.Hour;
             SelectPreviewEra(state.Era);
             Host.Viewport.RequestNextFrameRendering();

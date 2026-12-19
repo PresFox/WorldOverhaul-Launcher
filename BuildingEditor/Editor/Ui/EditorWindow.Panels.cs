@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.BuildingEditor.Ui;
 
@@ -11,10 +12,12 @@ public sealed partial class EditorWindow
     Control _meshesPanel = null!;
     Control _textPanel = null!;
     Control _roadsPanel = null!;
+    Control _terrainPanel = null!;
     Border _buildingCard = null!;
     Border _meshesCard = null!;
     Border _textCard = null!;
     Border _roadsCard = null!;
+    Border _terrainCard = null!;
     Border? _lightsCard;
     Panel _panelHost = null!;
 
@@ -23,7 +26,7 @@ public sealed partial class EditorWindow
     /// dock that used to sit under it is gone (the user's request of 2026-09-24: "remove the problems
     /// tab completely"); the problem count lives in the tool bar's badge beside Save instead
     /// (<see cref="BuildProblemsBadge"/>).</summary>
-    Grid BuildSidePanel()
+    Grid BuildSidePanel(NativeViewerTerrainPreset island)
     {
         _buildingPanel = BuildBuildingPanel();
         _meshesPanel = BuildMeshesTab();
@@ -31,11 +34,13 @@ public sealed partial class EditorWindow
         _textPanel = BuildTextTab();
         _textPanel.Name = "TextPanel";
         _roadsPanel = BuildRoutingPanel();
+        _terrainPanel = BuildTerrainPanel(island);
 
         _buildingCard = EditorControls.PanelCard(_buildingPanel);
         _meshesCard = EditorControls.PanelCard(_meshesPanel);
         _textCard = EditorControls.PanelCard(_textPanel);
         _roadsCard = EditorControls.PanelCard(_roadsPanel);
+        _terrainCard = EditorControls.PanelCard(_terrainPanel);
 
         // A single star-cell Grid (not a bare Panel) so the visible mode panel is measured with the
         // host's finite size and stretched to fill it: a bare Panel measures children with an
@@ -51,6 +56,7 @@ public sealed partial class EditorWindow
         _panelHost.Children.Add(_meshesCard);
         _panelHost.Children.Add(_textCard);
         _panelHost.Children.Add(_roadsCard);
+        _panelHost.Children.Add(_terrainCard);
         if (_lightCatalogue.Installed)
         {
             if (_lightIcons.Picture("marker") is { } marker) Host.Overlay.SetLampMarker(marker);
@@ -122,6 +128,7 @@ public sealed partial class EditorWindow
         Show(_meshesPanel, _meshesCard, mode == WorkspaceMode.Mesh);
         Show(_textPanel, _textCard, mode == WorkspaceMode.EditIni);
         Show(_roadsPanel, _roadsCard, mode == WorkspaceMode.Routing);
+        Show(_terrainPanel, _terrainCard, mode == WorkspaceMode.Terrain);
         if (_lights != null && _lightsCard != null)
         {
             Show(_lights, _lightsCard, mode == WorkspaceMode.WorldLight);
