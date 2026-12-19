@@ -1,5 +1,18 @@
 # Building Editor status
 
+## Illustrated start and Escape menu (2026-12-19)
+
+The seven buttons now use Sofia Morozova’s 256 px artwork from
+`specialAgents/Design/Projects/launcher-start-menu-r01/exports/256`.
+The editor embeds the illustrations under `assets/icons/building-menu`.
+Each 300 × 72 row has a 60 px illustration and a live label. Short screens
+use 60 or 48 px rows. Save and Save as have distinct illustrations. Share
+keeps its Coming soon caption and stays disabled.
+
+Published Debug, installed in `gameDev/WorldOverhaul` and relaunched the
+standalone editor. Reviewed the designer’s layout proof. No automated tests
+or live visual checks were run.
+
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
