@@ -1,5 +1,7 @@
 # NativeViewer scenes
 
+For a single picture, start with [NativeViewer stills for agents](native-viewer-stills.md). It includes a truck, a freight train and commands to capture a specific moment as a PNG.
+
 [Edit a scene](#edit-a-scene-on-the-map) · [Record a live preview](#record-a-live-preview) · [Control the viewer from a script](#drive-a-scene-from-an-editor) · [Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains) · [Raise a monorail or maglev](#raise-a-monorail-or-maglev)
 
 ## Edit a scene on the map

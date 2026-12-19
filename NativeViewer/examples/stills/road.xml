@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scene version="1">
+  <world size="400" season="grow" timeOfDay="14:30"/>
+  <infrastructure>
+    <road id="street" x="0" z="0" length="200" yaw="0" era="mid"
+          definition="WorldOverhaul/config/infrastructure/roads/native/road_asphalt/road_asphalt.ini"/>
+  </infrastructure>
+  <vehicles>
+    <vehicle id="truck" from="street:road_lane_1_ab" offset="96.14" speedKmh="36"
+             script="media_soviet/vehicles/covered_kmz_5320/script.ini"/>
+  </vehicles>
+  <cameras active="overview">
+    <camera id="overview" target="truck" follow="true">
+      <key time="0" x="8" y="4.4" z="8" height="1.9" fov="34"/>
+    </camera>
+    <camera id="detail" target="truck" follow="true">
+      <key time="0" x="5" y="2.2" z="6" lead="2" height="1.8" fov="30"/>
+    </camera>
+    <camera id="fixed">
+      <key time="0" x="10" y="14.4" z="8" lookX="2.3" lookY="11.9" lookZ="0" fov="34"/>
+    </camera>
+  </cameras>
+</scene>

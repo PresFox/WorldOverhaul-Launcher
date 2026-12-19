@@ -1,5 +1,14 @@
 # NativeViewer status
 
+## Single shots for agents (19 December 2026)
+
+[NativeViewer stills](../native-viewer-stills.md) documents the existing
+command line for a paused scene and one PNG. The two example scenes include
+a road vehicle and a locomotive with three loaded wagons. Each has named
+cameras. The guide covers selecting the instant, aiming at a wagon and
+keeping the matching scene and capture settings. Based on the viewer source
+and installed asset definitions. No viewer code changed or shots rendered.
+
 ## Freight loads in scenes (19 December 2026)
 
 The scene editor’s **Trains…** dialog, XML and playback commands support

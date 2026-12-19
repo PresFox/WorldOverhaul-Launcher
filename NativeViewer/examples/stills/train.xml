@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scene version="1">
+  <world size="400" season="grow" timeOfDay="14:30"/>
+  <infrastructure>
+    <railway id="line" x="0" z="0" length="200" yaw="0" era="mid"
+             definition="WorldOverhaul/config/infrastructure/rails/native/rail_concrete/rail_concrete.ini"/>
+  </infrastructure>
+  <vehicles>
+    <vehicle id="freight" from="line:rail_track_0" offset="74.13" speedKmh="36" gap="0"
+             script="media_soviet/trains/russian_loco_060da/script.ini" cargo="gravel">
+      <wagon script="media_soviet/trains/russian_vagon_gravel/script.ini" count="3"/>
+    </vehicle>
+  </vehicles>
+  <cameras active="overview">
+    <camera id="overview" target="freight" follow="true">
+      <key time="0" x="39" y="17" z="8.6" lead="-17.4" height="2.4" fov="42"/>
+    </camera>
+    <camera id="detail" target="freight" follow="true">
+      <key time="0" x="16" y="6" z="13" height="2.2" fov="32"/>
+    </camera>
+    <camera id="wagon" target="freight" follow="true">
+      <key time="0" x="12" y="8" z="-10" lead="-14.3" height="2.4" fov="35"/>
+    </camera>
+    <camera id="fixed">
+      <key time="0" x="39" y="27" z="26" lookX="0" lookY="12.4" lookZ="0" fov="42"/>
+    </camera>
+  </cameras>
+</scene>

@@ -1,6 +1,6 @@
 # Native C3D viewer
 
-[Quick guide for agents generating model and road sheets](native-viewer-sheets.md)
+[Photograph a vehicle on a road or track](native-viewer-stills.md) · [Generate model and road sheets](native-viewer-sheets.md)
 
 [Scene XML and map editor](native-viewer-scenes.md) · [Live scene commands and limits](native-viewer-scenes.md#drive-a-scene-from-an-editor) · [Playback commands](native-viewer-playback.md#drive-an-editor-preview)
 
