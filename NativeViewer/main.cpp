@@ -345,19 +345,26 @@ void get_building_site(const native_viewer::TerrainScene& scene,const Json& requ
         return y;
     };
     if(request.has("projected")&&request.at("projected").as_bool()){
-        // On the overview, (x,z) is the camera ray's intercept with the sea plane.
-        // Locate its centre on the terrain before measuring the surrounding grid.
-        constexpr float camera_height=1600.f;
+        // The displayed frame can be a few input events behind the current camera.
+        // Trace its eye to (x,z) on the sea plane, even while zooming.
+        const float eye_x=number(request,"eyeX",true),eye_z=number(request,"eyeZ",true);
+        const float camera_height=request.has("eyeY")?number(request,"eyeY"):1600.f;
         float low=0.f,high=native_viewer::terrain_preset_scale(scene.terrain_preset());
+        if(camera_height<=high)throw std::invalid_argument("Building site camera must be above the terrain");
+        const auto at_height=[&](float y){
+            const float t=y/camera_height;
+            return std::pair{std::lerp(x,eye_x,t),std::lerp(z,eye_z,t)};
+        };
         for(int i=0;i<14;++i){
-            const float y=(low+high)*.5f,scale=1.f-y/camera_height;
-            const float ground=land(x*scale,z*scale).value_or(0.f);
+            const float y=(low+high)*.5f;
+            const auto [px,pz]=at_height(y);
+            const float ground=land(px,pz).value_or(0.f);
             if(std::abs(y-ground)<.01f){low=high=y;break;}
             if(y>ground)high=y;else low=y;
         }
-        const float scale=1.f-(low+high)*.5f/camera_height;
-        x*=scale;
-        z*=scale;
+        const auto [px,pz]=at_height((low+high)*.5f);
+        x=px;
+        z=pz;
     }
 
     // Sample equal-area cell centres in the grid's local axes. Positive yaw

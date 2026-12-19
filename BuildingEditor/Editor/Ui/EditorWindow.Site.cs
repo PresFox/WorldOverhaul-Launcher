@@ -95,10 +95,10 @@ public sealed partial class EditorWindow
         var height = Value("SiteHeightOffset");
         var smaller = Step("−", "Decrease grid size by 20 m", () => map.Adjust(size: -20));
         var larger = Step("+", "Increase grid size by 20 m", () => map.Adjust(size: 20));
-        var left = Step("↶", "Turn left by 15° (Q)", () => map.Adjust(turn: -15));
-        var right = Step("↷", "Turn right by 15° (E)", () => map.Adjust(turn: 15));
-        var lower = Step("−", "Lower by 1 m (Page Down)", () => map.Adjust(height: -1));
-        var raise = Step("+", "Raise by 1 m (Page Up)", () => map.Adjust(height: 1));
+        var left = Step("↶", "Turn left by 15°", () => map.Adjust(turn: -15));
+        var right = Step("↷", "Turn right by 15°", () => map.Adjust(turn: 15));
+        var lower = Step("−", "Lower by 1 m (Q)", () => map.Adjust(height: -1));
+        var raise = Step("+", "Raise by 1 m (E)", () => map.Adjust(height: 1));
         var ground = EditorControls.Label("Height starts at the average of dry ground under the grid. Water is excluded.");
         ground.FontSize = 13;
         ground.MinHeight = 36;
@@ -108,7 +108,7 @@ public sealed partial class EditorWindow
         var legend = EditorControls.Label(requirements?.Hint ?? "");
         legend.FontSize = 14;
         legend.IsVisible = legend.Text?.Length > 0;
-        var keys = EditorControls.Caption("Wheel to zoom. Hold Shift with Q/E or PgUp/PgDn for 1° or 0.1 m steps.");
+        var keys = EditorControls.Caption("Wheel to zoom. Ctrl + wheel turns by 5°. Hold Shift for 1° turns or 0.1 m height steps.");
         keys.FontSize = 13;
         var place = EditorControls.PrimaryButton(scene is { Meshes.Count: > 0 } ? "Place building" : "Apply site", map.Place);
         place.Name = "PlaceBuildingSite";
@@ -163,8 +163,8 @@ public sealed partial class EditorWindow
                 },
                 hint, legend,
                 Setting("Grid size", "", smaller, size, larger),
-                Setting("Rotation", "Q / E", left, turn, right),
-                Setting("Height offset", "PgDn / PgUp", lower, height, raise),
+                Setting("Rotation", "R · 90°", left, turn, right),
+                Setting("Height offset", "Q / E", lower, height, raise),
                 ground, keys,
             },
         };
@@ -198,9 +198,10 @@ public sealed partial class EditorWindow
             {
                 case Key.Escape: Cancel(); break;
                 case Key.Enter when map.IsFocused && map.CanPlace: map.Place(); break;
-                case Key.Q: map.Adjust(turn: fine ? -1 : -15); break;
-                case Key.E: map.Adjust(turn: fine ? 1 : 15); break;
+                case Key.R: map.Adjust(turn: 90); break;
+                case Key.Q:
                 case Key.PageDown: map.Adjust(height: fine ? -.1f : -1); break;
+                case Key.E:
                 case Key.PageUp: map.Adjust(height: fine ? .1f : 1); break;
                 default: return;
             }

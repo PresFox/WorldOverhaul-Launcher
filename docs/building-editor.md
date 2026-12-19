@@ -6,7 +6,14 @@ Start the editor with `gameDev/WorldOverhaul/buildingEditor.exe`. The launcher c
 
 Press **Esc** for the menu. Choose **Create new building** or **Open building**. When the building has no saved editor state, choose a map and place the site. The centre of the site anchors the model's original (0, 0, 0), preserving any offset in the model.
 
-An existing model follows the pointer on the overhead map. Use the wheel to zoom, then click to lock the location. Click elsewhere to move it. **Q / E** turn the building by 15° and **Page Down / Page Up** lower or raise it by 1 m. Hold **Shift** for 1° or 0.1 m steps. Press **Enter** with the map focused or choose **Place building** to confirm. A new empty site still takes one click.
+An existing model follows the pointer on the overhead map. Use the wheel to zoom toward the terrain under the pointer. The camera moves closer and renders a fresh view at each zoom level. Click to lock the location, or click elsewhere to move it. Press **Enter** with the map focused or choose **Place building** to confirm. A new empty site still takes one click.
+
+| Site control | Action |
+|---|---|
+| **R** | Turn 90° |
+| **Ctrl + wheel** | Turn 5° per step, or 1° with **Shift** |
+| **↶ / ↷** buttons | Turn 15° |
+| **Q / E** or **Page Down / Page Up** | Lower or raise by 1 m, or 0.1 m with **Shift** |
 
 The base starts at the average height of dry terrain under the rotated grid. With no land under the grid it starts at sea level. The height offset is relative to that base. For harbors, blue marks required water, green marks required land and orange marks the flexible shoreline. Purple marks mountain areas from `$CORE.INSIDE_TERRAIN`. Use these areas as placement guides. The editor allows placement without checking the terrain requirements or collisions.
 

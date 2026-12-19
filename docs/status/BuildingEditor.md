@@ -1,5 +1,16 @@
 # Building Editor status
 
+## Native zoom and placement shortcuts (2026-12-19)
+
+The site picker moves the overhead camera and changes its field of view.
+It uses the displayed camera for clicks, grid lines and placement guides.
+R turns 90°, Ctrl + wheel turns 5° and Q/E lower and raise the site.
+Shift gives 1° or 0.1 m steps. Page Down and Page Up still adjust height.
+
+Published Debug, verified the installed gameDev files and reopened the
+native medium cargo harbor. Startup logged a C3D frame and the existing
+WorldLight shader rejection. Skipped tests and visual walkthrough.
+
 ## Building placement and independent light controls (2026-12-19)
 
 The site picker loads an existing building before placement, follows the

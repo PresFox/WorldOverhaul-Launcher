@@ -32,8 +32,15 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 On a building map, `getBuildingSite` takes centre `x` and `z`, square grid
 `size` in metres and optional `yaw` in degrees. Positive yaw turns +X toward
 −Z. For a cursor on the Building Editor's overhead map, set `projected` to
-true and supply the ray's intersection with sea level. The viewer finds the
-terrain beneath that cursor first. Omit the flag for an existing world position.
+true and supply the ray's intersection with sea level. Pass the displayed
+camera's world position in `eyeX`, `eyeY` and `eyeZ`. These default to
+(0, 1600, 0) for the full map. The viewer finds the terrain beneath that
+cursor first. Omit the flag for an existing world position.
+
+The site picker uses a zero-size grid to locate the terrain under the wheel
+pointer. It changes the native camera position and field of view to render
+the visible 250–4000 m span at 2048 × 2048. Each frame carries its own
+projection for placement, the grid and the terrain requirement overlays.
 
 The reply gives the resolved `x`, `z`, mean dry height `y` and `landSamples`.
 The viewer samples equal-area cell centres at about one metre spacing, up to

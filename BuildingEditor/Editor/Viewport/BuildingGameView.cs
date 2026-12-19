@@ -39,6 +39,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     NativeViewerSeason season = NativeViewerSeason.Spring;
     NativeViewerTerrainPreset terrain = NativeViewerTerrainPreset.BuildingPlain;
     NativeViewerTerrainPreset? overview;
+    BuildingMapCamera mapCamera = BuildingMapCamera.Full;
     BuildingScene? previewScene;
     BuildingSite previewSite;
     bool pending, scheduled, failed, disposed, hasReportedReady;
@@ -46,13 +47,17 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     sealed record GeometryState(BuildingScene? Main, BuildingScene? Underground, float Cut, bool Wire);
     sealed record FrameState(GeometryState Model, bool Grid, bool Underground, NativeViewerCamera Camera,
         PixelSize Pixels, float Hour, NativeViewerSeason Season, NativeViewerTerrainPreset Terrain, BuildingSite Site,
-        OverlayBatch? Overlay, Bounds3 GuideBounds, string? Lamps, bool Overview = false);
+        OverlayBatch? Overlay, Bounds3 GuideBounds, string? Lamps, BuildingMapCamera? Map = null)
+    {
+        public bool Overview => Map.HasValue;
+    }
     sealed record TerrainDab(FrameState Frame, float X, float Y, float Radius, float Depth);
 
     public WriteableBitmap? Bitmap => presented is { Overview: false } frame &&
         ReferenceEquals(frame.Model.Main?.Building, viewport.Scene?.Building) ? frames?.Bitmap : null;
     public WriteableBitmap? MapBitmap => presented is { Overview: true } frame && frame.Terrain == overview
         ? frames?.Bitmap : null;
+    public BuildingMapCamera? DisplayedMap => MapBitmap == null ? null : presented?.Map;
     public BuildingSite? MapSite => presented is { Overview: true } frame && frame.Terrain == overview && frame.Site.Size > 0
         ? frame.Site : null;
     public BuildingSite CurrentSite => viewport.Site ?? new BuildingSite(new(0, siteElevation, 0), 0);
@@ -89,8 +94,16 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     {
         viewport.CancelTerrainStroke();
         overview = preset;
+        mapCamera = BuildingMapCamera.Full;
         previewScene = null;
         previewSite = default;
+        Invalidate();
+    }
+
+    public void SetMapCamera(BuildingMapCamera camera)
+    {
+        if (overview == null || camera == mapCamera) return;
+        mapCamera = camera;
         Invalidate();
     }
 
@@ -103,11 +116,13 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     }
 
     public async Task<(BuildingSite Site, bool HasLand)> PickSiteAsync(Vector2 point, float size, float yaw,
-        float heightOffset, CancellationToken token, bool projected = true)
+        float heightOffset, CancellationToken token, BuildingMapCamera? projection = null)
     {
+        var camera = projection ?? BuildingMapCamera.Full;
         var reply = await client!.SendAsync("getBuildingSite", new
         {
-            x = point.X, z = point.Y, size, yaw, projected
+            x = point.X, z = point.Y, size, yaw, projected = projection.HasValue,
+            eyeX = camera.Center.X, eyeY = camera.Height, eyeZ = camera.Center.Y,
         }, token);
         float Read(string key) => reply.GetProperty(key).GetSingle();
         var site = new BuildingSite(new(Read("x"), Read("y") + heightOffset, Read("z")), size, yaw, heightOffset);
@@ -215,8 +230,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     {
         if (overview is { } preset)
             return new FrameState(new(previewScene, null, float.PositiveInfinity, false), false, false,
-                new(0, BuildingSite.CameraHeight, 0, 0, -MathF.PI / 2),
-                new PixelSize(2048, 2048), 12, season, preset, previewSite, null, Bounds3.Empty, null, Overview: true);
+                new(mapCamera.Center.X, mapCamera.Height, mapCamera.Center.Y, 0, -MathF.PI / 2),
+                new PixelSize(2048, 2048), 12, season, preset, previewSite, null, Bounds3.Empty, null, mapCamera);
         var geometry = new GeometryState(viewport.Scene, viewport.ShowUnderground ? viewport.UndergroundScene : null,
             viewport.CutHeight, viewport.Wireframe);
         var site = CurrentSite;
@@ -270,7 +285,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                 {
                     var p = previous.Origin;
                     var adjusted = await PickSiteAsync(new(p.X, p.Z), previous.Size, previous.Yaw,
-                        previous.HeightOffset, token, projected: false);
+                        previous.HeightOffset, token);
                     if (overview == null && terrain == nativeTerrain && viewport.Site == previous)
                         viewport.UpdateSiteHeight(adjusted.Site);
                 }
@@ -334,7 +349,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                     await client.SendAsync("setEditorCamera", new
                     {
                         x = c.X, y = c.Y, z = c.Z, yaw = c.Yaw, pitch = c.Pitch,
-                        fov = state.Overview ? BuildingSite.MapFov : 45f,
+                        fov = state.Map?.Fov ?? 45f,
                     }, token);
                 }
                 bool dug = await ApplyTerrainEditsAsync(client, state, token);

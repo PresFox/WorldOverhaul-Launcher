@@ -17,7 +17,25 @@ internal readonly record struct BuildingSite(Vector3 Origin, float Size, float Y
 
     // The full sea is 4 km wide. Only the inner 2 km has a native heightfield.
     public const float MapWidth = 4000, TerrainWidth = 2000, CameraHeight = 1600;
-    public static float MapFov => 360 / MathF.PI * MathF.Atan(MapWidth / (2 * CameraHeight));
-    public float MapScale => CameraHeight / (CameraHeight - Origin.Y);
-    public Vector2 MapPoint => new Vector2(Origin.X, Origin.Z) * MapScale;
+}
+
+/// <summary>Square overhead view. Width is the visible span in metres at sea level.</summary>
+internal readonly record struct BuildingMapCamera(Vector2 Center, float Width, float Height)
+{
+    public static BuildingMapCamera Full => new(Vector2.Zero, BuildingSite.MapWidth, BuildingSite.CameraHeight);
+    public float Fov => 360 / MathF.PI * MathF.Atan(Width / (2 * Height));
+    public float WidthAt(float y) => Width * (1 - y / Height);
+    public Vector2 At(Vector2 offset, float y = 0) => Center + offset * WidthAt(y);
+
+    public BuildingMapCamera ZoomAt(Vector2 offset, float width, float ground, float roof)
+    {
+        // Descend for closer terrain detail and narrow the lens to maintain the requested span.
+        // Leave room for the highest land, the full height offset and the preview model.
+        float minimum = Math.Clamp(356 + roof + 10, 512, BuildingSite.CameraHeight);
+        float height = Math.Max(minimum, BuildingSite.CameraHeight * MathF.Sqrt(width / BuildingSite.MapWidth));
+        var next = new BuildingMapCamera(default, width, height);
+        var center = At(offset, ground) - next.At(offset, ground);
+        var limit = new Vector2((BuildingSite.MapWidth - width) / 2);
+        return next with { Center = Vector2.Clamp(center, -limit, limit) };
+    }
 }

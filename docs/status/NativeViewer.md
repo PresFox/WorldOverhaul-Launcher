@@ -1,5 +1,15 @@
 # NativeViewer status
 
+## Site map camera (19 December 2026)
+
+Projected `getBuildingSite` queries accept the displayed camera's eye.
+This keeps the picked ground point aligned as the editor moves its
+overhead camera away from the centre of the island. Omitting the eye
+preserves full-map picking. The editor uses a zero-size sample for zoom.
+
+Built RelWithDebInfo, verified installation in gameDev and relaunched the
+standalone Building Editor. No tests or visual walkthrough were run.
+
 ## Building site sampling (19 December 2026)
 
 `getBuildingSite` resolves a cursor on the overhead map or accepts a world

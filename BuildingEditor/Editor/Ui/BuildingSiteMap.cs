@@ -7,7 +7,7 @@ using WorldOverhaul.BuildingEditor.Viewport;
 
 namespace WorldOverhaul.BuildingEditor.Ui;
 
-/// <summary>One map camera, one outstanding terrain query and one latest pointer position.</summary>
+/// <summary>Project clicks against the displayed native frame while newer camera poses are rendering.</summary>
 internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? current, BuildingScene? scene,
     BuildingSiteRequirements? requirements, CancellationToken lifetime) : Control
 {
@@ -18,9 +18,13 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
     readonly bool hasModel = scene is { Meshes.Count: > 0 };
     Point? lastPointer;
     Vector2? target;
-    bool projected, started, sampling, acceptWhenReady;
+    BuildingMapCamera? projection, lastCamera;
+    bool started, sampling, acceptWhenReady;
     int revision;
-    double zoom = 1, left, top;
+    double zoom = 1, turnRemainder;
+    int zoomRevision;
+    bool zooming;
+    (BuildingMapCamera Camera, Vector2 Offset) zoomTarget;
 
     public bool ClickToPlace => current == null && !hasModel && string.IsNullOrEmpty(requirements?.Hint);
     public bool Locked { get; private set; }
@@ -45,7 +49,8 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
 
     public void FrameReady()
     {
-        if (!started && renderer.MapBitmap != null)
+        if (renderer.DisplayedMap is not { } camera) { InvalidateVisual(); return; }
+        if (!started)
         {
             started = true;
             if (current is { } original && target == null)
@@ -53,6 +58,13 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
             if (target == null && hasModel) target = Vector2.Zero;
             if (target != null) RequestSample();
         }
+        else if (camera != lastCamera && !Locked && lastPointer is { } p)
+        {
+            // At a map edge the camera can reach its limit before the cursor.
+            lastPointer = null;
+            PointAt(p, false);
+        }
+        lastCamera = camera;
         InvalidateVisual();
     }
 
@@ -69,7 +81,7 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
     {
         if (current is not { } site || acceptWhenReady) return;
         target = new Vector2(site.Origin.X, site.Origin.Z);
-        projected = false;
+        projection = null;
         Locked = true;
         RequestSample();
     }
@@ -117,7 +129,7 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
                 bool hasLand;
                 try
                 {
-                    (site, hasLand) = await renderer.PickSiteAsync(point, Metres, Yaw, Offset, lifetime, projected);
+                    (site, hasLand) = await renderer.PickSiteAsync(point, Metres, Yaw, Offset, lifetime, projection);
                 }
                 catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
                 catch (Exception error)
@@ -142,7 +154,7 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
                 HasLand = hasLand;
                 // Turning, raising and resizing should keep the sampled X/Z fixed.
                 target = new Vector2(site.Origin.X, site.Origin.Z);
-                projected = false;
+                projection = null;
                 if (acceptWhenReady) Placed?.Invoke(site);
                 else
                 {
@@ -159,20 +171,21 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
     BuildingSite Estimate(float y)
     {
         var p = target.GetValueOrDefault();
-        if (projected) p *= 1 - y / BuildingSite.CameraHeight;
+        if (projection is { } camera) p = Vector2.Lerp(p, camera.Center, y / camera.Height);
         return new BuildingSite(new(p.X, y, p.Y), Metres, Yaw, Offset);
     }
+
+    static Vector2 ScreenOffset(Rect rect, Point p) =>
+        new((float)((p.X - rect.Center.X) / rect.Width), (float)((rect.Center.Y - p.Y) / rect.Height));
 
     bool PointAt(Point position, bool click)
     {
         var rect = MapRect;
-        if (acceptWhenReady || renderer.MapBitmap == null || rect.Width <= 0 || !rect.Contains(position)) return false;
+        if (acceptWhenReady || renderer.DisplayedMap is not { } camera || rect.Width <= 0 || !rect.Contains(position)) return false;
         if (!click && (Locked || position == lastPointer)) return false;
         lastPointer = position;
-        double u = left + (position.X - rect.X) / (rect.Width * zoom);
-        double v = top + (position.Y - rect.Y) / (rect.Height * zoom);
-        target = new Vector2((float)(u - .5), (float)(.5 - v)) * BuildingSite.MapWidth;
-        projected = true;
+        target = camera.At(ScreenOffset(rect, position));
+        projection = camera;
         Locked = click;
         acceptWhenReady = click && ClickToPlace;
         RequestSample();
@@ -189,14 +202,52 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
     {
         var rect = MapRect;
         var p = e.GetPosition(this);
-        if (!rect.Contains(p) || rect.Width <= 0 || renderer.MapBitmap == null) return;
-        double next = Math.Clamp(zoom * Math.Pow(1.3, e.Delta.Y), 1, 16);
-        // Keep the map point under the pointer fixed as the crop changes.
-        left = Math.Clamp(left + (p.X - rect.X) / rect.Width * (1 / zoom - 1 / next), 0, 1 - 1 / next);
-        top = Math.Clamp(top + (p.Y - rect.Y) / rect.Height * (1 / zoom - 1 / next), 0, 1 - 1 / next);
-        zoom = next;
+        if (!rect.Contains(p) || rect.Width <= 0 || renderer.DisplayedMap is not { } camera || acceptWhenReady) return;
         e.Handled = true;
-        InvalidateVisual();
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            // Wheel notches and high-resolution touchpads use the same angular steps.
+            turnRemainder += e.Delta.Y;
+            int steps = (int)turnRemainder;
+            turnRemainder -= steps;
+            if (steps != 0) Adjust(turn: steps * (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 1 : 5));
+            return;
+        }
+        double next = Math.Clamp(zoom * Math.Pow(1.3, e.Delta.Y), 1, 16);
+        if (next == zoom) return;
+        zoom = next;
+        zoomTarget = (camera, ScreenOffset(rect, p));
+        zoomRevision++;
+        if (!zooming) _ = ZoomLatestAsync();
+    }
+
+    async Task ZoomLatestAsync()
+    {
+        zooming = true;
+        try
+        {
+            while (!lifetime.IsCancellationRequested)
+            {
+                var (camera, offset) = zoomTarget;
+                int request = zoomRevision;
+                // A zero-size grid samples the point under the cursor. Use that
+                // altitude to hold it still even when zooming into a hillside.
+                var (hit, _) = await renderer.PickSiteAsync(camera.At(offset), 0, 0, 0, lifetime, camera);
+                if (lifetime.IsCancellationRequested) return;
+                if (request != zoomRevision) continue;
+                float roof = hasModel ? scene!.Bounds.Max.Y : 0;
+                renderer.SetMapCamera(camera.ZoomAt(offset, (float)(BuildingSite.MapWidth / zoom), hit.Origin.Y, roof));
+                return;
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            if (lifetime.IsCancellationRequested) return;
+            EditorLog.WriteException("Zooming the building site map", error);
+            zoom = BuildingSite.MapWidth / zoomTarget.Camera.Width;
+        }
+        finally { zooming = false; }
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -210,20 +261,18 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
     public override void Render(DrawingContext context)
     {
         var rect = MapRect;
-        if (renderer.MapBitmap is not { } image || rect.Width <= 0) return;
+        if (renderer.MapBitmap is not { } image || renderer.DisplayedMap is not { } camera || rect.Width <= 0) return;
         using var clip = context.PushClip(rect);
-        var source = new Rect(left * image.Size.Width, top * image.Size.Height, image.Size.Width / zoom, image.Size.Height / zoom);
-        context.DrawImage(image, source, rect);
+        context.DrawImage(image, rect);
         if (target == null) return;
-        double scale = rect.Width * zoom / BuildingSite.MapWidth;
         var displayed = hasModel ? renderer.MapSite : null;
-        var site = Sample ?? Estimate(displayed?.Origin.Y ?? current?.Origin.Y ?? 0);
+        var site = displayed ?? Sample ?? Estimate(current?.Origin.Y ?? 0);
         Point Project(BuildingSite at, Vector3 local)
         {
             var world = at.ToWorld(local);
-            double s = scale * BuildingSite.CameraHeight / (BuildingSite.CameraHeight - world.Y);
-            return new(rect.X + (.5 - left) * rect.Width * zoom + world.X * s,
-                rect.Y + (.5 - top) * rect.Height * zoom - world.Z * s);
+            double s = rect.Width / camera.WidthAt(world.Y);
+            return new(rect.Center.X + (world.X - camera.Center.X) * s,
+                rect.Center.Y - (world.Z - camera.Center.Y) * s);
         }
 
         // Draw in local metres so the grid, water/terrain guides and model turn together.
@@ -238,7 +287,7 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
         Edge(Grid(half, -half), Grid(half, half));
         Edge(Grid(half, half), Grid(-half, half));
         Edge(Grid(-half, half), Grid(-half, -half));
-        double cell = 10 * scale * site.MapScale;
+        double cell = 10 * rect.Width / camera.WidthAt(site.Origin.Y);
         int step = cell < 3 ? 100 : cell < 7 ? 50 : 10;
         for (int i = 0; i < half; i += step)
         {
@@ -250,7 +299,7 @@ internal sealed class BuildingSiteMap(BuildingGameView renderer, BuildingSite? c
             context.DrawLine(Cell, Grid(offset, -half), Grid(offset, half));
             context.DrawLine(Cell, Grid(-half, offset), Grid(half, offset));
         }
-        requirements?.Draw(context, local => Project(displayed ?? site, local));
+        requirements?.Draw(context, local => Project(site, local));
         context.DrawEllipse(Locked ? Gold.Brush : Brushes.White, Outline, Grid(0, 0), 2.5, 2.5);
     }
 }
