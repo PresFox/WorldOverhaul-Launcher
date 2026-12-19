@@ -15,7 +15,8 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     readonly Func<Point, bool> _beginPlacement;
     readonly Action<Point?, bool> _place;
     readonly Action<Point?> _hoverPlacement;
-    readonly Func<float, bool> _rotateMount;
+    internal delegate bool RotateMountHandler(float degrees, bool placementOnly);
+    readonly RotateMountHandler _rotateMount;
     readonly WorldLightMarkers _markers;
     readonly Action<int> _activate;
     WorldLightObstacles? _obstacles;
@@ -51,7 +52,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
 
     internal WorldLightBeamTool(BuildingViewport view, string root, Action<IReadOnlyDictionary<int, Vector2>, bool> update,
         Func<Point, bool> beginPlacement, Action<Point?, bool> place, Action<Point?> hoverPlacement,
-        WorldLightMarkers markers, Action<int> activate, Func<float, bool> rotateMount)
+        WorldLightMarkers markers, Action<int> activate, RotateMountHandler rotateMount)
     {
         _view = view;
         _overlay = new(root);
@@ -321,14 +322,15 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     {
         if (e.Modifiers.HasFlag(KeyModifiers.Shift)) return false;
         if (_press != null) return true;
-        if (e.Button == MouseButton.Left && e.Modifiers == KeyModifiers.None &&
-            delta != 0 && _rotateMount(5 * delta)) return true;
+        if (e.Button == MouseButton.Left && e.Modifiers == KeyModifiers.None && delta != 0)
+            return _rotateMount(5 * delta, placementOnly: true);
         return _placing;
     }
 
     public bool OnKeyDown(Key key, KeyModifiers modifiers)
     {
-        if (key == Key.R && modifiers == KeyModifiers.None && _press == null && _rotateMount(90)) return true;
+        if (key == Key.R && modifiers == KeyModifiers.None && _press == null &&
+            _rotateMount(90, placementOnly: false)) return true;
         if (_press == null && !_placing) return false;
         if (key == Key.Escape) Cancel();
         return true;

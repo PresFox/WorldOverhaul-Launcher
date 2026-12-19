@@ -1,5 +1,15 @@
 # Building Editor status
 
+## WorldLight mouse controls (2026-12-19)
+
+The wheel rotates a light only during placement or a mount drag. With a
+light selected, the wheel zooms and R still turns the base 90°. Clicking
+the building or background clears the selection. Camera gestures preserve it.
+
+Published Debug and checked the installed gameDev editor EXE and DLL against
+the build. Reopened the local 8647 Headquarters. C3D displayed a frame with
+both lamps and no missing bindings. No tests or game launch.
+
 ## WorldLight rotation preview and beam strength (2026-12-19)
 
 Entering WorldLight clears selection and enables beam view. Test rotation
@@ -22,8 +32,8 @@ The last light touched owns the model preview and settings. Selected beams
 stay visible. Only selected members of the active named group share sliders.
 Duplicate light starts placement with the active fixture's settings and group.
 
-The wheel turns the base 5° per notch and R turns it 90° around the contact
-normal, including on walls. Shift + wheel zooms. An unsupported face keeps
+During placement the wheel turns the base 5° per notch and R turns it 90°
+around the contact normal, including on walls. Shift + wheel zooms. An unsupported face keeps
 the moving preview with a red outline and the reason at the cursor. Only
 a supported placement enters the document.
 

@@ -110,16 +110,19 @@ internal sealed partial class WorldLightPanel
             MovePlacement(at, false);
     }
 
-    // Wheel events can arrive faster than the viewer can confirm ground contact.
+    // Repeated quarter turns can arrive before the viewer confirms ground contact.
     sealed class GroundTurn(float degrees)
     {
         public float Degrees = degrees;
     }
     GroundTurn? _groundTurn;
 
-    bool RotateMount(float degrees)
+    bool RotateMount(float degrees, bool placementOnly)
     {
         if (!CanPlace || !Writable || _selected.Count == 0) return false;
+        // A selected lamp, or a marker press below the drag threshold, leaves the wheel to the camera.
+        if (placementOnly && _placementIndex == null && _slide is not { Released: false, Pointer: not null })
+            return false;
         if (_rotationTimer.IsEnabled) StopRotation();
         if (_slide is { Released: true } || Pending) return true;
         int i = _slide?.Index ?? _placementIndex ?? _selected[0];

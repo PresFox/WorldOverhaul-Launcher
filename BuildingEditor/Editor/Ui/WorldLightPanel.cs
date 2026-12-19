@@ -103,6 +103,13 @@ internal sealed partial class WorldLightPanel : Grid
         viewport.BeamTool = _beams = new WorldLightBeamTool(viewport, gameRoot, Aim, BeginPlacement, MovePlacement,
             HoverPlacement, markers, ActivateBeam, RotateMount);
         viewport.FrameRendered += RefreshPlacement;
+        // Picked is raised for an unclaimed click on the model or the background.
+        // Marker, beam, placement and camera gestures have already been handled.
+        viewport.Picked += _ =>
+        {
+            if (PreviewActive && _placementIndex == null && _slide == null && _selected.Count > 0)
+                Select([]);
+        };
         _new = EditorControls.DarkButton("+ Add light", () => ChooseModel(null));
         _duplicate = EditorControls.Button("Duplicate light", Duplicate);
         _remove = EditorControls.DangerButton("Remove light", Remove);
