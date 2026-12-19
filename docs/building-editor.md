@@ -24,6 +24,8 @@ Edits and imports stay in a private working copy until you save. Switching build
 
 ## Viewport guides
 
+Choose **Old**, **Mid** or **Late** at the top of the viewer to preview an era. Click the selected era again to turn eras off. The WorldLight preview follows the same selection. Open **Environment** to change the map, time of day or season. Choose **Environment → Building site** to move the building or resize its grid.
+
 Buildings open in **Building**, even when a routing file is present. Select **Routing** for vehicle bays, parking, waypoints and routes. Select **Connections** for connection icons and links between paired rail connections. Select **WorldLight** for fixtures, their light and aiming guides. Leaving a tab hides its guides and stops them from receiving clicks, wheel changes or Delete. The underlying directives stay in the building.
 
 ## WorldLight
@@ -33,7 +35,7 @@ Open a building in WorldOverhaul mode and choose **WorldLight** between **Effect
 1. Click a light icon to see its model preview and a matching numbered marker on the building. **Change model** opens the gallery for that row. **+ Add light** opens the same gallery for a new light. Click a model and **Select model**, or double-click it.
 2. Click the building to place a new light, or drag its preview onto the model. Slide a light by dragging its numbered marker. The base follows the surface, including sloping roofs. The entire base must fit on one plane. It can span adjoining faces but cannot straddle a hole, ridge or edge. An unsupported drop or **Esc** restores the previous position. Moving a mount or changing a fixture can change its identity in existing saves.
 3. Choose off, at night or day and night. Use the two colour sliders for hue and saturation. Spotlights have a beam width slider. Floodlights have separate width and height sliders. Hover over **Strength** to see each light’s effective strength, maximum and reach.
-4. Choose **Day** (noon) or **Night** (22:00), or use **Lighting & season** for another time. Night lamps follow the clock. Off leaves the housing in place. The preview assumes the building has power.
+4. Choose **Day** (noon) or **Night** (22:00), or use **Environment** for another time. Night lamps follow the clock. Off leaves the housing in place. The preview assumes the building has power.
 5. Changes appear in the preview immediately. **Apply** puts the selection’s changes in the building’s undo history as one step. Changing selection, switching panels or saving also applies a valid draft. **Reset** or **Cancel** discards it. **Remove light** deletes the selected light or lights. Each fixture occupies one of 64 shared part slots.
 
 The editor rereads `WorldOverhaul/config/worldlight/settings.ini` when you open the panel. **Strength** is a percentage of the maximum for each fixture’s size and placement era. **Placed in** defaults to **New here**, which uses the preview era’s maximum. Select an earlier placement era to see how a light keeps its original percentage as the eras advance. Changing either era alone leaves the file untouched. Moving the strength slider writes the corresponding absolute value into the draft for each light.

@@ -29,7 +29,7 @@ public sealed partial class EditorWindow
 {
     /// <summary>The gap the panel keeps from the Cut column's right edge, and its width per field.</summary>
     const double TransformPanelGap = 12;
-    const double TransformPanelTop = 8;
+    const double TransformPanelTop = 0;
     const double TransformFieldWidth = 84;
 
     /// <summary>The panel body's rows: the caption over three label + field rows, or over the one
@@ -112,7 +112,7 @@ public sealed partial class EditorWindow
             Name = "TransformCaption",
             FontSize = 11,
             FontWeight = FontWeight.SemiBold,
-            Foreground = EditorTheme.BandTextBright,
+            Foreground = Brushes.White,
             Text = "",
         };
         Grid.SetRow(_transformCaption, 0);
@@ -127,7 +127,7 @@ public sealed partial class EditorWindow
             {
                 Name = "TransformLabel" + i.ToString(CultureInfo.InvariantCulture),
                 FontSize = 11,
-                Foreground = EditorTheme.BandTextBright,
+                Foreground = Brushes.White,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 0),
@@ -152,9 +152,11 @@ public sealed partial class EditorWindow
                 Padding = new Thickness(6, 2),
                 TextAlignment = TextAlignment.Right,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Background = EditorTheme.Input,
-                Foreground = EditorTheme.Text,
-                BorderBrush = EditorTheme.InputBorder,
+                Background = OverlayTheme.Fill,
+                Foreground = Brushes.White,
+                CaretBrush = Brushes.White,
+                CornerRadius = new CornerRadius(5),
+                BorderBrush = OverlayTheme.Edge,
                 BorderThickness = new Thickness(1),
                 Text = "",
             };
@@ -183,13 +185,6 @@ public sealed partial class EditorWindow
             Child = body,
         };
         OverlayTheme.Apply(_transformPanel);
-        _transformPanel.CornerRadius = new CornerRadius(4);
-        // "Transparant background": the overlay card's own colour at half its alpha, so the view reads
-        // through the panel (UI-R20 Design 6).
-        _transformPanel.Background = EditorTheme.OverlayCardTranslucent;
-
-        // The panel sits right of the Cut column, so it follows that card's arranged width (a Bounds
-        // change is raised inside the arrange pass) and the view's own size, as PlaceEditDock does.
         _viewStrip.PropertyChanged += OnViewStripBoundsChanged;
         Host.SizeChanged += (_, _) => PlaceTransformPanel();
         PlaceTransformPanel();
@@ -305,7 +300,7 @@ public sealed partial class EditorWindow
             field.IsVisible = visible;
             if (force != i && (field.IsFocused || field.IsKeyboardFocusWithin)) continue;
             field.Text = FormatTransform(values[i], format);
-            field.BorderBrush = EditorTheme.InputBorder;
+            field.BorderBrush = OverlayTheme.Edge;
         }
     }
 
@@ -426,12 +421,12 @@ public sealed partial class EditorWindow
         if (matrix.IsIdentity)
         {
             // Nothing to apply: put the canonical text back and clear any red border.
-            field.BorderBrush = EditorTheme.InputBorder;
+            field.BorderBrush = OverlayTheme.Edge;
             field.Text = FormatTransform(shown, _transformFormat);
             return;
         }
 
-        field.BorderBrush = EditorTheme.InputBorder;
+        field.BorderBrush = OverlayTheme.Edge;
         CommitTransform(matrix, target.MeshIndex, _activeTool,
             TransformLabel(_activeTool, target.MeshIndex), null, turn);
         // The concatenation above is within a rounding of the asked-for orientation; store the exact

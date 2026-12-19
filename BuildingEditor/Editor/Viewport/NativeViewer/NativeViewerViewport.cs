@@ -8,7 +8,7 @@ using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Input;
 using Avalonia.Threading;
-using Avalonia.Styling;
+using static WorldOverhaul.BuildingEditor.Ui.OverlayTheme;
 using WorldOverhaul.BuildingEditor.Ui;
 
 namespace WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
@@ -480,13 +480,6 @@ public sealed partial class NativeViewerViewport : NativeControlHost
         return popup;
     }
 
-    static Border GlassPanel(string name, Control content) => new() {
-        Name = name, Child = content, Margin = new Thickness(4),
-        Padding = new Thickness(9, 6), CornerRadius = new CornerRadius(10),
-        BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(165, 236, 239, 242)),
-        Background = new SolidColorBrush(Color.FromArgb(170, 0, 0, 0)), BoxShadow = BoxShadows.Parse("0 2 5 0 #500D1013"),
-        Cursor = new Cursor(StandardCursorType.Arrow)
-    };
 
     void QueueControlTip(NativeViewerControlTip tip)
     {
@@ -559,38 +552,9 @@ public sealed partial class NativeViewerViewport : NativeControlHost
         overlayGroups.Clear();
         var panel = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         Avalonia.Controls.Documents.TextElement.SetForeground(panel, Brushes.White);
-        Button OverlayButton(string name, string label) => new() {
-            Name = name, Content = label, Foreground = Brushes.White,
-            Classes = { "viewer-glass-button" },
-            Padding = new Thickness(9, 5), Margin = new Thickness(1), FontSize = 12,
-            FontWeight = FontWeight.SemiBold, CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand), MinHeight = 32
-        };
-        static StackPanel Group(string label) {
-            var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-            group.Children.Add(new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeight.Medium, Opacity = .85, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-            return group;
-        }
         void AddGroup(string name, Control content) {
             var glass = GlassPanel(name, content);
             glass.IsVisible = OverlayEnabled(name);
-            Avalonia.Controls.Documents.TextElement.SetForeground(glass, Brushes.White);
-            glass.Styles.Add(new Style(s => s.OfType<Button>().Class("viewer-glass-button")) {
-                Setters = { new Setter(TemplatedControl.BackgroundProperty, new SolidColorBrush(Color.FromArgb(28, 242, 244, 246))),
-                    new Setter(TemplatedControl.BorderBrushProperty, new SolidColorBrush(Color.FromArgb(55, 240, 243, 246))) }
-            });
-            glass.Styles.Add(new Style(s => s.OfType<Button>().Class("viewer-glass-button").Class("selected")) {
-                Setters = { new Setter(TemplatedControl.BackgroundProperty, GlassBrush(true)),
-                    new Setter(TemplatedControl.BorderBrushProperty, new SolidColorBrush(Color.FromArgb(220, 224, 232, 240))) }
-            });
-            // Style the Fluent template's presenter for the pointer states too.
-            foreach (var (pseudoClass, alpha) in new[] { (":pointerover", (byte)90), (":pressed", (byte)135) })
-                glass.Styles.Add(new Style(s => s.OfType<Button>().Class("viewer-glass-button").Class(pseudoClass)
-                    .Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Name("PART_ContentPresenter")) {
-                    Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, new SolidColorBrush(Color.FromArgb(alpha, 210, 219, 228))),
-                        new Setter(Avalonia.Controls.Presenters.ContentPresenter.BorderBrushProperty, new SolidColorBrush(Color.FromArgb(220, 234, 240, 246))) }
-                });
             overlayGroups.Add(glass); panel.Children.Add(glass);
         }
         {
@@ -757,12 +721,6 @@ public sealed partial class NativeViewerViewport : NativeControlHost
         return panel;
     }
 
-    static LinearGradientBrush GlassBrush(bool selected) => new() {
-        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
-        GradientStops = selected
-            ? new GradientStops { new(Color.FromArgb(185, 224, 230, 236), 0), new(Color.FromArgb(175, 130, 141, 152), .48), new(Color.FromArgb(205, 72, 83, 94), 1) }
-            : new GradientStops { new(Color.FromArgb(155, 226, 229, 232), 0), new(Color.FromArgb(100, 145, 150, 156), .48), new(Color.FromArgb(155, 65, 70, 76), .5), new(Color.FromArgb(180, 48, 53, 59), 1) }
-    };
 
     static string FormatTime(float hour) {
         var minutes = (int)Math.Round(hour * 60);

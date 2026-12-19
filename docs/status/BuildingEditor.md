@@ -1,5 +1,17 @@
 # Building Editor status
 
+## Viewer controls and Environment (2026-12-19)
+
+The top of the viewer has three era buttons shared with WorldLight.
+Clicking the active era again clears the selection and preserves the
+existing eras-off state. The Environment menu contains the map, building
+site, clock and season. The viewer controls and docks use the road
+preview's translucent panels and button colours. The top row wraps on
+narrower windows, with mesh tools and shader notices underneath.
+
+Published Debug, installed in `gameDev/WorldOverhaul` and relaunched the
+standalone editor. No tests or visual walkthrough were run.
+
 ## First save and site persistence (2026-12-19)
 
 Choosing a map or moving a site stays in memory until a successful Save

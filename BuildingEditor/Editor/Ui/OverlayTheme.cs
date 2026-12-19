@@ -1,124 +1,138 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 
 namespace WorldOverhaul.BuildingEditor.Ui;
 
-/// <summary>
-/// The overlay colour scheme for the two floating cards over the 3D view, restyled to the
-/// launcher's beige-and-dark-red look (UI-R13b, 2026-09-23: "make the overall look of the
-/// buildingeditor match the worldoverhaul gui"). The card itself keeps
-/// <see cref="EditorTheme.OverlayCard"/> (the launcher's dark band at 90 % — unchanged since
-/// UI-R13); its controls now read with the launcher's own button, input and accent tokens instead
-/// of the old translucent-white-on-black scheme. The Fluent control themes resolve their state
-/// brushes through <c>DynamicResource</c> keys, so shadowing those keys in the card's own
-/// <see cref="Control.Resources"/> wins over the theme's light-grey defaults for the whole card
-/// subtree — the disabled Underground toggle included, which is the case a plain
-/// <c>Background</c>/<c>Foreground</c> on the control cannot reach. Every full-opacity colour below
-/// comes from <see cref="EditorTheme"/>; only the 50 % "disabled" variants are new, since
-/// EditorTheme defines no disabled tokens of its own.
-/// </summary>
+/// <summary>Shared glass controls for native previews and the building viewport.</summary>
 internal static class OverlayTheme
 {
-    static readonly IBrush Card = EditorTheme.OverlayCard;
+    internal static readonly IBrush Fill = Brush.Parse("#1CF2F4F6");
+    internal static readonly IBrush Edge = Brush.Parse("#37F0F3F6");
+    static readonly IBrush Hover = Brush.Parse("#5AD2DBE4");
+    static readonly IBrush Down = Brush.Parse("#87D2DBE4");
+    static readonly IBrush FocusEdge = Brush.Parse("#DCEAF0F6");
+    static readonly IBrush SelectedEdge = Brush.Parse("#DCE0E8F0");
+    static readonly IBrush Dim = Brush.Parse("#85FFFFFF");
+    static readonly IBrush Selected = new LinearGradientBrush
+    {
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative),
+        EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+        GradientStops = new GradientStops
+        {
+            new(Color.Parse("#B9E0E6EC"), 0), new(Color.Parse("#AF828D98"), .48), new(Color.Parse("#CD48535E"), 1),
+        },
+    };
 
-    // 50 % "disabled" variants of the EditorTheme tokens used below (each hex is that token's own
-    // colour with an 0x80 alpha prefix, e.g. Button #DFD8C6 -> #80DFD8C6).
-    static readonly IBrush ButtonDisabledBg = Brush.Parse("#80DFD8C6");           // Button
-    static readonly IBrush ButtonDisabledFg = Brush.Parse("#80353D30");          // ButtonText
-    static readonly IBrush ButtonDisabledBorder = Brush.Parse("#80B4AD96");      // ButtonBorder
-    static readonly IBrush AccentDisabledBg = Brush.Parse("#809C352A");          // Accent
-    static readonly IBrush AccentDisabledFg = Brush.Parse("#80FFF0D6");          // AccentText
-    static readonly IBrush AccentHoverDisabledStroke = Brush.Parse("#80B34334"); // AccentHover (CheckBox stroke only)
-    static readonly IBrush InputDisabledBg = Brush.Parse("#80FFFCF5");           // Input
-    static readonly IBrush InputDisabledBorder = Brush.Parse("#80AAA18C");       // InputBorder
-    static readonly IBrush TextDisabled = Brush.Parse("#80302D26");              // Text
-    static readonly IBrush BandTextBrightDisabled = Brush.Parse("#80F8EAD0");    // BandTextBright
+    internal static Border GlassPanel(string name, Control content)
+    {
+        var glass = new Border
+        {
+            Name = name, Child = content, Margin = new Thickness(4), Padding = new Thickness(9, 6),
+            Cursor = new Cursor(StandardCursorType.Arrow),
+        };
+        Surface(glass);
+        Avalonia.Controls.Documents.TextElement.SetForeground(glass, Brushes.White);
+        glass.Styles.Add(new Style(s => s.OfType<Button>().Class("viewer-glass-button"))
+        {
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, Fill), new Setter(TemplatedControl.BorderBrushProperty, Edge) },
+        });
+        glass.Styles.Add(new Style(s => s.OfType<Button>().Class("viewer-glass-button").Class("selected"))
+        {
+            Setters = { new Setter(TemplatedControl.BackgroundProperty, Selected), new Setter(TemplatedControl.BorderBrushProperty, SelectedEdge) },
+        });
+        foreach (var (state, brush) in new[] { (":pointerover", Hover), (":pressed", Down) })
+            glass.Styles.Add(new Style(s => s.OfType<Button>().Class("viewer-glass-button").Class(state)
+                .Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
+            {
+                Setters = { new Setter(ContentPresenter.BackgroundProperty, brush),
+                    new Setter(ContentPresenter.BorderBrushProperty, FocusEdge),
+                    new Setter(ContentPresenter.ForegroundProperty, Brushes.White) },
+            });
+        return glass;
+    }
 
-    /// <summary>Applies the card background and the overlay control scheme to <paramref name="card"/>
-    /// and every control it holds.</summary>
+    internal static Button OverlayButton(string name, string label) => new()
+    {
+        Name = name, Content = label, Foreground = Brushes.White, Classes = { "viewer-glass-button" },
+        Padding = new Thickness(9, 5), Margin = new Thickness(1), FontSize = 12,
+        FontWeight = FontWeight.SemiBold, CornerRadius = new CornerRadius(6),
+        BorderThickness = new Thickness(1), Cursor = new Cursor(StandardCursorType.Hand), MinHeight = 32,
+    };
+
+    internal static StackPanel Group(string label) => new()
+    {
+        Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center,
+        Children = { new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeight.Medium,
+            Opacity = .85, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) } },
+    };
+
+    static void Surface(Border card)
+    {
+        card.Background = Brush.Parse("#AA000000");
+        card.BorderBrush = Brush.Parse("#A5ECEFF2");
+        card.BorderThickness = new Thickness(1);
+        card.CornerRadius = new CornerRadius(10);
+        card.BoxShadow = BoxShadows.Parse("0 2 5 0 #500D1013");
+    }
+
+    // The building tools also use Fluent toggles, numeric fields and a snap checkbox.
     public static void Apply(Border card)
     {
-        card.Background = Card;
-        card.CornerRadius = new CornerRadius(4);
-
+        Surface(card);
         var r = card.Resources;
-
-        // ToggleButton: background / foreground / border across the eight Fluent states. Unchecked
-        // reads as a launcher Button; checked reads as the launcher's dark-red accent.
-        void Toggle(string suffix, IBrush background, IBrush foreground, IBrush border)
+        void State(string prefix, string suffix, IBrush fill, IBrush edge, IBrush text)
         {
-            r[$"ToggleButtonBackground{suffix}"] = background;
-            r[$"ToggleButtonForeground{suffix}"] = foreground;
-            r[$"ToggleButtonBorderBrush{suffix}"] = border;
+            r[prefix + "Background" + suffix] = fill;
+            r[prefix + "BorderBrush" + suffix] = edge;
+            r[prefix + "Foreground" + suffix] = text;
+            if (prefix == "ComboBox") r["ComboBoxDropDownGlyphForeground" + suffix] = text;
         }
-        Toggle("", EditorTheme.Button, EditorTheme.ButtonText, EditorTheme.ButtonBorder);
-        Toggle("PointerOver", EditorTheme.ButtonHover, EditorTheme.ButtonText, EditorTheme.ButtonBorder);
-        Toggle("Pressed", EditorTheme.ButtonPressed, EditorTheme.ButtonText, EditorTheme.ButtonBorder);
-        Toggle("Disabled", ButtonDisabledBg, ButtonDisabledFg, ButtonDisabledBorder);
-        Toggle("Checked", EditorTheme.Accent, EditorTheme.AccentText, EditorTheme.AccentHover);
-        Toggle("CheckedPointerOver", EditorTheme.AccentHover, EditorTheme.AccentText, EditorTheme.AccentHover);
-        Toggle("CheckedPressed", EditorTheme.Accent, EditorTheme.AccentText, EditorTheme.AccentHover);
-        // Border stays the full-opacity AccentHover the Checked state already uses; only the fill
-        // and text fade, so a checked-and-disabled toggle (e.g. Underground) still reads as "on".
-        Toggle("CheckedDisabled", AccentDisabledBg, AccentDisabledFg, EditorTheme.AccentHover);
 
-        // CheckBox: the label stays EditorTheme.BandTextBright in every enabled state (it sits on
-        // the same dark card as the toggles); the box swaps between the unchecked Input fill and
-        // the checked Accent fill with its AccentText glyph.
-        void CheckForeground(string suffix, IBrush foreground) => r[$"CheckBoxForeground{suffix}"] = foreground;
-        CheckForeground("Unchecked", EditorTheme.BandTextBright);
-        CheckForeground("UncheckedPointerOver", EditorTheme.BandTextBright);
-        CheckForeground("UncheckedPressed", EditorTheme.BandTextBright);
-        CheckForeground("UncheckedDisabled", BandTextBrightDisabled);
-        CheckForeground("Checked", EditorTheme.BandTextBright);
-        CheckForeground("CheckedPointerOver", EditorTheme.BandTextBright);
-        CheckForeground("CheckedPressed", EditorTheme.BandTextBright);
-        CheckForeground("CheckedDisabled", BandTextBrightDisabled);
-
-        void CheckFill(string suffix, IBrush fill, IBrush stroke)
+        foreach (var prefix in new[] { "Button", "ToggleButton", "ComboBox", "TextControl" })
         {
-            r[$"CheckBoxCheckBackgroundFill{suffix}"] = fill;
-            r[$"CheckBoxCheckBackgroundStroke{suffix}"] = stroke;
+            State(prefix, "", Fill, Edge, Brushes.White);
+            State(prefix, "PointerOver", Hover, FocusEdge, Brushes.White);
+            State(prefix, "Pressed", Down, FocusEdge, Brushes.White);
+            State(prefix, "Focused", Fill, FocusEdge, Brushes.White);
+            State(prefix, "Disabled", Fill, Edge, Dim);
         }
-        CheckFill("Unchecked", EditorTheme.Input, EditorTheme.InputBorder);
-        CheckFill("UncheckedPointerOver", EditorTheme.ButtonHover, EditorTheme.InputBorder);
-        CheckFill("UncheckedPressed", EditorTheme.Input, EditorTheme.InputBorder);
-        CheckFill("UncheckedDisabled", InputDisabledBg, InputDisabledBorder);
-        CheckFill("Checked", EditorTheme.Accent, EditorTheme.AccentHover);
-        CheckFill("CheckedPointerOver", EditorTheme.Accent, EditorTheme.AccentHover);
-        CheckFill("CheckedPressed", EditorTheme.Accent, EditorTheme.AccentHover);
-        CheckFill("CheckedDisabled", AccentDisabledBg, AccentHoverDisabledStroke);
+        State("ToggleButton", "Checked", Selected, SelectedEdge, Brushes.White);
+        State("ToggleButton", "CheckedPointerOver", Selected, Brushes.White, Brushes.White);
+        State("ToggleButton", "CheckedPressed", Down, FocusEdge, Brushes.White);
+        State("ToggleButton", "CheckedDisabled", Hover, Edge, Dim);
 
-        void CheckGlyph(string suffix, IBrush glyph) => r[$"CheckBoxCheckGlyphForeground{suffix}"] = glyph;
-        CheckGlyph("Checked", EditorTheme.AccentText);
-        CheckGlyph("CheckedPointerOver", EditorTheme.AccentText);
-        CheckGlyph("CheckedPressed", EditorTheme.AccentText);
-        CheckGlyph("CheckedDisabled", AccentDisabledFg);
-
-        // ComboBox: only the closed control is restyled; the opened popup keeps the theme look.
-        void Combo(string suffix, IBrush background, IBrush foreground, IBrush border, IBrush glyph)
+        foreach (var state in new[] { "", "PointerOver", "Pressed", "Disabled" })
         {
-            r[$"ComboBoxBackground{suffix}"] = background;
-            r[$"ComboBoxForeground{suffix}"] = foreground;
-            r[$"ComboBoxBorderBrush{suffix}"] = border;
-            r[$"ComboBoxDropDownGlyphForeground{suffix}"] = glyph;
+            var text = state == "Disabled" ? Dim : Brushes.White;
+            r["CheckBoxForegroundUnchecked" + state] = text;
+            r["CheckBoxForegroundChecked" + state] = text;
+            r["CheckBoxCheckBackgroundFillUnchecked" + state] = state == "" ? Fill : Hover;
+            r["CheckBoxCheckBackgroundStrokeUnchecked" + state] = state == "" ? SelectedEdge : text;
+            r["CheckBoxCheckBackgroundFillChecked" + state] = Selected;
+            r["CheckBoxCheckBackgroundStrokeChecked" + state] = text;
+            r["CheckBoxCheckGlyphForegroundChecked" + state] = text;
         }
-        Combo("", EditorTheme.Input, EditorTheme.Text, EditorTheme.InputBorder, EditorTheme.Text);
-        Combo("PointerOver", EditorTheme.ButtonHover, EditorTheme.Text, EditorTheme.InputBorder, EditorTheme.Text);
-        Combo("Pressed", EditorTheme.ButtonPressed, EditorTheme.Text, EditorTheme.InputBorder, EditorTheme.Text);
-        Combo("Disabled", InputDisabledBg, TextDisabled, InputDisabledBorder, TextDisabled);
-
-        // Slider: shadow the same keys the launcher shadows for its own cost slider so the Cut
-        // slider's thumb and filled track show the red accent instead of the Fluent theme's blue.
-        r["SliderThumbBackground"] = EditorTheme.Accent;
-        r["SliderThumbBackgroundPointerOver"] = EditorTheme.Accent;
-        r["SliderThumbBackgroundPressed"] = EditorTheme.Accent;
-        r["SliderTrackValueFill"] = EditorTheme.Accent;
-        r["SliderTrackValueFillPointerOver"] = EditorTheme.Accent;
-        r["SliderTrackValueFillPressed"] = EditorTheme.Accent;
-        r["SystemAccentColor"] = EditorTheme.AccentColor;
-        r["SystemAccentColorDark1"] = EditorTheme.AccentColor;
-        r["SystemAccentColorLight1"] = EditorTheme.AccentColor;
+        r["ComboBoxDropDownBackground"] = Brush.Parse("#ED191E22");
+        r["ComboBoxDropDownBorderBrush"] = SelectedEdge;
+        r["ComboBoxDropDownForeground"] = Brushes.White;
+        r["ComboBoxItemForeground"] = Brushes.White;
+        r["ComboBoxItemForegroundSelected"] = Brushes.White;
+        r["ComboBoxItemBackgroundPointerOver"] = Hover;
+        r["ComboBoxItemBackgroundSelected"] = Down;
+        r["ComboBoxItemBackgroundSelectedPointerOver"] = Down;
+        r["SliderThumbBackground"] = Brush.Parse("#E9EEF2");
+        r["SliderThumbBackgroundPointerOver"] = Brushes.White;
+        r["SliderThumbBackgroundPressed"] = Brush.Parse("#BCC8D4");
+        foreach (var state in new[] { "", "PointerOver", "Pressed" })
+        {
+            r["SliderTrackValueFill" + state] = Brush.Parse("#D2DAE3");
+            r["SliderTrackFill" + state] = Brush.Parse("#961E2227");
+        }
     }
 }

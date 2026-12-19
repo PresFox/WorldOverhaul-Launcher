@@ -25,10 +25,10 @@ public sealed partial class EditorWindow
     {
         if (Host.Viewport.Site is not { } site ||
             _terrainSelector.SelectedItem is not ComboBoxItem { Tag: NativeViewerTerrainPreset terrain } ||
-            _previewEra.SelectedIndex < 0 || _previewSeason.SelectedIndex < 0) return null;
+            _previewSeason.SelectedIndex < 0) return null;
         var state = BuildingEditorState.Create(terrain, site) with
         {
-            Era = (WorldLightEra)_previewEra.SelectedIndex,
+            Era = _previewEra,
             Season = (NativeViewerSeason)_previewSeason.SelectedIndex,
             Hour = (float)_previewTime.Value,
         };
@@ -43,8 +43,6 @@ public sealed partial class EditorWindow
         _applyingEnvironment = true;
         try
         {
-            if (_environmentSource == null && _lights != null)
-                _lights.PreviewEraChanged += era => _previewEra.SelectedIndex = (int)era;
             if (different)
             {
                 if (_environmentSource != null) Host.Viewport.ResetAllTerrainEdits();
@@ -59,7 +57,7 @@ public sealed partial class EditorWindow
             SelectTerrain(state.Terrain);
             _previewSeason.SelectedIndex = (int)state.Season;
             _previewTime.Value = state.Hour;
-            _previewEra.SelectedIndex = (int)state.Era;
+            SelectPreviewEra(state.Era);
             Host.Viewport.RequestNextFrameRendering();
         }
         finally { _applyingEnvironment = false; }

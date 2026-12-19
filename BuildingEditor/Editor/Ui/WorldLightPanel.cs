@@ -19,7 +19,7 @@ internal sealed partial class WorldLightPanel : Grid
     readonly WorldLightIcons _icons;
     readonly WorldLightBeamTool _beams;
     readonly BuildingViewport _view;
-    readonly ComboBox _era = Choice("LampEra"), _placed = Choice("LampPlacementEra");
+    readonly ComboBox _placed = Choice("LampPlacementEra");
     readonly TextBlock _count = EditorControls.Caption("");
     readonly TextBlock _notice = EditorControls.Caption("");
     readonly TextBlock _error = EditorControls.Label("");
@@ -40,11 +40,17 @@ internal sealed partial class WorldLightPanel : Grid
     bool Editable(int i) => Writable && (i == _blocks.Count || _blocks[i] is { CanEdit: true, HasRequiredFields: true });
     WorldLightLamp Lamp(int i) => _drafts.TryGetValue(i, out var draft) ? draft : _blocks[i].Lamp;
     WorldLightFixture? Fixture(int i) => _catalogue.Find(Lamp(i).Fixture);
-    internal event Action<WorldLightEra>? PreviewEraChanged;
+    WorldLightEra _era;
     internal WorldLightEra Era
     {
-        get => (WorldLightEra)Math.Max(0, _era.SelectedIndex);
-        set => _era.SelectedIndex = (int)value;
+        get => _era;
+        set
+        {
+            if (_era == value) return;
+            _era = value;
+            PlacementChoices();
+            if (PreviewActive) Bind();
+        }
     }
     WorldLightEra Placed => _placed.SelectedIndex > 0 ? (WorldLightEra)_placed.SelectedIndex : Era;
 
@@ -54,11 +60,12 @@ internal sealed partial class WorldLightPanel : Grid
         var bulb = new PathIcon
         {
             Data = Avalonia.Media.Geometry.Parse("M9,21 L15,21 L15,23 L9,23 Z M9,19 L9,17 C9,14 5,13 5,8 A7,7 0 1 1 19,8 C19,13 15,14 15,17 L15,19 Z"),
-            Width = 22, Height = 26, Foreground = EditorTheme.ButtonText,
+            Width = 22, Height = 26,
         };
         var button = new ToggleButton
         {
             Name = "ModeWorldLight", Width = 60, Height = 50, Padding = new Thickness(2),
+            CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1),
             HorizontalContentAlignment = HorizontalAlignment.Center,
             Content = new StackPanel
             {
@@ -72,8 +79,6 @@ internal sealed partial class WorldLightPanel : Grid
         };
         ToolTip.SetTip(button, "Place and configure WorldLight fixtures");
         Avalonia.Automation.AutomationProperties.SetName(button, "WorldLight");
-        if (image == null)
-            button.IsCheckedChanged += (_, _) => bulb.Foreground = button.IsChecked == true ? Brush.Parse("#FFCE48") : EditorTheme.ButtonText;
         button.Click += (_, _) => select();
         return button;
     }
@@ -109,10 +114,7 @@ internal sealed partial class WorldLightPanel : Grid
         _count.Foreground = EditorTheme.DarkText;
         _count.VerticalAlignment = VerticalAlignment.Center;
         ToolTip.SetTip(_count, "Each light occupies one of 64 shared building part slots.");
-        _era.ItemsSource = Enum.GetNames<WorldLightEra>();
-        _era.SelectedIndex = 0;
         PlacementChoices();
-        ToolTip.SetTip(_era, "Preview the model and limits for an era. Default shows the building with eras off.");
         ToolTip.SetTip(_placed, "Choose an earlier construction era to keep the percentage of each light’s original maximum.");
         var title = Heading("WorldLight");
         title.FontSize = 15;
@@ -124,7 +126,7 @@ internal sealed partial class WorldLightPanel : Grid
         day.Name = "LampDay";
         night.Name = "LampNight";
         var body = EditorControls.Vertical(_notice, BuildSelection(), Row("*,*", _remove, _new),
-            Scroll(_models, 210), BuildSettings(), Row("*,*", Named("Preview era", _era), Named("Placed in", _placed)));
+            Scroll(_models, 210), BuildSettings(), Named("Placed in", _placed));
         var scroll = Scroll(body, double.PositiveInfinity);
         scroll.Margin = new Thickness(0, 7);
         var footer = EditorControls.Vertical(_error, Row("Auto,Auto,*,Auto,Auto", day, night, new Border(), _revert, _apply));
@@ -134,13 +136,6 @@ internal sealed partial class WorldLightPanel : Grid
         Children.Add(header);
         Children.Add(scroll);
         Children.Add(footer);
-        _era.SelectionChanged += (_, _) =>
-        {
-            if (_binding || _era.SelectedIndex < 0) return;
-            PlacementChoices();
-            if (PreviewActive) Bind();
-            PreviewEraChanged?.Invoke(Era);
-        };
         _placed.SelectionChanged += (_, _) => { if (!_binding) Bind(); };
         DetachedFromVisualTree += (_, _) => ReleasePictures();
     }

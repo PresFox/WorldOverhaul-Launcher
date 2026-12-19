@@ -63,7 +63,6 @@ public sealed partial class EditorWindow : Window
     readonly WorldLightIcons _lightIcons;
     WorldLightPanel? _lights;
     bool HasLampDraft => _lights?.Pending == true;
-    readonly Control _viewTopRow;
     /// <summary>The Cut column over the top-left of the view; the transform panel sits right of it.</summary>
     Border _viewStrip = null!;
     Border _editDock = null!;
@@ -143,11 +142,9 @@ public sealed partial class EditorWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center,
         };
         Host.AddControls(BuildViewStrip(), fitHeight: true);
-        _viewTopRow = BuildViewTopRow();
-        Host.AddControls(_viewTopRow);
+        Host.TopControls.Children.Add(BuildViewTopRow());
+        Host.TopControls.Children.Add(new Grid { Children = { BuildEditDock(), BuildTransformPanel() } });
         Host.AddControls(BuildModeDock());
-        Host.AddControls(BuildEditDock());
-        Host.AddControls(BuildTransformPanel());
 
         // The band's brand block: the launcher's sidebar logo, then the Georgia display title
         // (UI-R13a-A). The logo carries the launcher's own automation name.
@@ -207,7 +204,7 @@ public sealed partial class EditorWindow : Window
         // no longer here — they float over the bottom centre of the view (see BuildModeDock).
         var resetView = EditorControls.Button("Fit building", FitCurrentView);
         ToolTip.SetTip(resetView, "Frame the whole building (F)");
-        var undoRedo = EditorControls.Horizontal(BuildTerrainControl(island), BuildLightingControl(), resetView, _undoButton, _redoButton);
+        var undoRedo = EditorControls.Horizontal(BuildEnvironmentControl(island), resetView, _undoButton, _redoButton);
         undoRedo.Spacing = 8;
         undoRedo.HorizontalAlignment = HorizontalAlignment.Right;
         undoRedo.VerticalAlignment = VerticalAlignment.Center;
@@ -493,10 +490,13 @@ public sealed partial class EditorWindow : Window
     /// <summary>The compact look shared by the toggles floating over the 3D view.</summary>
     static void SmallToggle(ToggleButton toggle)
     {
-        toggle.FontSize = 11;
-        toggle.Padding = new Thickness(6, 1);
+        toggle.FontSize = 12;
+        toggle.Padding = new Thickness(9, 5);
+        toggle.Margin = new Thickness(1);
+        toggle.CornerRadius = new CornerRadius(6);
+        toggle.Cursor = new Cursor(StandardCursorType.Hand);
         toggle.MinHeight = 0;
-        toggle.Height = 22;
+        toggle.Height = 32;
         toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
         toggle.HorizontalContentAlignment = HorizontalAlignment.Center;
         toggle.VerticalAlignment = VerticalAlignment.Center;
@@ -514,7 +514,7 @@ public sealed partial class EditorWindow : Window
         SmallToggle(_effectsToggle);
         ToolTip.SetTip(_gridToggle, "Grid (G; F1 cycles grid, grid + snap, off)");
         ToolTip.SetTip(_labelsToggle, "Node labels (L)");
-        ToolTip.SetTip(_effectsToggle, "Effects (particle preview and lights)");
+        ToolTip.SetTip(_effectsToggle, "Show particle effects");
         var toggles = EditorControls.Vertical(_gridToggle, _labelsToggle, _effectsToggle);
         toggles.Spacing = 3;
         toggles.Margin = new Thickness(0, 6, 0, 0);
@@ -577,28 +577,7 @@ public sealed partial class EditorWindow : Window
     /// <summary>The height of the Menu button and the mode toggles in the dock.</summary>
     const double ModeButtonSize = 50;
 
-    /// <summary>The width of the Menu button and the mode toggles in the dock: one uniform box for
-    /// all ten buttons, wide enough that every PNG (aspect ratios 1.129 to 1.297) stretches by at
-    /// most 8 % to fill it (the user's request of 2026-09-23 — "please make all buttons have the
-    /// same amount of padding"). Shrunk from 68 x 56 for UI-R14 ("Add a Storage button"), so the
-    /// ten buttons plus their nine 4 px gaps and the card's 12 px of padding still fit the 1100 px
-    /// minimum window.</summary>
     const double ModeButtonWidth = 60;
-
-    /// <summary>The dock floating over the bottom centre of the 3D view (the user's request of
-    /// 2026-09-23 — "put the row of top buttons in the center of the viewer on the bottom"): the
-    /// Menu button, then the mode toggles, on one <see cref="OverlayTheme"/> card named
-    /// ModeDock, horizontally centred on the viewport host and 12 px above its bottom edge. The card
-    /// paints a background, so a click on it never reaches the viewport; everywhere else the view
-    /// stays hit-testable. <see cref="BuildingViewportHost.AddControls"/> keeps it above the
-    /// renderer and the label overlay, like the other two floating cards.
-    /// <para>
-    /// The order left to right is Menu, <b>Building, Mesh</b>, Connections, Assembly, Construction,
-    /// Storage, Effects, Edit ini, Routing (the user's request of 2026-09-24 — "Swap building and mesh
-    /// buttons from place"): Building comes first because it is the mode the editor opens in. The dock
-    /// lays the toggles out in the insertion order of <see cref="_modeButtons"/>, so that order — and
-    /// nothing else about the buttons — is what changed.
-    /// </para></summary>
     Control BuildModeDock()
     {
         var menuButton = ImageButtons.Button("MenuButton", "topbar/menu.png", "Menu", ModeButtonSize, () => ShowMenu(), ModeButtonWidth);
@@ -639,27 +618,13 @@ public sealed partial class EditorWindow : Window
             Margin = new Thickness(0, 0, 0, 12),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Child = _lightCatalogue.Installed
-                ? new Viewbox { Child = row, StretchDirection = StretchDirection.DownOnly }
-                : row,
+            Child = new Viewbox { Child = row, StretchDirection = StretchDirection.DownOnly },
         };
         OverlayTheme.Apply(card);
         return card;
     }
 
-    /// <summary>The gap between the edit dock and the top edge of the 3D view, and the gap it keeps
-    /// below the <c>ViewTopRow</c> card when the view is too narrow for both (see
-    /// <see cref="PlaceEditDock"/>).</summary>
-    const double EditDockTopMargin = 12;
-    const double EditDockCardGap = 8;
-
-    /// <summary>The dock floating over the top centre of the 3D view (the user's request of
-    /// 2026-09-24 — "Generate buttons for move, scale and rotate. Make them appear at the center top
-    /// of the viewer when edit nodes or edit model is clicked"): the Move, Scale and Rotate image
-    /// buttons in the same uniform boxes the mode dock uses, on one <see cref="OverlayTheme"/> card
-    /// named EditDock. They are exclusive toggles since UI-R19 — one transform gizmo at a time, Move
-    /// checked whenever Edit model or Edit nodes is switched on — and the card is hidden until one of
-    /// those two is pressed (<see cref="RefreshEditDock"/>).</summary>
+    /// <summary>Mesh tools share a row with the transform fields below the preview controls.</summary>
     Control BuildEditDock()
     {
         _toolMove = ImageButtons.Toggle("ToolMove", "topbar/move.png", "Move", ModeButtonSize,
@@ -684,7 +649,7 @@ public sealed partial class EditorWindow : Window
         {
             Name = "EditDock",
             Padding = new Thickness(6),
-            Margin = new Thickness(0, EditDockTopMargin, 0, 0),
+            Margin = new Thickness(0),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
             IsVisible = false,
@@ -692,32 +657,7 @@ public sealed partial class EditorWindow : Window
         };
         OverlayTheme.Apply(_editDock);
 
-        // The two cards' arranged bounds are what decides the dock's top margin, so the rule runs
-        // whenever either of them moves (a Bounds change is raised inside the arrange pass, so the
-        // new margin is taken in the same layout pass) and when the view itself resizes.
-        _editDock.PropertyChanged += OnOverlayCardBoundsChanged;
-        _viewTopRow.PropertyChanged += OnOverlayCardBoundsChanged;
-        Host.SizeChanged += (_, _) => PlaceEditDock();
         return _editDock;
-    }
-
-    void OnOverlayCardBoundsChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == Visual.BoundsProperty) PlaceEditDock();
-    }
-
-    /// <summary>Keeps the centred edit dock clear of the top-right <c>ViewTopRow</c> card: at the
-    /// 1100 px minimum window width the view is about 680 px wide, too narrow for the 200 px dock and
-    /// the 345 px card side by side, so the dock drops to just below that card. The overlap is always
-    /// tested against the dock's default position, never its current one, so the two margins cannot
-    /// oscillate.</summary>
-    void PlaceEditDock()
-    {
-        if (_editDock == null) return;
-        var card = _viewTopRow.Bounds;
-        var wanted = new Rect(_editDock.Bounds.X, EditDockTopMargin, _editDock.Bounds.Width, _editDock.Bounds.Height);
-        double top = wanted.Intersects(card) ? card.Bottom + EditDockCardGap : EditDockTopMargin;
-        if (Math.Abs(_editDock.Margin.Top - top) > 0.5) _editDock.Margin = new Thickness(0, top, 0, 0);
     }
 
     /// <summary>Shows the edit dock exactly while one of the two Mesh-mode edit toggles is pressed —

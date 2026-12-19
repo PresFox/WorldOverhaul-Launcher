@@ -56,6 +56,7 @@ public sealed class BuildingViewportHost : Grid
 
         Children.Add(Viewport);
         Children.Add(Overlay);
+        Children.Add(TopControls);
         Children.Add(_banner);
 
         Viewport.GlStateChanged += OnGlStateChanged;
@@ -65,6 +66,9 @@ public sealed class BuildingViewportHost : Grid
 
     public BuildingViewport Viewport { get; }
     public ViewportOverlay Overlay { get; }
+
+    // Keep pop-out tools and shader notices below the top row even when it wraps.
+    internal StackPanel TopControls { get; } = new() { VerticalAlignment = VerticalAlignment.Top, Spacing = 4 };
 
     internal void StartGameRenderer(string gameRoot)
     {
@@ -98,7 +102,7 @@ public sealed class BuildingViewportHost : Grid
             Name = "ShaderWarning", Background = EditorTheme.Warning, BorderBrush = EditorTheme.WarningBorder,
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(70, 50, 20, 0), Padding = new Thickness(12, 8), MaxWidth = 475,
+            Margin = new Thickness(94, 0, 20, 0), Padding = new Thickness(12, 8), MaxWidth = 475,
         };
         var close = EditorControls.Button("Dismiss", () => card.IsVisible = false);
         close.Name = "DismissShaderWarning";
@@ -112,7 +116,7 @@ public sealed class BuildingViewportHost : Grid
         };
         ToolTip.SetTip(card, names);
         shaderWarning = card;
-        AddControls(card);
+        TopControls.Children.Add(card);
     }
 
     internal void SetTimeOfDay(float value)
@@ -139,7 +143,7 @@ public sealed class BuildingViewportHost : Grid
         if (Viewport.GameRenderer is not { } renderer) return;
         await renderer.DisposeAsync();
         Viewport.GameRenderer = null;
-        if (shaderWarning != null) Children.Remove(shaderWarning);
+        if (shaderWarning != null) TopControls.Children.Remove(shaderWarning);
         shaderWarning = null;
     }
 
