@@ -166,10 +166,36 @@ int main() {
     assert(a.particles&&a.animation&&a.volume==.15f&&a.sound_role=="auto");
     assert(a.gap==.35f&&a.acceleration==.8f&&a.braking==1.7f);
     assert(a.wagons.size()==2&&a.wagons[0].count==2&&a.wagons[1].count==1);
+    assert(!a.cargo&&!a.fill&&!a.wagons[0].cargo&&!a.wagons[0].fill);
     assert(a.wagons[0].script==game/"WorldOverhaul/wagons/covered/script.ini");
     assert(a.wagons[1].script==path.parent_path()/"local-wagon.ini");
     assert(!other.particles&&!other.animation&&other.volume==.4f&&other.sound_role=="off");
     assert(other.gap==0&&other.acceleration==0&&other.braking==0&&other.wagons.empty());
+    {
+        const auto loads=parse(R"(<scene><world/><vehicles>
+            <vehicle id="train" from="rail" script="head.ini" cargo="coal" fill="0.35">
+                <wagon script="covered.ini"/>
+                <wagon script="covered.ini" fill="0.6" count="3"/>
+                <wagon script="flat.ini" cargo="Slab_A-2"/>
+                <wagon script="flat.ini" cargo="steel" fill="1" count="2"/>
+                <wagon script="flat.ini" fill="0"/>
+            </vehicle>
+            <vehicle id="truck" from="road" script="truck.ini" cargo="gravel"/>
+            <vehicle id="unloaded" from="road" script="truck.ini" fill="0">
+                <wagon script="trailer.ini" fill="0"/>
+            </vehicle>
+        </vehicles></scene>)");
+        const auto& train=loads.vehicles.at(0);
+        const auto& wagons=train.wagons;
+        assert(train.cargo=="coal"&&train.fill==.35f&&wagons.size()==5);
+        assert(!wagons[0].cargo&&!wagons[0].fill);
+        assert(!wagons[1].cargo&&wagons[1].fill==.6f&&wagons[1].count==3);
+        assert(wagons[2].cargo=="Slab_A-2"&&!wagons[2].fill);
+        assert(wagons[3].cargo=="steel"&&wagons[3].fill==1.f&&wagons[3].count==2);
+        assert(!wagons[4].cargo&&wagons[4].fill==0.f);
+        assert(loads.vehicles[1].cargo=="gravel"&&!loads.vehicles[1].fill);
+        assert(!loads.vehicles[2].cargo&&loads.vehicles[2].fill==0.f&&loads.vehicles[2].wagons.at(0).fill==0.f);
+    }
     assert(s.segments.size()==3&&s.segments[0].definition==game/"WorldOverhaul/rail.ini");
     assert(s.segments[1].definition==path.parent_path()/"street.ini"&&s.segments[2].traffic_lights);
     assert(!s.segments[1].roadside_objects&&s.segments[2].roadside_objects);
@@ -384,6 +410,19 @@ int main() {
     reject("<scene><world/><citizens><citizen id='a' seed='1.5'/></citizens></scene>");
     reject("<scene><world/><citizens><citizen id='a' era='future'/></citizens></scene>");
     reject("<scene><world/><vehicles><vehicle id='a' from='r' script='script.ini' offset='-1'/></vehicles></scene>");
+    {
+        const std::string start="<scene><world/><vehicles><vehicle id='a' from='r' script='head.ini' ";
+        const std::string end="</vehicles></scene>";
+        const std::string longest(80,'a');
+        assert(parse(start+"cargo='"+longest+"'/>"+end).vehicles.at(0).cargo==longest);
+        for(const auto& invalid:std::vector<std::string>{
+            "cargo=''","cargo='../coal'","cargo='steel.nmf'","cargo='bad name'","cargo='"+longest+"a'",
+            "cargo='coal' fill='-0.1'","cargo='coal' fill='1.1'","cargo='coal' fill='nan'","fill='0.5'"
+        }) {
+            reject(start+invalid+"/>"+end);
+            reject(start+"><wagon script='w.ini' "+invalid+"/></vehicle>"+end);
+        }
+    }
     assert(parse("<scene><world/><vehicles><vehicle id='a' from='r' script='head.ini'><wagon script='w.ini' count='31'/></vehicle></vehicles></scene>").vehicles[0].wagons[0].count==31);
     for(auto invalid:{
         "<wagon script='w.ini' count='0'/>",

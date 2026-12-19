@@ -83,6 +83,19 @@ struct Element {
     }
 };
 
+void read_cargo(Element& e,auto& target,bool inherited=false) {
+    if(e.attributes.contains("cargo")) {
+        target.cargo=e.get("cargo");
+        if(!valid_cargo_resource(*target.cargo))
+            throw std::invalid_argument("Specify a resource name for "+e.name+" cargo");
+    }
+    if(e.attributes.contains("fill")) {
+        target.fill=e.number("fill",0,0,1);
+        if(*target.fill>0&&!target.cargo&&!inherited)
+            throw std::invalid_argument("Specify a cargo resource for nonzero "+e.name+" fill");
+    }
+}
+
 fs::path resource(const SceneFile& scene,const fs::path& game,const std::string& value) {
     auto path=fs::u8path(value);
     if(path.is_absolute())return path.lexically_normal();
@@ -437,6 +450,7 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     vehicle.sound_role=e.get("soundRole","auto");
                     vehicle.particles=e.flag("particles",true);
                     vehicle.animation=e.flag("animation",true);
+                    read_cargo(e,vehicle);
                     result.vehicles.push_back(std::move(vehicle));
                 }else if(parents.back()=="buildings") {
                     if(e.name!="building")throw std::invalid_argument("Expected a building in buildings");
@@ -556,7 +570,10 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     [](unsigned sum,const auto& wagon){return sum+wagon.count;});
                 if(total+static_cast<unsigned>(count)>31)
                     throw std::invalid_argument("A vehicle can have up to 31 trailing wagons");
-                vehicle.wagons.push_back({resource(result,game,e.get("script")),static_cast<unsigned>(count)});
+                auto& wagon=vehicle.wagons.emplace_back();
+                wagon.script=resource(result,game,e.get("script"));
+                wagon.count=static_cast<unsigned>(count);
+                read_cargo(e,wagon,vehicle.cargo.has_value());
             }else throw std::invalid_argument("Unexpected child element "+e.name);
             e.finish();
             if(!reader->IsEmptyElement())parents.push_back(e.name);

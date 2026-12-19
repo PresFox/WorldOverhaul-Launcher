@@ -6,6 +6,7 @@ import copy
 import math
 import os
 from pathlib import Path, PureWindowsPath
+import re
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
@@ -55,6 +56,58 @@ def _local_resource(value: str) -> bool:
         return False
     first = value.replace("\\", "/").split("/", 1)[0].casefold()
     return first not in {"worldoverhaul", "media_soviet"}
+
+
+def _train_number(element: ET.Element, key: str, low: int, high: int, default=0) -> float:
+    if key not in element.attrib:
+        return default
+    text = element.get(key)
+    # Match the scene reader's from_chars grammar, including fractional and exponential values.
+    if not re.fullmatch(r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", text):
+        raise ValueError(f"{element.tag} {key} must be a number.")
+    value = float(text)
+    if not low <= value <= high:
+        raise ValueError(f"{element.tag} {key} must be between {low} and {high}.")
+    return value
+
+
+def _validate_train_car(car: ET.Element, inherited_cargo: str | None = None) -> None:
+    script = car.get("script", "")
+    path = PureWindowsPath(script)
+    if (not script.strip() or not path.name or path.name == ".." or "\0" in script
+            or (path.anchor and not path.is_absolute())):
+        raise ValueError(f"Choose a valid {car.tag} script file.")
+    cargo = car.get("cargo")
+    if cargo is not None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", cargo):
+        raise ValueError(f"Invalid {car.tag} cargo resource name.")
+    if _train_number(car, "fill", 0, 1) > 0 and not (cargo or inherited_cargo):
+        raise ValueError(f"Choose cargo for a nonzero {car.tag} fill.")
+
+
+def _validate_train(train: ET.Element, railways: set[str]) -> None:
+    for key in ("from", "to"):
+        if key == "to" and key not in train.attrib:
+            continue
+        rail, colon, lane = train.get(key, "").partition(":")
+        if rail not in railways or (colon and lane not in {"rail_track_0", "rail_track_0_reverse"}):
+            raise ValueError(f"Choose an existing railway route for {key}.")
+    _validate_train_car(train)
+    for key, low, high in (("speedKmh", 1, 600), ("offset", 0, 50000), ("gap", 0, 25),
+                           ("acceleration", 0, 1000), ("braking", 0, 1000), ("volume", 0, 1)):
+        _train_number(train, key, low, high)
+    total = 0
+    for wagon in train:
+        if wagon.tag is ET.Comment:
+            continue
+        if wagon.tag != "wagon":
+            raise ValueError("A train may only contain wagons.")
+        _validate_train_car(wagon, train.get("cargo"))
+        count = _train_number(wagon, "count", 1, 31, 1)
+        if count != int(count):
+            raise ValueError("Wagon count must be a whole number.")
+        total += int(count)
+        if total > 31:
+            raise ValueError("A train supports at most 31 trailing wagons.")
 
 
 class SceneDocument:
@@ -289,6 +342,62 @@ class SceneDocument:
             if low_land is not None and low_land.any():
                 self.heights[low_land] = level + .5
                 self.max_height = max(self.max_height, level + .5)
+        self._edited()
+        return True
+
+    def _railway_ids(self) -> set[str]:
+        return {rail.get("id") for rail in self.root.findall("infrastructure/railway") if rail.get("id")}
+
+    def trains(self) -> list[ET.Element]:
+        """Return the editable vehicles in XML order. Copy before changing them."""
+        rails = self._railway_ids()
+        return [v for v in self.root.findall("vehicles/vehicle") if v.get("from", "").partition(":")[0] in rails]
+
+    def apply_trains(self, trains: list[ET.Element]) -> bool:
+        """Commit a complete train draft without disturbing other vehicles or their order."""
+        previous = self.trains()
+        count = len(trains) - len(previous)
+        if len(self.root.findall("vehicles/vehicle")) + count > 24:
+            raise ValueError("A scene supports at most 24 vehicles, including road traffic.")
+        if self._identified_item_count() + count > _ITEM_LIMIT:
+            raise ValueError(f"Scene supports at most {_ITEM_LIMIT} identified items.")
+        old = set(previous)
+        used = {e.get("id") for e in self.root.iter() if e not in old and e.get("id")}
+        rails = self._railway_ids()
+        proposed = {}
+        for train in trains:
+            identifier = train.get("id", "")
+            if train.tag != "vehicle" or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,48}", identifier):
+                raise ValueError("Give each train a valid vehicle ID of 1–48 letters, digits, dots, dashes or underscores.")
+            if identifier in used or identifier in proposed:
+                raise ValueError(f"Scene ID {identifier} is already in use.")
+            _validate_train(train, rails)
+            proposed[identifier] = train
+        removed = {v.get("id") for v in previous} - proposed.keys()
+        for camera in self.root.findall("cameras/camera"):
+            if camera.get("target") in removed:
+                raise ValueError(f"Camera {camera.get('id')} still targets train {camera.get('target')}.")
+
+        # Match by ID so removing the first train does not shift another in front of a car or comment.
+        section = self.root.find("vehicles")
+        children = []
+        changed = bool(removed)
+        for item in section if section is not None else ():
+            if item not in old:
+                children.append(item)
+            elif (replacement := proposed.pop(item.get("id"), None)) is not None:
+                if ET.tostring(item) == ET.tostring(replacement):
+                    children.append(item)
+                else:
+                    children.append(copy.deepcopy(replacement))
+                    changed = True
+        if not changed and not proposed:
+            return False
+        children.extend(copy.deepcopy(train) for train in proposed.values())
+        self.checkpoint()
+        if section is None:
+            section = ET.SubElement(self.root, "vehicles")
+        section[:] = children
         self._edited()
         return True
 

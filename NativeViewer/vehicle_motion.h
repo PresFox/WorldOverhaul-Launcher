@@ -23,6 +23,8 @@ struct MotionBody : MotionPlacement {
     // to the body they follow, without expanding a trainset recursively.
     std::unique_ptr<VehicleMotionScript> definition;
     std::string source,cargo_bone;
+    std::string cargo_resource;
+    float cargo_fill{};
     std::size_t parent{};
     std::optional<std::array<float,16>> cargo_transform;
     std::string model,material;

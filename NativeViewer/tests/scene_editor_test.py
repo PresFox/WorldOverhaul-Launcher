@@ -38,6 +38,51 @@ class SceneEditorTest(unittest.TestCase):
         u, v = self.app.view.screen(x, z)
         return SimpleNamespace(x=u, y=v, state=int(shift))
 
+    def test_train_dialog_splits_wagons_and_applies_one_draft(self):
+        from scene_editor import button, label
+        from scene_editor_train_dialog import TrainDialog, EMPTY
+        from scene_editor_trains import TrainScript
+
+        doc = self.app.doc
+        doc.add_segment("railway", "rail.ini", 0, -100, 0, 100)
+        models = [TrainScript("engine.ini", "Freight", False, False, ()),
+                  TrainScript("open.ini", "Open", True, True, ()),
+                  TrainScript("closed.ini", "Covered", True, False, ())]
+        def choose(widget, value):
+            widget.set(value)
+            widget.event_generate("<<ComboboxSelected>>")
+            self.root.update()
+
+        with patch("scene_editor_train_dialog.train_scripts", return_value=models), \
+                patch("scene_editor_train_dialog.resources", return_value=["coal", "gravel"]):
+            draft = TrainDialog(self.root, doc, button, label)
+            draft.window.withdraw()
+            self.root.update()
+            self.assertFalse(doc.trains())
+            choose(draft.panel.winfo_children()[0].grid_slaves(row=1, column=1)[0], "gravel")
+            draft.add.invoke()
+            def cell(row, column):
+                return draft.rows.grid_slaves(row=row, column=column)[0]
+            cell(1, 0).variable.set("3")
+            draft.count_controls[0][1].invoke()
+            choose(cell(2, 2), "coal")
+            cell(2, 3).variable.set("50")
+            draft.add.invoke()
+            choose(cell(3, 2), EMPTY)
+            self.assertFalse(doc.trains())
+            draft.apply()
+            self.assertTrue(draft.changed)
+            train, = doc.trains()
+            self.assertEqual(train.get("cargo"), "gravel")
+            self.assertEqual([(w.get("count", "1"), w.get("cargo"), w.get("fill")) for w in train],
+                             [("2", None, None), ("1", "coal", "0.5"), ("1", None, "0")])
+            again = TrainDialog(self.root, doc, button, label)
+            again.window.withdraw()
+            again.apply()
+            self.assertFalse(again.changed)
+            self.assertTrue(doc.undo())
+            self.assertFalse(doc.trains())
+
     def test_footpath_curves_upgrade_and_erase(self):
         app = self.app
         app.doc.add_segment("railway", "rail.ini", 0, -80, 0, 80)

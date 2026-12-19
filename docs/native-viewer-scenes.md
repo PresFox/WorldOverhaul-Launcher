@@ -24,6 +24,7 @@ as a fresh draft. **New** lets you choose another world size.
 | Parallel pair | Enable this under Road, Rail or Path and set the distance between centrelines. Draw down the middle. To continue, move the pointer to set the length and roll the wheel to steer. Both lines join the last pair. Finish the run to change the spacing. |
 | Buildings | Search by name, source or Workshop ID. Select a result to see its picture and dimensions, or browse to a `renderconfig.ini`. Roll the wheel to rotate in 15° steps or use the slider. Click to place the building. |
 | Station tracks | Choose **Rail**, leave **Snap ends** on and click a station dot to start or finish. Click two opposite dots on the same station to lay a through track. |
+| Trains | Hover over a track with **Rail** to see its ID. Open **Trains…** in the top bar to choose the locomotive, route, wagons and [cargo](#load-freight-wagons). |
 | Signals | Choose red or green. Hover over the track to check the train direction arrow. Reverse the direction to serve the opposite approach. Click to place the signal. Zoom in to choose between tracks. |
 | Erase → Single item | Click the item on the map. Erase signals and the gold crossing markers before deleting the lines they use. Other XML references such as vehicle routes must also be removed first. |
 | Erase → Tree brush | Click or drag to clear individual trees within the red circle. Roll the wheel to size it. Release to apply, or press **Esc** during the drag to cancel. **Ctrl+Z** restores the whole stroke. XML groves, grass and other objects stay in place. |
@@ -520,6 +521,29 @@ between cars. Each complete train occupies one of 24 vehicle slots.
 `acceleration` and `braking` are positive rates in m/s². Zero or omitted
 rates use 0.6 and 0.9 for trains, 2 and 3 for road vehicles. Use `speedKmh`
 for the target speed. The solver limits speed to leave stopping room.
+
+### Load freight wagons
+
+Open the [loaded train example](../NativeViewer/tests/loaded_train.xml) in the scene editor and click **Trains…**. The first two wagons carry gravel, the next two carry half loads of coal and the last travels empty. Press **F5** on the map to see the train move.
+
+1. Select a train or click **+ Add train**. Choose a locomotive and start track. Pick **Start track only** for a single stretch, or choose an end track for a longer connected route. Rear offset is in metres from the start. Give each train room for its whole length.
+2. Set **Default cargo** and **Fill %** for the train. Leave the wagon list empty to keep the locomotive’s built-in formation. Adding custom wagons replaces that formation.
+3. Use **+ Add wagons**, select a model and set **Count**. **List cargo wagons only** filters the model choices to scripts with resource slots. Use **Train default**, choose a specific resource or select **Empty** for that row. **Split 1** separates the last wagon in a group so you can load it differently. Move rows with the arrows.
+4. **Apply** updates the scene in one undo step. **Cancel** discards your edits. Save the scene to keep the changes.
+
+The editor uses percentages. XML uses fractions from 0 to 1.
+
+```xml
+<vehicle id="freight" from="line" script="media_soviet/trains/russian_loco_060da/script.ini" cargo="gravel">
+  <wagon script="media_soviet/trains/russian_vagon_gravel/script.ini" count="2"/>
+  <wagon script="media_soviet/trains/russian_vagon_gravel/script.ini" cargo="coal" fill="0.5" count="2"/>
+  <wagon script="media_soviet/trains/russian_vagon_gravel/script.ini" fill="0"/>
+</vehicle>
+```
+
+Omitting both attributes inherits the train load. A wagon with only `fill` changes the amount of the inherited resource. Naming a resource without a fill means full, even if the train default is partial. Use `fill="0"` for an empty wagon. Without cargo anywhere, the train runs empty. Scene road vehicles also accept `cargo` and `fill`.
+
+The viewer reads resource models from `media_soviet/resources` and uses the wagon script’s visualization positions and scales. The default load skips vehicles without suitable slots. An explicit wagon load needs a drawable slot and must satisfy any `$RESOURCE_ALLOW_ONLY` list. The preview does not simulate full transport rules or load other vehicles onto flatbeds.
 
 ## Direct the camera
 

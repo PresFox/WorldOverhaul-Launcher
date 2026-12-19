@@ -1,5 +1,22 @@
 # NativeViewer status
 
+## Freight loads in scenes (19 December 2026)
+
+The scene editor’s **Trains…** dialog, XML and playback commands support
+[cargo and fill per train or wagon group](../native-viewer-scenes.md#load-freight-wagons).
+The [example scene](../../NativeViewer/tests/loaded_train.xml) runs two full
+gravel wagons, two half-full coal wagons and one empty wagon. Loads use the
+resource slots in vehicle scripts. Vehicles carried on flatbeds are outside
+this preview.
+
+The RelWithDebInfo build passed five focused CTests, 134 scene editor tests
+and the vehicle script and motion checks. The editor saved and reopened a
+mixed train, and NativeViewer rendered the exported scene. Moving train
+captures against an empty control are under
+`build/native-viewer/train-cargo-1219/train-cargo-7tdp0j3a` in the workspace.
+The installed gameDev viewer matches the tested build, SHA-256 prefix
+`6E8846D75994`. The game was not started.
+
 ## Core world-light contract 3 (18 December 2026)
 
 [Fixture lighting](../native-viewer.md#fixture-lighting) requires contract 3.

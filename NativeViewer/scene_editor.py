@@ -28,6 +28,7 @@ from scene_editor_map import Track, View, arc_points, paths, plan_line, terrain_
 from scene_editor_station_map import station_targets, station_approach, beam_ends, connection_profile
 from scene_editor_station_ports import station_ports
 from scene_editor_trees import PlantingGround, TreeBrush, TreeMap, row_points
+from scene_editor_train_dialog import TrainDialog
 
 INK, QUIET, PAPER, NAVY, MINT = "#172f32", "#496364", "#f7f9f6", "#162d31", "#9ae4bd"
 FONT = "Segoe UI"
@@ -227,7 +228,7 @@ class Editor:
         bar.pack(fill="x")
         label(bar, "Scene editor", 15, "white", True).pack(side="left", padx=(0, 24))
         for name, action in [("New", self.new), ("Example", self.example), ("Open", self.open), ("Save", self.save),
-                             ("Save as", lambda: self.save(True))]:
+                             ("Save as", lambda: self.save(True)), ("Trains…", self.edit_trains)]:
             button(bar, name, action, "#284348", "white").pack(side="left", padx=2)
         self.preview_btn = button(bar, "Preview in 3D", self.preview_scene, MINT)
         self.preview_btn.pack(side="right", padx=(12, 0))
@@ -1236,6 +1237,9 @@ class Editor:
                 self.draw_signal(self.tracks[key], station, self.aspect.get(), self.reverse.get())
                 self.position.config(text=f"{key}    Station {station:+.1f} m")
                 return
+        elif self.tool == "railway" and not self.anchor:
+            if found := self.nearest_track(point):
+                self.position.config(text=f"{found[0]}    X {x:.1f}    Z {z:.1f}    Height {y:+.1f} m")
         elif self.anchor:
             try:
                 plan, profile = self.plan_run(point)
@@ -1679,6 +1683,17 @@ class Editor:
             back = max(10, span * .78)
             camera = dict(x=x, y=ground + height, z=z-back, yaw=0, pitch=-math.atan2(height, back), fov=55)
         return stage, camera
+
+    def edit_trains(self):
+        if not self.doc.root.findall("infrastructure/railway"):
+            messagebox.showinfo("Trains & cargo", "Lay a railway before adding a train.", parent=self.root)
+            return
+        self.cancel()
+        dialog = TrainDialog(self.root, self.doc, button, label)
+        self.root.wait_window(dialog.window)
+        if dialog.changed:
+            self.draw()
+            self.message.config(text="Trains updated. Press F5 to preview or Ctrl+Z to undo.")
 
     def preview_scene(self):
         if self.pending:

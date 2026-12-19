@@ -29,6 +29,13 @@ double numeric(const Json& item,const char* key,double fallback) {
         throw std::invalid_argument(std::string("Invalid motion value for ")+key);
     return value;
 }
+float cargo_fill(const Json& item,const std::string& resource) {
+    const double fill=numeric(item,"fill",1);
+    if(fill<0||fill>1)throw std::invalid_argument("Cargo fill must be from 0 to 1");
+    if(!valid_cargo_resource(resource)&&!(resource.empty()&&!item.has("cargo")&&fill==0))
+        throw std::invalid_argument("Specify a resource name for cargo");
+    return float(fill);
+}
 Json coordinates(Vec v) {
     auto j=Json::Object();
     j.set("x",Json::Number(v.x));j.set("y",Json::Number(v.y));j.set("z",Json::Number(v.z));
@@ -169,11 +176,35 @@ VehicleMotion::VehicleMotion(const Json& request,const std::filesystem::path& me
     }
     const double gap=numeric(request,"gap",0);
     if(gap<0||gap>25)throw std::invalid_argument("Coupler gap must be between 0 and 25 metres");
+    if(request.has("cargo")||request.has("fill")){
+        if(request.has("cargo"))cargo_=request.string_at("cargo");
+        fill_=cargo_fill(request,cargo_);
+    }
     if(const auto* cars=request.find("wagons")){
         if(!rail_||!cars->is_array()||cars->items().size()>31)
             throw std::invalid_argument("A train can have up to 31 trailing wagon scripts");
-        for(const auto& item:cars->items())
-            add_body(std::filesystem::u8path(item.as_string()),media,gap,false,true);
+        unsigned remaining=31;
+        for(const auto& item:cars->items()){
+            // String entries keep their original meaning. An object can override just
+            // the fill, or name a new resource (full unless specified otherwise).
+            const bool grouped=item.is_object();
+            const auto copies=grouped?numeric(item,"count",1):1;
+            if(copies<1||copies>remaining||std::floor(copies)!=copies)
+                throw std::invalid_argument("Wagon count must be a positive integer, up to 31 wagons per train");
+            remaining-=unsigned(copies);
+            const auto file=std::filesystem::u8path(grouped?item.string_at("script"):item.as_string());
+            const bool custom=grouped&&(item.has("cargo")||item.has("fill"));
+            const auto resource=grouped&&item.has("cargo")?item.string_at("cargo"):cargo_;
+            const float fill=custom?cargo_fill(item,resource):fill_;
+            for(unsigned n=0;n<unsigned(copies);++n){
+                const auto index=bodies_.size(); // add_body can also append a joint
+                add_body(file,media,gap,false,true);
+                if(custom){
+                    bodies_[index].cargo_resource=resource;
+                    bodies_[index].cargo_fill=fill;
+                }
+            }
+        }
     }else if(!lead().members.empty()){
         // Some definitions explicitly place the lead itself as the reversed tail.
         // Resolve just this list, even if a member is itself a trainset head.
@@ -199,13 +230,7 @@ VehicleMotion::VehicleMotion(const Json& request,const std::filesystem::path& me
             throw std::invalid_argument("Vehicle attachment falls outside the motion path allowances");
         path_=std::make_shared<VehicleMotionPath>(points,settings_);
     }
-    if(request.has("cargo")){
-        cargo_=request.string_at("cargo");
-        const auto fill=numeric(request,"fill",1);
-        if(fill<0||fill>1)throw std::invalid_argument("Cargo fill must be from 0 to 1");
-        fill_=float(fill);
-        add_cargo(media);
-    }else if(request.has("fill"))throw std::invalid_argument("Specify a cargo resource with fill");
+    add_cargo(media);
     particles_=flag("particles",true);
     if(flag("animation",true)){
         if(request.has("animationRole")){
@@ -238,10 +263,18 @@ std::unique_ptr<VehicleMotion> VehicleMotion::traffic(std::span<const SceneVehic
         options.set("gap",Json::Number(user.gap));
         options.set("acceleration",Json::Number(user.acceleration));
         options.set("braking",Json::Number(user.braking));
+        if(user.cargo)options.set("cargo",Json::String(*user.cargo));
+        if(user.fill)options.set("fill",Json::Number(*user.fill));
         if(!user.wagons.empty()) {
             auto wagons=Json::Array();
-            for(const auto& wagon:user.wagons)
-                for(unsigned i=0;i<wagon.count;++i)wagons.push(Json::String(utf8(wagon.script)));
+            for(const auto& wagon:user.wagons){
+                auto item=Json::Object();
+                item.set("script",Json::String(utf8(wagon.script)));
+                item.set("count",Json::Integer(wagon.count));
+                if(wagon.cargo)item.set("cargo",Json::String(*wagon.cargo));
+                if(wagon.fill)item.set("fill",Json::Number(*wagon.fill));
+                wagons.push(std::move(item));
+            }
             options.set("wagons",std::move(wagons));
         }
         options.set("soundRole",Json::String(user.sound_role));
@@ -303,6 +336,8 @@ Json VehicleMotion::traffic_status(const PreviewEffects& effects,const PreviewTi
         const auto body_count=std::ranges::count_if(actor.bodies_,
             [](const MotionBody& body){return static_cast<bool>(body.definition);});
         item.set("bodyCount",Json::Integer(body_count));
+        item.set("loadCount",Json::Integer(std::ranges::count_if(actor.bodies_,
+            [](const MotionBody& body){return body.cargo_transform.has_value();})));
         item.set("distance",Json::Number(pose.distance));
         if(actor.flow_)item.set("duration",Json::Number(actor.flow_->duration(actor.user_index_)));
         item.set("front",Json::Number(actor.settings_.front_allowance));
@@ -419,22 +454,31 @@ void VehicleMotion::add_body(const std::filesystem::path& file,const std::filesy
 }
 
 void VehicleMotion::add_cargo(const std::filesystem::path& media) {
-    if(cargo_.empty()||cargo_.size()>80||cargo_.find_first_not_of(
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=std::string::npos)
-        throw std::invalid_argument("Specify a resource name for cargo");
     const auto root=media/"resources";
-    auto model=root/(cargo_+"_vehicle.nmf"),material=root/(cargo_+".mtl");
-    if(cargo_=="waste")model=root/"waste_container.nmf";
-    else if(!std::filesystem::is_regular_file(model))model=root/(cargo_+".nmf");
-    else if(std::filesystem::is_regular_file(root/(cargo_+"_vehicle.mtl")))material=root/(cargo_+"_vehicle.mtl");
-    if(!std::filesystem::is_regular_file(model)||!std::filesystem::is_regular_file(material))
-        throw std::invalid_argument("No resource model and material for "+cargo_);
-    if(!fill_)return;
     const auto count=bodies_.size();
+    bool overrides=false;
     for(std::size_t i=0;i<count;++i){
         const auto* def=bodies_[i].definition.get();
-        if(!def||(!def->allowed_resources.empty()&&
-           std::ranges::find(def->allowed_resources,cargo_)==def->allowed_resources.end()))continue;
+        if(!def)continue;
+        const bool custom=!bodies_[i].cargo_resource.empty();
+        overrides|=custom;
+        // Copy before appending cargo bodies, which may reallocate the vector.
+        const auto resource=custom?bodies_[i].cargo_resource:cargo_;
+        const float fill=custom?bodies_[i].cargo_fill:fill_;
+        if(resource.empty()||!fill)continue;
+        if(!def->allowed_resources.empty()&&
+           std::ranges::find(def->allowed_resources,resource)==def->allowed_resources.end()){
+            if(custom)throw std::invalid_argument(bodies_[i].source+" does not allow "+resource);
+            continue;
+        }
+        if(def->cargo.empty()&&!custom)continue;
+        auto model=root/(resource+"_vehicle.nmf"),material=root/(resource+".mtl");
+        if(resource=="waste")model=root/"waste_container.nmf";
+        else if(!std::filesystem::is_regular_file(model))model=root/(resource+".nmf");
+        else if(std::filesystem::is_regular_file(root/(resource+"_vehicle.mtl")))material=root/(resource+"_vehicle.mtl");
+        if(!std::filesystem::is_regular_file(model)||!std::filesystem::is_regular_file(material))
+            throw std::invalid_argument("No resource model and material for "+resource);
+        const auto before=bodies_.size();
         for(const auto& slot:def->cargo){
             if(slot.vehicle)continue;
             if((!slot.bone.empty()&&i!=0)||(slot.joint&&!def->joint)){
@@ -443,7 +487,7 @@ void VehicleMotion::add_cargo(const std::filesystem::path& media) {
             }
             if(bodies_.size()-count>=256)throw std::invalid_argument("Too many visible loads");
             const auto lerp=[&](const auto& a,const auto& b){
-                return Vec{std::lerp(a[0],b[0],fill_),std::lerp(a[1],b[1],fill_),std::lerp(a[2],b[2],fill_)};
+                return Vec{std::lerp(a[0],b[0],fill),std::lerp(a[1],b[1],fill),std::lerp(a[2],b[2],fill)};
             };
             const auto scale=lerp(slot.min_scale,slot.max_scale);
             if(!scale.x||!scale.y||!scale.z)continue;
@@ -459,11 +503,16 @@ void VehicleMotion::add_cargo(const std::filesystem::path& media) {
             body.parent=i+(slot.joint?1:0);
             body.behind=bodies_[body.parent].behind;
             body.cargo_bone=slot.bone;
+            body.cargo_resource=resource;
+            body.cargo_fill=fill;
             body.cargo_transform=compose(roll,frame(local));
             bodies_.push_back(std::move(body));
         }
+        if(custom&&before==bodies_.size())
+            throw std::invalid_argument("No drawable slots for "+resource+" on "+bodies_[i].source);
     }
-    if(count==bodies_.size())throw std::invalid_argument("No drawable resource slots for "+cargo_);
+    // An override can deliberately empty every wagon that would take the default load.
+    if(fill_>0&&!overrides&&count==bodies_.size())throw std::invalid_argument("No drawable resource slots for "+cargo_);
 }
 
 void VehicleMotion::bind(PreviewEffects& effects) {
@@ -680,6 +729,8 @@ Json VehicleMotion::status()const {
             item.set("parent",Json::Integer(body.parent));
             if(body.cargo_transform){
                 item.set("bone",Json::String(body.cargo_bone));
+                item.set("cargo",Json::String(body.cargo_resource));
+                item.set("fill",Json::Number(body.cargo_fill));
             }else item.set("particles",vehicle_script_status_detail::particles(*bodies_[body.parent].definition,true));
         }
         item.set("behind",Json::Number(body.behind));

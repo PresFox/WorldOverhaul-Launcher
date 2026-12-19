@@ -3,6 +3,7 @@
 #include "scene_citizen.h"
 #include "scene_camera.h"
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,10 @@ struct SceneSignal {
     float station{};
     bool red{},reverse{};
 };
+inline bool valid_cargo_resource(const std::string& value) {
+    return !value.empty()&&value.size()<=80&&value.find_first_not_of(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos;
+}
 struct SceneVehicle {
     std::string id,from,to;
     std::filesystem::path script;
@@ -43,8 +48,16 @@ struct SceneVehicle {
     float volume{.15f};
     std::string sound_role{"auto"};
     bool particles{true},animation{true};
-    struct Wagon { std::filesystem::path script; unsigned count{1}; };
+    struct Wagon {
+        std::filesystem::path script;
+        unsigned count{1};
+        // Keep overrides as written. A new cargo defaults to full, otherwise inherit the train load.
+        std::optional<std::string> cargo;
+        std::optional<float> fill;
+    };
     std::vector<Wagon> wagons;
+    std::optional<std::string> cargo;
+    std::optional<float> fill;
 };
 struct SceneBuilding {
     std::string id;

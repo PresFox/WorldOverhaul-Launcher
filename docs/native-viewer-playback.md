@@ -59,6 +59,17 @@ selects a single mesh. Use `clearModel` to release the assembly.
 - The script reader covers these preview directives. It does not simulate
   assignments, vehicle AI, special crane mechanisms or aircraft flight.
 
+For trains, `loadVehicle` and `setVehicleMotion` accept a mixture of script paths and objects in `wagons`. A path inherits the train’s cargo. An object uses `script`, optional `count` and the same [cargo and fill rules as XML](native-viewer-scenes.md#load-freight-wagons). For instance, this list adds two half-full wagons and one empty wagon.
+
+```json
+[
+  {"script":"media_soviet/trains/russian_vagon_gravel/script.ini","count":2,"cargo":"coal","fill":0.5},
+  {"script":"media_soviet/trains/russian_vagon_gravel/script.ini","fill":0}
+]
+```
+
+Resolve script paths from the viewer’s working directory or send absolute paths. Each rendered cargo body reports its resource in `cargo`, its `fill` and its parent body index. Each scene traffic entry reports `loadCount` as the number of cargo meshes.
+
 ## Move a truck or train
 
 From the launcher repo, run either example in PowerShell. These use the
