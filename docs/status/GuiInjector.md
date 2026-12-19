@@ -1,3 +1,23 @@
+## Road markings during preparation and Play (19 December 2026)
+
+Infrastructure loads road lines from the marking catalogue. The launcher
+and editors no longer generate `config/infrastructure/_profiles/line_profiles.ini`
+on preparation, Play, definition save, marking save or removal. Existing INIs
+stay in place. The marking editor still expects a direct `texture` field
+when opening a draft. Material-only editing is a separate issue.
+
+The original gameDev launcher 0.5.3 reproduced `Missing marking texture`
+in an isolated copy using the development catalogue, where all four line
+entries use `material`. With `fa97e80` and `247c4b6`, the same preparation
+enabled Play with a missing or pre-existing INI. Both trials used an offline
+Steam response and a simulated start. The marking library edit and removal
+tests passed on a copy of the Stable texture-based catalogue.
+
+Only `gameDev/WorldOverhaul/include/WorldOverhaul.Injector.dll` changed
+(0.5.3.0, SHA-256 `CDA71C1D74811FF8FBF424F07202FF18583D6D4FB5D7D80C9AEFA72F747D1F82`).
+The installed apphost passed the headless installation startup check against
+a temporary installation. The game and live Steam were not started.
+
 ## Direct Wine updater creation (15 December 2026)
 
 The tester's Wine 11 logs from the earlier `start.exe` build show the
