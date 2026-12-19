@@ -38,7 +38,12 @@ internal sealed partial class WorldLightPanel : Grid
     bool Editable(int i) => Writable && (i == _blocks.Count || _blocks[i] is { CanEdit: true, HasRequiredFields: true });
     WorldLightLamp Lamp(int i) => _drafts.TryGetValue(i, out var draft) ? draft : _blocks[i].Lamp;
     WorldLightFixture? Fixture(int i) => _catalogue.Find(Lamp(i).Fixture);
-    WorldLightEra Era => (WorldLightEra)Math.Max(0, _era.SelectedIndex);
+    internal event Action<WorldLightEra>? PreviewEraChanged;
+    internal WorldLightEra Era
+    {
+        get => (WorldLightEra)Math.Max(0, _era.SelectedIndex);
+        set => _era.SelectedIndex = (int)value;
+    }
     WorldLightEra Placed => _placed.SelectedIndex > 0 ? (WorldLightEra)_placed.SelectedIndex : Era;
 
     internal static ToggleButton ModeButton(WorldLightIcons icons, Action select)
@@ -129,9 +134,10 @@ internal sealed partial class WorldLightPanel : Grid
         Children.Add(footer);
         _era.SelectionChanged += (_, _) =>
         {
-            if (_binding) return;
+            if (_binding || _era.SelectedIndex < 0) return;
             PlacementChoices();
-            Bind();
+            if (_session != null) Bind();
+            PreviewEraChanged?.Invoke(Era);
         };
         _placed.SelectionChanged += (_, _) => { if (!_binding) Bind(); };
         DetachedFromVisualTree += (_, _) => ReleasePictures();
@@ -178,6 +184,10 @@ internal sealed partial class WorldLightPanel : Grid
         _drafts.Clear();
         _slide = null;
         _unplaced = false;
+        // A simulated placement year belongs to this preview, never to the next building.
+        _binding = true;
+        _placed.SelectedIndex = 0;
+        _binding = false;
         _beams.Show([], new HashSet<int>(), false, false);
         IsEnabled = false;
         _mount([]);

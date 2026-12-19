@@ -79,7 +79,9 @@ public static partial class BuildingStore
         string iniPath = Path.Combine(folder, IniName);
         bool openable = File.Exists(renderConfigPath) || (writable && ModelConverter.SingleConvertibleModel(folder) != null)
             || HasGraphForViewing(iniPath);
-        return new BuildingLocation(BuildingSource.Wip, Path.GetFileName(folder), "", folder, iniPath,
+        var source = WorkshopRootOrNull(gameRoot) is { } steam && Under(folder, steam) ? BuildingSource.Workshop :
+            Under(folder, Path.Combine(GameRoot.MediaRoot(gameRoot), "buildingeditor")) ? BuildingSource.Editor : BuildingSource.Wip;
+        return new BuildingLocation(source, Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)), "", folder, iniPath,
             renderConfigPath, null, MediaRoot(folder, gameRoot), WorkshopRootOrNull(gameRoot),
             writable, openable, 0, openable ? null : "no renderconfig.ini")
         {
@@ -170,7 +172,7 @@ public static partial class BuildingStore
             ? PathGuard.Within(modelRoot, declaredModel)
             : location.Source == BuildingSource.Native && allowMissingModel ? null : SingleSiblingModel(folder);
         if (allowMissingModel && (modelPath == null || IsMissingModelFile(modelPath)))
-            return WithoutModel(location.Source == BuildingSource.Native ? location : location with { Writable = false },
+            return WithoutModel(location.IsWorkingCopy || location.Source == BuildingSource.Native ? location : location with { Writable = false },
                 renderConfig, iniBytes, iniText) with { MissingMainModel = true };
         if (modelPath == null)
             throw new FileNotFoundException($"The building folder {folder} has no model and no renderconfig.ini path for one.");
@@ -214,13 +216,8 @@ public static partial class BuildingStore
         return LegacySidecarSave.WithBuildingLock(building.IniPath, () =>
         {
             if (building.Location.IsNew) return SaveNew(building, text, gameRoot, legacy);
-            if (building.Location.Source == BuildingSource.Native)
-            {
-                var file = PathGuard.Within(GameRoot.MediaRoot(gameRoot), Path.Combine("buildings_types", building.Location.Name + ".ini"));
-                if (!file.Equals(Path.GetFullPath(building.IniPath), StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("The native building no longer matches the selected installation.");
-                if (!File.Exists(file + ".bak")) File.Copy(file, file + ".bak");
-            }
+            if (building.Location.Source is BuildingSource.Native or BuildingSource.Workshop)
+                throw new IOException("Use Save as to create a local copy of this building.");
             var bytes = text.Encode();
             if (legacy == null) AtomicFile.Save(building.IniPath, bytes, building.IniBytes);
             else legacy.SavePair(building.IniPath, building.IniBytes, bytes);
@@ -228,53 +225,6 @@ public static partial class BuildingStore
         });
     }
 
-    internal static string NativeImportFolder(BuildingLocation location) =>
-        $"buildings/editor/{ModelConverter.SafeFileStem(location.Name)}/{Guid.NewGuid():N}";
-
-    // Stock definitions have no private renderconfig.ini. Keep imported files separate from
-    // shared stock models and update only the explicit MODEL/MATERIAL of this building.
-    internal static BuildingLocation ReplaceNativeModel(BuildingLocation location, ModelImportFiles imported, string? materialPath)
-    {
-        string path = PathGuard.Within(location.MediaRoot, "buildings/buildingtypes.ini");
-        var original = File.ReadAllBytes(path);
-        var text = BuildingText.Decode(original);
-        var lines = text.Lines.ToList();
-        int first = -1, last = -1;
-        for (int i = 0; i < lines.Count; i++)
-        {
-            string line = lines[i].Text.Trim();
-            if (line.Length == 0) continue;
-            if (line.StartsWith("$TYPE ", StringComparison.OrdinalIgnoreCase) || line.StartsWith("$TYPE\t", StringComparison.OrdinalIgnoreCase))
-            {
-                if (first >= 0 && last < 0) throw new InvalidDataException("The selected native type has no END.");
-                var fields = IniModel.Tokenize(line);
-                if (fields.Count < 2 || !fields[1].Equals(location.Name, StringComparison.OrdinalIgnoreCase)) continue;
-                if (first >= 0) throw new InvalidDataException("The native catalogue contains duplicate building IDs.");
-                first = i;
-            }
-            else if (first >= 0 && last < 0 && line.Equals("END", StringComparison.OrdinalIgnoreCase)) last = i;
-        }
-        if (first < 0 || last < 0) throw new IOException("Cannot locate this building in buildingtypes.ini.");
-        var block = lines.GetRange(first, last - first + 1);
-        var current = RenderConfigParser.FromLines(block.Select(l => l.Text).ToArray());
-        var expected = RenderConfigParser.FromLines(location.RenderConfigLines!);
-        if (current.Model != expected.Model || current.Material != expected.Material)
-            throw new IOException("The native model changed on disk. Reopen this building before replacing it.");
-        using var staged = imported.WasConverted ? null : ReplacementModelImport.Stage(imported.ModelPath, materialPath);
-        var files = staged ?? imported;
-        string subfolder = NativeImportFolder(location);
-        string model = subfolder + "/" + Path.GetFileName(files.ModelPath);
-        string material = subfolder + "/" + Path.GetFileName(files.MaterialPath);
-        var updated = ModelConverter.RewriteRenderConfig(string.Concat(block.Select(l => l.Text + l.Ending)), model, material);
-        var rewritten = BuildingText.FromString(updated);
-        lines.RemoveRange(first, block.Count);
-        lines.InsertRange(first, rewritten.Lines);
-        string folder = Path.GetDirectoryName(PathGuard.Within(location.MediaRoot, model))!;
-        files.CopyTo(folder);
-        if (!File.Exists(path + ".bak")) File.Copy(path, path + ".bak");
-        AtomicFile.Save(path, text.WithLines(lines).Encode(), original);
-        return location with { RenderConfigLines = rewritten.Texts, Detail = model };
-    }
 
     /// <summary>Loads the building's underground model, or null with an explanation when there is
     /// none (also null and no error) or the file is missing, non-underground or unsupported.</summary>

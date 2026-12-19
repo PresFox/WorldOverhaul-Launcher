@@ -39,6 +39,11 @@ public sealed partial class EditorWindow
         return textTab;
     }
 
+    void FlushPendingText()
+    {
+        if (_textTimer?.IsEnabled == true) FlushTextDebounce();
+    }
+
     /// <summary>Force the pending Text-tab re-parse now (the 300 ms debounce normally fires it).</summary>
     public void FlushTextDebounce()
     {

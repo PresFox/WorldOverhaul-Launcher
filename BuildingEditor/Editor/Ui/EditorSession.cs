@@ -185,6 +185,16 @@ public sealed partial class EditorSession
         }
     }
 
+    // The working folder is disposable. Only the owner of the publication transaction
+    // can mark history saved, after all files have reached the destination together.
+    internal void StageProject()
+    {
+        if (!Building.Location.IsWorkingCopy) throw new InvalidOperationException("No private workspace.");
+        var sidecar = PrepareLegacySave();
+        Building = BuildingStore.Save(Building, History.Current.Text, _gameRoot, sidecar);
+        LegacySaved(sidecar);
+    }
+
     /// <summary>Swaps the building for one whose model was transformed in memory (Mesh mode save),
     /// and raises <see cref="Changed"/>.</summary>
     internal void ReplaceBuilding(LoadedBuilding building)

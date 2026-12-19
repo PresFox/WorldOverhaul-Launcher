@@ -10,17 +10,18 @@ namespace WorldOverhaul.BuildingEditor.Ui;
 
 public sealed partial class EditorWindow
 {
-    enum StartAction { Resume, Create, Open, Settings, Exit }
+    enum StartAction { Resume, Create, Open, Save, SaveAs, Settings, Exit }
 
     /// <summary>Start the standalone editor with its menu while the default map renders behind it.</summary>
     public EditorWindow(EditorEnvironment environment)
-        : this(environment, BuildingStore.NewLocation(environment.GameRoot))
+        : this(environment, BuildingStore.NewLocation(environment.GameRoot), startGameRenderer: true, menuOnly: true)
     {
         Opened += (_, _) => Dispatcher.UIThread.Post(ShowStartActions, DispatcherPriority.Loaded);
     }
 
     async void ShowStartActions()
     {
+        FlushPendingText();
         while (IsVisible && !IsClosed && !_stoppingRenderer)
         {
             var dialog = new Window
@@ -50,6 +51,20 @@ public sealed partial class EditorWindow
 
             var create = ActionButton("StartCreate", "Create new building", StartAction.Create);
             var open = ActionButton("StartOpen", "Open building", StartAction.Open);
+            var save = ActionButton("StartSave", "Save building", StartAction.Save);
+            save.IsEnabled = CanSaveBuilding;
+            var saveAs = ActionButton("StartSaveAs", "Save as…", StartAction.SaveAs);
+            saveAs.IsEnabled = CanSaveBuildingAs;
+            var share = ActionButton("StartShare", "Share building", StartAction.Resume);
+            share.Content = new StackPanel
+            {
+                Children =
+                {
+                    new TextBlock { Text = "Share building", HorizontalAlignment = HorizontalAlignment.Center },
+                    new TextBlock { Text = "Coming soon", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center },
+                },
+            };
+            share.IsEnabled = false;
             var settings = ActionButton("StartSettings", "Settings", StartAction.Settings);
             var exit = ActionButton("StartExit", "Exit", StartAction.Exit);
             dialog.KeyDown += (_, e) =>
@@ -61,13 +76,18 @@ public sealed partial class EditorWindow
             dialog.Content = new StackPanel
             {
                 Margin = new Thickness(20), Spacing = 10,
-                Children = { create, open, settings, exit },
+                Children = { create, open, save, saveAs, share, settings, exit },
             };
             dialog.Opened += (_, _) => create.Focus();
             var action = await dialog.ShowDialog<StartAction>(this);
             if (IsClosed || _stoppingRenderer) return;
             if (action == StartAction.Resume) return;
             if (action == StartAction.Exit) { Close(); return; }
+            if (action is StartAction.Save or StartAction.SaveAs)
+            {
+                if (await SaveBuildingAsync(action == StartAction.SaveAs)) return;
+                continue;
+            }
             if (action == StartAction.Settings)
             {
                 await ShowEditorSettingsAsync();

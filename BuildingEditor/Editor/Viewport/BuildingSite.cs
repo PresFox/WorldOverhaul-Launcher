@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace WorldOverhaul.BuildingEditor.Viewport;
 
-/// <summary>Session-only placement. All document geometry stays relative to the centre of the site.</summary>
+/// <summary>Editor placement. All document geometry stays relative to the centre of the site.</summary>
 internal readonly record struct BuildingSite(Vector3 Origin, float Size)
 {
     public Bounds3 Bounds => new(new(-Size / 2, 0, -Size / 2), new(Size / 2, 0, Size / 2));

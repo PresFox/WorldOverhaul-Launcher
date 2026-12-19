@@ -16,6 +16,10 @@ public sealed record BuildingLocation(
 {
     /// <summary>A new document that has not yet been saved to the editor's building catalogue.</summary>
     public bool IsNew { get; internal init; }
+    internal bool IsWorkingCopy { get; init; }
+    internal bool IsDraft => Source == BuildingSource.Editor && !IsNew &&
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(Folder)),
+            Path.GetFullPath(Path.Combine(MediaRoot, "buildingeditor", "drafts")), StringComparison.OrdinalIgnoreCase);
     internal string InternalName { get; init; } = Source == BuildingSource.Native ? Name : Path.GetFileName(Folder);
     internal int? NameId { get; init; }
     internal string? LiteralName { get; init; }
@@ -172,14 +176,17 @@ public sealed class BuildingSources
 
     IReadOnlyList<BuildingLocation> ListEditor()
     {
-        string root = Path.Combine(_mediaRoot, "buildingeditor", "userbuildings");
         var entries = new List<BuildingLocation>();
-        if (!Directory.Exists(root)) return entries;
-        foreach (string folder in Directory.EnumerateDirectories(root))
+        foreach (string collection in new[] { "userbuildings", "drafts" })
         {
-            double modified = Mtime(Path.Combine(folder, "final.nmf"), false);
-            if (modified == 0) modified = Mtime(folder, true);
-            entries.Add(FolderLocation(BuildingSource.Editor, folder, Path.GetFileName(folder), "", modified));
+            string root = Path.Combine(_mediaRoot, "buildingeditor", collection);
+            if (!Directory.Exists(root)) continue;
+            foreach (string folder in Directory.EnumerateDirectories(root))
+            {
+                double modified = Math.Max(Mtime(Path.Combine(folder, "building.ini"), false), Mtime(folder, true));
+                entries.Add(FolderLocation(BuildingSource.Editor, folder, Path.GetFileName(folder),
+                    collection == "drafts" ? "Draft · editor only" : "", modified));
+            }
         }
         return SortByRecent(entries);
     }

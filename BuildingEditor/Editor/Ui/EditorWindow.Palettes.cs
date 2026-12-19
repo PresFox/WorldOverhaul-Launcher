@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using WorldOverhaul.BuildingEditor.Document;
 using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.BuildingEditor.Ui;
@@ -195,7 +196,9 @@ public sealed partial class EditorWindow
         ToolTip.SetTip(terrain, "Choose an island in a 4 × 4 km sea. Each island has a 500 × 500 m level building area.");
         terrain.SelectionChanged += (_, _) =>
         {
-            if (terrain.SelectedItem is ComboBoxItem { Tag: NativeViewerTerrainPreset preset }) Host.SetTerrain(preset);
+            if (terrain.SelectedItem is not ComboBoxItem { Tag: NativeViewerTerrainPreset preset }) return;
+            Host.SetTerrain(preset);
+            SaveEditorState();
         };
         _terrainSelector = terrain;
         SelectTerrain(initial);
@@ -203,6 +206,7 @@ public sealed partial class EditorWindow
     }
 
     Slider _previewTime = null!;
+    ComboBox _previewEra = null!, _previewSeason = null!;
 
     Control BuildLightingControl()
     {
@@ -226,23 +230,39 @@ public sealed partial class EditorWindow
             int minutes = (int)Math.Round(time.Value * 60);
             clock.Text = $"{minutes / 60:00}:{minutes % 60:00}";
             Host.SetTimeOfDay((float)time.Value);
+            SaveEditorState();
         };
 
-        var seasons = new[] { NativeViewerSeason.Spring, NativeViewerSeason.SummerFall, NativeViewerSeason.Winter };
-        var season = new ComboBox
+        static ComboBox Choice(string name, string label, string[] items)
         {
-            Name = "PreviewSeason", ItemsSource = new[] { "Spring", "Summer–fall", "Winter" },
-            SelectedIndex = 0, FontSize = 11, MinHeight = 0, Height = 22,
-            Padding = new Thickness(6, 0), MinWidth = 104, VerticalAlignment = VerticalAlignment.Center,
-        };
-        Avalonia.Automation.AutomationProperties.SetName(season, "Preview season");
+            var box = new ComboBox
+            {
+                Name = name, ItemsSource = items, SelectedIndex = 0, FontSize = 12, MinHeight = 27,
+                Padding = new Thickness(6, 2), MinWidth = 118, VerticalAlignment = VerticalAlignment.Center,
+            };
+            Avalonia.Automation.AutomationProperties.SetName(box, label);
+            return box;
+        }
+
+        var season = _previewSeason = Choice("PreviewSeason", "Preview season", ["Spring", "Summer–fall", "Winter"]);
         season.SelectionChanged += (_, _) =>
         {
-            if (season.SelectedIndex >= 0) Host.SetSeason(seasons[season.SelectedIndex]);
+            if (season.SelectedIndex < 0) return;
+            Host.SetSeason((NativeViewerSeason)season.SelectedIndex);
+            SaveEditorState();
         };
+        var era = _previewEra = Choice("PreviewEra", "Preview era", Enum.GetNames<WorldLightEra>());
+        ToolTip.SetTip(era, "Preview the building in this era. Default shows it with eras off.");
+        era.SelectionChanged += (_, _) =>
+        {
+            if (era.SelectedIndex < 0) return;
+            if (_lights != null) _lights.Era = (WorldLightEra)era.SelectedIndex;
+            SaveEditorState();
+        };
+        Host.Viewport.SiteHeightChanged += SaveEditorState;
         var body = EditorControls.Vertical(
             EditorControls.Horizontal(Caption("Time of day"), time, clock),
-            EditorControls.Horizontal(Caption("Season"), season));
+            EditorControls.Horizontal(Caption("Season"), season, Caption("Era"), era));
         var card = new Border { Background = EditorTheme.Panel, Padding = new Thickness(10), Child = body };
         EditorControls.Restyle(card);
         var button = new DropDownButton

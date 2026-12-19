@@ -210,7 +210,11 @@ public sealed partial class EditorWindow
             _session.EnsureLegacyGraphFile();
             _routingFileError.IsVisible = false;
             if (!hadLegacyFile && _session.LegacyGraphFileName != null)
+            {
+                _workspaceDirty = true;
+                UpdateChrome();
                 _routingFormat.SelectedItem = LegacyRouting;
+            }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
             or DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)

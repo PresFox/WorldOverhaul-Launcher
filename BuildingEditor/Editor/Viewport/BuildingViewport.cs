@@ -77,6 +77,13 @@ public sealed partial class BuildingViewport : Grid
     }
     internal BuildingGameView? GameRenderer { get; set; }
     internal BuildingSite? Site { get; set; }
+    internal event Action? SiteHeightChanged;
+    internal void UpdateSiteHeight(BuildingSite site)
+    {
+        if (Site == site) return;
+        Site = site;
+        SiteHeightChanged?.Invoke();
+    }
     internal string? LampPreview { get; private set; }
     internal void SetLampPreview(string? value)
     {

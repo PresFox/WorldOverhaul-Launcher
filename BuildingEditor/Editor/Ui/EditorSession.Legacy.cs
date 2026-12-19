@@ -73,7 +73,7 @@ public sealed partial class EditorSession
             byte[] baseline = Building.Location.IsNew ? legacyBaseline.Text.Encode() : Building.IniBytes;
             if (!Building.Location.IsNew) LegacySidecarSave.Verify(ini, baseline);
             string name = Path.GetFileName(ini).Equals("building.ini", StringComparison.OrdinalIgnoreCase)
-                ? (Building.Location.IsNew ? Building.Location.Name : Path.GetFileName(directory))
+                ? (Building.Location.IsNew || Building.Location.IsWorkingCopy ? Building.Location.Name : Path.GetFileName(directory))
                 : Path.GetFileNameWithoutExtension(ini);
             var graph = LegacyGraphCodec.FromIni(baseline, name);
             byte[] xml = LegacyGraphCodec.Write(graph);

@@ -252,7 +252,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                     var p = previous.Origin;
                     p.Y = await GroundAsync(p.X, p.Z, token);
                     if (terrain == nativeTerrain && viewport.Site == previous)
-                        viewport.Site = previous with { Origin = p };
+                        viewport.UpdateSiteHeight(previous with { Origin = p });
                 }
                 if ((overview ?? terrain) != nativeTerrain) continue;
                 var state = ReadState(pixels);

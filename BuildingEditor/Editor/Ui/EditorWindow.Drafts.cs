@@ -19,33 +19,22 @@ public sealed partial class EditorWindow
     async Task WithDraftWorkspaceAsync(EditorSession session, Func<Task> install)
     {
         if (!ReferenceEquals(_session, session) || IsClosed) return;
-        var location = session.Building.Location;
-        if (!location.IsNew)
-        {
-            await install();
-            return;
-        }
-
-        // Keep first save/discard from moving the workspace while the importer writes.
+        if (!session.Building.Location.IsWorkingCopy || _projectBusy) return;
+        _projectBusy = true;
         IsEnabled = false;
         try
         {
-            BuildingStore.StageDraft(location, session.Document.Text);
             await install();
+            _workspaceDirty = true;
         }
         finally
         {
-            if (IsClosed || location != _location) ReleaseDraft(location);
-            if (!IsClosed && !_stoppingRenderer) IsEnabled = true;
-        }
-    }
-
-    void ReleaseDraft(BuildingLocation location)
-    {
-        try { BuildingStore.DiscardDraft(location); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            EditorLog.WriteException("Could not remove the building draft workspace", ex);
+            _projectBusy = false;
+            if (!IsClosed && !_stoppingRenderer)
+            {
+                IsEnabled = true;
+                UpdateChrome();
+            }
         }
     }
 }

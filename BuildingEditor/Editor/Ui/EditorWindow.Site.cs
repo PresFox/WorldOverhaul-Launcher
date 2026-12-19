@@ -13,11 +13,12 @@ public sealed partial class EditorWindow
     async void ChangeBuildingSite()
     {
         var viewport = Host.Viewport;
-        if (_browsing || viewport.GameRenderer is not { } renderer ||
+        if (_project == null || _projectBusy || _browsing || viewport.GameRenderer is not { } renderer ||
             _terrainSelector.SelectedItem is not ComboBoxItem { Tag: NativeViewerTerrainPreset terrain }) return;
         var next = await ChooseSiteAsync(terrain, renderer.CurrentSite);
         if (next is not { } site || IsClosed || _stoppingRenderer) return;
         viewport.Site = site;
+        SaveEditorState();
         _gridToggle.IsChecked = true;
         viewport.Camera.Fit(site.Bounds.Union(viewport.VisibleScene?.Bounds ?? Bounds3.Empty).Union(viewport.RoutingBounds));
         viewport.RequestNextFrameRendering();
@@ -168,7 +169,8 @@ public sealed partial class EditorWindow
             Closed -= OnClosed;
             _body.Children.Remove(page);
             _browsing = false;
-            _toolbar.IsEnabled = _sidePanel.IsEnabled = Host.IsEnabled = true;
+            _toolbar.IsEnabled = Host.IsEnabled = true;
+            _sidePanel.IsEnabled = _project != null;
             if (!IsClosed && !_stoppingRenderer)
             {
                 renderer.ShowSiteMap(null);

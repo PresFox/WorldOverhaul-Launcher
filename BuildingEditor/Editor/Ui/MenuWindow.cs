@@ -19,7 +19,6 @@ public sealed class MenuWindow : Window
 {
     readonly EditorWindow _owner;
 
-    readonly Button _menuSave;
     readonly RadioButton _menuWorld;
     readonly RadioButton _menuNative;
 
@@ -44,12 +43,15 @@ public sealed class MenuWindow : Window
         var menuOpenWorkshop = ActionButton("MenuOpenWorkshop", "Open workshop building…", () => _owner.OpenBuilding(BuildingSource.Workshop));
         var buildingCard = EditorControls.Card(EditorControls.Vertical(menuNew, menuOpenSaved, menuOpenNative, menuOpenWorkshop), "Building");
 
-        _menuSave = ActionButton("MenuSave", "Save building", () => _owner.SaveBuilding(), ButtonRole.Accent);
-        var menuSaveAs = ActionButton("MenuSaveAs", "Save building as…", () => { });
-        Disable(menuSaveAs);
-        var menuUpload = ActionButton("MenuUpload", "Upload to workshop…", () => { });
-        Disable(menuUpload);
-        var saveCard = EditorControls.Card(EditorControls.Vertical(_menuSave, menuSaveAs, menuUpload), "Save");
+        var menuSave = ActionButton("MenuSave", "Save building",
+            async () => await _owner.SaveBuildingAsync(false), ButtonRole.Accent);
+        menuSave.IsEnabled = _owner.CanSaveBuilding;
+        var menuSaveAs = ActionButton("MenuSaveAs", "Save as…",
+            async () => await _owner.SaveBuildingAsync(true));
+        menuSaveAs.IsEnabled = _owner.CanSaveBuildingAs;
+        var menuShare = ActionButton("MenuShare", "Share building (Coming soon)", () => { });
+        menuShare.IsEnabled = false;
+        var saveCard = EditorControls.Card(EditorControls.Vertical(menuSave, menuSaveAs, menuShare), "Save");
 
         _menuWorld = StyledRadio("MenuWorld", "WorldOverhaul mode");
         _menuNative = StyledRadio("MenuNative", "Native mode");
@@ -71,9 +73,6 @@ public sealed class MenuWindow : Window
         var menuFit = ActionButton("MenuFit", "Fit view", _owner.FitCurrentView);
         var menuQuit = ActionButton("MenuQuit", "Quit", () => _owner.Close());
         var editorCard = EditorControls.Card(EditorControls.Vertical(_menuWorld, _menuNative, menuReload, menuFit, menuQuit), "Editor");
-
-        // Save enablement is fixed for the window's life; ShowMenu rebuilds it each time it opens.
-        RefreshSaveState();
 
         var root = new StackPanel { Orientation = Orientation.Vertical, Spacing = 10, Margin = new Thickness(16) };
         root.Children.Add(buildingCard);
@@ -193,18 +192,5 @@ public sealed class MenuWindow : Window
             return border;
         });
         return radio;
-    }
-
-    static void Disable(Button button)
-    {
-        button.IsEnabled = false;
-        ToolTip.SetTip(button, "Not available yet");
-    }
-
-    void RefreshSaveState()
-    {
-        bool dirty = _owner.Session?.IsDirty == true || _owner.IsModelDirty;
-        bool writable = _owner.Session?.IsWritable == true;
-        _menuSave.IsEnabled = dirty && writable;
     }
 }

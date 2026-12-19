@@ -454,7 +454,7 @@ internal sealed class OpenBuildingBrowser : UserControl
     {
         string[] stems = location.Source == BuildingSource.Native
             ? [Path.Combine("editor", "tool_" + location.Name)]
-            : ["imagegui", "imgpreview", "preview"];
+            : ["imagegui", "imgpreview", "preview", "previewimage", "workshopimage"];
         foreach (string stem in stems)
         foreach (string extension in new[] { ".png", ".dds", ".jpg", ".jpeg", ".bmp" })
         {

@@ -2,6 +2,20 @@
 
 Start the editor with `gameDev/WorldOverhaul/buildingEditor.exe`. The launcher currently displays **Building editor · Coming soon** as a disabled button. Its retained integration shares the standalone host's Avalonia editor library. That library owns the building document, selection, picking, undo and saving. NativeViewer renders the building through the selected game's C3D engine. [Editor guide](../BuildingEditor/README.md) · [Launcher navigation](../GuiInjector/MainWindow.cs)
 
+## Open and save a building
+
+Press **Esc** for the menu. Choose **Create new building** or **Open building**. On first opening, choose a map and place the site. The centre of the site anchors the model's original (0, 0, 0), preserving any offset in the model. The editor automatically remembers the map, site position and size, era, season and time per building in `WorldOverhaul/state/building_editor`. These settings carry over to copies. Terrain sculpting lasts only for the session.
+
+- **Save building** (**Ctrl+S**) asks for a name on first save. Later saves update the local building or writable Workshop WIP project in place.
+- **Save as…** (**Ctrl+Shift+S**) makes a local copy and switches to it. Native and subscribed buildings only offer **Save as…**. Clear **Disable original** to keep both available. Otherwise, after saving a complete copy, the editor backs up the original INI and adds `$DISABLED`.
+- **Share building** is coming soon.
+
+New local folders use a four-digit number and the building name, for example `1234_Station`. Choose a valid folder name of up to 74 UTF-8 bytes. The copy includes referenced building and Workshop models, materials and textures. Shared game assets stay linked. Game or Workshop updates may restore the original INI.
+
+Under `media_soviet/buildingeditor`, complete buildings go into `userbuildings`. A missing asset or validation error sends a new copy to `drafts`. Reopen it under **Local buildings** and save after fixing it to move it into `userbuildings`. Use **Save as…** to keep incomplete changes to a playable building.
+
+Edits and imports stay in a private working copy until you save. Switching buildings, reloading or closing prompts you to save or discard changes. Choose **Cancel** to keep editing.
+
 ## WorldLight
 
 Open a building in WorldOverhaul mode and choose **WorldLight** between **Effects** and **Edit ini**. The button appears when the selected installation contains `WorldOverhaul/bin/wo_worldlight.dll`. The editor checks for the file without loading the component. It reads `config/worldlight/settings.ini` and `vfx/worldlight/content/lightfixtures/lightfixtures.json` under that installation’s `WorldOverhaul` directory. Missing settings use the component defaults. The panel reports catalogue errors.
@@ -10,7 +24,7 @@ Open a building in WorldOverhaul mode and choose **WorldLight** between **Effect
 2. Click the building to place a new light, or drag its preview onto the model. Slide a light by dragging its numbered marker. The base follows the surface, including sloping roofs. The entire base must fit on one plane. It can span adjoining faces but cannot straddle a hole, ridge or edge. An unsupported drop or **Esc** restores the previous position. Moving a mount or changing a fixture can change its identity in existing saves.
 3. Choose off, at night or day and night. Use the two colour sliders for hue and saturation. Spotlights have a beam width slider. Floodlights have separate width and height sliders. Hover over **Strength** to see each light’s effective strength, maximum and reach.
 4. Choose **Day** (noon) or **Night** (22:00), or use **Lighting & season** for another time. Night lamps follow the clock. Off leaves the housing in place. The preview assumes the building has power.
-5. Changes appear in the preview immediately. **Apply** puts the selection’s changes in the building’s undo history as one step. Changing selection, switching panels or pressing **Save** also applies a valid draft. **Reset** or **Cancel** discards it. **Remove light** deletes the selected light or lights. Only **Save** writes the building. Each fixture occupies one of 64 shared part slots.
+5. Changes appear in the preview immediately. **Apply** puts the selection’s changes in the building’s undo history as one step. Changing selection, switching panels or saving also applies a valid draft. **Reset** or **Cancel** discards it. **Remove light** deletes the selected light or lights. Each fixture occupies one of 64 shared part slots.
 
 The editor rereads `WorldOverhaul/config/worldlight/settings.ini` when you open the panel. **Strength** is a percentage of the maximum for each fixture’s size and placement era. **Placed in** defaults to **New here**, which uses the preview era’s maximum. Select an earlier placement era to see how a light keeps its original percentage as the eras advance. Changing either era alone leaves the file untouched. Moving the strength slider writes the corresponding absolute value into the draft for each light.
 
@@ -43,13 +57,13 @@ Each lamp uses one `$WORLDLIGHT.LAMP` to `$WORLDLIGHT.LAMP_ADD` block in the bui
 
 | Source | What the editor can do |
 | --- | --- |
-| Building INI | Read road connections, service and parking bays, ordered waypoints and vehicle rules. In **Legacy routing**, clicking **Routing** creates a missing legacy XML from the saved definition. In WorldOverhaul mode, **Infrastructure preview** converts the current draft in memory when the building has no enhanced file. |
+| Building INI | Read road connections, service and parking bays, ordered waypoints and vehicle rules. In **Legacy routing**, clicking **Routing** creates a missing legacy XML in the private working copy. In WorldOverhaul mode, **Infrastructure preview** converts the current draft in memory when the building has no enhanced file. |
 | Legacy XML | Show the authored records directly on the building. In a writable building, place a connection, bay or waypoint, move its endpoints, change a waypoint's type, order or bay assignment, and remove components. A waypoint can apply to all eligible bays. This format has no lane or junction record. |
 | Enhanced XML | Inspect Infrastructure lanes, ramps, door ports and bay entry and exit points. The game connects each vehicle to the lanes at runtime. Earlier graphs with fixed place nodes still show their per-bay routes. Both views are read-only. |
 
-New legacy files are called `wo_legacy_graph.xml` and sit beside the INI. An existing matching `<building>.legacy.xml` stays in use under its original name. In a shared stock directory the fixed-name file's building identity determines ownership. If another building owns the name, the editor reports the collision. A stock INI can remain read-only while its folder permits first-time XML creation.
+New legacy files are called `wo_legacy_graph.xml` and sit beside the INI. Saving a native or subscribed building places the graph in the local copy.
 
-On a writable building, edits accumulate in the document's undo history. **Save** updates both the INI and its legacy XML. If the files disagree, the editor shows the XML and asks which routing to keep. Existing graph comments survive synchronization. A partially placed connection or bay can be cancelled with **Esc**. This creates no history entry. [File discovery](../BuildingEditor/Editor/Graphs/BuildingGraphSidecar.cs) · [Session and save behavior](../BuildingEditor/Editor/Ui/EditorSession.Legacy.cs)
+Edits accumulate in the document's undo history. Saving updates both the INI and its legacy XML. If the files disagree, the editor shows the XML and asks which routing to keep. Existing graph comments survive synchronization. A partially placed connection or bay can be cancelled with **Esc**. This creates no history entry. [File discovery](../BuildingEditor/Editor/Graphs/BuildingGraphSidecar.cs) · [Session and save behavior](../BuildingEditor/Editor/Ui/EditorSession.Legacy.cs)
 
 ## Format and dependency boundaries
 

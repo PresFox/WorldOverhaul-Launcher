@@ -22,7 +22,7 @@ internal static class ScreenshotMode
     public static void Run(IClassicDesktopStyleApplicationLifetime desktop, string outputPath, string[] args)
     {
         var location = Program.ResolveBuilding(args, out string gameRoot);
-        var window = new EditorWindow(location, gameRoot, Program.WorkshopCache(args));
+        var window = EditorWindow.ForCapture(location, gameRoot, Program.WorkshopCache(args));
         desktop.MainWindow = window;
 
         var watchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };

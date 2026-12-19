@@ -3,6 +3,30 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
+## Saving, reopening and local copies (2026-12-19)
+
+The editor remembers each building's map, site origin and size, era, season
+and clock in versioned JSON under `WorldOverhaul/state/building_editor`.
+The first interactive open asks for the map and site. The chosen site anchors
+the authored origin. Environment changes save independently of the definition.
+
+The menu, toolbar, shortcuts and unsaved changes prompt use the same save
+rules. New buildings start with Save. Saved local and Workshop WIP objects
+also have Save as. Native and subscribed buildings only have Save as. The name
+is prefilled and Disable original starts checked. Only a complete local copy
+can trigger the backup and addition of `$DISABLED` to the original INI.
+Share remains disabled.
+
+Edits, asset imports and legacy routing use a private working directory.
+In-place saves check the project snapshot for conflicts. New copies package
+models, materials, textures and sidecars in a four-digit numbered folder.
+Incomplete copies stay under `buildingeditor/drafts` until ready to move to
+`userbuildings`. See [Open and save a building](../building-editor.md#open-and-save-a-building).
+
+Published Debug, installed the standalone editor and shared editor DLL into
+`gameDev/WorldOverhaul` and relaunched the editor. Martijn requested rapid
+iteration without tests. No save round trip or game launch was performed.
+
 ## Building site placement (2026-12-19)
 
 Create new building now goes from the map picker to a vertical C3D view of

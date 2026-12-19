@@ -53,6 +53,7 @@ public sealed partial class EditorWindow : Window
     readonly Button _undoButton;
     readonly Button _redoButton;
     readonly Button _saveButton;
+    readonly Button _saveAsButton;
     readonly Grid _body;
     readonly Border _toolbar;
     bool _browsing;
@@ -94,7 +95,8 @@ public sealed partial class EditorWindow : Window
     }
 
     internal EditorWindow(EditorEnvironment environment, BuildingLocation initial, bool startGameRenderer,
-        NativeViewerTerrainPreset island = NativeViewerTerrainPreset.BuildingPlain, WorldLightCatalogue? lights = null)
+        NativeViewerTerrainPreset island = NativeViewerTerrainPreset.BuildingPlain, WorldLightCatalogue? lights = null,
+        bool menuOnly = false, bool capture = false)
     {
         _environment = environment;
         _location = initial;
@@ -191,6 +193,13 @@ public sealed partial class EditorWindow : Window
         _saveButton.IsEnabled = false;
         _saveButton.HorizontalAlignment = HorizontalAlignment.Right;
         _saveButton.VerticalAlignment = VerticalAlignment.Center;
+        _saveAsButton = EditorControls.Button("Save as…", async () => await SaveBuildingAsync(true));
+        _saveAsButton.Name = "SaveAsButton";
+        _saveAsButton.IsEnabled = false;
+        _saveAsButton.FontSize = 14;
+        _saveAsButton.Padding = new Thickness(14, 6);
+        _saveAsButton.VerticalAlignment = VerticalAlignment.Center;
+        ToolTip.SetTip(_saveAsButton, "Save as a new local building (Ctrl+Shift+S)");
 
         // The tool bar mirrors the body's two columns (the viewport column and the 420 px side
         // panel), so Undo / Redo line up with the right edge of the 3D view and Save stays over the
@@ -210,8 +219,8 @@ public sealed partial class EditorWindow : Window
 
         // The problems badge sits just left of Save (the user's request of 2026-09-24: "Add a warning
         // icon with a number (4) for problems next to the save button").
-        var saveRow = EditorControls.Horizontal(BuildProblemsBadge(), _saveButton);
-        saveRow.Spacing = 0;
+        var saveRow = EditorControls.Horizontal(BuildProblemsBadge(), _saveAsButton, _saveButton);
+        saveRow.Spacing = 6;
         saveRow.HorizontalAlignment = HorizontalAlignment.Right;
         saveRow.VerticalAlignment = VerticalAlignment.Center;
         var saveHost = new Grid { Margin = new Thickness(0, 0, 12, 0) };
@@ -313,8 +322,26 @@ public sealed partial class EditorWindow : Window
         SetEditorMode(EditorMode.WorldOverhaul);
         SetMode(WorkspaceMode.Building);
 
-        BeginLoad();
+        if (menuOnly)
+        {
+            Title = "Building Editor";
+            _statusFolder.Text = "No building open";
+            _sidePanel.IsEnabled = false;
+        }
+        else if (startGameRenderer && !capture && !initial.IsNew)
+        {
+            Opened += async (_, _) =>
+            {
+                if (!await OpenLocationAsync(initial) && !IsClosed && !_stoppingRenderer)
+                    ShowStartActions();
+            };
+        }
+        else _ = LoadSceneAsync(initial, null);
     }
+
+    // Non-interactive captures never prompt for a site or change a user's preview preferences.
+    public static EditorWindow ForCapture(BuildingLocation source, string gameRoot, string? workshopCachePath) =>
+        new(new EditorEnvironment(gameRoot, null, null, workshopCachePath), source, true, capture: true);
 
     /// <summary>The viewport host this window owns.</summary>
     public BuildingViewportHost Host { get; }
@@ -332,6 +359,7 @@ public sealed partial class EditorWindow : Window
     /// is shown as a modal dialog so its Open/Save/Reload/Fit/Quit actions can close it first.</summary>
     public MenuWindow ShowMenu()
     {
+        FlushPendingText();
         var menu = new MenuWindow(this);
         _ = menu.ShowDialog(this);
         return menu;
@@ -392,7 +420,7 @@ public sealed partial class EditorWindow : Window
         if (IsClosed || _stoppingRenderer || start.Choice is not { } choice) return false;
         var site = await ChooseSiteAsync(choice.Terrain, null);
         return site.HasValue && !IsClosed && !_stoppingRenderer &&
-            await OpenLocationAsync(choice.Location, choice.Terrain, site);
+            await OpenLocationAsync(choice.Location, BuildingEditorState.Create(choice.Terrain, site.Value));
     }
 
     /// <summary>Browse in the viewport, then use the normal unsaved-changes guard before switching.</summary>
@@ -435,121 +463,12 @@ public sealed partial class EditorWindow : Window
             Closed -= Cancel;
             _body.Children.Remove(browser);
             _browsing = false;
-            _toolbar.IsEnabled = _sidePanel.IsEnabled = Host.IsVisible = true;
+            _toolbar.IsEnabled = Host.IsVisible = true;
+            _sidePanel.IsEnabled = _project != null;
             if (!IsClosed && !_stoppingRenderer) Host.Viewport.Focus();
         }
     }
 
-    /// <summary>Swaps the window to <paramref name="location"/>, asking first when the current
-    /// session is dirty; returns false (leaving the current building) when the discard is refused.</summary>
-    public Task<bool> OpenLocationAsync(BuildingLocation location) => OpenLocationAsync(location, null);
-
-    async Task<bool> OpenLocationAsync(BuildingLocation location, NativeViewerTerrainPreset? island,
-        BuildingSite? site = null)
-    {
-        if (_session?.IsDirty == true || IsModelDirty || HasLampDraft)
-        {
-            bool discard = ConfirmDiscard != null
-                ? await ConfirmDiscard()
-                : await ShowDiscardDialogAsync();
-            if (!discard) return false;
-        }
-        if (_location.IsNew && _location != location) ReleaseDraft(_location);
-        _location = location;
-        Host.Viewport.Site = site;
-        if (island is { } terrain)
-        {
-            Host.Viewport.ResetAllTerrainEdits();
-            SelectTerrain(terrain);
-            _undergroundToggle.IsChecked = false;
-            _gridToggle.IsChecked = true;
-            Host.Viewport.Camera.Pitch = .85f;
-            SetMode(WorkspaceMode.Building);
-        }
-        Title = BaseTitle;
-        _statusFolder.Text = LocationPath();
-        BeginLoad();
-        return true;
-    }
-
-    /// <summary>Loads (or reloads) the building and shows the result; failures stay in the status bar.</summary>
-    public void BeginLoad()
-    {
-        int generation = ++_loadGeneration;
-        CancelLegacyRoutingPlacement();
-        _modeButtons[WorkspaceMode.Routing].IsEnabled = false;
-        if (_modeButtons.TryGetValue(WorkspaceMode.WorldLight, out var lightButton))
-        {
-            lightButton.IsEnabled = false;
-            _lights?.ClearBuilding();
-        }
-        _routingFileError.IsVisible = false;
-        SetBuildingGraph(null);
-        Host.Viewport.Scene = null;
-        ResetUndergroundScene();
-        _statusPicked.Text = "";
-        Host.Overlay.Hud = "Loading…";
-        LoadSceneAsync(generation);
-    }
-
-    async void LoadSceneAsync(int generation)
-    {
-        GraphLoad? graph = null;
-        try
-        {
-            var location = _location;
-            if (ConvertOnOpenObj(location) is { } converting)
-                _statusFolder.Text = "Converting " + Path.GetFileName(converting) + "…";
-            graph = await Task.Run(() => ReadBuildingGraph(location));
-            if (generation != _loadGeneration) return;
-            var (building, scene) = await Task.Run(() => LoadCore(location, allowMissingModel: graph.Graph != null || graph.HasLegacyFile));
-            if (generation != _loadGeneration) return;
-            ShowLoadedModel(building, scene);
-            _statusFolder.Text = LocationPath();
-            if (_session != null) _session.Changed -= OnSessionChanged;
-            _session = new EditorSession(building, BuildingSchema.Load(), _gameRoot);
-            _session.Analyses.Add(document => ConnectionModel.Problems(ConnectionModel.Parse(document.Text.Texts)));
-            _session.Analyses.Add(document => RoadsAnalysis.Problems(document, _session.Mode));
-            _session.Mode = _editorMode;
-            _session.RecomputeProblems();
-            if (_toolState != null) _toolState.Changed -= OnToolChanged;
-            _toolState = new ToolState(_session, Host.Viewport, Host.Overlay);
-            _toolState.SnapStep = SnapStepSetting; // a reload or another building keeps the chosen snapping
-            _toolState.MeshMode = _workspaceMode == WorkspaceMode.Mesh;
-            _toolState.ShowEffects = _effectsToggle.IsChecked == true; // ... and the effects view
-            SetUndergroundView(_undergroundToggle.IsChecked == true); // ... and the underground view
-            _toolState.Changed += OnToolChanged;
-            Host.Viewport.InputHandler = _toolState;
-            _session.Changed += OnSessionChanged;
-            OnSessionChanged();
-            SetBuildingGraph(graph);
-            _modeButtons[WorkspaceMode.Routing].IsEnabled = true;
-            if (_modeButtons.TryGetValue(WorkspaceMode.WorldLight, out var lightButton))
-                lightButton.IsEnabled = true;
-            if (graph.HasLegacyFile || graph.Graph != null && _editorMode == EditorMode.WorldOverhaul)
-            {
-                SetMode(WorkspaceMode.Routing);
-                Host.Viewport.FitRoutingGraph();
-            }
-            if (graph?.Error != null) _statusFolder.Text = $"{LocationPath()} — {graph.Error}";
-            Host.Overlay.Hud = "";
-            _loaded.TrySetResult();
-        }
-        catch (Exception ex)
-        {
-            if (generation != _loadGeneration) return;
-            EditorLog.WriteException("Opening the building failed", ex);
-            Host.Viewport.Scene = null;
-            _statusFolder.Text = $"{LocationPath()} — load failed: {ex.Message}";
-            if (graph?.Error != null)
-            {
-                SetBuildingGraph(graph);
-                _statusFolder.Text += " — " + graph.Error;
-            }
-            Host.Overlay.Hud = "Load failed";
-            _loaded.TrySetResult();
-        }
-    }
 
     (LoadedBuilding, BuildingScene) LoadCore(BuildingLocation location, bool allowMissingModel = false)
     {
@@ -813,8 +732,8 @@ public sealed partial class EditorWindow : Window
     {
         if (mode == WorkspaceMode.WorldLight && (_lights == null || _editorMode != EditorMode.WorldOverhaul))
             return;
-        if (_workspaceMode == WorkspaceMode.EditIni && mode == WorkspaceMode.WorldLight && _textTimer != null)
-            FlushTextDebounce();
+        if (_workspaceMode == WorkspaceMode.EditIni && mode != WorkspaceMode.EditIni)
+            FlushPendingText();
         if (_workspaceMode == WorkspaceMode.WorldLight && mode != _workspaceMode && !_lights!.FinishEdits())
         {
             foreach (var (key, toggle) in _modeButtons) toggle.IsChecked = key == _workspaceMode;
@@ -888,69 +807,6 @@ public sealed partial class EditorWindow : Window
         RestoreModel(session.Redo());
     }
 
-    internal void SaveBuilding()
-    {
-        if (_session is not { } session) return;
-        if (_lights?.FinishEdits() == false) return;
-        var result = session.Save(_gameRoot);
-        if (!result.Saved && session.IsDirty)
-        {
-            ShowSaveMessage(result.Message);
-            return;
-        }
-        if (_location.IsNew)
-        {
-            if (!result.Saved)
-            {
-                ShowSaveMessage(result.Message);
-                return;
-            }
-            // The whole draft (including its assets) now lives at its permanent path.
-            _location = session.Building.Location;
-            var scene = BuildingScene.Load(session.Building);
-            Host.Viewport.Scene = _modelEdit is { IsDirty: true } model ? scene.WithModel(model.Current) : scene;
-            ResetUndergroundScene();
-            UpdateUnderground();
-            _statusFolder.Text = LocationPath();
-            UpdateChrome();
-        }
-
-        // The ini saved (or refused) as before; a Mesh-mode transform writes the current model
-        // back over the building's NMF, backing the previous one up first.
-        if (_modelEdit is { IsDirty: true } edit)
-        {
-            if (!session.IsWritable)
-            {
-                ShowSaveMessage("The transformed model cannot be saved for a read-only building.");
-                return;
-            }
-            string modelPath = session.Building.ModelPath;
-            string name = Path.GetFileNameWithoutExtension(modelPath);
-            try
-            {
-                var bytes = NmfWriter.Write(edit.Current);
-                string backupPath = modelPath + ".bak";
-                if (File.Exists(modelPath)) File.Copy(modelPath, backupPath, overwrite: true);
-                AtomicFile.Save(modelPath, bytes, null);
-                edit.MarkSaved(edit.Current);
-                // The file now holds the turn, so the transform panel's rotation fields — which read
-                // the orientation relative to the file — go back to zero (UI-R20 Design 7).
-                ModelOrientation.Forget(edit.Current);
-                RefreshTransformPanel();
-                session.ReplaceBuilding(session.Building with { Model = edit.Current });
-                ShowSaveMessage(result.Saved
-                    ? result.Message + "; model saved (backup " + name + ".nmf.bak)"
-                    : "model saved (backup " + name + ".nmf.bak)");
-                UpdateChrome();
-            }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-            {
-                ShowSaveMessage(ex.Message);
-            }
-            return;
-        }
-        ShowSaveMessage(result.Message);
-    }
 
     /// <summary>The "Import model…" action: picks a model (.obj, .gltf or .glb — through
     /// <see cref="PickModelFile"/> in tests, the storage picker otherwise), converts it into the
@@ -963,13 +819,13 @@ public sealed partial class EditorWindow : Window
         {
             if (_session is not { IsWritable: true }) return;
             var session = _session;
-            var location = _location;
+            var location = session.Building.Location;
             using var imported = PickModelFile != null
                 ? await ImportPickedModelAsync(await PickModelFile())
                 : await ModelImportDialog.PickAsync(this);
             if (imported == null || !ReferenceEquals(_session, session)) return;
             string modelName = Path.GetFileName(imported.ModelPath);
-            if (location.Source != BuildingSource.Native && File.Exists(Path.Combine(location.Folder, modelName))
+            if (File.Exists(Path.Combine(location.Folder, modelName))
                 && !await ConfirmReplaceAsync(modelName, "Replace model?")) return;
             string? materialPath = null;
             if (!imported.WasConverted)
@@ -978,38 +834,16 @@ public sealed partial class EditorWindow : Window
                 materialPath = material?.TryGetLocalPath();
                 if (materialPath == null || !ReferenceEquals(_session, session)) return;
             }
-            if (location.Source == BuildingSource.Native)
-            {
-                if (!await ConfirmReplaceAsync($"the model for {location.DisplayName} in buildingtypes.ini", "Replace native model?")
-                    || !ReferenceEquals(_session, session)) return;
-                var replacement = await Task.Run(() => BuildingStore.ReplaceNativeModel(location, imported, materialPath));
-                if (IsClosed || !ReferenceEquals(_session, session)) return;
-                _location = replacement;
-                var (updated, view) = await Task.Run(() => LoadCore(replacement));
-                if (IsClosed || !ReferenceEquals(_session, session)) return;
-                ShowLoadedModel(updated, view);
-                session.ReplaceBuilding(updated);
-                return;
-            }
             await WithDraftWorkspaceAsync(session, async () =>
             {
                 await Task.Run(() =>
                 {
-                    if (imported.WasConverted)
-                        ModelConverter.InstallBuilding(imported, location.Folder, location.MediaRoot);
-                    else
-                    {
-                        var files = BuildingStore.ImportModelFiles(location.Folder, imported.ModelPath, materialPath!, true);
-                        ModelConverter.SetBuildingModel(location.Folder, files.NmfPath, files.MtlPath);
-                    }
+                    using var staged = imported.WasConverted ? null : ReplacementModelImport.Stage(imported.ModelPath, materialPath);
+                    ModelConverter.InstallBuilding(staged ?? imported, location.Folder, location.MediaRoot);
                 });
                 if (!ReferenceEquals(_session, session) || IsClosed) return;
-                if (!location.IsNew)
-                {
-                    BeginLoad();
-                    return;
-                }
-                // Keep the draft's edited directives, selection and document history.
+                // Imported assets are private until the next successful save.
+                _workspaceDirty = true;
                 var (building, scene) = await Task.Run(() => LoadCore(location));
                 if (!ReferenceEquals(_session, session) || IsClosed) return;
                 ShowLoadedModel(building, scene);
@@ -1062,12 +896,13 @@ public sealed partial class EditorWindow : Window
     {
         var session = _session;
         if (session == null) return;
-        bool dirty = session.IsDirty || IsModelDirty || HasLampDraft;
+        bool dirty = HasChanges;
         Title = dirty ? BaseTitle + " *" : BaseTitle;
         _undoButton.IsEnabled = session.History.CanUndo || HasLampDraft;
         _redoButton.IsEnabled = session.History.CanRedo && !HasLampDraft;
-        _saveButton.IsEnabled = dirty && session.IsWritable
-            && !session.Problems.Any(p => p.Level == ProblemLevel.Error);
+        _saveButton.IsEnabled = CanSaveBuilding;
+        _saveAsButton.IsEnabled = CanSaveBuildingAs;
+        ToolTip.SetTip(_saveButton, _project?.CopyOnly == true ? "Use Save as to create a local copy." : "Save building (Ctrl+S)");
         if (_saveTimer == null)
             _statusSave.Text = session.IsWritable ? "" : session.Building.MissingMainModel
                 ? "read-only (missing model)" : "read-only";
@@ -1120,7 +955,7 @@ public sealed partial class EditorWindow : Window
         }
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.S)
         {
-            SaveBuilding();
+            _ = SaveBuildingAsync(e.KeyModifiers.HasFlag(KeyModifiers.Shift) || !CanSaveBuilding);
             e.Handled = true;
         }
         if (e.Key == Key.F1)
@@ -1158,7 +993,9 @@ public sealed partial class EditorWindow : Window
     /// <summary>Closing a dirty session asks first; <see cref="ConfirmDiscard"/> answers for tests.</summary>
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        if (!_closingConfirmed && (_session?.IsDirty == true || IsModelDirty || HasLampDraft))
+        if (_projectBusy) { e.Cancel = true; return; }
+        FlushPendingText();
+        if (!_closingConfirmed && HasChanges)
         {
             e.Cancel = true;
             _ = ConfirmDiscardAsync();
@@ -1189,7 +1026,8 @@ public sealed partial class EditorWindow : Window
         ++_undergroundGeneration;
         Host.NativeStatusChanged -= SetGameStatus;
         _ = Host.StopGameRendererAsync();
-        ReleaseDraft(_location);
+        SaveEditorState();
+        _project?.Dispose();
         base.OnClosed(e);
     }
 
@@ -1198,7 +1036,9 @@ public sealed partial class EditorWindow : Window
     /// when the user keeps editing (the editor stays open). Used by the launcher's closing guard.</summary>
     public async Task<bool> TryCloseAsync()
     {
-        if (_session?.IsDirty != true && !IsModelDirty && !HasLampDraft)
+        if (_projectBusy) return false;
+        FlushPendingText();
+        if (!HasChanges)
         {
             await Host.StopGameRendererAsync();
             Close();
@@ -1229,7 +1069,7 @@ public sealed partial class EditorWindow : Window
     /// editing (UI-R13a-J). <see cref="ConfirmDiscard"/> answers for the smoke test instead.</summary>
     async Task<bool> ShowDiscardDialogAsync()
     {
-        string name = _location.Name;
+        string name = _location.DisplayName;
         var dialog = new Window
         {
             Title = "Unsaved changes",
@@ -1252,16 +1092,14 @@ public sealed partial class EditorWindow : Window
             Spacing = 8,
             HorizontalAlignment = HorizontalAlignment.Right,
         };
-        var save = EditorControls.PrimaryButton("Save", () =>
-        {
-            SaveBuilding();
-            dialog.Close(_session?.IsDirty != true && !IsModelDirty && !HasLampDraft);
-        });
+        bool saveAs = !CanSaveBuilding && CanSaveBuildingAs;
+        var save = EditorControls.PrimaryButton(saveAs ? "Save as…" : "Save", () => dialog.Close(1));
         save.Name = "DiscardSave";
-        save.IsEnabled = _saveButton.IsEnabled;
-        var discardButton = EditorControls.DangerButton("Discard", () => dialog.Close(true));
+        save.IsEnabled = CanSaveBuilding || CanSaveBuildingAs;
+        var discardButton = EditorControls.DangerButton("Discard", () => dialog.Close(2));
         discardButton.Name = "DiscardDiscard";
-        var keep = EditorControls.Button("Cancel", () => dialog.Close(false));
+        var keep = EditorControls.Button("Cancel", () => dialog.Close(0));
+        keep.IsCancel = true;
         keep.Name = "DiscardCancel";
         row.Children.Add(save);
         row.Children.Add(discardButton);
@@ -1269,7 +1107,8 @@ public sealed partial class EditorWindow : Window
         panel.Children.Add(row);
         EditorControls.Restyle(panel);
         dialog.Content = panel;
-        return await dialog.ShowDialog<bool>(this);
+        int decision = await dialog.ShowDialog<int>(this);
+        return decision == 2 || decision == 1 && await SaveBuildingAsync(saveAs);
     }
 
     void OnPicked(PickResult? pick)
