@@ -4,7 +4,9 @@ Start the editor with `gameDev/WorldOverhaul/buildingEditor.exe`. The launcher c
 
 ## Open and save a building
 
-Press **Esc** for the menu. Choose **Create new building** or **Open building**. On first opening, choose a map and place the site. The centre of the site anchors the model's original (0, 0, 0), preserving any offset in the model. The editor automatically remembers the map, site position and size, era, season and time per building in `WorldOverhaul/state/building_editor`. These settings carry over to copies. Terrain sculpting lasts only for the session.
+Press **Esc** for the menu. Choose **Create new building** or **Open building**. When the building has no saved editor state, choose a map and place the site. The centre of the site anchors the model's original (0, 0, 0), preserving any offset in the model.
+
+The map and site stay temporary until **Save building** or **Save as…** succeeds. Closing or reloading before that first save discards the choice. After saving, the editor automatically remembers the map, site position and size, era, season and time in `WorldOverhaul/state/building_editor`. **Save as…** carries the current settings to the copy. Opening a native or subscribed original always asks for a fresh map and site. Terrain sculpting lasts only for the session.
 
 In **Open building**, choose the source, then combine text search with **All types** and **All buildings**. The first list contains the building types in that source. Search also matches subtypes, internal names, selected translations and model details. The second list shows all buildings, **WorldOverhaul only** or **Without WorldOverhaul**. A small WorldOverhaul logo at the bottom right of a row marks a building with WorldOverhaul directives. This includes optional features such as lamps.
 

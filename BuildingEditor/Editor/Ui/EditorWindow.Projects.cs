@@ -142,7 +142,7 @@ public sealed partial class EditorWindow
     public async Task<bool> OpenLocationAsync(BuildingLocation location)
     {
         if (_projectBusy || _browsing || IsClosed || _stoppingRenderer) return false;
-        var state = ReadEditorState(location);
+        var state = BuildingEditorState.Read(EnvironmentFileFor(location));
         if (state == null && Host.Viewport.UsesGameRenderer)
         {
             var maps = new StartBuildingWindow(_environment);
@@ -166,9 +166,7 @@ public sealed partial class EditorWindow
     public async void BeginLoad()
     {
         if (_project == null || _projectBusy) return;
-        FlushPendingText();
-        if (HasChanges && !await (ConfirmDiscard?.Invoke() ?? ShowDiscardDialogAsync())) return;
-        if (!IsClosed && !_stoppingRenderer) await LoadSceneAsync(_location, ReadEditorState(_location));
+        await OpenLocationAsync(_location);
     }
 
     PreparedProject PrepareProject(BuildingProject project)

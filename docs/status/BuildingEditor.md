@@ -1,5 +1,16 @@
 # Building Editor status
 
+## First save and site persistence (2026-12-19)
+
+Choosing a map or moving a site stays in memory until a successful Save
+or Save as. Reopening or reloading a building without saved state asks
+for a fresh location. Existing local and WIP settings still update
+automatically. Native and subscribed originals ignore preview locations
+from older versions. The local copy takes the live settings on Save as.
+
+Published Debug, installed in `gameDev/WorldOverhaul` and relaunched the
+standalone editor. No tests or UI walkthrough were run.
+
 ## Viewport guides by tab (2026-12-19)
 
 Buildings open in Building even when a routing file is present. Routing

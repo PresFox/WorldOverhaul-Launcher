@@ -9,19 +9,17 @@ public sealed partial class EditorWindow
 {
     // The launcher can start with a placeholder location. Only ApplyEditorState activates a project.
     BuildingLocation? _environmentSource;
+    // Null while the map and site are just a preview. Only a valid saved state or a
+    // successful building save enables automatic writes, including on switch and close.
     string? _environmentFile;
     BuildingEditorState? _savedEnvironment;
     bool _applyingEnvironment;
 
-    bool SameEnvironment(BuildingLocation source, string? file) => _environmentSource is { } current &&
-        (file != null ? file == _environmentFile :
-            current.Source == source.Source && current.IniPath == source.IniPath);
-
-    BuildingEditorState? ReadEditorState(BuildingLocation source)
-    {
-        string? file = BuildingEditorState.FileFor(_gameRoot, source);
-        return SameEnvironment(source, file) ? CurrentEnvironment() : BuildingEditorState.Read(file);
-    }
+    // Native and subscribed originals can only be saved as local copies. Ignore any
+    // preview locations written for the originals by earlier editor versions.
+    string? EnvironmentFileFor(BuildingLocation source) =>
+        source.Source is BuildingSource.Editor or BuildingSource.Wip
+            ? BuildingEditorState.FileFor(_gameRoot, source) : null;
 
     BuildingEditorState? CurrentEnvironment()
     {
@@ -39,8 +37,8 @@ public sealed partial class EditorWindow
 
     void ApplyEditorState(BuildingLocation source, BuildingEditorState state)
     {
-        string? file = BuildingEditorState.FileFor(_gameRoot, source);
-        bool different = !SameEnvironment(source, file);
+        string? file = EnvironmentFileFor(source);
+        bool different = file == null || file != _environmentFile;
         if (different) SaveEditorState();
         _applyingEnvironment = true;
         try
@@ -56,7 +54,7 @@ public sealed partial class EditorWindow
                 _savedEnvironment = BuildingEditorState.Read(file);
             }
             _environmentSource = source;
-            _environmentFile = file;
+            _environmentFile = _savedEnvironment == null ? null : file;
             Host.Viewport.Site = state.Site;
             SelectTerrain(state.Terrain);
             _previewSeason.SelectedIndex = (int)state.Season;
@@ -78,8 +76,8 @@ public sealed partial class EditorWindow
     void SwitchEditorStateIdentity(BuildingLocation source)
     {
         if (_environmentSource == null) return;
-        string? file = BuildingEditorState.FileFor(_gameRoot, source);
-        if (!SameEnvironment(source, file)) _savedEnvironment = null;
+        string? file = EnvironmentFileFor(source);
+        if (file != _environmentFile) _savedEnvironment = null;
         // A first save or Save As carries the live settings to the new identity without
         // reloading the map or discarding the user's temporary terrain edits.
         _environmentSource = source;
