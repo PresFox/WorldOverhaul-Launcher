@@ -98,18 +98,30 @@ internal sealed class BuildingNames
         return value.Length == 0 ? "" : char.ToUpperInvariant(value[0]) + value[1..];
     }
 
-    public static BuildingLocation ReadIdentity(BuildingLocation location)
+    // Core's component syntax and its legacy unqualified building directives.
+    // Inspect the directive at the start of the line, never comments, paths or names.
+    static readonly Regex WorldOverhaulDirective = new(
+        @"^\$(?:(?!SUBTYPE_)[a-z][a-z0-9_]{0,62}\.[a-z0-9_.]+|(?:CATEGORY|SUBCATEGORY|SUB_CATEGORY)_[^\s]+|" +
+        @"TOOLTIP_STR|DISABLED|RESEARCH_REQUIRED|BUILDING_SCRIPT|RAIL_CLASS|VEHICLE_ROAD|VEHICLE_GRAPH_NODE|VEHICLE_GRAPH_EDGE|" +
+        @"WORKER_RENDERING_(?:AREA|LINE)_ANIM_TYPE\s+(?![0-9]+(?:\s|$))[a-z0-9_.]{1,64})(?:\s|$)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    public static BuildingLocation ReadIdentity(BuildingLocation location, string? stagedIni = null)
     {
         try
         {
-            if (new FileInfo(location.IniPath).Length > BuildingStore.MaxIniBytes) return location;
+            string path = stagedIni ?? location.IniPath;
+            if (new FileInfo(path).Length > BuildingStore.MaxIniBytes) return location;
             string? literal = null, internalName = null;
             var types = new List<string>();
             var subtypes = new List<string>();
+            bool worldOverhaul = false;
             int? id = null;
-            foreach (var line in File.ReadLines(location.IniPath))
+            foreach (var line in File.ReadLines(path))
             {
                 var text = line.TrimStart();
+                if (!text.StartsWith('$')) continue;
+                if (!worldOverhaul) worldOverhaul = WorldOverhaulDirective.IsMatch(text);
                 // Only the standalone building directives describe the building. A block's
                 // "$TYPE MONORAIL" or "$TYPE WATER" identifies a connection instead.
                 bool subtype = BuildingSchema.IsSubtypeToken(text);
@@ -136,6 +148,7 @@ internal sealed class BuildingNames
             return location with
             {
                 LiteralName = literal, NameId = id, InternalName = internalName ?? location.InternalName,
+                IsWorldOverhaul = worldOverhaul, BuildingTypes = types.ToArray(),
                 Classification = string.Join(" / ", new[] { string.Join(", ", types), string.Join(", ", subtypes) }
                     .Where(label => label.Length != 0)),
             };

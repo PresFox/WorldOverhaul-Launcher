@@ -48,6 +48,7 @@ public sealed class OpenBuildingDialog : Window
 internal sealed class OpenBuildingBrowser : UserControl
 {
     const int PageSize = 60;
+    const string AllTypes = "All types";
     static readonly IBrush Muted = EditorTheme.TextMuted;
     static readonly IBrush TagBack = EditorTheme.Chip;
     static readonly IBrush TagFore = EditorTheme.ChipText;
@@ -62,18 +63,32 @@ internal sealed class OpenBuildingBrowser : UserControl
     readonly BuildingSources _sources;
     readonly Dictionary<BuildingSource, Button> _sourceButtons = new();
     readonly TextBox _search;
+    readonly ComboBox _type = new()
+    {
+        Name = "OpenType", ItemsSource = new[] { AllTypes }, SelectedIndex = 0, IsEnabled = false,
+        HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 34, FontSize = 13,
+    };
+    readonly ComboBox _worldOverhaul = new()
+    {
+        Name = "OpenWorldOverhaul", MinWidth = 196, MinHeight = 34, FontSize = 13,
+        ItemsSource = new[] { "All buildings", "WorldOverhaul only", "Without WorldOverhaul" },
+        SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch,
+    };
     readonly TextBlock _count;
     readonly ListBox _list;
     readonly TextBlock _placeholder;
     readonly Button _showMore;
     readonly Button _openButton;
-    readonly DropDownButton _languages = new() { Name = "BuildingLanguages", MinHeight = 34 };
+    readonly DropDownButton _languages = new() { Name = "BuildingLanguages", MinHeight = 34, MaxWidth = 180 };
     readonly List<string> _selectedLanguages;
-    readonly List<Bitmap> _pictures = [];
+    readonly Dictionary<string, Bitmap?> _pictures = new(StringComparer.Ordinal);
     readonly List<Image> _sourceArt = [];
     public event Action<BuildingLocation?>? Finished;
 
     BuildingSource _source;
+    string? _selectedType;
+    bool? _selectedWorldOverhaul;
+    bool _updatingTypes, _warmedUp;
     readonly List<BuildingLocation> _entries = new();
     int _total;
     CancellationTokenSource? _cts;
@@ -91,7 +106,8 @@ internal sealed class OpenBuildingBrowser : UserControl
         var heading = new TextBlock
         {
             Text = "Open building", FontFamily = EditorTheme.DisplayFont, FontSize = 24,
-            Foreground = EditorTheme.TextStrong, Margin = new Thickness(0, 0, 0, 12),
+            Foreground = EditorTheme.TextStrong, VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
         };
 
         var sourceGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), ColumnSpacing = 6 };
@@ -111,16 +127,47 @@ internal sealed class OpenBuildingBrowser : UserControl
             foreach (var art in _sourceArt) art.Width = art.Height = size;
         };
 
-        _search = new TextBox { Name = "OpenSearch", Watermark = "Search by name, internal name, type, subtype or model", FontSize = 14 };
-        _search.TextChanged += (_, _) => OnSearchChanged();
-
         _count = new TextBlock { Name = "OpenCount", FontSize = 13, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center };
-        var searchRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 10, Margin = new Thickness(0, 12) };
-        Grid.SetColumn(_languages, 1);
-        Grid.SetColumn(_count, 2);
+        var refresh = EditorControls.Button("Refresh", RefreshSource);
+        refresh.Name = "OpenRefresh";
+        refresh.MinHeight = 34;
+        refresh.FontSize = 13;
+        ToolTip.SetTip(refresh, "Rescan this building source and reload its previews");
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 10, Margin = new Thickness(0, 0, 0, 12) };
+        Grid.SetColumn(_count, 1);
+        Grid.SetColumn(_languages, 2);
+        Grid.SetColumn(refresh, 3);
+        header.Children.Add(heading);
+        header.Children.Add(_count);
+        header.Children.Add(_languages);
+        header.Children.Add(refresh);
+
+        _search = new TextBox { Name = "OpenSearch", Watermark = "Search name, type, subtype or model", MinHeight = 34, FontSize = 13 };
+        AutomationProperties.SetName(_search, "Search by name, internal name, type, subtype or model");
+        _search.TextChanged += (_, _) => OnSearchChanged();
+        AutomationProperties.SetName(_type, "Building type");
+        AutomationProperties.SetName(_worldOverhaul, "WorldOverhaul filter");
+        _type.SelectionChanged += (_, _) =>
+        {
+            if (_updatingTypes || _type.SelectedIndex < 0) return;
+            string? type = _type.SelectedIndex == 0 ? null : _type.SelectedItem as string;
+            if (_selectedType == type) return;
+            _selectedType = type;
+            Reload();
+        };
+        _worldOverhaul.SelectionChanged += (_, _) =>
+        {
+            bool? filter = _worldOverhaul.SelectedIndex switch { 1 => true, 2 => false, _ => null };
+            if (_selectedWorldOverhaul == filter) return;
+            _selectedWorldOverhaul = filter;
+            Reload();
+        };
+        var searchRow = new Grid { ColumnDefinitions = new ColumnDefinitions("3*,2*,Auto"), ColumnSpacing = 8, Margin = new Thickness(0, 12) };
+        Grid.SetColumn(_type, 1);
+        Grid.SetColumn(_worldOverhaul, 2);
         searchRow.Children.Add(_search);
-        searchRow.Children.Add(_languages);
-        searchRow.Children.Add(_count);
+        searchRow.Children.Add(_type);
+        searchRow.Children.Add(_worldOverhaul);
 
         _list = new ListBox
         {
@@ -181,7 +228,7 @@ internal sealed class OpenBuildingBrowser : UserControl
         Grid.SetRow(_list, 3);
         Grid.SetRow(_placeholder, 3);
         Grid.SetRow(buttonsRow, 4);
-        root.Children.Add(heading);
+        root.Children.Add(header);
         root.Children.Add(sourceGrid);
         root.Children.Add(searchRow);
         root.Children.Add(_list);
@@ -193,7 +240,7 @@ internal sealed class OpenBuildingBrowser : UserControl
         {
             _debounce?.Stop();
             _cts?.Cancel();
-            ReleasePictures();
+            ClearRowsAndPictures();
             foreach (var art in _sourceArt) (art.Source as Bitmap)?.Dispose();
         };
 
@@ -207,7 +254,9 @@ internal sealed class OpenBuildingBrowser : UserControl
     public Task<BuildingPage> LoadPageAsync(BuildingSource source, string query, int offset, CancellationToken token = default)
     {
         var selected = _selectedLanguages.ToArray();
-        return Task.Run(() => _sources.List(source, query, offset, PageSize, selected), token);
+        var type = source == _source ? _selectedType : null;
+        var worldOverhaul = _selectedWorldOverhaul;
+        return Task.Run(() => _sources.List(source, query, offset, PageSize, selected, type, worldOverhaul), token);
     }
 
     void BuildLanguagePicker()
@@ -299,7 +348,33 @@ internal sealed class OpenBuildingBrowser : UserControl
         if (_source == source) return;
         _source = source;
         HighlightSource();
+        SetTypes([]);
         Reload();
+    }
+
+    void RefreshSource()
+    {
+        _sources.Invalidate(_source);
+        ClearRowsAndPictures();
+        SetTypes([]);
+        Reload();
+    }
+
+    void SetTypes(IReadOnlyList<string> types)
+    {
+        // The labels cover this whole source, even when the current query has no matches.
+        // Replacing a ComboBox's items raises SelectionChanged while its selection is empty.
+        if (_type.ItemsSource is string[] current && current.Skip(1).SequenceEqual(types)) return;
+        _updatingTypes = true;
+        try
+        {
+            string[] labels = [AllTypes, .. types];
+            _type.ItemsSource = labels;
+            _type.SelectedIndex = _selectedType == null ? 0 : Math.Max(0, Array.IndexOf(labels, _selectedType, 1));
+            if (_type.SelectedIndex == 0) _selectedType = null;
+            _type.IsEnabled = types.Count > 0;
+        }
+        finally { _updatingTypes = false; }
     }
 
     void HighlightSource()
@@ -326,8 +401,7 @@ internal sealed class OpenBuildingBrowser : UserControl
     {
         _debounce?.Stop();
         _cts?.Cancel();
-        _openButton.IsEnabled = false;
-        _showMore.IsVisible = false;
+        ClearSelection();
         _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _debounce.Tick += (_, _) => { _debounce?.Stop(); Reload(); };
         _debounce.Start();
@@ -341,8 +415,16 @@ internal sealed class OpenBuildingBrowser : UserControl
 
     void ShowMore()
     {
-        if (_entries.Count >= _total) return;
+        if (_cts != null || _entries.Count >= _total || !_list.IsEnabled) return;
         Load(_source, _search.Text ?? "", _entries.Count, append: true);
+    }
+
+    void ClearSelection()
+    {
+        _list.IsEnabled = false;
+        _list.SelectedIndex = -1;
+        _openButton.IsEnabled = false;
+        _showMore.IsVisible = false;
     }
 
     async void Load(BuildingSource source, string query, int offset, bool append)
@@ -350,15 +432,14 @@ internal sealed class OpenBuildingBrowser : UserControl
         var cts = new CancellationTokenSource();
         _cts?.Cancel();
         _cts = cts;
+        _showMore.IsEnabled = false;
         if (!append)
         {
+            ClearSelection();
             _count.Text = "";
-            _list.SelectedIndex = -1;
-            _showMore.IsVisible = false;
             _placeholder.Text = "Loading buildings…";
             _placeholder.IsVisible = true;
             _list.IsVisible = false;
-            _openButton.IsEnabled = false;
         }
         try
         {
@@ -369,7 +450,8 @@ internal sealed class OpenBuildingBrowser : UserControl
             {
                 _entries.Clear();
                 _list.Items.Clear();
-                ReleasePictures();
+                SetTypes(page.Types);
+                TrimPictures(page.Entries);
             }
             foreach (var location in page.Entries)
             {
@@ -378,14 +460,21 @@ internal sealed class OpenBuildingBrowser : UserControl
             }
             UpdateCount();
             bool empty = _entries.Count == 0;
+            _list.IsEnabled = true;
             _list.IsVisible = !empty;
             _placeholder.IsVisible = empty;
             _placeholder.Text = empty ? "No matching buildings." : "";
+            if (!_warmedUp)
+            {
+                _warmedUp = true;
+                _sources.WarmUp();
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             if (cts.Token.IsCancellationRequested) return;
+            ClearSelection();
             _placeholder.Text = "Listing failed: " + ex.Message;
             _placeholder.IsVisible = true;
             _list.IsVisible = false;
@@ -401,6 +490,7 @@ internal sealed class OpenBuildingBrowser : UserControl
     {
         _count.Text = _entries.Count < _total ? $"{_entries.Count} of {_total} buildings"
             : _total == 1 ? "1 building" : $"{_total} buildings";
+        _showMore.IsEnabled = true;
         _showMore.IsVisible = _entries.Count < _total;
         int remaining = _total - _entries.Count;
         _showMore.Content = $"Show {Math.Min(PageSize, remaining)} more";
@@ -432,31 +522,64 @@ internal sealed class OpenBuildingBrowser : UserControl
             panel.Children.Add(MakeTag("read-only"));
         if (location.Disabled is { } reason)
             panel.Children.Add(MakeTag("no model — " + reason));
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("64,*"), ColumnSpacing = 14, MinHeight = 60 };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("64,*,Auto"), MinHeight = 60 };
+        panel.Margin = new Thickness(14, 0, 0, 0);
         if (Picture(location) is { } bitmap)
         {
-            _pictures.Add(bitmap);
             var image = new Image { Width = 62, Height = 60, Stretch = Stretch.Uniform, Source = bitmap };
             RenderOptions.SetBitmapInterpolationMode(image, BitmapInterpolationMode.HighQuality);
             row.Children.Add(image);
         }
         Grid.SetColumn(panel, 1);
         row.Children.Add(panel);
+        if (location.IsWorldOverhaul && EditorTheme.Logo() is { } logo)
+        {
+            var badge = new Image
+            {
+                Source = logo, Width = 24, Height = 24, Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(8, 0, 0, 0),
+            };
+            RenderOptions.SetBitmapInterpolationMode(badge, BitmapInterpolationMode.HighQuality);
+            ToolTip.SetTip(badge, "WorldOverhaul");
+            Grid.SetColumn(badge, 2);
+            row.Children.Add(badge);
+        }
         var item = new ListBoxItem { Content = row, Tag = location, IsEnabled = location.Openable,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(10, 5) };
-        AutomationProperties.SetName(item, location.Classification.Length == 0
-            ? location.DisplayName : $"{location.DisplayName}, {location.Classification}");
+        string title = location.Classification.Length == 0
+            ? location.DisplayName : $"{location.DisplayName}, {location.Classification}";
+        AutomationProperties.SetName(item, location.IsWorldOverhaul ? title + ", WorldOverhaul" : title);
         if (location.Detail.Length > 0) ToolTip.SetTip(item, location.Detail);
         return item;
     }
 
-    void ReleasePictures()
+    void ClearRowsAndPictures()
     {
-        foreach (var bitmap in _pictures) bitmap.Dispose();
+        _list.Items.Clear();
+        _entries.Clear();
+        foreach (var bitmap in _pictures.Values) bitmap?.Dispose();
         _pictures.Clear();
     }
 
-    static Bitmap? Picture(BuildingLocation location)
+    // Keep at most one spare page between searches. Appended rows keep their pictures
+    // until the list is replaced. The shared logo belongs to EditorTheme.
+    void TrimPictures(IEnumerable<BuildingLocation> nextPage)
+    {
+        if (_pictures.Count <= PageSize) return;
+        var keep = nextPage.Select(location => location.IniPath).ToHashSet(StringComparer.Ordinal);
+        foreach (var key in _pictures.Keys.Where(key => !keep.Contains(key)).Skip(PageSize).ToArray())
+            if (_pictures.Remove(key, out var bitmap)) bitmap?.Dispose();
+    }
+
+    Bitmap? Picture(BuildingLocation location)
+    {
+        if (!_pictures.TryGetValue(location.IniPath, out var bitmap))
+            _pictures[location.IniPath] = bitmap = ReadPicture(location);
+        return bitmap;
+    }
+
+    static Bitmap? ReadPicture(BuildingLocation location)
     {
         string[] stems = location.Source == BuildingSource.Native
             ? [Path.Combine("editor", "tool_" + location.Name)]
@@ -504,7 +627,7 @@ internal sealed class OpenBuildingBrowser : UserControl
     BuildingLocation? SelectedLocation() =>
         _list.SelectedItem is ListBoxItem { Tag: BuildingLocation location } ? location : null;
 
-    void OnSelectionChanged() => _openButton.IsEnabled = SelectedLocation() != null;
+    void OnSelectionChanged() => _openButton.IsEnabled = _list.IsEnabled && SelectedLocation() is { Openable: true };
 
     void OpenSelected()
     {

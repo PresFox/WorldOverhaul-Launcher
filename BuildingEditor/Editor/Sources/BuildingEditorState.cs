@@ -9,10 +9,38 @@ using WorldOverhaul.BuildingEditor.Viewport.NativeViewer;
 
 namespace WorldOverhaul.BuildingEditor.Sources;
 
-/// <summary>Local preview settings. Only the site's coordinates and size belong on disk.</summary>
+/// <summary>Local preview settings and the metadata needed to list a marked building without opening its INI.</summary>
 internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
     float OriginX, float OriginY, float OriginZ, float Size, WorldLightEra Era, NativeViewerSeason Season, float Hour)
 {
+    // Keep the untranslated name ID so changing languages still works on a cache hit.
+    sealed record Listing(string InternalName, int? NameId, string? LiteralName, string[] Types,
+        string Classification, bool Openable);
+    bool WorldOverhaulOnly { get; init; }
+    Listing? Browser { get; init; }
+
+    internal BuildingEditorState WithListing(BuildingLocation source) => this with
+    {
+        WorldOverhaulOnly = source.IsWorldOverhaul,
+        Browser = new(source.InternalName, source.NameId, source.LiteralName,
+            source.BuildingTypes, source.Classification, source.Openable),
+    };
+
+    internal static BuildingLocation? MarkedBuilding(string gameRoot, BuildingLocation source)
+    {
+        var state = Read(FileFor(gameRoot, source, existingOnly: true));
+        if (state?.WorldOverhaulOnly != true) return null;
+        var marked = source with { IsWorldOverhaul = true };
+        if (state.Browser is not { InternalName: not null, Types: not null, Classification: not null } row)
+            return marked;
+        return marked with
+        {
+            InternalName = row.InternalName, LiteralName = row.LiteralName, NameId = row.NameId,
+            BuildingTypes = row.Types, Classification = row.Classification,
+            Openable = source.Openable || row.Openable, Disabled = row.Openable ? null : source.Disabled,
+        };
+    }
+
     sealed record SavedSite(
         [property: JsonRequired] float X,
         [property: JsonRequired] float Y,
@@ -25,7 +53,9 @@ internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
         [property: JsonRequired] SavedSite BuildingSite,
         [property: JsonRequired] WorldLightEra Era,
         [property: JsonRequired] NativeViewerSeason Season,
-        [property: JsonRequired] string Time);
+        [property: JsonRequired] string Time,
+        [property: JsonPropertyName("worldOverhaul_only")] string? WorldOverhaulOnly = null,
+        Listing? Browser = null);
 
     static readonly JsonSerializerOptions Json = new()
     {
@@ -49,7 +79,7 @@ internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
 
     // An editor draft keeps its folder name on promotion to userbuildings. Workshop and WIP
     // objects need the item folder as well. A translated display name is never an identity.
-    internal static string? FileFor(string gameRoot, BuildingLocation source)
+    internal static string? FileFor(string gameRoot, BuildingLocation source, bool existingOnly = false)
     {
         if (source.IsNew) return null;
         try
@@ -64,8 +94,9 @@ internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
             identity = identity.Replace('\\', '/');
             if (OperatingSystem.IsWindows()) identity = identity.ToUpperInvariant();
             string id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-            return PathGuard.Within(gameRoot, Path.Combine("WorldOverhaul", "state", "building_editor",
-                $"{source.Source}_{id}.json"));
+            string relative = Path.Combine("WorldOverhaul", "state", "building_editor", $"{source.Source}_{id}.json");
+            if (existingOnly && !File.Exists(Path.Combine(gameRoot, relative))) return null;
+            return PathGuard.Within(gameRoot, relative);
         }
         catch (Exception ex) when (Unavailable(ex))
         {
@@ -90,7 +121,11 @@ internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
                 DateTimeStyles.None, out var clock)) hour = clock.Hour + clock.Minute / 60f;
             else return null;
             var state = new BuildingEditorState(saved.Map, site.X, site.Y, site.Z, site.Size,
-                saved.Era, saved.Season, hour);
+                saved.Era, saved.Season, hour)
+            {
+                WorldOverhaulOnly = string.Equals(saved.WorldOverhaulOnly?.Trim(), "yes", StringComparison.OrdinalIgnoreCase),
+                Browser = saved.Browser,
+            };
             return state.Valid ? state : null;
         }
         catch (Exception ex) when (Unavailable(ex))
@@ -107,7 +142,8 @@ internal sealed record BuildingEditorState(NativeViewerTerrainPreset Terrain,
         {
             int minutes = (int)Math.Round(Hour * 60);
             string time = FormattableString.Invariant($"{minutes / 60:00}:{minutes % 60:00}");
-            var saved = new SavedState(1, Terrain, new SavedSite(OriginX, OriginY, OriginZ, Size), Era, Season, time);
+            var saved = new SavedState(1, Terrain, new SavedSite(OriginX, OriginY, OriginZ, Size), Era, Season, time,
+                WorldOverhaulOnly ? "yes" : "no", Browser);
             AtomicFile.Save(path, JsonSerializer.SerializeToUtf8Bytes(saved, Json), null);
             return true;
         }

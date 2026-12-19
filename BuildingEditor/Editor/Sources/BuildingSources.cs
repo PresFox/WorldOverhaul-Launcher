@@ -24,6 +24,8 @@ public sealed record BuildingLocation(
     internal int? NameId { get; init; }
     internal string? LiteralName { get; init; }
     internal string[] Translations { get; init; } = [];
+    internal string[] BuildingTypes { get; init; } = [];
+    internal bool IsWorldOverhaul { get; init; }
     internal string Classification { get; init; } = "";
     public string DisplayName => LiteralName ?? Translations.FirstOrDefault() ?? Name;
     // Installed DLC packages can refer to materials shared with sibling buildings.
@@ -32,7 +34,10 @@ public sealed record BuildingLocation(
 
 /// <summary>One page of <see cref="BuildingSources.List"/>: the entries, the total after search,
 /// and the offset/limit the slice came from.</summary>
-public sealed record BuildingPage(IReadOnlyList<BuildingLocation> Entries, int Total, int Offset, int Limit);
+public sealed record BuildingPage(IReadOnlyList<BuildingLocation> Entries, int Total, int Offset, int Limit)
+{
+    internal IReadOnlyList<string> Types { get; init; } = [];
+}
 
 /// <summary>The web tool's natural order: lower-cased, split on digit runs (kept as numbers), so
 /// "b2" sorts before "b10" and case does not matter. Equal keys keep their input order.</summary>
@@ -65,15 +70,13 @@ public sealed class NaturalComparer : IComparer<string>
 }
 
 /// <summary>
-/// Lists buildings from the four sources the Open dialog shows, with the web tool's rules: natural
-/// sort, 60 per page, substring search over name and detail, newest first for editor and WIP, and a
-/// five-minute cache for native and workshop. Editor and WIP are rescanned every call.
+/// One catalogue per editor session. Each source builds independently. A cancelled
+/// query leaves its index available to the next query, page or browser window.
 /// </summary>
 public sealed class BuildingSources
 {
     const int PageLimitDefault = 60;
     const int PageLimitMax = 500;
-    const long TtlMs = 300_000;
 
     static readonly Regex TypeRegex = new(@"^\$TYPE\s+(\S+)", RegexOptions.Compiled);
     static readonly Regex ModelRegex = new(@"^MODEL\s+(\S+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -85,7 +88,8 @@ public sealed class BuildingSources
     readonly string? _workshopContentRoot;
     readonly Func<IReadOnlyList<WorkshopInventoryItem>?>? _workshopItems;
     readonly object _lock = new();
-    readonly Dictionary<BuildingSource, ((double A, double B) Signature, long AtMs, IReadOnlyList<BuildingLocation> Entries)> _cache = new();
+    readonly Dictionary<BuildingSource, ((double, double) Signature, Lazy<BuildingSearchIndex> Index)> _cache = new();
+    int _warming;
 
     public BuildingSources(string gameRoot, string? workshopCachePath = null, string? workshopContentRoot = null)
         : this(new EditorEnvironment(gameRoot, null, null, workshopCachePath), workshopContentRoot)
@@ -109,32 +113,29 @@ public sealed class BuildingSources
     public BuildingPage List(BuildingSource source, string query, int offset, int limit = PageLimitDefault) =>
         List(source, query, offset, limit, Names.Defaults);
 
-    internal BuildingPage List(BuildingSource source, string query, int offset, int limit, IReadOnlyList<string> languages)
+    internal BuildingPage List(BuildingSource source, string query, int offset, int limit, IReadOnlyList<string> languages,
+        string? type = null, bool? worldOverhaul = null)
     {
         limit = Math.Clamp(limit, 1, PageLimitMax);
         offset = Math.Max(0, offset);
-        string q = (query ?? "").Trim();
-        bool Match(string value) => value.Contains(q, StringComparison.OrdinalIgnoreCase);
-        IReadOnlyList<string> selected = source == BuildingSource.Native ? languages : ["English"];
-        IEnumerable<BuildingLocation> filtered = All(source).Select(entry => Names.Localize(entry, selected));
-        if (q.Length > 0)
-            filtered = filtered.Where(e => Match(e.InternalName) || Match(e.Name) || Match(e.DisplayName) ||
-                e.Translations.Any(Match) || Match(e.Classification) || Match(e.Detail));
-        if (source == BuildingSource.Native)
-            filtered = filtered.OrderBy(e => e.DisplayName, NaturalComparer.Instance).ThenBy(e => e.Name, NaturalComparer.Instance);
-        var list = filtered.ToList();
-        return new BuildingPage(list.Skip(offset).Take(limit).ToList(), list.Count, offset, limit);
+        return Index(source).Search(Names, languages, (query ?? "").Trim(), type, worldOverhaul, offset, limit);
     }
 
-    /// <summary>The whole sorted list for a source; native and workshop are cached for five minutes.</summary>
-    public IReadOnlyList<BuildingLocation> All(BuildingSource source) => source switch
+    public IReadOnlyList<BuildingLocation> All(BuildingSource source) => Index(source).Entries;
+
+    internal void WarmUp()
     {
-        BuildingSource.Editor => ListEditor(),
-        BuildingSource.Wip => ListWip(),
-        BuildingSource.Native => Cached(source, NativeSignature(), ListNative),
-        BuildingSource.Workshop => Cached(source, WorkshopSignature(), ListWorkshop),
-        _ => throw new ArgumentOutOfRangeException(nameof(source)),
-    };
+        if (Interlocked.Exchange(ref _warming, 1) != 0) return;
+        // Do not block the local list on a potentially large Steam inventory.
+        _ = Task.Run(() =>
+        {
+            foreach (var source in new[] { BuildingSource.Workshop, BuildingSource.Native, BuildingSource.Wip })
+            {
+                try { _ = Index(source); }
+                catch (Exception ex) { EditorLog.WriteException($"Indexing {source} buildings", ex); }
+            }
+        });
+    }
 
     /// <summary>The eyebrow/path texts under the four source buttons; workshop adds the cache state.</summary>
     public string SourceHint(BuildingSource source) => source switch
@@ -143,14 +144,19 @@ public sealed class BuildingSources
         BuildingSource.Wip => "WORKSHOP WIP\nmedia_soviet / workshop_wip",
         BuildingSource.Native => "NATIVE GAME\nmedia_soviet / buildings_types · models from buildings / buildingtypes.ini",
         BuildingSource.Workshop => "WORKSHOP\nsteamapps / workshop / content / 784150 · building items only"
-            + (WorkshopUsesCache() ? " · from the launcher's Steam list" : " · folder scan: refresh the launcher's Workshop page to use the Steam list"),
+            + (_workshopItems != null || File.Exists(_workshopCachePath) ? " · from the launcher's Steam list" : " · folder scan: refresh the launcher's Workshop page to use the Steam list"),
         _ => throw new ArgumentOutOfRangeException(nameof(source)),
     };
 
-    /// <summary>Drops the native/workshop caches so the next call rescans.</summary>
+    /// <summary>Drops all indexes so the next call rescans.</summary>
     public void Invalidate()
     {
         lock (_lock) _cache.Clear();
+    }
+
+    internal void Invalidate(BuildingSource source)
+    {
+        lock (_lock) _cache.Remove(source);
     }
 
     /// <summary>The web tool's natural key: the text lower-cased and split on digit runs, kept as
@@ -232,12 +238,11 @@ public sealed class BuildingSources
             string model = FirstModel(block);
             const string noBlock = "no $TYPE block in buildingtypes.ini";
             string? disabled = model.Length > 0 ? null : block == null ? noBlock : "no MODEL line in buildingtypes.ini";
-            bool graphOnly = model.Length == 0 && BuildingStore.HasGraphForViewing(ini);
-            string detail = graphOnly ? "Vehicle graph" : model.Length > 0 ? model : noBlock;
+            string detail = model.Length > 0 ? model : noBlock;
             var lines = new List<string> { $"# Generated by the Building Editor from media_soviet/buildings/buildingtypes.ini ($TYPE {stem}); it is not a file on disk." };
             if (block != null) lines.AddRange(block);
-            entries.Add(BuildingNames.ReadIdentity(new BuildingLocation(BuildingSource.Native, stem, detail, _mediaRoot, ini, null, lines,
-                _mediaRoot, null, true, model.Length > 0 || graphOnly, Mtime(ini, false), graphOnly ? null : disabled)));
+            entries.Add(ReadListing(new BuildingLocation(BuildingSource.Native, stem, detail, _mediaRoot, ini, null, lines,
+                _mediaRoot, null, true, model.Length > 0, Mtime(ini, false), disabled)));
         }
         return SortByName(entries);
     }
@@ -296,12 +301,25 @@ public sealed class BuildingSources
         // listed as openable and tagged.
         bool convertsOnOpen = !File.Exists(renderConfigPath) && writable && ModelConverter.SingleConvertibleModel(folder) != null;
         string iniPath = Path.Combine(folder, "building.ini");
-        bool openable = File.Exists(renderConfigPath) || convertsOnOpen || BuildingStore.HasGraphForViewing(iniPath);
+        bool openable = File.Exists(renderConfigPath) || convertsOnOpen;
         string shownDetail = convertsOnOpen
             ? (string.IsNullOrEmpty(detail) ? "converts on open" : detail + " · converts on open")
             : detail;
-        return BuildingNames.ReadIdentity(new BuildingLocation(source, name, shownDetail, folder, iniPath, renderConfigPath, null,
+        return ReadListing(new BuildingLocation(source, name, shownDetail, folder, iniPath, renderConfigPath, null,
             _mediaRoot, _workshopContentRoot, writable, openable, modified, openable ? null : "no renderconfig.ini"));
+    }
+
+    BuildingLocation ReadListing(BuildingLocation source)
+    {
+        // Graph discovery can itself read building.ini, so consult the saved marker first.
+        if (BuildingEditorState.MarkedBuilding(_gameRoot, source) is { } marked) return marked;
+        if (!source.Openable && BuildingStore.HasGraphForViewing(source.IniPath))
+            source = source with
+            {
+                Openable = true, Disabled = null,
+                Detail = source.Source == BuildingSource.Native ? "Vehicle graph" : source.Detail,
+            };
+        return BuildingNames.ReadIdentity(source);
     }
 
     static IReadOnlyList<BuildingLocation> SortByRecent(IEnumerable<BuildingLocation> e) =>
@@ -310,17 +328,41 @@ public sealed class BuildingSources
     static IReadOnlyList<BuildingLocation> SortByName(IEnumerable<BuildingLocation> e) =>
         e.OrderBy(x => x.Name, NaturalComparer.Instance).ThenBy(x => x.Detail ?? "", NaturalComparer.Instance).ToList();
 
-    IReadOnlyList<BuildingLocation> Cached(BuildingSource source, (double A, double B) signature, Func<IReadOnlyList<BuildingLocation>> build)
+    BuildingSearchIndex Index(BuildingSource source)
     {
-        long now = Environment.TickCount64;
+        var signature = source switch
+        {
+            BuildingSource.Editor => (Mtime(Path.Combine(_mediaRoot, "buildingeditor", "userbuildings"), true),
+                Mtime(Path.Combine(_mediaRoot, "buildingeditor", "drafts"), true)),
+            BuildingSource.Wip => (Mtime(Path.Combine(_mediaRoot, "workshop_wip"), true), 0d),
+            BuildingSource.Native => NativeSignature(),
+            BuildingSource.Workshop => WorkshopSignature(),
+            _ => throw new ArgumentOutOfRangeException(nameof(source)),
+        };
+        Lazy<BuildingSearchIndex> index;
         lock (_lock)
         {
-            if (_cache.TryGetValue(source, out var hit) && hit.Signature.Equals(signature) && now - hit.AtMs < TtlMs)
-                return hit.Entries;
+            if (_cache.TryGetValue(source, out var hit) && hit.Signature == signature) index = hit.Index;
+            else
+            {
+                index = new(() => new BuildingSearchIndex(source, source switch
+                {
+                    BuildingSource.Editor => ListEditor(),
+                    BuildingSource.Wip => ListWip(),
+                    BuildingSource.Native => ListNative(),
+                    BuildingSource.Workshop => ListWorkshop(),
+                    _ => throw new ArgumentOutOfRangeException(nameof(source)),
+                }));
+                _cache[source] = (signature, index);
+            }
         }
-        var entries = build();
-        lock (_lock) _cache[source] = (signature, now, entries);
-        return entries;
+        try { return index.Value; }
+        catch
+        {
+            lock (_lock)
+                if (_cache.TryGetValue(source, out var failed) && failed.Index == index) _cache.Remove(source);
+            throw;
+        }
     }
 
     (double, double) NativeSignature() => (Mtime(Path.Combine(_mediaRoot, "buildings", "buildingtypes.ini"), false),
@@ -352,8 +394,6 @@ public sealed class BuildingSources
             return null;
         }
     }
-
-    bool WorkshopUsesCache() => ReadWorkshopCache() != null;
 
     WorkshopConfig? ReadWorkshopConfig(string folder)
     {

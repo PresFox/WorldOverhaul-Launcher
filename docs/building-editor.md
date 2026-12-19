@@ -6,6 +6,10 @@ Start the editor with `gameDev/WorldOverhaul/buildingEditor.exe`. The launcher c
 
 Press **Esc** for the menu. Choose **Create new building** or **Open building**. On first opening, choose a map and place the site. The centre of the site anchors the model's original (0, 0, 0), preserving any offset in the model. The editor automatically remembers the map, site position and size, era, season and time per building in `WorldOverhaul/state/building_editor`. These settings carry over to copies. Terrain sculpting lasts only for the session.
 
+In **Open building**, choose the source, then combine text search with **All types** and **All buildings**. The first list contains the building types in that source. Search also matches subtypes, internal names, selected translations and model details. The second list shows all buildings, **WorldOverhaul only** or **Without WorldOverhaul**. A small WorldOverhaul logo at the bottom right of a row marks a building with WorldOverhaul directives. This includes optional features such as lamps.
+
+The editor builds a search index in memory on the first visit and reuses it until you close the editor. **Refresh** rebuilds the selected source and reloads previews. The per-building JSON stores the field `"worldOverhaul_only": "yes"` or `"no"` alongside the listing information. A **yes** lets the browser use the saved listing without opening the INI, including on refresh. With **no** or an older state file the index reads the definition. Opening a building for editing always reads its files. Saving updates the flag and listing.
+
 - **Save building** (**Ctrl+S**) asks for a name on first save. Later saves update the local building or writable Workshop WIP project in place.
 - **Save as…** (**Ctrl+Shift+S**) makes a local copy and switches to it. Native and subscribed buildings only offer **Save as…**. Clear **Disable original** to keep both available. Otherwise, after saving a complete copy, the editor backs up the original INI and adds `$DISABLED`.
 - **Share building** is coming soon.

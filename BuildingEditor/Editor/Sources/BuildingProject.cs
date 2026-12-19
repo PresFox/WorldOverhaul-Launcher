@@ -132,7 +132,7 @@ internal sealed class BuildingProject : IDisposable
             if (Directory.Exists(target) || File.Exists(target) || Directory.Exists(alternate) || File.Exists(alternate)) continue;
             BuildingSaveIdentity.NameGraph(package.IniPath, id);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            var saved = InFolder(Source, target) with { LiteralName = name };
+            var saved = BuildingNames.ReadIdentity(InFolder(Source, target), package.IniPath) with { LiteralName = name };
             // Read the exact result into a new private session before publishing it.
             var copy = new BuildingProject(saved, BuildingWorkspace.Create(package));
             try

@@ -58,10 +58,19 @@ public sealed partial class EditorWindow
                 project.WithStagedModel(session.Building.ModelPath, NmfWriter.Write(model), Publish));
             if (saved != null)
             {
+                _buildingSources?.Invalidate(BuildingSource.Editor);
                 ActivateProject(saved, null, savedCopy: true);
                 if (disable && !_location.IsDraft)
                 {
-                    try { await Task.Run(project.DisableOriginal); }
+                    try
+                    {
+                        await Task.Run(project.DisableOriginal);
+                        var original = project.Source with { IsWorldOverhaul = true };
+                        if (BuildingEditorState.FileFor(_gameRoot, original) is { } path &&
+                            BuildingEditorState.Read(path) is { } prior)
+                            prior.WithListing(original).Save(path);
+                        _buildingSources?.Invalidate(project.Source.Source);
+                    }
                     catch (Exception ex)
                     {
                         EditorLog.WriteException("Disabling the original building", ex);
@@ -73,6 +82,7 @@ public sealed partial class EditorWindow
             else
             {
                 _location = project.Source;
+                _buildingSources?.Invalidate(_location.Source);
                 _workspaceDirty = false;
                 session.History.MarkSaved();
                 if (model != null)

@@ -28,12 +28,13 @@ public sealed partial class EditorWindow
         if (Host.Viewport.Site is not { } site ||
             _terrainSelector.SelectedItem is not ComboBoxItem { Tag: NativeViewerTerrainPreset terrain } ||
             _previewEra.SelectedIndex < 0 || _previewSeason.SelectedIndex < 0) return null;
-        return BuildingEditorState.Create(terrain, site) with
+        var state = BuildingEditorState.Create(terrain, site) with
         {
             Era = (WorldLightEra)_previewEra.SelectedIndex,
             Season = (NativeViewerSeason)_previewSeason.SelectedIndex,
             Hour = (float)_previewTime.Value,
         };
+        return _environmentSource == null ? state : state.WithListing(_environmentSource);
     }
 
     void ApplyEditorState(BuildingLocation source, BuildingEditorState state)

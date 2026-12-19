@@ -442,9 +442,12 @@ public sealed partial class EditorWindow : Window
         }
     }
 
+    BuildingSources? _buildingSources;
+
     async Task<BuildingLocation?> BrowseInViewportAsync(BuildingSource source)
     {
-        var browser = new OpenBuildingBrowser(new BuildingSources(_environment), source);
+        _buildingSources ??= new BuildingSources(_environment);
+        var browser = new OpenBuildingBrowser(_buildingSources, source);
         var result = new TaskCompletionSource<BuildingLocation?>(TaskCreationOptions.RunContinuationsAsynchronously);
         void Cancel(object? sender, EventArgs e) => result.TrySetResult(null);
         browser.Finished += location => result.TrySetResult(location);

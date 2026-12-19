@@ -1,5 +1,23 @@
 # Building Editor status
 
+## Building browser index and WorldOverhaul filter (2026-12-19)
+
+The Open browser shares a session index between visits. Each source builds
+once on demand or in the background after the first page. Searches, filters
+and paging use the localised listing. Refresh rebuilds one source. Saving
+invalidates the affected source, including a disabled original.
+
+The type dropdown lists distinct building types across the selected source.
+A 24 px WorldOverhaul badge and the second dropdown share the same flag.
+The [per-building state](../building-editor.md#open-and-save-a-building)
+stores `worldOverhaul_only` as yes or no plus browser metadata. Yes skips
+reading the definition for the listing. Other entries use the name and
+type scan to detect component directives and legacy WorldOverhaul tokens.
+
+Reviewed the token contracts and installed examples. Published Debug into
+`gameDev/WorldOverhaul` and relaunched the standalone editor. No tests,
+UI walkthrough or performance measurements were run.
+
 ## Building types in Open building (2026-12-19)
 
 The browser shows the building name and available type and subtype labels
