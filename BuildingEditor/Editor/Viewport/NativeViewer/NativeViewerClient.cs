@@ -65,6 +65,8 @@ public sealed record NativeViewerModelInstance(string Id, string Model, string M
     NativeViewerVector? AxisScale = null, bool TransientModel = false)
 {
     public string? BuildingDefinition { get; init; }
+    public string? EmissiveMaterial { get; init; }
+    public string? EmissiveModel { get; init; }
 }
 /// <summary>Native surface vertex with an explicit normal and tangent for rail and wire geometry.</summary>
 public readonly record struct NativeViewerSurfaceVertex(float X, float Y, float Z, float U, float V,
@@ -421,6 +423,8 @@ public sealed class NativeViewerClient : IAsyncDisposable
         id = instance.Id, model = Path.GetFullPath(instance.Model), material = Path.GetFullPath(instance.Material),
         position = Vector(instance.Position), rotation = Vector(instance.Rotation), mirrorX = instance.MirrorX, transientModel = instance.TransientModel,
         buildingDefinition = instance.BuildingDefinition,
+        emissiveMaterial = instance.EmissiveMaterial is { } night ? Path.GetFullPath(night) : null,
+        emissiveModel = instance.EmissiveModel is { } windows ? Path.GetFullPath(windows) : null,
         shaderProfile = ModelShaderToken(instance.ShaderProfile), scale = instance.Scale,
         meshPart = instance.MeshPart, axisScale = Vector(instance.AxisScale ?? new NativeViewerVector(1, 1, 1)),
         seasonalMaterials = instance.SeasonalMaterials is { } seasonal ? new {

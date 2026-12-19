@@ -42,7 +42,9 @@ Choose **Old**, **Mid** or **Late** at the top of the viewer to preview an era. 
 
 Choose **Terrain** in the bottom row to change the map. **Building site** reopens the placement map for moving, turning, adjusting height or resizing the grid. **Dig terrain** reveals the brush radius, depth and reset controls. Leaving Terrain turns the brush off.
 
-Buildings open in **Building**, even when a routing file is present. Select **Routing** for vehicle bays, parking, waypoints and routes. Select **Connections** for connection icons, paired rail links, worker areas, secondary roads and ground textures. Pavement stays visible throughout the editor. Its selection and editing handles are available only in **Connections**. Select **WorldLight** for fixtures, their light and aiming guides. Leaving a tab hides its guides and stops them from receiving clicks, wheel changes or Delete.
+Buildings open in **Building**, even when a routing file is present. Select **Routing** for vehicle bays, parking, waypoints and routes. Select **Connections** for connection icons, paired rail links, worker areas, secondary roads and ground textures. Pavement stays visible throughout the editor. Its selection and editing handles are available only in **Connections**. Select **WorldLight** to edit the fixtures and aim their beams. Leaving a tab hides its guides and stops them from receiving clicks, wheel changes or Delete.
+
+Windows follow the game's dusk and dawn lighting. The editor uses `MATERIALEMISSIVE` for the first skin and, if present, `MODELEMISSIVE` for a separate window mesh. A night skin on the main model follows cuts and edits. A separate window mesh appears only on the original uncut building. Missing night assets leave the daytime material in place.
 
 ## WorldLight
 
@@ -77,7 +79,7 @@ Press **Esc** to cancel a drag. Releasing the mouse records one undo step for th
 
 The panel uses the icons, slider artwork and mounting marker in the selected installation’s `WorldOverhaul/vfx/worldlight/panel` folder.
 
-The fixture preview runs only in **WorldLight** and is hidden underground or in wireframe. Beam guides use the installed meshes in `WorldOverhaul/vfx/worldlight/shapes` and the game’s editor sphere. Illumination uses the selected installation’s [Core effects](native-viewer.md#fixture-lighting).
+In WorldOverhaul mode, fixtures load with the building and stay visible across tabs. Their light follows the clock and each lamp's mode. Underground and wireframe views hide the fixtures. Only **WorldLight** shows the markers, handles and beam guides. The guides use the installed meshes in `WorldOverhaul/vfx/worldlight/shapes` and the game’s editor sphere. Illumination uses the selected installation’s [Core effects](native-viewer.md#fixture-lighting).
 
 If a cached shader is rejected, the viewport shows **Some lighting shaders couldn’t load**. Hover over the warning to see which files were rejected. **Dismiss** hides the warning for this session. You can continue to edit the building. Run the game once with WorldOverhaul and load a map to update the shaders. Then reopen the editor. The editor never rewrites the shader cache.
 

@@ -108,6 +108,18 @@ public static partial class BuildingStore
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return false; }
     }
 
+    // Both day and night assets use the same catalogue, package and DLC path rules.
+    internal static string ModelAsset(BuildingLocation location, string relative) =>
+        PathGuard.Within(location.Source == BuildingSource.Native ? location.MediaRoot : location.Folder, relative);
+
+    internal static string MaterialAsset(BuildingLocation location, string relative)
+    {
+        if (location.DlcBuildingMaterialRoot is not { } shared) return ModelAsset(location, relative);
+        string package = new DirectoryInfo(location.Folder).Name;
+        _ = PathGuard.Within(shared, Path.Combine(package, RenderConfigName));
+        return PathGuard.Within(shared, Path.Combine(package, relative));
+    }
+
     static LoadedBuilding LoadCore(BuildingLocation location, Func<string, RgbaImage?>? decodeImage,
         Func<byte[], RgbaImage?>? decodeBytes, bool allowMissingModel)
     {
@@ -150,17 +162,9 @@ public static partial class BuildingStore
         // buildingtypes block); every other source resolves them against the building folder.
         if (renderConfig.Model == null && renderConfig.Material == null && renderConfig.Lines.Contains(NoModelMarker))
             return WithoutModel(location, renderConfig, iniBytes, iniText);
-        string modelRoot = location.Source == BuildingSource.Native ? location.MediaRoot : folder;
         string? declaredMaterial = renderConfig.Material is { Length: > 0 } material ? material : null;
-        string? materialPath;
-        if (declaredMaterial == null) materialPath = OptionalSingleSibling(folder, "*.mtl");
-        else if (location.DlcBuildingMaterialRoot is { } shared)
-        {
-            string package = new DirectoryInfo(folder).Name;
-            _ = PathGuard.Within(shared, Path.Combine(package, RenderConfigName));
-            materialPath = PathGuard.Within(shared, Path.Combine(package, declaredMaterial));
-        }
-        else materialPath = PathGuard.Within(modelRoot, declaredMaterial);
+        string? materialPath = declaredMaterial == null ? OptionalSingleSibling(folder, "*.mtl") :
+            MaterialAsset(location, declaredMaterial);
         // A declared material that is not there is a fact about the building, not a crash: the
         // model still loads, and the line below is what tells the user why it has no materials.
         if (declaredMaterial != null && !File.Exists(materialPath))
@@ -169,7 +173,7 @@ public static partial class BuildingStore
         // A missing catalogue MODEL entry is normally a disabled native building. Its media
         // folder is shared, so an arbitrary NMF from there cannot identify this building.
         string? modelPath = renderConfig.Model is { Length: > 0 } declaredModel
-            ? PathGuard.Within(modelRoot, declaredModel)
+            ? ModelAsset(location, declaredModel)
             : location.Source == BuildingSource.Native && allowMissingModel ? null : SingleSiblingModel(folder);
         if (allowMissingModel && (modelPath == null || IsMissingModelFile(modelPath)))
             return WithoutModel(location.IsWorkingCopy || location.Source == BuildingSource.Native ? location : location with { Writable = false },

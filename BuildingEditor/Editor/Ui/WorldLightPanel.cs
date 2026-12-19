@@ -35,8 +35,9 @@ internal sealed partial class WorldLightPanel : Grid
     bool _binding, _committingSettings;
     int? _placementIndex;
     public bool Pending => _placementIndex == null && _drafts.Count > 0;
-    bool PreviewActive => IsVisible && _session is { Mode: EditorMode.WorldOverhaul } session &&
+    bool HasLightScene => _session is { Mode: EditorMode.WorldOverhaul } session &&
         ReferenceEquals(_source, session.Document);
+    bool PreviewActive => IsVisible && HasLightScene;
     bool Adding => _drafts.ContainsKey(_blocks.Count);
     bool Writable => _session is { IsWritable: true, Mode: EditorMode.WorldOverhaul } && _catalogue.Error == null;
     bool Editable(int i) => Writable && (i == _blocks.Count || _blocks[i] is { CanEdit: true, HasRequiredFields: true });
@@ -52,6 +53,7 @@ internal sealed partial class WorldLightPanel : Grid
             _era = value;
             PlacementChoices();
             if (PreviewActive) Bind();
+            else PublishFixtures();
         }
     }
     WorldLightEra Placed => _placed.SelectedIndex > 0 ? (WorldLightEra)_placed.SelectedIndex : Era;
@@ -179,7 +181,8 @@ internal sealed partial class WorldLightPanel : Grid
         _placed.SelectedIndex = 0;
         _binding = false;
         IsEnabled = false;
-        ClearPreview();
+        ClearGuides();
+        _view.SetLampPreview(null);
         ReleasePictures();
     }
 
@@ -197,14 +200,13 @@ internal sealed partial class WorldLightPanel : Grid
     public void Refresh(EditorSession? session, bool entering = false)
     {
         if (session == null || session.Mode != EditorMode.WorldOverhaul) { ClearBuilding(); return; }
-        // Re-read the current document on entry. Edits in other workspaces need no light preview.
-        if (!IsVisible) return;
+        // The building owns the fixtures. Only their editing controls depend on the active tab.
         bool opening = !ReferenceEquals(_session, session);
         if (entering || opening) _catalogue.ReloadSettings();
         if (!opening && ReferenceEquals(_source, session.Document))
         {
             if (entering) Bind();
-            else ShowMount();
+            else if (IsVisible) ShowMount();
             return;
         }
         if (opening) _selected.Clear();
@@ -213,6 +215,11 @@ internal sealed partial class WorldLightPanel : Grid
         IsEnabled = true;
         _blocks = WorldLightBlocks.Read(_source);
         ResetDraft();
+        if (!IsVisible)
+        {
+            PublishFixtures();
+            return;
+        }
         if (_committingSettings)
         {
             // Rebuilding the sliders would lose focus and the chosen hue at zero saturation.

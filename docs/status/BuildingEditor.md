@@ -1,5 +1,19 @@
 # Building Editor status
 
+## Night windows and persistent WorldLight fixtures (2026-12-19)
+
+The building preview stages the first skin's night material and optional
+separate window mesh. WorldOverhaul mode supplies fixtures from the current
+document across tabs. The WorldLight tab owns selection and aiming guides.
+Strength remains a percentage of the installed size and era limits.
+Only legacy shape-based lights go through the viewer's saved INI reader.
+
+Published Debug and checked the installed gameDev editor and NativeViewer
+against the builds. Reopened the local 8647 Headquarters at 24:00. The
+Building tab showed illuminated windows. C3D reported the night material,
+2 of 2 lamps published and no missing bindings. The current Core cache
+declares contract 3. No test suite or game launch.
+
 ## One-click placement and beam reach (2026-12-19)
 
 Click the map to place the building. A shortcut strip across the top shows

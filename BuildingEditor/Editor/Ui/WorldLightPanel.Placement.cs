@@ -86,6 +86,13 @@ internal sealed partial class WorldLightPanel
 
     void RefreshPlacement()
     {
+        // On an empty site fixtures are placed in world coordinates. Re-anchor them
+        // when the site moves, or when importing a model gives them a parent.
+        if (_view.LampPreview != null && _fixtureSite != SiteWithoutModel)
+        {
+            if (PreviewActive) PreviewScene();
+            else PublishFixtures();
+        }
         // A wheel zoom or keyboard move can change the surface under a stationary mouse.
         // Ignore frames caused only by updating the lamp itself.
         if (_slide is not { Hovering: true, Pointer: { } at } slide) return;
@@ -233,19 +240,23 @@ internal sealed partial class WorldLightPanel
         return Lamp(i);
     }
 
-    void ClearPreview()
+    void ClearGuides()
     {
         EndSlide();
         _beams.Cancel();
         _beams.Show([], new HashSet<int>(), false, false);
         _markers.Set([]);
-        _view.SetLampPreview(null);
     }
 
     // The editor calls this immediately after changing workspace visibility.
     public void ShowMount()
     {
-        if (!PreviewActive) { ClearPreview(); return; }
+        if (!PreviewActive)
+        {
+            ClearGuides();
+            PublishFixtures();
+            return;
+        }
         var markers = new List<WorldLightMarkers.Mount>();
         for (int i = 0; i < _blocks.Count; ++i)
         {
@@ -279,9 +290,25 @@ internal sealed partial class WorldLightPanel
             if ((i == _blocks.Count || !_blocks[i].HasColor) && lamp.Color == WorldLightColor.White) uncolored.Add(i);
         }
         _beams.Show(beams, uncolored, Writable && _placementIndex == null, turns != null);
-        BuildingSite? siteWithoutModel = _view.Scene is { Meshes.Count: 0 } ? _view.GameRenderer?.CurrentSite : null;
+        PublishFixtures(lamps);
+    }
+
+    BuildingSite? _fixtureSite;
+    BuildingSite? SiteWithoutModel => _view.Scene is { Meshes.Count: 0 } ? _view.GameRenderer?.CurrentSite : null;
+
+    void PublishFixtures(IReadOnlyCollection<WorldLightLamp>? lamps = null)
+    {
+        if (!HasLightScene || _catalogue.Error != null)
+        {
+            _view.SetLampPreview(null);
+            return;
+        }
+        // Other tabs show only committed lamps, never a drag or an unplaced fixture.
+        lamps ??= _blocks.Where(b => b.CanEdit && b.HasRequiredFields)
+            .Take(WorldLightBlocks.MaximumLamps).Select(b => b.Lamp).ToArray();
+        _fixtureSite = SiteWithoutModel;
         _view.SetLampPreview(lamps.Count == 0 ? null :
-            WorldLightPreview.Serialize(_catalogue, lamps, Era, Placed, siteWithoutModel));
+            WorldLightPreview.Serialize(_catalogue, lamps, Era, Placed, _fixtureSite));
     }
 
     void Aim(IReadOnlyDictionary<int, Vector2> turns, bool commit)

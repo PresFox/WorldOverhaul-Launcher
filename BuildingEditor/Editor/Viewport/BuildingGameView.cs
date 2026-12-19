@@ -372,6 +372,15 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                     {
                         var status = await client.GetStateAsync(token);
                         checkShaders(status);
+                        if (!state.Overview && state.Model.Main != null && state.Model.Main != presented?.Model.Main
+                            && status.TryGetProperty("modelInstances", out var instances)
+                            && status.TryGetProperty("worldLights", out var lighting))
+                        {
+                            bool nightSkin = instances.EnumerateArray().Any(m => m.TryGetProperty("emissiveMaterial", out _));
+                            EditorLog.Write($"C3D building lighting at {state.Hour:0.##} h · night material loaded={nightSkin}, " +
+                                $"lamps published={lighting.GetProperty("published")}/{lighting.GetProperty("requested")}, " +
+                                $"missing bindings={lighting.GetProperty("missingBindings")}");
+                        }
                         if (checkLamps && status.TryGetProperty("worldLights", out var lights))
                         {
                             if (lights.TryGetProperty("error", out var error) && error.GetString() is { Length: > 0 } reason)
@@ -416,8 +425,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
         lampError = null;
         try
         {
-            // An omitted lights list restores the viewer's saved, legacy INI
-            // reader when there are no catalogue fixtures to show.
+            // Only a shape-based legacy building supplies an INI to the viewer.
+            // Clearing the managed fixtures can never resurrect a saved fixture.
             using var json = JsonDocument.Parse(payload ?? """{"fixtures":[]}""");
             await ready.SendAsync("replaceWorldLights", json.RootElement, token);
         }

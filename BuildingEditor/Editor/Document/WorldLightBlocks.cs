@@ -74,6 +74,25 @@ public static class WorldLightBlocks
 
     public static IReadOnlyList<WorldLightBlock> Read(BuildingDocument document) => Scan(document).Blocks;
 
+    // Only the original shape-based format belongs to the viewer's INI reader.
+    // Fixture blocks are resolved from the live document, even after the last
+    // lamp has been deleted and the file on disk still contains it.
+    internal static bool UsesLegacyLights(string ini)
+    {
+        if (!ini.Contains("$SHAPE", StringComparison.OrdinalIgnoreCase)) return false;
+        using var lines = new StringReader(ini);
+        bool inside = false, shape = false;
+        while (lines.ReadLine() is { } line)
+        {
+            string token = Parts(line).Token;
+            if (IgnoreCase.Equals(token, Open)) inside = true;
+            else if (IgnoreCase.Equals(token, Close)) inside = false;
+            else if (inside && IgnoreCase.Equals(token, Fixture)) return false;
+            else if (inside && IgnoreCase.Equals(token, "$SHAPE")) shape = true;
+        }
+        return shape;
+    }
+
     public static BuildingDocument Add(BuildingDocument document, WorldLightLamp lamp)
     {
         Validate(lamp);

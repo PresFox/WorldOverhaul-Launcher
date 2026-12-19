@@ -1,5 +1,17 @@
 # NativeViewer status
 
+## Building Editor night materials (19 December 2026)
+
+`replaceModelInstances` accepts `emissiveMaterial` and optional
+`emissiveModel` on generic buildings. The existing XML scene window pass
+handles both. The Building Editor sends catalogue fixtures on all tabs.
+The standalone shape-based INI reader is unchanged.
+
+Built RelWithDebInfo and verified the installed gameDev executable. The
+local 8647 Headquarters opened in the Building Editor at midnight with
+illuminated windows, two published lamps and zero missing bindings.
+Skipped the test suite. No game launch.
+
 ## Site map camera (19 December 2026)
 
 Projected `getBuildingSite` queries accept the displayed camera's eye.

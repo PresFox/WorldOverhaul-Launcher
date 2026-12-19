@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using WorldOverhaul.BuildingEditor.Document;
 using WorldOverhaul.BuildingEditor.Formats;
 using WorldOverhaul.BuildingEditor.Formats.Convert;
 using WorldOverhaul.BuildingEditor.Sources;
@@ -26,6 +27,9 @@ internal sealed class BuildingNativeScene : IDisposable
     {
         internal string? OriginalModel;
         internal string? Material;
+        internal string? EmissiveMaterial;
+        internal string? EmissiveModel;
+        internal string? LegacyDefinition;
     }
 
     internal BuildingNativeScene() => root = PathGuard.Within(parent, Guid.NewGuid().ToString("N"));
@@ -63,7 +67,17 @@ internal sealed class BuildingNativeScene : IDisposable
         object sourceKey = undergroundScene == null ? building : (object?)source ?? undergroundScene;
         if (!sources.TryGetValue(sourceKey, out var assets))
             sources.Add(sourceKey, assets = new Assets());
-        assets.Material ??= StageMaterial(model, materialPath, building);
+        if (assets.Material == null)
+        {
+            var textures = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            assets.Material = StageMaterial(model, materialPath, building, textures);
+            if (undergroundScene == null && building.RenderConfig.EmissiveMaterial is { } night)
+                StageNight(assets, building, model, textures, night);
+            if (undergroundScene == null && WorldLightBlocks.UsesLegacyLights(building.IniText)
+                && string.Equals(Path.GetExtension(building.IniPath), ".ini", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(building.IniPath))
+                assets.LegacyDefinition = Path.GetFullPath(building.IniPath);
+        }
         string stagedModel;
         if (modelPath != null) stagedModel = assets.OriginalModel ??= CopyAsset(modelPath);
         else
@@ -72,12 +86,14 @@ internal sealed class BuildingNativeScene : IDisposable
             generated.Add(stagedModel);
             File.WriteAllBytes(stagedModel, NmfWriter.Write(model));
         }
-        // Staging separates the NMF from the saved model-space lamp definitions.
+        // A same-mesh night skin follows edits and cuts. A separate window mesh
+        // only matches the original uncut building, never an edited silhouette.
+        bool showNight = undergroundScene == null && (modelPath != null || assets.EmissiveModel == null);
         return [new NativeViewerModelInstance("building", stagedModel, assets.Material, default,
             TransientModel: true) {
-            BuildingDefinition = undergroundScene == null && File.Exists(building.IniPath)
-                && string.Equals(Path.GetExtension(building.IniPath), ".ini", StringComparison.OrdinalIgnoreCase)
-                ? Path.GetFullPath(building.IniPath) : null
+            EmissiveMaterial = showNight ? assets.EmissiveMaterial : null,
+            EmissiveModel = showNight ? assets.EmissiveModel : null,
+            BuildingDefinition = assets.LegacyDefinition
         }];
     }
 
@@ -113,9 +129,30 @@ internal sealed class BuildingNativeScene : IDisposable
         return destination;
     }
 
-    string StageMaterial(SceneModel model, string? material, LoadedBuilding owner)
+    void StageNight(Assets assets, LoadedBuilding owner, SceneModel model, Dictionary<string, string> textures, string night)
     {
-        var copied = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            string material = BuildingStore.MaterialAsset(owner.Location, night);
+            string? separate = null;
+            if (owner.RenderConfig.EmissiveModel is { } declared)
+            {
+                string path = BuildingStore.ModelAsset(owner.Location, declared);
+                if (!path.Equals(owner.ModelPath, StringComparison.OrdinalIgnoreCase))
+                    separate = CopyAsset(path);
+            }
+            assets.EmissiveMaterial = StageMaterial(model, material, owner, textures, emissive: true);
+            assets.EmissiveModel = separate;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            EditorLog.Write($"Native building preview: using the daytime material because {night} could not be staged. {ex.Message}");
+        }
+    }
+
+    string StageMaterial(SceneModel model, string? material, LoadedBuilding owner, Dictionary<string, string> copied,
+        bool emissive = false)
+    {
         string Copy(string source)
         {
             if (!copied.TryGetValue(source, out var destination)) copied.Add(source, destination = CopyAsset(source));
@@ -131,6 +168,7 @@ internal sealed class BuildingNativeScene : IDisposable
         }
         if (!text.Contains("$SUBMATERIAL", StringComparison.OrdinalIgnoreCase))
         {
+            if (emissive) throw new InvalidDataException($"Missing or invalid emissive material: {material}");
             bool missing = text.Length == 0;
             EditorLog.Write(missing ? "Native building preview: missing material; using neutral materials." : "Native building preview: converting legacy Wavefront materials.");
             var definitions = missing ? Array.Empty<MaterialDefinition>() : MtlMaterials.Parse(text);
@@ -170,7 +208,7 @@ internal sealed class BuildingNativeScene : IDisposable
                 else source = PathGuard.Within(owner.Location.MediaRoot, reference);
                 texture = Copy(source);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            catch (Exception ex) when (!emissive && (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException))
             {
                 EditorLog.Write("Native building texture unavailable: " + reference + ": " + ex.Message);
                 if (kind == "TEXTURECUBE") return "# Unavailable cube texture slot " + match.Groups["slot"].Value;

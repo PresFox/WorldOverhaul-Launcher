@@ -59,6 +59,13 @@ around a fixture base. Water, missing support and deviations over 1 cm from
 the fitted plane return `hit: false`. The editor checks the building mesh
 first and uses this command only when the ray misses it.
 
+A generic building in `replaceModelInstances` accepts an absolute
+`emissiveMaterial` path. The viewer switches the main mesh to that material
+as the game's window lighting comes on. Supply an optional `emissiveModel`
+path for a separate window mesh on a whole building. These use the same
+night rendering as XML scene buildings. Both paths appear in `getState`
+when supplied.
+
 The viewer checks `WO_WORLD_LIGHT_CONTRACT` in each composed Core shader.
 It requires contract 3. An unmarked effect uses contract 1.
 If the version differs or the declaration is invalid, the viewer reports the
@@ -74,9 +81,10 @@ Pass this JSON to `--world-lights` or send it with `command` set to
 Paths in a file resolve beside the JSON. Live commands take absolute paths.
 The [Building Editor](building-editor.md#worldlight) resolves its selected
 catalogue era, applies the size and era limits and sends the current fixtures
-with `buildingId` set to `building`. An empty outer `lights` array prevents
-double lighting from the saved file. Omitting that array keeps standalone
-legacy building lamps alongside the fixtures.
+with `buildingId` set to `building` on all editing tabs. An empty outer
+`lights` array prevents double lighting from the saved file. Only older
+shape-based lamp definitions use the viewer's direct INI reader. Catalogue
+fixtures use the resolved fixture list, including edits still in memory.
 
 ```json
 {

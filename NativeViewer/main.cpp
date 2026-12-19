@@ -422,6 +422,18 @@ native_viewer::ModelInstanceState model_instance_value(const Json& j){
     }
     if(j.find("scale"))p.scale=number(j,"scale");
     if(auto v=j.find("meshPart")){if(!v->is_integer()||v->as_int64()< -1||v->as_int64()>65535)throw std::invalid_argument("Invalid mesh part");p.mesh_part=static_cast<int>(v->as_int64());}
+    // Same window pass as renderconfig.ini buildings in XML scenes. Without a
+    // separate window mesh the night material replaces the main mesh's skin.
+    if(auto v=j.find("emissiveMaterial");v&&!v->is_null()){
+        if(p.shader_profile!=native_viewer::ModelShaderProfile::Generic)
+            throw std::invalid_argument("emissiveMaterial requires a generic building model");
+        p.emissive_material=existing_asset(j,"emissiveMaterial");
+    }
+    if(auto v=j.find("emissiveModel");v&&!v->is_null()){
+        if(p.emissive_material.empty()||p.mesh_part!=-1)
+            throw std::invalid_argument("emissiveModel requires emissiveMaterial and a whole building mesh");
+        p.emissive_model=existing_asset(j,"emissiveModel");
+    }
     if(auto v=j.find("axisScale");v&&!v->is_null())p.axis_scale=vector_value(*v);
     if(auto v=j.find("seasonalMaterials");v&&!v->is_null()){
         if(!v->is_object())throw std::runtime_error("seasonalMaterials must contain grow, harvest and winter material paths");
