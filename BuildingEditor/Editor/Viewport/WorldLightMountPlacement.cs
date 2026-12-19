@@ -35,18 +35,41 @@ internal static class WorldLightMountPlacement
     }
 
     internal static bool TryPlace(BuildingViewport view, Point pointer, WorldLightFixture fixture, WorldLightEra era,
-        Vector3 startingRotation, out Vector3 position, out Vector3 rotation, out string error)
+        Vector3 startingRotation, out Vector3 position, out Vector3 rotation, out string error) =>
+        TryPlace(view, pointer, fixture, era, startingRotation, out position, out rotation, out error, out _);
+
+    internal static bool TryPlace(BuildingViewport view, Point pointer, WorldLightFixture fixture, WorldLightEra era,
+        Vector3 startingRotation, out Vector3 position, out Vector3 rotation, out string error, out bool missedBuilding)
     {
         position = default;
         rotation = startingRotation;
-        if (view.VisibleScene is not { } scene || scene != view.Scene || !view.TryPick(pointer, out var hit))
+        missedBuilding = false;
+        if (view.VisibleScene is not { } scene || scene != view.Scene)
         {
-            error = "Point at a surface of the building.";
+            error = "Load a building first.";
             return false;
         }
         if (!WorldLightMountFootprint.TryGet(fixture, era, out var hull, out var normal, out error)) return false;
+        if (!view.TryPick(pointer, out var hit))
+        {
+            missedBuilding = true;
+            error = "Point at the building or dry ground with room for the base.";
+            return false;
+        }
         return TryFit(scene, hit, view.PickRay(pointer).Direction, view.CutHeight, hull, normal, startingRotation,
             out position, out rotation, out error);
+    }
+
+    internal static async Task<(Vector3 Position, Vector3 Rotation)?> GroundMountAsync(BuildingViewport view,
+        Ray ray, WorldLightFixture fixture, WorldLightEra era, Vector3 startingRotation, CancellationToken token)
+    {
+        if (view.GameRenderer is not { } renderer ||
+            !WorldLightMountFootprint.TryGet(fixture, era, out var hull, out var normal, out _)) return null;
+        float radius = MathF.Sqrt(hull.Max(v => v.LengthSquared()));
+        var contact = await renderer.PickGroundAsync(ray, radius, token);
+        if (contact is not { } ground || view.ToScreen(ground.Point) == null) return null;
+        Align(startingRotation, normal, ground.Normal, out var rotation);
+        return (ground.Point, rotation);
     }
 
     internal static bool TryFit(BuildingScene scene, PickResult hit, Vector3 rayDirection, float cutHeight,

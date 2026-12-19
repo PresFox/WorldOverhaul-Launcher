@@ -29,6 +29,15 @@ The Building Editor and launcher asset editors share `WorldOverhaul.NativeViewer
 
 ## Fixture lighting
 
+On a building map, `pickBuildingTerrain` checks the current terrain, including
+dig edits, independently of models and guides. Supply the displayed near-plane
+point `x,y,z` in world metres and a unit direction `dx,dy,dz`. A successful
+reply includes `hit: true`, world position `x,y,z` and upward normal
+`nx,ny,nz`. The optional positive `radius` in metres checks eight points
+around a fixture base. Water, missing support and deviations over 1 cm from
+the fitted plane return `hit: false`. The editor checks the building mesh
+first and uses this command only when the ray misses it.
+
 The viewer checks `WO_WORLD_LIGHT_CONTRACT` in each composed Core shader.
 It requires contract 3. An unmarked effect uses contract 1.
 If the version differs or the declaration is invalid, the viewer reports the

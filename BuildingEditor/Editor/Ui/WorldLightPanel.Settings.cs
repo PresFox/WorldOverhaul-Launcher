@@ -14,6 +14,7 @@ internal sealed partial class WorldLightPanel
     readonly Border _colour = new() { Width = 36, Height = 36, CornerRadius = new CornerRadius(4) };
     readonly CheckBox _noShadows = new() { Name = "LampNoShadows", Content = "No shadows", FontSize = 12 };
     readonly StackPanel _settings = new() { Spacing = 6 };
+    bool _adjustingSettings;
     WorldLightSlider _hue = null!, _saturation = null!;
     Setting _strength = null!, _spot = null!, _width = null!, _height = null!, _rpm = null!;
 
@@ -50,6 +51,12 @@ internal sealed partial class WorldLightPanel
 
     Control BuildSettings()
     {
+        // A whole slider gesture is one undo step. Keyboard changes and toggle
+        // clicks can commit at once without waiting for a separate panel action.
+        _settings.AddHandler(PointerPressedEvent, (_, _) => _adjustingSettings = true,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        _settings.AddHandler(PointerReleasedEvent, (_, _) => EndAdjustment(), handledEventsToo: true);
+        _settings.AddHandler(PointerCaptureLostEvent, (_, _) => EndAdjustment(), handledEventsToo: true);
         var modes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         foreach (var mode in new[] { WorldLightMode.Off, WorldLightMode.Night, WorldLightMode.Always })
         {
@@ -216,6 +223,12 @@ internal sealed partial class WorldLightPanel
         EditSelection((lamp, _) => lamp with { Color = color });
     }
 
+    void EndAdjustment()
+    {
+        _adjustingSettings = false;
+        if (Pending) Commit();
+    }
+
     void EditSelection(Func<WorldLightLamp, WorldLightFixture, WorldLightLamp> change)
     {
         if (_binding || !_settings.IsEnabled || !_settings.IsVisible) return;
@@ -225,7 +238,8 @@ internal sealed partial class WorldLightPanel
             var next = change(lamp, Fixture(i)!);
             if (next != lamp) _drafts[i] = next;
         }
-        if (!_unplaced) _error.IsVisible = false;
+        if (_placementIndex == null) _error.IsVisible = false;
+        if (!_adjustingSettings && Pending) { Commit(); return; }
         Actions();
         PreviewScene();
     }

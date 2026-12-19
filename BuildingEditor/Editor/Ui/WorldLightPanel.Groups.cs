@@ -16,35 +16,51 @@ internal sealed partial class WorldLightPanel
         Name = "LampGroupName", FontSize = 12, Padding = new Thickness(6, 3), MinWidth = 0,
         MinHeight = 29, VerticalContentAlignment = VerticalAlignment.Center, Watermark = "Group name", MaxLength = 63,
     };
-    readonly Button _create = new() { Name = "LampNewGroup" };
-    readonly Button _join = new() { Name = "LampJoinGroup" };
+    readonly ComboBox _group = Choice("LampGroup");
     readonly TextBlock _summary = Heading("");
     Grid _nameRow = null!;
 
     Control BuildSelection()
     {
         _icons.Apply(_showBeams, "beams_move", "Aim", "Show beam handles and drag to aim");
-        _icons.Apply(_create, "group_new", "New", "Create a group from the selected lights");
-        _icons.Apply(_join, "group_add", "Join", "Add selected lights to an existing group");
         _showBeams.IsCheckedChanged += (_, _) => PreviewScene();
+        Avalonia.Automation.AutomationProperties.SetName(_group, "Add to group");
+        _group.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        _group.VerticalAlignment = VerticalAlignment.Center;
+        _group.SelectionChanged += (_, _) =>
+        {
+            if (_binding || _group.SelectedIndex < 0) return;
+            _nameRow.IsVisible = _group.SelectedIndex == _group.ItemCount - 1;
+            if (_nameRow.IsVisible)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (_nameRow.IsVisible) _groupName.Focus(); });
+                return;
+            }
+            if (_group.SelectedIndex > 0 && _group.SelectedItem is string name) SetGroup(_selected.ToArray(), name);
+        };
         Avalonia.Automation.AutomationProperties.SetName(_groupName, "Group name");
         ToolTip.SetTip(_groupName, "Up to 63 letters A–Z, digits or underscores");
-        var assign = EditorControls.Button("Create", () =>
+        void CreateGroup()
         {
             string name = (_groupName.Text ?? "").Trim().ToUpperInvariant();
             if (name.Length == 0) { Message("Enter a group name."); return; }
             if (_blocks.Any(b => b.Lamp.Group == name)) { Message("Choose a new name or join the existing group."); return; }
             SetGroup(_selected.ToArray(), name);
-        });
+        }
+        var assign = EditorControls.Button("Create", CreateGroup);
         assign.Name = "LampAssignGroup";
-        _nameRow = Row("*,Auto,Auto", _groupName, assign, EditorControls.Button("Cancel", () => _nameRow.IsVisible = false));
-        _create.Click += (_, _) =>
+        _nameRow = Row("*,Auto", _groupName, assign);
+        _groupName.KeyDown += (_, e) =>
         {
-            _nameRow.IsVisible = !_nameRow.IsVisible;
-            if (_nameRow.IsVisible) _groupName.Focus();
+            if (e.Key == Avalonia.Input.Key.Enter) CreateGroup();
+            else if (e.Key == Avalonia.Input.Key.Escape) _group.SelectedIndex = 0;
+            else return;
+            e.Handled = true;
         };
         _summary.TextTrimming = TextTrimming.CharacterEllipsis;
-        return EditorControls.Vertical(Scroll(_members, 213), Row("*,Auto,Auto,Auto", _summary, _create, _join, _showBeams), _nameRow);
+        var icons = Scroll(_members, 320);
+        icons.MinHeight = 178;
+        return EditorControls.Vertical(icons, Row("*,1.2*,Auto", _summary, _group, _showBeams), _nameRow);
     }
 
     void BindMembers()
@@ -55,15 +71,13 @@ internal sealed partial class WorldLightPanel
         int count = _blocks.Count + (Adding ? 1 : 0);
         var grouped = Enumerable.Range(0, count).GroupBy(i => Lamp(i).Group).ToArray();
         var cards = new WrapPanel();
-        var menu = new MenuFlyout();
+        var choices = new List<string> { "Add to group" };
         foreach (var group in grouped.Where(g => g.Key.Length > 0))
         {
-            var indices = group.ToArray();
-            cards.Children.Add(GroupCard(group.Key, indices));
-            var item = new MenuItem { Header = group.Key };
-            item.Click += (_, _) => SetGroup(_selected.ToArray(), group.Key);
-            menu.Items.Add(item);
+            cards.Children.Add(GroupCard(group.Key, group.ToArray()));
+            choices.Add(group.Key);
         }
+        choices.Add("Create new");
         if (cards.Children.Count > 0) _members.Children.Add(cards);
         int[] loose = grouped.FirstOrDefault(g => g.Key.Length == 0)?.ToArray() ?? [];
         int selected = loose.Count(_selected.Contains);
@@ -78,9 +92,9 @@ internal sealed partial class WorldLightPanel
             foreach (int i in loose) row.Children.Add(Member(i, false));
             _members.Children.Add(row);
         }
-        _join.Flyout = menu.Items.Count == 0 ? null : menu;
-        _create.IsEnabled = !Adding && selected > 0 && _selected.All(Editable);
-        _join.IsEnabled = _create.IsEnabled && _join.Flyout != null;
+        _group.ItemsSource = choices;
+        _group.SelectedIndex = _selected.Count > 0 && selected == 0 ? choices.IndexOf(Lamp(_selected[0]).Group) : 0;
+        _group.IsEnabled = _selected.Count > 0 && _selected.All(Editable);
         _showBeams.IsEnabled = _selected.Count > 0;
         _summary.Text = _selected.Count switch
         {
@@ -139,7 +153,7 @@ internal sealed partial class WorldLightPanel
         if (grouped && Editable(i))
         {
             var remove = new Button { Name = "LampUngroup" + i, HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top, IsEnabled = !Adding };
+                VerticalAlignment = VerticalAlignment.Top, IsEnabled = !Adding || i == _blocks.Count };
             _icons.Apply(remove, "cross", "×", $"Remove light #{i+1} from this group", 16);
             remove.Click += (_, _) => SetGroup([i], "");
             cell.Children.Add(remove);
@@ -149,7 +163,7 @@ internal sealed partial class WorldLightPanel
 
     void Select(IReadOnlyList<int> indices)
     {
-        if (!FinishEdits()) { BindMembers(); return; }
+        if (!FinishEdits()) { Bind(); return; }
         _selected.Clear();
         _selected.AddRange(indices);
         Bind();
@@ -157,9 +171,18 @@ internal sealed partial class WorldLightPanel
 
     void SetGroup(int[] indices, string name)
     {
-        if (!Writable || _session == null || _source != _session.Document || indices.Length == 0 || !FinishEdits()) return;
+        if (!Writable || _session == null || _source != _session.Document || indices.Length == 0) return;
         try
         {
+            if (_placementIndex is int pending && indices.Length == 1 && indices[0] == pending)
+            {
+                WorldLightBlocks.ValidateGroup(name);
+                _drafts[pending] = Lamp(pending) with { Group = name };
+                Bind();
+                _view.Focus();
+                return;
+            }
+            if (!FinishEdits()) return;
             var next = WorldLightBlocks.UpdateGroups(_source, indices, name);
             _selected.Clear();
             _selected.AddRange(indices);

@@ -13,7 +13,7 @@ internal static class WorldLightPreview
     };
 
     internal static string Serialize(WorldLightCatalogue catalogue, IEnumerable<WorldLightLamp> lamps, WorldLightEra era,
-        WorldLightEra? placed = null)
+        WorldLightEra? placed = null, Vector3? siteWithoutModel = null)
     {
         var fixtures = new List<object>();
         foreach (var lamp in lamps)
@@ -35,10 +35,11 @@ internal static class WorldLightPreview
             fixtures.Add(new
             {
                 id = "lamp_" + (fixtures.Count + 1).ToString(CultureInfo.InvariantCulture),
-                buildingId = "building",
+                // A new site can have a lamp before its first building mesh is imported.
+                buildingId = siteWithoutModel == null ? "building" : null,
                 model = variant.ModelPath,
                 material = variant.MaterialPath,
-                position = Coordinates(lamp.Position),
+                position = Coordinates(lamp.Position + siteWithoutModel.GetValueOrDefault()),
                 rotation = new { yaw = lamp.Rotation.X, pitch = lamp.Rotation.Y, roll = lamp.Rotation.Z },
                 parts,
                 lights = new[] { Light(fixture, variant, emitter, lamp, catalogue.Settings, era, placed ?? era) },

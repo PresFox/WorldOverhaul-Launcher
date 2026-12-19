@@ -23,7 +23,7 @@ internal sealed partial class WorldLightPanel : Grid
     readonly TextBlock _count = EditorControls.Caption("");
     readonly TextBlock _notice = EditorControls.Caption("");
     readonly TextBlock _error = EditorControls.Label("");
-    readonly Button _new, _remove, _apply, _revert;
+    readonly Button _new, _remove;
     readonly StackPanel _models = new() { Spacing = 4 };
     readonly Dictionary<string, Bitmap> _pictures = [];
     readonly List<int> _selected = [];
@@ -31,8 +31,9 @@ internal sealed partial class WorldLightPanel : Grid
     EditorSession? _session;
     BuildingDocument? _source;
     IReadOnlyList<WorldLightBlock> _blocks = [];
-    bool _binding, _unplaced;
-    public bool Pending => _drafts.Count > 0;
+    bool _binding, _committingSettings;
+    int? _placementIndex;
+    public bool Pending => _placementIndex == null && _drafts.Count > 0;
     bool PreviewActive => IsVisible && _session is { Mode: EditorMode.WorldOverhaul } session &&
         ReferenceEquals(_source, session.Document);
     bool Adding => _drafts.ContainsKey(_blocks.Count);
@@ -93,21 +94,12 @@ internal sealed partial class WorldLightPanel : Grid
         _mount = mount;
         _icons = icons;
         _view = viewport;
-        viewport.BeamTool = _beams = new WorldLightBeamTool(viewport, gameRoot, Aim, BeginPlacement, MovePlacement);
-        viewport.KeyDown += (_, e) =>
-        {
-            if (e.Key != Avalonia.Input.Key.Escape || _slide == null) return;
-            MovePlacement(null, true);
-            e.Handled = true;
-        };
+        viewport.BeamTool = _beams = new WorldLightBeamTool(viewport, gameRoot, Aim, BeginPlacement, MovePlacement, HoverPlacement);
+        viewport.FrameRendered += RefreshPlacement;
         _new = EditorControls.DarkButton("+ Add light", () => ChooseModel(null));
         _remove = EditorControls.DangerButton("Remove light", Remove);
-        _apply = EditorControls.PrimaryButton("Apply", () => Commit());
-        _revert = EditorControls.Button("Reset", Revert);
         _new.Name = "LampNew";
         _remove.Name = "LampRemove";
-        _apply.Name = "LampApply";
-        _revert.Name = "LampReset";
         _remove.HorizontalAlignment = _new.HorizontalAlignment = HorizontalAlignment.Stretch;
         _remove.HorizontalContentAlignment = _new.HorizontalContentAlignment = HorizontalAlignment.Center;
         _error.Name = "LampError";
@@ -129,7 +121,7 @@ internal sealed partial class WorldLightPanel : Grid
             Scroll(_models, 210), BuildSettings(), Named("Placed in", _placed));
         var scroll = Scroll(body, double.PositiveInfinity);
         scroll.Margin = new Thickness(0, 7);
-        var footer = EditorControls.Vertical(_error, Row("Auto,Auto,*,Auto,Auto", day, night, new Border(), _revert, _apply));
+        var footer = EditorControls.Vertical(_error, Row("*,*", day, night));
         RowDefinitions = new RowDefinitions("Auto,*,Auto");
         SetRow(scroll, 1);
         SetRow(footer, 2);
@@ -179,7 +171,7 @@ internal sealed partial class WorldLightPanel : Grid
         _blocks = [];
         _selected.Clear();
         _drafts.Clear();
-        _unplaced = false;
+        _placementIndex = null;
         // A simulated placement year belongs to this preview, never to the next building.
         _binding = true;
         _placed.SelectedIndex = 0;
@@ -219,20 +211,29 @@ internal sealed partial class WorldLightPanel : Grid
         IsEnabled = true;
         _blocks = WorldLightBlocks.Read(_source);
         ResetDraft();
+        if (_committingSettings)
+        {
+            // Rebuilding the sliders would lose focus and the chosen hue at zero saturation.
+            Actions();
+            PreviewScene();
+            return;
+        }
         Bind();
     }
 
     void ResetDraft()
     {
+        _adjustingSettings = false;
         _drafts.Clear();
-        _slide = null;
-        _unplaced = false;
+        EndSlide();
+        _placementIndex = null;
         _selected.RemoveAll(i => i >= _blocks.Count);
         if (_selected.Count == 0 && _blocks.Count > 0) _selected.Add(0);
     }
 
     void Bind()
     {
+        EndSlide();
         _binding = true;
         try
         {
@@ -250,14 +251,10 @@ internal sealed partial class WorldLightPanel : Grid
 
     void Actions()
     {
-        _new.IsEnabled = Writable && !Adding && _blocks.Count < WorldLightBlocks.MaximumLamps &&
+        _new.IsEnabled = Writable && _blocks.Count < WorldLightBlocks.MaximumLamps &&
             _blocks.All(b => b.CanEdit) && _catalogue.Fixtures.Count > 0;
-        _remove.IsEnabled = Writable && !Adding && _selected.Count > 0 && _selected.All(i => _blocks[i].CanEdit);
+        _remove.IsEnabled = Writable && _selected.Count > 0 && (Adding || _selected.All(i => _blocks[i].CanEdit));
         _remove.Content = _selected.Count > 1 ? $"Remove {_selected.Count} lights" : "Remove light";
-        _revert.IsVisible = Pending;
-        _revert.Content = Adding ? "Cancel" : "Reset";
-        _apply.IsVisible = Writable;
-        _apply.IsEnabled = Pending && !_unplaced;
         _changed();
     }
 
@@ -278,7 +275,7 @@ internal sealed partial class WorldLightPanel : Grid
         _notice.Text = string.Join("\n", notices.Distinct());
         _notice.IsVisible = notices.Count > 0;
         ToolTip.SetTip(_notice, string.Join("\n", notices.Concat(_catalogue.Warnings.Skip(1))));
-        if (_unplaced) Message("Click the building or drag the preview onto it.", false);
+        if (_placementIndex != null) Message(PlacementHint, false);
     }
 
     void Message(string text, bool error = true)
@@ -299,6 +296,7 @@ internal sealed partial class WorldLightPanel : Grid
         if (fixture == null || snapshot != _source || !PreviewActive) return;
         if (index is int target) ChangeModel(target, fixture);
         else BeginNew(fixture);
+        if (_placementIndex != null) _view.Focus();
     }
 
     void BeginNew(WorldLightFixture fixture)
@@ -307,7 +305,7 @@ internal sealed partial class WorldLightPanel : Grid
         int i = _blocks.Count;
         _selected.Clear();
         _selected.Add(i);
-        _unplaced = true;
+        _placementIndex = i;
         _drafts[i] = new(fixture.Id, Vector3.Zero, Math.Min(1000, _catalogue.Settings.MaximumStrength(fixture.Size, Placed)));
         Bind();
     }
@@ -319,13 +317,21 @@ internal sealed partial class WorldLightPanel : Grid
         var rotation = Fixture(i) is { } previous ?
             WorldLightMountPlacement.ChangeSurface(lamp.Rotation, previous.Surface, fixture.Surface) : lamp.Rotation;
         _drafts[i] = lamp with { Fixture = fixture.Id, Rotation = rotation, Angle = null, Turn = default, TurnsPerMinute = 0 };
+        if (_placementIndex == null && WorldLightMountPlacement.Fits(_view, fixture, Era, lamp.Position, rotation, out _))
+        {
+            Commit();
+            return;
+        }
+        // A replacement with a different footprint needs its own supported contact.
+        _placementIndex = i;
+        _selected.Clear();
+        _selected.Add(i);
         Bind();
-        if (!_unplaced && !WorldLightMountPlacement.Fits(_view, fixture, Era, lamp.Position, rotation, out var error))
-            Message(error + " Drag the preview to reposition it.");
     }
 
     void ReleasePictures()
     {
+        EndSlide();
         _models.Children.Clear();
         foreach (var picture in _pictures.Values) picture.Dispose();
         _pictures.Clear();
@@ -387,13 +393,13 @@ internal sealed partial class WorldLightPanel : Grid
     public bool FinishEdits()
     {
         _beams.Cancel();
+        if (_placementIndex != null) Revert();
         return !Pending || Commit();
     }
 
     bool Commit()
     {
         if (!Pending || !Writable || _session == null || _source != _session.Document) return false;
-        if (_unplaced) { Message("Place the light on the building first, or cancel."); return false; }
         try
         {
             foreach (var (i, lamp) in _drafts)
@@ -404,9 +410,14 @@ internal sealed partial class WorldLightPanel : Grid
                 if (!WorldLightMountPlacement.Fits(_view, fixture, Era, lamp.Position, lamp.Rotation, out var error))
                     throw new InvalidOperationException($"Light {i + 1} · {error}");
             }
-            var next = Adding ? WorldLightBlocks.Add(_source, _drafts[_blocks.Count]) : WorldLightBlocks.UpdateMany(_source, _drafts);
+            var next = WorldLightBlocks.UpdateMany(_source, _drafts);
             if (ReferenceEquals(next, _source)) Revert();
-            else _session.Apply(next, Adding ? "Add WorldLight lamp" : "Edit WorldLight selection");
+            else
+            {
+                _committingSettings = _drafts.All(pair => pair.Value.Fixture == _blocks[pair.Key].Lamp.Fixture);
+                try { _session.Apply(next, "Edit WorldLight selection"); }
+                finally { _committingSettings = false; }
+            }
             return true;
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
@@ -418,7 +429,9 @@ internal sealed partial class WorldLightPanel : Grid
 
     void Remove()
     {
-        if (!_remove.IsEnabled || _session == null || _source != _session.Document || !FinishEdits()) return;
+        if (!_remove.IsEnabled || _session == null || _source != _session.Document) return;
+        if (Adding) { Revert(); return; }
+        if (!FinishEdits()) return;
         var next = WorldLightBlocks.DeleteMany(_source, _selected);
         int first = _selected.Min();
         _selected.Clear();

@@ -891,6 +891,7 @@ public sealed partial class EditorWindow : Window
         if (e.Key == Key.Escape && !e.Handled)
         {
             e.Handled = true;
+            if (_workspaceMode == WorkspaceMode.WorldLight && _lights?.CancelPlacement() == true) return;
             ShowStartActions();
             return;
         }

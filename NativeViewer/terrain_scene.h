@@ -55,6 +55,7 @@ struct WaterState {
     float level{0};
 };
 struct SceneVector { float x{},y{},z{}; };
+struct BuildingTerrainHit { SceneVector position,normal; };
 struct ParticleDepth {
     void* texture{};
     std::uint32_t width{}, height{};
@@ -185,6 +186,9 @@ public:
     void set_bridge_asset_terrain(BridgeAssetTerrain site);
     std::optional<RailBridgeTerrain> rail_bridge_terrain() const noexcept;
     void set_rail_bridge_terrain(std::optional<RailBridgeTerrain> site);
+    // World-space ray starting on the displayed frame's near plane. A positive
+    // horizontal radius in metres also checks the support around the contact.
+    std::optional<BuildingTerrainHit> pick_building_terrain(SceneVector origin,SceneVector direction,float radius=0.f) const;
     bool dig_terrain(float screen_x,float screen_y,float radius,float depth);
     bool reset_terrain_edits();
     WaterState water() const noexcept;

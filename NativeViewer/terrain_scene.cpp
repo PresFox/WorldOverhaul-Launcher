@@ -811,12 +811,12 @@ struct TerrainScene::Impl {
         auto it=terrain_edits.find(site);
         return it==terrain_edits.end()||it->second.empty()?nullptr:&it->second;
     }
-    std::optional<Vec3> terrain_hit(Vec3 start,Vec3 end) {
+    std::optional<Vec3> terrain_hit(Vec3 start,Vec3 end,bool nearest=false) {
         if(!host||!terrain_initialized||!environment.terrain||underground_enabled)return std::nullopt;
         Vec3 hit{};
         const auto cast=fn<bool(*)(void*,const Vec3*,const Vec3*,Vec3*,bool,bool,float)>(
             "?CollisionRay@C3D_TERRAIN@@QEAA_NVC3DVECTOR3@@0PEAV2@_N2M@Z");
-        if(cast(terrain,&start,&end,&hit,false,false,0)&&finite(hit))return hit;
+        if(cast(terrain,&start,&end,&hit,nearest,false,0)&&finite(hit))return hit;
         return std::nullopt;
     }
     // 2 km at just under 2 metres per mask texel. Derive all material weights
@@ -1211,6 +1211,57 @@ void TerrainScene::set_rail_bridge_terrain(std::optional<RailBridgeTerrain> site
         }
     }
     s.rail_bridge_site=site;
+}
+std::optional<BuildingTerrainHit> TerrainScene::pick_building_terrain(SceneVector origin,SceneVector direction,float radius) const {
+    auto& s=*impl_;
+    const float half=terrain_extent()*.5f;
+    const float squared=dot(direction,direction);
+    if(!is_building_terrain(s.preset)||!finite(origin)||!finite(direction)||std::abs(squared-1.f)>.001f||
+       !(radius>=0.f&&radius<=half))return std::nullopt;
+    // The editor sends the ray from the presented frame. Neither the current
+    // camera nor any building, fixture or overlay should affect this query.
+    direction=mul(direction,1.f/std::sqrt(squared));
+    const auto hit=s.terrain_hit(origin,add(origin,mul(direction,s.far_clip())),true);
+    if(!hit)return std::nullopt;
+    const float distance=dot(sub(*hit,origin),direction);
+    const float base=terrain_preset_base(s.preset),top=base+terrain_preset_scale(s.preset);
+    const auto dry=[&](Vec3 p){
+        return p.y>=base&&p.y<=top&&(!s.water_state.enabled||p.y>s.water_state.level);
+    };
+    const float step=radius>0.f?std::max(radius,.001f):.05f;
+    if(!(distance>0.f&&distance<=s.far_clip())||!dry(*hit)||
+       std::max(std::abs(hit->x),std::abs(hit->z))+step>half)return std::nullopt;
+
+    // CollisionTerrainHeightOverPoint interpolates across a cell. Cast directly
+    // onto C3D's triangles instead, including the live brush edits. The eight
+    // evenly spaced offsets give a least-squares plane through the centre.
+    constexpr float d=.70710678f;
+    constexpr std::array<Vec3,8> rim{{{1,0,0},{d,0,d},{0,0,1},{-d,0,d},
+                                      {-1,0,0},{-d,0,-d},{0,0,-1},{d,0,-d}}};
+    std::array<Vec3,8> contacts;
+    Vec3 slope{};
+    for(std::size_t i=0;i<rim.size();++i) {
+        const auto p=add(*hit,mul(rim[i],step));
+        auto sample=s.terrain_hit({p.x,top+1.f,p.z},{p.x,base-1.f,p.z});
+        if(!sample) {
+            // Both native half-cell tests exclude their shared diagonal.
+            // Shift the probe 0.25 mm towards the map centre to cross the seam.
+            const float x=p.x+(p.x>0.f?-.00025f:.00025f);
+            sample=s.terrain_hit({x,top+1.f,p.z},{x,base-1.f,p.z});
+        }
+        if(!sample||!dry(*sample))return std::nullopt;
+        contacts[i]=sub(*sample,*hit);
+        slope=add(slope,mul(rim[i],contacts[i].y));
+    }
+    Vec3 normal{-slope.x,4.f*step,-slope.z};
+    normal=mul(normal,1.f/std::sqrt(dot(normal,normal)));
+    if(!finite(normal)||dot(direction,normal)>=0.f)return std::nullopt;
+    // Allow slopes, but reject a base that would float or cut into a ridge
+    // by more than one centimetre, measured perpendicular to its plane.
+    if(radius>0.f)
+        for(const auto offset:contacts)
+            if(std::abs(dot(normal,offset))>.01f)return std::nullopt;
+    return BuildingTerrainHit{*hit,normal};
 }
 bool TerrainScene::dig_terrain(float screen_x,float screen_y,float radius,float depth) {
     auto& s=*impl_;

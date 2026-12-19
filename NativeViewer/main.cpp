@@ -2646,6 +2646,20 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 }
                 else if(command=="clearSurfaceLayers"){scene.set_rail_bridge_terrain({});roads->clear();clear_edit_targets();++road_scene_revision;forget_network();rail_loaded=false;bridge_loaded=false;road_surface_bounds.reset();clear_scene_zoom_limits();}
                 else if(command=="clearModel"){scene.clear_vehicle_motion();scene.clear_model();controller.clear_model();if(surface_preview_active()||asset_preview_revision==road_scene_revision)++road_scene_revision;}
+                else if(command=="pickBuildingTerrain"){
+                    const auto hit=scene.pick_building_terrain(
+                        {number(request,"x"),number(request,"y"),number(request,"z")},
+                        {number(request,"dx"),number(request,"dy"),number(request,"dz")},number(request,"radius",true));
+                    response.set("hit",Json::Bool(hit.has_value()));
+                    if(hit){
+                        response.set("x",Json::Number(hit->position.x));
+                        response.set("y",Json::Number(hit->position.y));
+                        response.set("z",Json::Number(hit->position.z));
+                        response.set("nx",Json::Number(hit->normal.x));
+                        response.set("ny",Json::Number(hit->normal.y));
+                        response.set("nz",Json::Number(hit->normal.z));
+                    }
+                }
                 else if(command=="getTerrainHeight"){
                     const float x=number(request,"x"),z=number(request,"z");
                     if(!std::isfinite(x)||!std::isfinite(z)||std::max(std::abs(x),std::abs(z))>scene.terrain_extent()*.5f)
@@ -2879,6 +2893,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             for(auto name:{"setSceneCamera","startSceneAudio","finishSceneAudio","startRecording","stopRecording","setAudioZoom"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setFrameStream"));
             capabilities.push(Json::String("digTerrain"));
+            capabilities.push(Json::String("pickBuildingTerrain"));
             capabilities.push(Json::String("getTerrainHeight"));
             capabilities.push(Json::String("resetTerrainEdits"));
             capabilities.push(Json::String("setBridgeAssetPreview"));

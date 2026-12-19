@@ -1,5 +1,13 @@
 # NativeViewer status
 
+## Terrain contact for building lights (19 December 2026)
+
+`pickBuildingTerrain` uses C3D terrain collisions to find a dry contact
+and the slope beneath a fixture. The editor sends the ray for the displayed
+frame. The eight rim samples can miss a gap between them. Built RelWithDebInfo
+and installed in gameDev with the Building Editor. No tests or live terrain
+walkthrough were run.
+
 ## Single shots for agents (19 December 2026)
 
 [NativeViewer stills](../native-viewer-stills.md) documents the existing

@@ -436,7 +436,7 @@ public static class WorldLightBlocks
         ValidateGroup(lamp.Group);
     }
 
-    static void ValidateGroup(string group)
+    internal static void ValidateGroup(string group)
     {
         if (group != "" && !IsName(group))
             throw new ArgumentException("Group names can have up to 63 letters, digits or underscores.", nameof(group));

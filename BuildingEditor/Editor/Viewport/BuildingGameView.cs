@@ -63,6 +63,25 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
         return ViewportCamera.GamePickRay(localEye, uv, (float)frame.Pixels.Width / frame.Pixels.Height);
     }
 
+    // Send the displayed ray, not a screen coordinate. The native camera may already
+    // be rendering the next frame when the request reaches it.
+    internal async Task<(Vector3 Point, Vector3 Normal)?> PickGroundAsync(Ray ray, float radius, CancellationToken token)
+    {
+        if (client == null || disposed || failed || presented is not { Overview: false, Underground: false } frame ||
+            frame.Site != CurrentSite || frame.Terrain != nativeTerrain || overview != null) return null;
+        var origin = frame.Site.Origin;
+        var start = ray.Origin + origin;
+        var direction = ray.Direction;
+        var reply = await client.SendAsync("pickBuildingTerrain", new
+        {
+            x = start.X, y = start.Y, z = start.Z, dx = direction.X, dy = direction.Y, dz = direction.Z, radius
+        }, token);
+        if (!reply.GetProperty("hit").GetBoolean() || disposed || frame.Site != CurrentSite ||
+            frame.Terrain != nativeTerrain || overview != null) return null;
+        float Read(string key) => reply.GetProperty(key).GetSingle();
+        return (new Vector3(Read("x"), Read("y"), Read("z")) - origin, new Vector3(Read("nx"), Read("ny"), Read("nz")));
+    }
+
     public void ShowSiteMap(NativeViewerTerrainPreset? preset)
     {
         viewport.CancelTerrainStroke();

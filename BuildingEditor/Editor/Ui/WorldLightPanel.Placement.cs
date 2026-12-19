@@ -8,15 +8,22 @@ namespace WorldOverhaul.BuildingEditor.Ui;
 
 internal sealed partial class WorldLightPanel
 {
+    const string PlacementHint = "Click a building surface or dry ground to place. Esc puts the light away.";
+
     sealed record MountDrag(int Index, WorldLightFixture Fixture, Point? Press, Point Offset)
     {
         public WorldLightLamp? Proposed { get; set; }
+        public CancellationTokenSource? Query;
+        public bool Hovering, Released;
+        public Point? Pointer;
+        public Ray Ray;
+        public float Cut;
     }
     MountDrag? _slide;
 
     void EnableFixtureDrag(Image preview, int i)
     {
-        ToolTip.SetTip(preview, "Drag onto the building. Drag the numbered marker to move the light.");
+        ToolTip.SetTip(preview, "Drag onto the building or ground. Drag the numbered marker to move the light.");
         preview.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(preview).Properties.IsLeftButtonPressed || !StartSlide(i, null, default)) return;
@@ -35,15 +42,65 @@ internal sealed partial class WorldLightPanel
             e.Pointer.Capture(null);
             e.Handled = true;
         };
-        preview.PointerCaptureLost += (_, _) => MovePlacement(null, true);
+        preview.PointerCaptureLost += (_, _) =>
+        {
+            if (_slide is { Released: false, Hovering: false }) MovePlacement(null, true);
+        };
+    }
+
+    bool CanPlace => PreviewActive && _view.PickModelOnly && !_view.ShowUnderground &&
+        !_view.Wireframe && !_view.ViewingRoutingGraph;
+
+    void EndSlide()
+    {
+        var previous = _slide;
+        _slide = null;
+        previous?.Query?.Cancel();
+        _beams.PlacementCursor(null);
+    }
+
+    internal bool CancelPlacement()
+    {
+        if (_placementIndex != null) { Revert(); return true; }
+        if (_slide == null) return false;
+        EndSlide();
+        PreviewScene();
+        return true;
+    }
+
+    void HoverPlacement(Point? at)
+    {
+        if (_placementIndex is not int i || _slide is { Hovering: false }) return;
+        if (at == null || !CanPlace)
+        {
+            if (_slide == null) return;
+            EndSlide();
+            Message(PlacementHint, false);
+            PreviewScene();
+            return;
+        }
+        if (_slide == null && !StartSlide(i, null, default)) return;
+        _slide!.Hovering = true;
+        MovePlacement(at, false);
+    }
+
+    void RefreshPlacement()
+    {
+        // A wheel zoom or keyboard move can change the surface under a stationary mouse.
+        // Ignore frames caused only by updating the lamp itself.
+        if (_slide is not { Hovering: true, Pointer: { } at } slide) return;
+        if (!CanPlace || slide.Cut != _view.CutHeight || slide.Ray != _view.PickRay(at))
+            HoverPlacement(at);
     }
 
     bool BeginPlacement(Point at)
     {
         if (!PreviewActive) return false;
-        if (_unplaced)
+        if (_slide is { Released: true }) return true;
+        if (_placementIndex is int index)
         {
-            if (StartSlide(_blocks.Count, null, default)) MovePlacement(at, false);
+            if (StartSlide(index, null, default)) MovePlacement(at, false);
+            else Message("Switch to the solid above-ground view to place lights.");
             return true;
         }
         foreach (int i in _selected)
@@ -57,83 +114,129 @@ internal sealed partial class WorldLightPanel
 
     bool StartSlide(int i, Point? press, Point offset)
     {
-        if (!PreviewActive || !Editable(i) || Fixture(i) is not { } fixture || _view.ShowUnderground ||
-            _view.Wireframe || _view.ViewingRoutingGraph) return false;
+        if (!CanPlace || !Editable(i) || Fixture(i) is not { } fixture) return false;
+        EndSlide();
         _slide = new(i, fixture, press, offset);
         return true;
     }
 
     // Only a supported release can change history. Invalid drops leave all prior drafts intact.
-    void MovePlacement(Point? at, bool finish)
+    async void MovePlacement(Point? at, bool finish)
     {
-        if (!PreviewActive || _slide is not { } slide) return;
+        if (!PreviewActive || _slide is not { Released: false } slide) return;
+        slide.Query?.Cancel();
+        slide.Released = finish;
         if (slide.Proposed == null && slide.Press is { } press && at is { } cursor)
         {
             var delta = cursor - press;
             if (delta.X * delta.X + delta.Y * delta.Y <= 16)
             {
-                if (finish) _slide = null;
+                if (finish) EndSlide();
                 return;
             }
         }
-        string error = "";
         var point = at.GetValueOrDefault() + slide.Offset;
-        bool inside = at != null && new Rect(_view.Bounds.Size).Contains(point);
+        bool inside = CanPlace && at != null && new Rect(_view.Bounds.Size).Contains(point);
         int i = slide.Index;
         var lamp = Lamp(i);
-        if (inside && WorldLightMountPlacement.TryPlace(_view, point, slide.Fixture, Era, lamp.Rotation,
-            out var position, out var rotation, out error))
+        var position = Vector3.Zero;
+        var rotation = lamp.Rotation;
+        string error = "";
+        bool missedBuilding = false;
+        slide.Pointer = at;
+        slide.Cut = _view.CutHeight;
+        slide.Ray = _view.PickRay(point);
+        bool supported = inside && WorldLightMountPlacement.TryPlace(_view, point, slide.Fixture, Era, lamp.Rotation,
+            out position, out rotation, out error, out missedBuilding);
+
+        void CursorAt(bool? valid)
         {
+            if (_placementIndex != i || !inside) _beams.PlacementCursor(null);
+            else _beams.PlacementCursor(point, Picture(slide.Fixture.GetVariant(Era)?.PreviewPath), valid);
+        }
+
+        // A hit on an edge or a face too small for the base blocks the ray. Never
+        // put the light on the ground behind the surface the user pointed at.
+        if (missedBuilding)
+        {
+            CursorAt(null);
+            using var query = new CancellationTokenSource();
+            slide.Query = query;
+            try
+            {
+                var mount = await WorldLightMountPlacement.GroundMountAsync(_view, slide.Ray, slide.Fixture,
+                    Era, lamp.Rotation, query.Token);
+                if (query.IsCancellationRequested || !ReferenceEquals(slide, _slide)) return;
+                if (mount is { } ground && CanPlace)
+                {
+                    (position, rotation) = ground;
+                    supported = true;
+                }
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+            {
+                if (query.IsCancellationRequested || !ReferenceEquals(slide, _slide)) return;
+                error = "Cannot check the ground. " + ex.Message;
+            }
+            finally { if (slide.Query == query) slide.Query = null; }
+        }
+
+        if (supported)
+        {
+            CursorAt(true);
             _error.IsVisible = false;
             if (finish)
             {
                 var snapped = new Vector3(MathF.Round(position.X, 3), MathF.Round(position.Y, 3), MathF.Round(position.Z, 3));
-                if (WorldLightMountPlacement.Fits(_view, slide.Fixture, Era, snapped, rotation, out _)) position = snapped;
+                if (missedBuilding || WorldLightMountPlacement.Fits(_view, slide.Fixture, Era, snapped, rotation, out _))
+                    position = snapped;
             }
-            // Match the INI writer's canonical zero, including on faces rounded to ground level.
             static float Zero(float value) => value == 0 ? 0 : value;
             static Vector3 Pose(Vector3 v) => new(Zero(v.X), Zero(v.Y), Zero(v.Z));
             var moved = lamp with { Position = Pose(position), Rotation = Pose(rotation) };
-            if (!finish) { slide.Proposed = moved; PreviewScene(); return; }
-            _slide = null;
-            _unplaced = false;
-            if (Pending)
+            if (!finish)
             {
-                _drafts[i] = moved;
-                Actions();
-                PreviewScene();
+                if (slide.Proposed != moved) { slide.Proposed = moved; PreviewScene(); }
                 return;
             }
+            EndSlide();
             try
             {
                 if (_session != null && _source == _session.Document)
                 {
-                    var next = WorldLightBlocks.Update(_source, _blocks[i], moved);
-                    if (!ReferenceEquals(next, _source)) { _session.Apply(next, "Move WorldLight fixture"); return; }
+                    bool add = i == _blocks.Count;
+                    var next = add ? WorldLightBlocks.Add(_source, moved) : WorldLightBlocks.Update(_source, _blocks[i], moved);
+                    if (!ReferenceEquals(next, _source))
+                    {
+                        _session.Apply(next, add ? "Add WorldLight lamp" : "Move WorldLight fixture");
+                        return;
+                    }
                 }
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { error = ex.Message; }
         }
-        if (finish)
-        {
-            _slide = null;
-            _error.IsVisible = false;
-            if (_unplaced) Message("Click the building or drag the preview onto it.", false);
-            PreviewScene();
-        }
+        else CursorAt(false);
+
+        bool restore = slide.Proposed != null;
+        slide.Proposed = null;
+        if (finish) EndSlide();
+        if (restore || finish) PreviewScene();
         if (error.Length > 0) Message(error);
+        else if (_placementIndex != null) Message(PlacementHint, false);
+        else _error.IsVisible = false;
     }
 
     WorldLightLamp? Displayed(int i)
     {
         if (_slide is { Proposed: { } proposal } && _slide.Index == i) return proposal;
-        if (i == _blocks.Count ? _unplaced : !_blocks[i].HasRequiredFields || !_blocks[i].CanEdit) return null;
+        if (_placementIndex == i || !_blocks[i].HasRequiredFields || !_blocks[i].CanEdit) return null;
         return Lamp(i);
     }
 
     void ClearPreview()
     {
-        _slide = null;
+        EndSlide();
         _beams.Cancel();
         _beams.Show([], new HashSet<int>(), false, false);
         _mount([]);
@@ -146,7 +249,7 @@ internal sealed partial class WorldLightPanel
         if (!PreviewActive) { ClearPreview(); return; }
         var markers = new List<(int, Vector3)>();
         foreach (int i in _selected)
-            if (Displayed(i) is { } lamp) markers.Add((i + 1, lamp.Position));
+            if (_placementIndex != i && Displayed(i) is { } lamp) markers.Add((i + 1, lamp.Position));
         _mount(markers);
     }
 
@@ -169,13 +272,15 @@ internal sealed partial class WorldLightPanel
             beams.Add(beam);
             if ((i == _blocks.Count || !_blocks[i].HasColor) && lamp.Color == WorldLightColor.White) uncolored.Add(i);
         }
-        _beams.Show(beams, uncolored, Writable && !_unplaced, turns != null);
-        _view.SetLampPreview(lamps.Count == 0 ? null : WorldLightPreview.Serialize(_catalogue, lamps, Era, Placed));
+        _beams.Show(beams, uncolored, Writable && _placementIndex == null, turns != null);
+        Vector3? siteWithoutModel = _view.Scene is { Meshes.Count: 0 } ? _view.GameRenderer?.CurrentSite.Origin : null;
+        _view.SetLampPreview(lamps.Count == 0 ? null :
+            WorldLightPreview.Serialize(_catalogue, lamps, Era, Placed, siteWithoutModel));
     }
 
     void Aim(IReadOnlyDictionary<int, Vector2> turns, bool commit)
     {
-        if (!PreviewActive || !Writable || _session == null || _source != _session.Document || _unplaced) return;
+        if (!PreviewActive || !Writable || _session == null || _source != _session.Document || _placementIndex != null) return;
         if (!commit) { PreviewScene(turns); return; }
         if (Pending)
         {

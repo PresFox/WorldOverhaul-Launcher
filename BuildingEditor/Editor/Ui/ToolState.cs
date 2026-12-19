@@ -188,6 +188,7 @@ public sealed partial class ToolState : IViewportInputHandler
 
     public void ArmAssembly(string typeKey)
     {
+        if (!CanEditSurfaces) return;
         LeaveRoadTool();
         _tool = ToolKind.PlaceAssembly;
         _armedKey = typeKey;
@@ -257,6 +258,9 @@ public sealed partial class ToolState : IViewportInputHandler
     // Keep the text/outline selection, but never let the wheel or Delete act on a hidden guide.
     void RefreshVisibility()
     {
+        if (!CanEditSurfaces && (_tool == ToolKind.PlaceAssembly ||
+            IsSurfaceGuide(_armedName) || IsSurfaceSelection(_drag?.Selection)))
+            CancelTool();
         var selected = _session.Selected;
         _selection = selected != null ? ResolveSelection(selected.Line) : null;
         Rebuild();
@@ -264,6 +268,7 @@ public sealed partial class ToolState : IViewportInputHandler
 
     public void Select(SpatialSelection? selection)
     {
+        if (!CanEditSurfaces && IsSurfaceSelection(selection)) return;
         _selection = selection;
         var dir = selection != null ? _session.Document.At(selection.DirectiveLine) : null;
         bool same = ReferenceEquals(_session.Selected, dir);
@@ -287,8 +292,9 @@ public sealed partial class ToolState : IViewportInputHandler
             foreach (var r in _roads) if (r.Line == line) return new RoadSelection(r, null);
         foreach (var m in _markers) if (m.Line == line && MarkerVisible(m)) return new MarkerSelection(m, null);
         foreach (var c in _connections) if (c.DirectiveLine == line && ConnectionVisible(c)) return new ConnectionSelection(c);
-        foreach (var a in _assemblies)
-            if (a.DirectiveLine == line || a.SecondDirectiveLine == line) return new AssemblySelection(a, null);
+        if (CanEditSurfaces)
+            foreach (var a in _assemblies)
+                if (a.DirectiveLine == line || a.SecondDirectiveLine == line) return new AssemblySelection(a, null);
         return null;
     }
 
@@ -306,9 +312,20 @@ public sealed partial class ToolState : IViewportInputHandler
     readonly HashSet<string> _missingIcons = new();
     readonly HashSet<string> _missingBays = new();
 
+    // Paved strips and squares remain part of the site. Their handles and the worker
+    // and footprint guides are editing aids for the Connections workspace only.
+    bool CanEditSurfaces => _workspace == WorkspaceMode.Connections && !UndergroundView;
+
+    static bool IsSurfaceGuide(string? token) => token is "$CONNECTIONS_SPACE" or "$WORKER_RENDERING_AREA"
+        or "$WORKER_RENDERING_LINE" or "$WORKER_RENDERING_LINE_NEW";
+
+    static bool IsSurfaceSelection(SpatialSelection? selection) =>
+        selection is AssemblySelection || selection is MarkerSelection m && IsSurfaceGuide(m.Marker.UpperName);
+
     // Entry and detour points are filed under connections in the schema but belong to vehicle routes.
     bool MarkerInWorkspace(TokenSpec spec, string style)
     {
+        if (IsSurfaceGuide(spec.Token)) return CanEditSurfaces;
         if (spec.Category == "stations" || style is "station" or "entry" or "detour")
             return _workspace == WorkspaceMode.Routing;
         return spec.Category != "connections" || _workspace == WorkspaceMode.Connections;
@@ -338,7 +355,7 @@ public sealed partial class ToolState : IViewportInputHandler
         {
             foreach (var asm in _assemblies)
             {
-                bool selected = _selection is AssemblySelection a && a.Assembly.Id == asm.Id;
+                bool selected = CanEditSurfaces && _selection is AssemblySelection a && a.Assembly.Id == asm.Id;
                 var color = asm.Color;
                 if (selected)
                     color = new Vector4(MathF.Min(1f, color.X + 0.28f), MathF.Min(1f, color.Y + 0.28f),
@@ -973,6 +990,7 @@ public sealed partial class ToolState : IViewportInputHandler
             if (QuadHit(DecalQuad(c.Front, c.Back, ConnectionModel.DecalSize(c)), logical)) return new ConnectionSelection(c);
 
         // Assemblies: handles of the selected one, then bodies.
+        if (!CanEditSurfaces) return null;
         if (_selection is AssemblySelection sel)
         {
             var selectedAsm = _assemblies.FirstOrDefault(a => a.Id == sel.Assembly.Id);
@@ -1307,6 +1325,7 @@ public sealed partial class ToolState : IViewportInputHandler
     {
         var current = _markers.FirstOrDefault(m => m.Line == marker.Line);
         if (current == null || index < 0 || index >= current.Points.Count) return;
+        if (!CanEditSurfaces && IsSurfaceGuide(current.UpperName)) return;
         var points = current.Points.ToArray();
         points[index] = point;
         var doc = MarkerModel.ApplyPoints(_session.Document, current, points);
@@ -1328,6 +1347,7 @@ public sealed partial class ToolState : IViewportInputHandler
     /// <summary>Writes an assembly's A/B and height lines (Inspector edit).</summary>
     public void SetAssembly(Assembly assembly, Vector2 p1, Vector2 p2, float height)
     {
+        if (!CanEditSurfaces) return;
         var current = _assemblies.FirstOrDefault(a => a.Id == assembly.Id);
         if (current == null) return;
         var doc = AssemblyModel.Write(_session.Document, current, p1, p2, height);

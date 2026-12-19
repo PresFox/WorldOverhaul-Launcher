@@ -1,5 +1,18 @@
 # Building Editor status
 
+## Direct WorldLight placement and group selection (2026-12-19)
+
+The fixture follows the pointer over the building or dry terrain. Click to
+place it immediately. Placement and panel edits use the editor undo history.
+The enlarged light list has one group dropdown for assigning, moving and
+creating groups. Secondary road and ground texture selection, worker guides
+and footprint guides now belong to Connections.
+
+Published Debug, installed with the updated NativeViewer in gameDev and
+reopened the standalone Building Editor. Skipped tests and visual walkthrough
+for rapid iteration. Earlier UI checks still reference the old Apply and
+group buttons.
+
 ## Terrain and frosted viewer controls (2026-12-19)
 
 Terrain in the bottom dock opens the map, building site and digging

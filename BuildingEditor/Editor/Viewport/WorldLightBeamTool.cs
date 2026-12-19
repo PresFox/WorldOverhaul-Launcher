@@ -14,6 +14,14 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     readonly Action<IReadOnlyDictionary<int, Vector2>, bool> _update;
     readonly Func<Point, bool> _beginPlacement;
     readonly Action<Point?, bool> _place;
+    readonly Action<Point?> _hoverPlacement;
+    static readonly Cursor HiddenCursor = new(StandardCursorType.None);
+    static readonly Pen Outline = new(Brushes.Black, 4), Accepted = new(Brushes.LightGreen, 2),
+        Rejected = new(Brushes.OrangeRed, 2), Checking = new(Brushes.White, 2);
+    Point? _contact;
+    IImage? _fixture;
+    bool? _supported;
+    Cursor? _previousCursor;
     bool _placing;
     readonly Dictionary<int, string> _warnings = [];
     readonly Dictionary<int, Vector2> _turns = [];
@@ -33,14 +41,49 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         !_view.ViewingRoutingGraph && _view.VisibleScene != null && Beams.Count > 0;
 
     internal WorldLightBeamTool(BuildingViewport view, string root, Action<IReadOnlyDictionary<int, Vector2>, bool> update,
-        Func<Point, bool> beginPlacement, Action<Point?, bool> place)
+        Func<Point, bool> beginPlacement, Action<Point?, bool> place, Action<Point?> hoverPlacement)
     {
         _view = view;
         _overlay = new(root);
         _update = update;
         _beginPlacement = beginPlacement;
         _place = place;
-        view.PointerExited += (_, _) => { if (_press == null) Hover(null, null); };
+        _hoverPlacement = hoverPlacement;
+        view.PointerExited += (_, _) =>
+        {
+            if (!_placing) _hoverPlacement(null);
+            if (_press == null) Hover(null, null);
+        };
+    }
+
+    internal void PlacementCursor(Point? at, IImage? fixture = null, bool? supported = null)
+    {
+        if (at == null && _contact == null) return;
+        if (at != null && _contact == null && _view.GameRenderer?.Bitmap != null)
+        {
+            _previousCursor = _view.Cursor;
+            _view.Cursor = HiddenCursor;
+        }
+        if (at == null && _view.Cursor == HiddenCursor) _view.Cursor = _previousCursor;
+        _contact = at;
+        _fixture = fixture;
+        _supported = supported;
+        _view.RefreshBeams();
+    }
+
+    void DrawPlacementCursor(DrawingContext context, Point at)
+    {
+        // Keep the actual contact point clear, even with a very small fixture or a distant camera.
+        var pen = _supported switch { true => Accepted, false => Rejected, _ => Checking };
+        context.DrawEllipse(null, Outline, at, 6, 6);
+        context.DrawEllipse(null, pen, at, 6, 6);
+        if (_supported == false)
+            context.DrawLine(pen, at - new Point(4, 4), at + new Point(4, 4));
+        if (_fixture is not { } image) return;
+        var size = image.Size * (35 / Math.Max(image.Size.Width, image.Size.Height));
+        double x = at.X + 12 + size.Width > _view.Bounds.Width ? at.X - 12 - size.Width : at.X + 12;
+        double y = at.Y + 12 + size.Height > _view.Bounds.Height ? at.Y - 12 - size.Height : at.Y + 12;
+        context.DrawImage(image, new Rect(new Point(x, y), size));
     }
 
     internal void Show(IReadOnlyList<WorldLightBeam> beams, IReadOnlySet<int> uncolored, bool editable, bool dragging)
@@ -54,7 +97,12 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
 
     internal void Draw(DrawingContext context)
     {
-        if (!Visible) return;
+        if (Visible) DrawBeams(context);
+        if (_contact is { } at) DrawPlacementCursor(context, at);
+    }
+
+    void DrawBeams(DrawingContext context)
+    {
         string? hint = null;
         if (_hover is { } grip)
         {
@@ -107,7 +155,11 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     public bool OnPointerPressed(ViewportPointerEvent e)
     {
         if (_press != null || _placing) return true;
-        if (e.Button != MouseButton.Left || e.Modifiers.HasFlag(KeyModifiers.Alt)) return false;
+        if (e.Button != MouseButton.Left || e.Modifiers.HasFlag(KeyModifiers.Alt))
+        {
+            _hoverPlacement(null);
+            return false;
+        }
         if (_beginPlacement(e.Position)) return _placing = true;
         if (Nearest(e.Position) is not { } grip) return false;
         var direction = _view.PickRay(e.Position).Direction;
@@ -124,7 +176,9 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         if (_placing) { _place(e.Position, false); return true; }
         if (_press is not { } press)
         {
-            Hover(e.Button == MouseButton.Left && !e.Modifiers.HasFlag(KeyModifiers.Alt) ? Nearest(e.Position) : null, e.Position);
+            bool pointing = e.Button == MouseButton.Left && !e.Modifiers.HasFlag(KeyModifiers.Alt);
+            _hoverPlacement(pointing ? e.Position : null);
+            Hover(pointing ? Nearest(e.Position) : null, e.Position);
             return false;
         }
         if (!Visible || !_editable) { Cancel(); return true; }
