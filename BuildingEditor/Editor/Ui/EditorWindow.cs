@@ -53,6 +53,9 @@ public sealed partial class EditorWindow : Window
     readonly Button _undoButton;
     readonly Button _redoButton;
     readonly Button _saveButton;
+    readonly Grid _body;
+    readonly Border _toolbar;
+    bool _browsing;
     readonly Grid _sidePanel;
     readonly Dictionary<WorkspaceMode, ToggleButton> _modeButtons = new();
     readonly WorldLightCatalogue _lightCatalogue;
@@ -221,7 +224,7 @@ public sealed partial class EditorWindow : Window
         toolbarRow.Children.Add(viewportTools);
         toolbarRow.Children.Add(saveHost);
 
-        var toolbar = new Border
+        _toolbar = new Border
         {
             Name = "ToolBar",
             Background = EditorTheme.Band,
@@ -243,13 +246,13 @@ public sealed partial class EditorWindow : Window
 
         // The 3D view owns its whole column: the palette strip that used to sit above it is gone
         // (UI-R17), so nothing stands between the tool bar and the view.
-        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("*,420"), RowDefinitions = new RowDefinitions("*") };
+        _body = new Grid { ColumnDefinitions = new ColumnDefinitions("*,420"), RowDefinitions = new RowDefinitions("*") };
         Grid.SetColumn(Host, 0);
         Grid.SetColumn(panelEdge, 1);
         Grid.SetColumn(_sidePanel, 1);
-        body.Children.Add(Host);
-        body.Children.Add(panelEdge);
-        body.Children.Add(_sidePanel);
+        _body.Children.Add(Host);
+        _body.Children.Add(panelEdge);
+        _body.Children.Add(_sidePanel);
 
         _statusFolder = new StatusCell { Name = "StatusPath" };
         _statusPicked = new StatusCell { Name = "StatusPick" };
@@ -286,11 +289,11 @@ public sealed partial class EditorWindow : Window
         };
 
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
-        Grid.SetRow(toolbar, 0);
-        Grid.SetRow(body, 1);
+        Grid.SetRow(_toolbar, 0);
+        Grid.SetRow(_body, 1);
         Grid.SetRow(statusBar, 2);
-        root.Children.Add(toolbar);
-        root.Children.Add(body);
+        root.Children.Add(_toolbar);
+        root.Children.Add(_body);
         root.Children.Add(statusBar);
         Content = root;
 
@@ -365,13 +368,13 @@ public sealed partial class EditorWindow : Window
     public bool IsClosed { get; private set; }
 
     /// <summary>The window title: the building name and its source, with a dirty star.</summary>
-    string BaseTitle => $"{_location.Name} — {SourceLabel(_location.Source)}";
+    string BaseTitle => $"{_location.DisplayName} — {SourceLabel(_location.Source)}";
 
     static string SourceLabel(BuildingSource source) => source switch
     {
         BuildingSource.Editor => "editor",
         BuildingSource.Wip => "workshop WIP",
-        BuildingSource.Native => "native (read-only)",
+        BuildingSource.Native => "native",
         BuildingSource.Workshop => "workshop",
         _ => "building",
     };
@@ -388,24 +391,48 @@ public sealed partial class EditorWindow : Window
             await OpenLocationAsync(choice.Location, choice.Terrain);
     }
 
-    /// <summary>Opens the Open dialog and, when a building is chosen, swaps the session to it
-    /// (asking first when the current one has unsaved changes). <paramref name="source"/> preselects
-    /// the source column in the dialog.</summary>
+    /// <summary>Browse in the viewport, then use the normal unsaved-changes guard before switching.</summary>
     internal async void OpenBuilding(BuildingSource source = BuildingSource.Editor) =>
         await ChooseBuildingAsync(source);
 
     async Task<bool> ChooseBuildingAsync(BuildingSource source)
     {
+        if (_browsing) return false;
         try
         {
-            var dialog = new OpenBuildingDialog(_environment, source);
-            var chosen = await dialog.ShowAsync(this);
-            return chosen is { } location && await OpenLocationAsync(location);
+            var chosen = await BrowseInViewportAsync(source);
+            return !IsClosed && !_stoppingRenderer && chosen is { } location && await OpenLocationAsync(location);
         }
         catch (Exception ex)
         {
             EditorLog.WriteException("Open building failed", ex);
             return false;
+        }
+    }
+
+    async Task<BuildingLocation?> BrowseInViewportAsync(BuildingSource source)
+    {
+        var browser = new OpenBuildingBrowser(new BuildingSources(_environment), source);
+        var result = new TaskCompletionSource<BuildingLocation?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Cancel(object? sender, EventArgs e) => result.TrySetResult(null);
+        browser.Finished += location => result.TrySetResult(location);
+        Closed += Cancel;
+        _browsing = true;
+        try
+        {
+            // Leave the native renderer attached so cancelling restores the same camera and edits.
+            _toolbar.IsEnabled = _sidePanel.IsEnabled = Host.IsVisible = false;
+            _body.Children.Add(browser);
+            browser.FocusSearch();
+            return await result.Task;
+        }
+        finally
+        {
+            Closed -= Cancel;
+            _body.Children.Remove(browser);
+            _browsing = false;
+            _toolbar.IsEnabled = _sidePanel.IsEnabled = Host.IsVisible = true;
+            if (!IsClosed && !_stoppingRenderer) Host.Viewport.Focus();
         }
     }
 
@@ -525,7 +552,7 @@ public sealed partial class EditorWindow : Window
     /// <summary>The model file (OBJ, glTF or GLB) a writable folder converts on open, or null when
     /// it loads normally.</summary>
     static string? ConvertOnOpenObj(BuildingLocation location) =>
-        !location.IsNew && location.Writable && !File.Exists(location.RenderConfigPath ?? Path.Combine(location.Folder, "renderconfig.ini"))
+        !location.IsNew && location.Source != BuildingSource.Native && location.Writable && !File.Exists(location.RenderConfigPath ?? Path.Combine(location.Folder, "renderconfig.ini"))
             ? ModelConverter.SingleConvertibleModel(location.Folder)
             : null;
 
@@ -886,7 +913,7 @@ public sealed partial class EditorWindow : Window
         {
             if (!session.IsWritable)
             {
-                ShowSaveMessage("The transformed model cannot be saved: read-only (native building)");
+                ShowSaveMessage("The transformed model cannot be saved for a read-only building.");
                 return;
             }
             string modelPath = session.Building.ModelPath;
@@ -934,7 +961,7 @@ public sealed partial class EditorWindow : Window
                 : await ModelImportDialog.PickAsync(this);
             if (imported == null || !ReferenceEquals(_session, session)) return;
             string modelName = Path.GetFileName(imported.ModelPath);
-            if (File.Exists(Path.Combine(location.Folder, modelName))
+            if (location.Source != BuildingSource.Native && File.Exists(Path.Combine(location.Folder, modelName))
                 && !await ConfirmReplaceAsync(modelName, "Replace model?")) return;
             string? materialPath = null;
             if (!imported.WasConverted)
@@ -942,6 +969,19 @@ public sealed partial class EditorWindow : Window
                 var material = await PickStorageFileAsync("Choose the model's game MTL", "MTL material", ["*.mtl"]);
                 materialPath = material?.TryGetLocalPath();
                 if (materialPath == null || !ReferenceEquals(_session, session)) return;
+            }
+            if (location.Source == BuildingSource.Native)
+            {
+                if (!await ConfirmReplaceAsync($"the model for {location.DisplayName} in buildingtypes.ini", "Replace native model?")
+                    || !ReferenceEquals(_session, session)) return;
+                var replacement = await Task.Run(() => BuildingStore.ReplaceNativeModel(location, imported, materialPath));
+                if (IsClosed || !ReferenceEquals(_session, session)) return;
+                _location = replacement;
+                var (updated, view) = await Task.Run(() => LoadCore(replacement));
+                if (IsClosed || !ReferenceEquals(_session, session)) return;
+                ShowLoadedModel(updated, view);
+                session.ReplaceBuilding(updated);
+                return;
             }
             await WithDraftWorkspaceAsync(session, async () =>
             {
@@ -1022,7 +1062,7 @@ public sealed partial class EditorWindow : Window
             && !session.Problems.Any(p => p.Level == ProblemLevel.Error);
         if (_saveTimer == null)
             _statusSave.Text = session.IsWritable ? "" : session.Building.MissingMainModel
-                ? "read-only (missing model)" : "read-only (native building)";
+                ? "read-only (missing model)" : "read-only";
         RefreshMeshCard();
     }
 
@@ -1032,6 +1072,7 @@ public sealed partial class EditorWindow : Window
     /// search box all keep the keys for their own text undo stack (UI-R9b-I).</summary>
     void OnUndoRedoKeyDown(object? sender, KeyEventArgs e)
     {
+        if (_browsing) return;
         if (e.Handled || !e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
         if (e.Source is TextBox) return;
         switch (e.Key)
@@ -1047,6 +1088,7 @@ public sealed partial class EditorWindow : Window
     /// redo are handled earlier, in <see cref="OnUndoRedoKeyDown"/>.</summary>
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (_browsing) { base.OnKeyDown(e); return; }
         if (_workspaceMode == WorkspaceMode.Routing && _legacyRoutingPanel.IsVisible)
         {
             if (e.Key == Key.Escape && IsPlacingLegacyComponent)
@@ -1061,6 +1103,12 @@ public sealed partial class EditorWindow : Window
                 e.Handled = true;
                 return;
             }
+        }
+        if (e.Key == Key.Escape && !e.Handled)
+        {
+            e.Handled = true;
+            ShowStartActions();
+            return;
         }
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && e.Key == Key.S)
         {

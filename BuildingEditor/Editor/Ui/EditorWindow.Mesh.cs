@@ -718,7 +718,7 @@ public sealed partial class EditorWindow
             : null);
     }
 
-    /// <summary>A read-only building (a native one) cannot take an imported model: its card's action is
+    /// <summary>A read-only building cannot take an imported model: its card's action is
     /// disabled and its tooltip says why.</summary>
     void SetImportEnabled(Button action)
     {

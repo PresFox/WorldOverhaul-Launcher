@@ -177,7 +177,7 @@ public sealed partial class EditorSession
             LegacySaved(sidecar);
             History.MarkSaved();
             Notify();
-            return new SaveResult(true, $"Saved {Path.GetFileName(Building.Folder)}");
+            return new SaveResult(true, $"Saved {Building.Location.DisplayName}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {

@@ -6,8 +6,11 @@ A native replacement for the browser tool that lived in `tools\nmf_viewer` and h
 same viewport. The standalone App project hosts the shared editor library during development.
 
 Choose a map when starting the standalone editor. Once the map appears, choose
-**Create new building**, **Open building** or **Exit**. Cancelling the building
-catalogue returns to these choices on the same map. **Menu → Start new building…**
+**Create new building**, **Open building**, **Settings** or **Exit**. Press **Esc**
+to open or dismiss this menu. An active placement or drag takes Escape first.
+**Settings** controls the grid, snap distance, labels, effects and wireframe for
+the current session. Cancelling the startup catalogue returns to these choices
+on the same map. **Menu → Start new building…**
 still starts a blank building on the island you pick. The first save creates a folder under
 `media_soviet\buildingeditor\userbuildings`.
 
@@ -119,7 +122,7 @@ Arguments:
 * `--building <folder>` opens that building directly. For unattended screenshots
   without a specified building, the fixture is `media_soviet\workshop_wip\9000000042\two_floor_test`.
 * `--native <name>` - open a native building by its `$TYPE` name from
-  `media_soviet\buildings_types` (read-only), for example `--native bus_endstation_big`.
+  `media_soviet\buildings_types` for example `--native bus_endstation_big`.
 * `--workshop-cache <file>` - override the workshop inventory cache the Open dialog reads (the
   default is `WorldOverhaul\cache\gui_injector\workshop_inventory.json`).
 * `--screenshot <png>` also accepts `--underground` (the underground view is switched on and the
@@ -203,8 +206,9 @@ turns red and semibold above 15 000 polygons; the main card's values follow the 
 (a transform moves them), the underground card's are read straight off the declared NMF. Under both
 cards a smaller **Total polygons** line adds the two together — the whole cost of the building in the
 game's renderer — and turns red the same way. Each card's action is **Import model…** while there is
-no model and **Replace model…** once there is one; both are disabled with a "read-only building"
-tooltip for a native building. The main card's import takes a `.obj`, `.gltf` or `.glb` and converts
+no model and **Replace model…** once there is one. A confirmed native replacement
+updates that building’s MODEL and MATERIAL in `buildings/buildingtypes.ini` and stores
+the imports separately under `buildings/editor`. The main card's import takes a `.obj`, `.gltf` or `.glb` and converts
 it (see Convert below); the underground card's takes those three as well as a ready `.nmf`, which
 continues with a picker for its `.mtl` — a converted underground model keeps the building's own
 `renderconfig.ini` (only `building.ini` declares the underground model).
@@ -312,8 +316,7 @@ smoke tests drive; `RotateModel` and `ScaleModel` turn and scale the whole model
 origin**, not about the gizmo's bottom-centre pivot — they are the plain "transform the file's
 coordinates" calls and were deliberately left that way. **`ResetModel` stays
 outside the history** — it pushes no entry and leaves the `building.ini` objects where the transforms
-put them, so it is the way back to the loaded model, not an undo. A native (read-only) building
-previews a transform in memory but cannot save it. **Save** writes a transformed model back as an NMF
+put them. **Save** writes a transformed model back as an NMF
 beside a `<name>.nmf.bak` backup of the previous model.
 
 ### The transform panel
@@ -375,16 +378,15 @@ workshop…**; and the **Editor** card holds the WorldOverhaul / Native mode cho
 placeholders for a later round (greyed with a "Not available yet" tooltip); every other button
 closes the window, then runs its action, and Escape closes it.
 
-**Open saved building…** opens a dialog listing buildings from four sources, with the web tool's
-rules: natural sort, 60 per page, substring search over name and detail, and newest first
-for the editor and WIP lists. *Building editor* lists `media_soviet\buildingeditor\userbuildings`,
-*Workshop WIP* lists one entry per `$OBJECT_BUILDING` in `media_soviet\workshop_wip`, *Native game*
-lists `media_soviet\buildings_types\*.ini` (read-only, with the model and material taken from the
-`$TYPE` block in `buildings\buildingtypes.ini`), and *Workshop* lists the launcher's installed
-building items from its Steam inventory cache, falling back to a folder scan when the cache is
-missing. A disabled row (no model, or no `renderconfig.ini`) is greyed with a "no model" tag and a
-read-only building shows a "read-only" tag. Choosing a building swaps the window to it, asking
-first when the current one has unsaved changes.
+**Open building** temporarily replaces the viewport with four illustrated sources.
+**Local buildings** lists saved projects and **Workshop WIP** lists local Workshop objects.
+**Workshop buildings** lists the launcher's installed building items. The browser uses
+`imagegui` pictures where available. **Native game** uses the game's own tool pictures.
+Choose one or more installed name languages here. The game language and English start
+selected. For automatic language selection the editor reads Steam’s app manifest or the
+last game log. Search matches internal IDs, displayed translations and model details.
+Choose a row and click **Open** or double-click it. **Cancel** restores the previous view.
+Opening a different building still asks about unsaved changes.
 
 Nothing sits between the tool bar and the viewport: the 3D view owns the whole column, in every
 mode. Small view controls float over the 3D view on compact translucent
@@ -556,10 +558,9 @@ behaviour-for-behaviour from the web tool's `ini_model.js` so the two stay inter
 * `EditHistory` is the bounded undo/redo stack; `Problems` lists schema and type-requirement
   problems for a document in Native or WorldOverhaul mode.
 * `AtomicFile` and `BuildingStore.Save` write a `building.ini` atomically (temp file, then move)
-  and refuse to overwrite a file that changed on disk since it was loaded. The store only writes
-  into `media_soviet\workshop_wip`, `media_soviet\buildingeditor` or a
-  `steamapps\workshop\content\784150` subscription; native `media_soviet\buildings_types` is
-  read-only.
+  and refuse to overwrite a file that changed on disk since it was loaded. Native saves write
+  the selected `media_soviet\buildings_types\<id>.ini` directly and keep the first original
+  in an adjacent `.bak` file. A game update can replace local edits.
 
 The self-test covers this layer in `text.roundtrip`, `document.parse`, `document.edit`,
 `document.shipped` (every shipped `building.ini` decodes, re-parses and rewrites byte-identically),

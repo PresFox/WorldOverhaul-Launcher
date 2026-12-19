@@ -3,13 +3,24 @@
 One entry per phase, newest first. Each says what exists, how it was verified, and what is still
 missing so the next phase knows where it starts.
 
-## Map startup (2026-12-19)
+## Map menu and building browser (2026-12-19)
 
-The standalone editor waits for the selected map’s first frame, then offers
-**Create new building**, **Open building** and **Exit**. Cancelling the
-catalogue returns to the choices. Direct building launches skip the prompt.
-The Debug application and shared editor DLL were built and installed in
-`gameDev`. The standalone editor was launched. Tests and checks were skipped.
+The startup menu opens after the first terrain frame. Escape brings it back.
+It offers Create new building, Open building, Settings and Exit. Settings
+adjusts view and snapping options for this session. Direct launches still
+open their specified building.
+
+The browser replaces the viewport while choosing a building. Sofia's four
+source illustrations are embedded. The list uses packaged imagegui pictures
+or native tool icons and reads building names from definitions and game text
+tables. Native game alone offers multiple name languages. The initial selection
+includes the game language and English. Search also matches internal IDs.
+
+Native definitions now save in place with a first-save backup. Confirmed
+model replacements update the selected type in the shared catalogue.
+The Debug application and shared editor DLL were built on main and installed
+in `gameDev`. The standalone editor was restarted. Tests and checks were
+skipped. No game assets were edited during development.
 
 ## WorldLight selection and placement (2026-12-18)
 

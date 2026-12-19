@@ -209,10 +209,27 @@ public sealed partial class EditorWindow
     void ImportUndergroundFiles(EditorSession session, string nmfPath, string mtlPath, bool overwrite)
     {
         if (!ReferenceEquals(_session, session) || IsClosed) return;
+        if (session.Building.Location.Source == BuildingSource.Native)
+        {
+            using var staged = ReplacementModelImport.Stage(nmfPath, mtlPath);
+            InstallNativeUnderground(session, staged);
+            return;
+        }
         if (session.Building.Location.IsNew) BuildingStore.StageDraft(session.Building.Location, session.Document.Text);
         var (nmf, mtl) = BuildingStore.ImportModelFiles(session.Building.Folder, nmfPath, mtlPath, overwrite);
         // The declaration holds paths relative to the folder, so write the copied basenames back.
         var next = UndergroundMesh.ApplyPaths(session.Document, Path.GetFileName(nmf), Path.GetFileName(mtl));
+        ResetUndergroundScene();
+        session.Apply(next, "Import underground model");
+    }
+
+    void InstallNativeUnderground(EditorSession session, ModelImportFiles imported)
+    {
+        string relative = BuildingStore.NativeImportFolder(session.Building.Location);
+        string folder = Path.GetDirectoryName(PathGuard.Within(session.Building.Folder, relative + "/" + Path.GetFileName(imported.ModelPath)))!;
+        var files = imported.CopyTo(folder);
+        var next = UndergroundMesh.ApplyPaths(session.Document, relative + "/" + Path.GetFileName(files.NmfPath),
+            relative + "/" + Path.GetFileName(files.MtlPath));
         ResetUndergroundScene();
         session.Apply(next, "Import underground model");
     }
@@ -225,6 +242,11 @@ public sealed partial class EditorWindow
     {
         using var imported = await ModelImportDialog.ShowAsync(this, modelPath, allowAnimations: false);
         if (imported == null || !ReferenceEquals(_session, session)) return;
+        if (session.Building.Location.Source == BuildingSource.Native)
+        {
+            InstallNativeUnderground(session, imported);
+            return;
+        }
         string folder = session.Building.Folder;
         if (File.Exists(Path.Combine(folder, Path.GetFileName(imported.ModelPath)))
             && !await ConfirmReplaceAsync(Path.GetFileName(imported.ModelPath))) return;

@@ -81,7 +81,7 @@ public sealed partial class EditorWindow
     {
         if (_session is not { } session) return;
         _iniBox.IsReadOnly = !session.IsWritable;
-        _textCaption.Text = session.IsWritable ? "" : "read-only (native building)";
+        _textCaption.Text = session.IsWritable ? "" : "read-only";
         string current = session.Document.ToPlainText();
         if (_iniBox.Text == current) return;
         if (_iniBox.IsFocused) return;   // the user is typing; do not steal the caret

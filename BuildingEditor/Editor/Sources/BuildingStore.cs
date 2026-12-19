@@ -30,7 +30,7 @@ public sealed record LoadedBuilding(
     public bool MissingMainModel { get; init; }
 }
 
-/// <summary>Whether a building folder may be written back. Native buildings are read-only.</summary>
+/// <summary>Write permission for folder-based packages. Stock definitions are opened by catalogue ID.</summary>
 public enum SaveTarget { NativeReadOnly, Writable }
 
 /// <summary>An underground model loaded from the building's $UNDERGROUND_MESH_WORKSHOP directive.</summary>
@@ -117,7 +117,7 @@ public static partial class BuildingStore
         // A writable folder with no renderconfig but exactly one model file (OBJ, glTF or GLB)
         // converts on open: the model becomes the NMF/MTL/DDS set (and a renderconfig.ini pointing
         // at them) before the load. Convert dispatches by extension.
-        if (location.Writable && !File.Exists(location.RenderConfigPath ?? Path.Combine(folder, RenderConfigName))
+        if (location.Source != BuildingSource.Native && location.Writable && !File.Exists(location.RenderConfigPath ?? Path.Combine(folder, RenderConfigName))
             && ModelConverter.SingleConvertibleModel(folder) is { } convertible)
             ModelConverter.Convert(convertible, folder, location.MediaRoot, decodeImage: decodeImage, decodeBytes: decodeBytes);
 
@@ -170,7 +170,8 @@ public static partial class BuildingStore
             ? PathGuard.Within(modelRoot, declaredModel)
             : location.Source == BuildingSource.Native && allowMissingModel ? null : SingleSiblingModel(folder);
         if (allowMissingModel && (modelPath == null || IsMissingModelFile(modelPath)))
-            return WithoutModel(location with { Writable = false }, renderConfig, iniBytes, iniText) with { MissingMainModel = true };
+            return WithoutModel(location.Source == BuildingSource.Native ? location : location with { Writable = false },
+                renderConfig, iniBytes, iniText) with { MissingMainModel = true };
         if (modelPath == null)
             throw new FileNotFoundException($"The building folder {folder} has no model and no renderconfig.ini path for one.");
         var model = NmfReader.Read(modelPath);
@@ -184,7 +185,7 @@ public static partial class BuildingStore
     /// <summary>
     /// Writable when the folder sits under <c>media_soviet\workshop_wip</c>,
     /// <c>media_soviet\buildingeditor</c> or the Steam workshop content folder for the game
-    /// (784150); every other folder (the native buildings, for example) is read-only.
+    /// (784150). A native catalogue entry grants access to one INI, never the entire media root.
     /// </summary>
     public static SaveTarget TargetOf(string folder, string gameRoot)
     {
@@ -209,15 +210,70 @@ public static partial class BuildingStore
         ArgumentNullException.ThrowIfNull(building);
         ArgumentNullException.ThrowIfNull(text);
         if (!building.Writable)
-            throw new IOException("native buildings are read-only");
+            throw new IOException("This building is read-only.");
         return LegacySidecarSave.WithBuildingLock(building.IniPath, () =>
         {
             if (building.Location.IsNew) return SaveNew(building, text, gameRoot, legacy);
+            if (building.Location.Source == BuildingSource.Native)
+            {
+                var file = PathGuard.Within(GameRoot.MediaRoot(gameRoot), Path.Combine("buildings_types", building.Location.Name + ".ini"));
+                if (!file.Equals(Path.GetFullPath(building.IniPath), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("The native building no longer matches the selected installation.");
+                if (!File.Exists(file + ".bak")) File.Copy(file, file + ".bak");
+            }
             var bytes = text.Encode();
             if (legacy == null) AtomicFile.Save(building.IniPath, bytes, building.IniBytes);
             else legacy.SavePair(building.IniPath, building.IniBytes, bytes);
             return building with { IniBytes = bytes, IniText = text.ToPlainText() };
         });
+    }
+
+    internal static string NativeImportFolder(BuildingLocation location) =>
+        $"buildings/editor/{ModelConverter.SafeFileStem(location.Name)}/{Guid.NewGuid():N}";
+
+    // Stock definitions have no private renderconfig.ini. Keep imported files separate from
+    // shared stock models and update only the explicit MODEL/MATERIAL of this building.
+    internal static BuildingLocation ReplaceNativeModel(BuildingLocation location, ModelImportFiles imported, string? materialPath)
+    {
+        string path = PathGuard.Within(location.MediaRoot, "buildings/buildingtypes.ini");
+        var original = File.ReadAllBytes(path);
+        var text = BuildingText.Decode(original);
+        var lines = text.Lines.ToList();
+        int first = -1, last = -1;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            string line = lines[i].Text.Trim();
+            if (line.Length == 0) continue;
+            if (line.StartsWith("$TYPE ", StringComparison.OrdinalIgnoreCase) || line.StartsWith("$TYPE\t", StringComparison.OrdinalIgnoreCase))
+            {
+                if (first >= 0 && last < 0) throw new InvalidDataException("The selected native type has no END.");
+                var fields = IniModel.Tokenize(line);
+                if (fields.Count < 2 || !fields[1].Equals(location.Name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (first >= 0) throw new InvalidDataException("The native catalogue contains duplicate building IDs.");
+                first = i;
+            }
+            else if (first >= 0 && last < 0 && line.Equals("END", StringComparison.OrdinalIgnoreCase)) last = i;
+        }
+        if (first < 0 || last < 0) throw new IOException("Cannot locate this building in buildingtypes.ini.");
+        var block = lines.GetRange(first, last - first + 1);
+        var current = RenderConfigParser.FromLines(block.Select(l => l.Text).ToArray());
+        var expected = RenderConfigParser.FromLines(location.RenderConfigLines!);
+        if (current.Model != expected.Model || current.Material != expected.Material)
+            throw new IOException("The native model changed on disk. Reopen this building before replacing it.");
+        using var staged = imported.WasConverted ? null : ReplacementModelImport.Stage(imported.ModelPath, materialPath);
+        var files = staged ?? imported;
+        string subfolder = NativeImportFolder(location);
+        string model = subfolder + "/" + Path.GetFileName(files.ModelPath);
+        string material = subfolder + "/" + Path.GetFileName(files.MaterialPath);
+        var updated = ModelConverter.RewriteRenderConfig(string.Concat(block.Select(l => l.Text + l.Ending)), model, material);
+        var rewritten = BuildingText.FromString(updated);
+        lines.RemoveRange(first, block.Count);
+        lines.InsertRange(first, rewritten.Lines);
+        string folder = Path.GetDirectoryName(PathGuard.Within(location.MediaRoot, model))!;
+        files.CopyTo(folder);
+        if (!File.Exists(path + ".bak")) File.Copy(path, path + ".bak");
+        AtomicFile.Save(path, text.WithLines(lines).Encode(), original);
+        return location with { RenderConfigLines = rewritten.Texts, Detail = model };
     }
 
     /// <summary>Loads the building's underground model, or null with an explanation when there is
