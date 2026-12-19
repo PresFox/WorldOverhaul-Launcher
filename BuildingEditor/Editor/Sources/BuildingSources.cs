@@ -24,6 +24,7 @@ public sealed record BuildingLocation(
     internal int? NameId { get; init; }
     internal string? LiteralName { get; init; }
     internal string[] Translations { get; init; } = [];
+    internal string Classification { get; init; } = "";
     public string DisplayName => LiteralName ?? Translations.FirstOrDefault() ?? Name;
     // Installed DLC packages can refer to materials shared with sibling buildings.
     internal string? DlcBuildingMaterialRoot { get; init; }
@@ -118,7 +119,7 @@ public sealed class BuildingSources
         IEnumerable<BuildingLocation> filtered = All(source).Select(entry => Names.Localize(entry, selected));
         if (q.Length > 0)
             filtered = filtered.Where(e => Match(e.InternalName) || Match(e.Name) || Match(e.DisplayName) ||
-                e.Translations.Any(Match) || Match(e.Detail));
+                e.Translations.Any(Match) || Match(e.Classification) || Match(e.Detail));
         if (source == BuildingSource.Native)
             filtered = filtered.OrderBy(e => e.DisplayName, NaturalComparer.Instance).ThenBy(e => e.Name, NaturalComparer.Instance);
         var list = filtered.ToList();

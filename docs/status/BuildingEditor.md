@@ -1,5 +1,17 @@
 # Building Editor status
 
+## Building types in Open building (2026-12-19)
+
+The browser shows the building name and available type and subtype labels
+beside the preview in all four sources. Multiple subtypes stay visible.
+Search matches those labels as well as the existing names and model details.
+The list reads the building directives during the existing name lookup and
+leaves connection-specific type fields alone.
+
+Published Debug, installed in `gameDev/WorldOverhaul` and relaunched the
+standalone editor. Read installed definition examples. No automated tests
+or live visual checks were run.
+
 ## Illustrated start and Escape menu (2026-12-19)
 
 The seven buttons now use Sofia Morozova’s 256 px artwork from

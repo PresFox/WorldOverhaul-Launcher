@@ -111,7 +111,7 @@ internal sealed class OpenBuildingBrowser : UserControl
             foreach (var art in _sourceArt) art.Width = art.Height = size;
         };
 
-        _search = new TextBox { Name = "OpenSearch", Watermark = "Search by building name, internal name or model", FontSize = 14 };
+        _search = new TextBox { Name = "OpenSearch", Watermark = "Search by name, internal name, type, subtype or model", FontSize = 14 };
         _search.TextChanged += (_, _) => OnSearchChanged();
 
         _count = new TextBlock { Name = "OpenCount", FontSize = 13, Foreground = Muted, VerticalAlignment = VerticalAlignment.Center };
@@ -418,6 +418,11 @@ internal sealed class OpenBuildingBrowser : UserControl
         });
         foreach (var translation in location.Translations.Skip(1))
             panel.Children.Add(new TextBlock { Text = translation, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (location.Classification.Length > 0)
+            panel.Children.Add(new TextBlock
+            {
+                Text = location.Classification, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis,
+            });
         string info = location.Source == BuildingSource.Native ? location.InternalName :
             string.Join("  ·  ", new[] { location.InternalName, location.Detail }
                 .Where(s => s.Length > 0 && s != location.DisplayName).Distinct());
@@ -439,7 +444,8 @@ internal sealed class OpenBuildingBrowser : UserControl
         row.Children.Add(panel);
         var item = new ListBoxItem { Content = row, Tag = location, IsEnabled = location.Openable,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(10, 5) };
-        AutomationProperties.SetName(item, location.DisplayName);
+        AutomationProperties.SetName(item, location.Classification.Length == 0
+            ? location.DisplayName : $"{location.DisplayName}, {location.Classification}");
         if (location.Detail.Length > 0) ToolTip.SetTip(item, location.Detail);
         return item;
     }

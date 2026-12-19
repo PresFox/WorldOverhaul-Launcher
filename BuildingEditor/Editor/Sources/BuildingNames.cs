@@ -70,16 +70,56 @@ internal sealed class BuildingNames
         };
     }
 
+    static readonly Lazy<Dictionary<string, string>> ClassLabels = new(() =>
+    {
+        var schema = BuildingSchema.Load();
+        var labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var type in schema.Types) labels[type.Token] = type.Label;
+        foreach (var subtype in schema.Subtypes)
+            labels[subtype.Token] = subtype.Label.Replace("Subtype: ", "", StringComparison.OrdinalIgnoreCase);
+        // Keep the game's spelling in the file and use readable names in the browser.
+        labels["$TYPE_PASSANGER_STATION"] = "Passenger station";
+        labels["$TYPE_RAILDEPO"] = "Rail depot";
+        labels["$TYPE_ROADDEPO"] = "Road depot";
+        labels["$TYPE_RAIL_TRAFO"] = "Rail transformer";
+        labels["$TYPE_ELETRIC_IMPORT"] = "Electricity import";
+        labels["$TYPE_ELETRIC_EXPORT"] = "Electricity export";
+        labels["$TYPE_DEMOLITON_OFFICE"] = "Demolition office";
+        labels["$TYPE_CUSTOMHOUSE"] = "Customs house";
+        labels["$SUBTYPE_AIRCUSTOM"] = "Air customs";
+        return labels;
+    });
+
+    static string ClassLabel(string token)
+    {
+        if (ClassLabels.Value.TryGetValue(token, out var label) && label.Length > 0) return label;
+        // Component and Workshop types can be newer than the embedded schema.
+        string value = token[(token.IndexOf('_') + 1)..].Replace('_', ' ').Replace('.', ' ').Trim().ToLowerInvariant();
+        return value.Length == 0 ? "" : char.ToUpperInvariant(value[0]) + value[1..];
+    }
+
     public static BuildingLocation ReadIdentity(BuildingLocation location)
     {
         try
         {
             if (new FileInfo(location.IniPath).Length > BuildingStore.MaxIniBytes) return location;
             string? literal = null, internalName = null;
+            var types = new List<string>();
+            var subtypes = new List<string>();
             int? id = null;
             foreach (var line in File.ReadLines(location.IniPath))
             {
                 var text = line.TrimStart();
+                // Only the standalone building directives describe the building. A block's
+                // "$TYPE MONORAIL" or "$TYPE WATER" identifies a connection instead.
+                bool subtype = BuildingSchema.IsSubtypeToken(text);
+                if (subtype || BuildingSchema.IsTypeToken(text))
+                {
+                    var label = ClassLabel(IniModel.SplitDirectiveLine(text).Name);
+                    var group = subtype ? subtypes : types;
+                    if (label.Length != 0 && !group.Contains(label)) group.Add(label);
+                    continue;
+                }
                 if (!text.StartsWith("$NAME", StringComparison.OrdinalIgnoreCase) &&
                     !text.StartsWith("$INTERNAL_NAME", StringComparison.OrdinalIgnoreCase)) continue;
                 var (key, args, _) = IniModel.SplitDirectiveLine(text);
@@ -93,7 +133,12 @@ internal sealed class BuildingNames
                     case "$NAME" when int.TryParse(value, out int number): id ??= number; break;
                 }
             }
-            return location with { LiteralName = literal, NameId = id, InternalName = internalName ?? location.InternalName };
+            return location with
+            {
+                LiteralName = literal, NameId = id, InternalName = internalName ?? location.InternalName,
+                Classification = string.Join(" / ", new[] { string.Join(", ", types), string.Join(", ", subtypes) }
+                    .Where(label => label.Length != 0)),
+            };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return location; }
     }
