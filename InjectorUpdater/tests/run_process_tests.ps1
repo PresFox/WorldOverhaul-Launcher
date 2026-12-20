@@ -22,7 +22,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$UpdaterExe,
     [Parameter(Mandatory = $true)][string]$ParentExe,
-    [string]$WorkRoot
+    [string]$WorkRoot,
+    [switch]$CompareOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -296,6 +297,56 @@ function Invoke-OneTimeMigration {
             Assert-True (-not (Test-Path -LiteralPath $f.Ready)) 'no handoff on invalid migration'
             Assert-True (-not (Test-Path -LiteralPath (Join-Path $f.Install '.migrated'))) 'no marker on failure'
         } finally { Stop-Parent $parent }
+    }
+}
+
+function Invoke-Compare {
+    foreach ($name in 'manifest.json','migrate.json') {
+        Start-Case "compare in ${name}: reject conflicting defaults, merge, then retry"
+        $f = New-Fixture "compare-$name"
+        $file = Join-Path $f.Install 'navigation.ini'
+        $original = @('Keep=player', 'Obsolete=yes', '$old retired', '$Mode player',
+                      '[Section]', 'OLD=retired', 'custom=yes', '[Other]', 'old=keep') -join "`r`n"
+        Write-Text $file $original
+        $defaults = @('keep=default', '$MODE default', 'added=yes', '[section]', 'custom=no',
+                      'extra=1', '[other]', 'old=default') -join "`r`n"
+        foreach ($attempt in 'conflict','apply','retry') {
+            Reset-Handshake $f
+            $content = if ($attempt -eq 'conflict') { "KEEP=duplicate`r`n$defaults" } else { $defaults }
+            $sha = Add-Payload $f 'navigation.ini' $content
+            $op = '{"operation":"compare","source":"payload/navigation.ini","destination":"navigation.ini",' +
+                  '"sha256":"' + $sha + '"}'
+            if ($name -eq 'migrate.json') {
+                $migration = Write-Manifest $f @($op) -name $name
+                $op = Copy-Op 'migrate.json' 'include/migrate.json' $migration
+            }
+            $manifest = Write-Manifest $f @($op)
+            $parent = Start-TestParent $f ('--wait-ready ' + (Quote-Arg $f.Ready) + ' --ready-timeout-ms 4000')
+            try {
+                $identity = Get-ParentIdentity $f
+                $updater = Start-TestUpdater -Fixture $f -ParentPid $identity.Pid -ParentTicks $identity.Ticks
+                $code = Wait-Updater $updater
+                if ($attempt -eq 'conflict') {
+                    Assert-Equal 5 $code 'duplicate default fails preflight'
+                    Assert-True (-not (Test-Path -LiteralPath $f.Ready)) 'no handoff'
+                    Assert-True (-not (Test-Path -LiteralPath $f.Receipt)) 'no receipt'
+                    Assert-FileEqual $file $original 'settings untouched'
+                    continue
+                }
+                Assert-Equal 0 $code "compare $attempt succeeds"
+                Assert-Equal $manifest (Read-Text $f.Receipt | ConvertFrom-Json).manifestSha256 'published digest recorded'
+                if ($attempt -eq 'retry') {
+                    Assert-FileEqual $file $merged 'repeat leaves merged settings intact'
+                    continue
+                }
+                $merged = Read-Text $file
+                $lines = $merged -split '\r?\n'
+                foreach ($line in 'Keep=player','$Mode player','custom=yes','old=keep','added=yes','extra=1') {
+                    Assert-True ($lines -contains $line) "merged settings contain $line"
+                }
+                Assert-True (-not ($lines -match '^(obsolete=|\$old\s|old=retired|keep=default|\$mode default|custom=no|old=default)')) 'absent keys dropped and matching defaults do not override player values'
+            } finally { Stop-Parent $parent }
+        }
     }
 }
 
@@ -638,6 +689,12 @@ if (Test-Path -LiteralPath $WorkRoot) { Remove-Item -LiteralPath $WorkRoot -Recu
 New-Item -ItemType Directory -Path $WorkRoot -Force | Out-Null
 $script:WorkRoot = $WorkRoot
 
+Invoke-Compare
+if ($CompareOnly) {
+    Write-Host ('checks: ' + $script:Checks + '; failures: ' + $script:Failures)
+    if ($script:Failures -gt 0) { exit 1 }
+    exit 0
+}
 Invoke-SuccessAndRestart
 Invoke-OneTimeMigration
 Invoke-HandshakeOrder

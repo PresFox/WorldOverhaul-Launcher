@@ -24,6 +24,7 @@ const std::set<std::string>& KnownManifestMembers() {
 const std::map<std::string, std::set<std::string>>& KnownOperationMembers() {
     static const std::map<std::string, std::set<std::string>> members{
         {"copy", {"operation", "source", "destination", "sha256"}},
+        {"compare", {"operation", "source", "destination", "sha256"}},
         {"remove", {"operation", "destination"}},
         {"create-dir", {"operation", "destination"}},
         {"remove-dir", {"operation", "destination"}},
@@ -67,6 +68,7 @@ bool IsDeviceName(std::string_view segment) {
 const char* OperationKindName(OperationKind kind) {
     switch (kind) {
         case OperationKind::Copy: return "copy";
+        case OperationKind::Compare: return "compare";
         case OperationKind::Remove: return "remove";
         case OperationKind::CreateDir: return "create-dir";
         case OperationKind::RemoveDir: return "remove-dir";
@@ -243,6 +245,7 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
     }
     std::map<std::wstring, OperationKind> destinations;
     std::set<std::wstring> directories;
+    std::set<std::wstring> resets;
     for (std::size_t index = 0; index < operations.size(); ++index) {
         const Json& entry = operations[index];
         const std::string prefix = "operations[" + std::to_string(index) + "]";
@@ -264,8 +267,8 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
             return false;
         }
         Operation operation;
-        if (*kind_name == "copy") {
-            operation.kind = OperationKind::Copy;
+        if (*kind_name == "copy" || *kind_name == "compare") {
+            operation.kind = *kind_name == "copy" ? OperationKind::Copy : OperationKind::Compare;
             for (const char* required : {"source", "destination", "sha256"}) {
                 if (!entry.has(required)) {
                     error = prefix + " is missing '" + required + "'";
@@ -356,6 +359,11 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
         // A directory can be removed and recreated in order. Never let a file
         // take the place of a directory required by another command.
         const auto key = DestinationKey(operation.destination);
+        if (operation.kind == OperationKind::RemoveDir) resets.insert(key);
+        if (operation.kind == OperationKind::Compare && (key.ends_with(L".dll") || key.ends_with(L".exe"))) {
+            error = prefix + " compare requires a settings file";
+            return false;
+        }
         const auto [existing, inserted] = destinations.emplace(key, operation.kind);
         const bool repeated_directory = directory_target && IsDirectoryOperation(existing->second);
         const bool repeated_setting = operation.kind == OperationKind::AppendSetting && existing->second == operation.kind;
@@ -377,6 +385,16 @@ bool ParseManifest(const std::string& text, std::string_view expected_branch, st
             directories.insert(directory);
         }
         manifest.operations.push_back(std::move(operation));
+    }
+    // A recursive reset would discard the settings before or after their merge.
+    for (const auto& [key, kind] : destinations) {
+        if (kind != OperationKind::Compare) continue;
+        for (auto slash = key.find(L'/'); slash != std::wstring::npos; slash = key.find(L'/', slash + 1)) {
+            if (resets.contains(key.substr(0, slash))) {
+                error = "cannot reset and compare the same settings: " + ToUtf8(key);
+                return false;
+            }
+        }
     }
     return true;
 }

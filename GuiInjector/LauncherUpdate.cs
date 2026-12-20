@@ -18,10 +18,11 @@ internal static class LauncherUpdate
         if (string.IsNullOrEmpty(payloadFolder) || !Directory.Exists(payloadFolder))
             return new(InjectorUpdateKind.Unavailable, null, $"Launcher payload {requirement.WorkshopId} is not downloaded yet.");
         InjectorPayload payload;
+        IReadOnlyDictionary<string,ComponentSettings> defaults;
         try
         {
             payload = InjectorPackage.Read(payloadFolder, requirement);
-            InjectorPackage.Verify(payload, report);
+            defaults = InjectorPackage.Verify(payload, report);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException)
         {
@@ -50,7 +51,7 @@ internal static class LauncherUpdate
         // Matching files alone cannot prove that a recursive reset finished.
         // A matching receipt records the reset even if a folder has since returned.
         bool pendingReset = resets.Length > 0 && manifestSha256 is null;
-        bool repair = kind == InjectorUpdateKind.None && (pendingReset || !InstalledFilesMatch(payload,installRoot));
+        bool repair = kind == InjectorUpdateKind.None && (pendingReset || !InstalledFilesMatch(payload,installRoot,defaults));
         if(repair) kind = InjectorUpdateKind.Upgrade;
         string targetVersion = payload.Manifest.Version;
         bool sameVersion = ReleaseVersions.ParseInjector(version) == ReleaseVersions.ParseInjector(targetVersion);
@@ -77,7 +78,7 @@ internal static class LauncherUpdate
     }
     // An interrupted direct copy may already have replaced the version-bearing DLL.
     // Check files before treating that version as a completed update; no journal needed.
-    private static bool InstalledFilesMatch(InjectorPayload payload,string installRoot)
+    private static bool InstalledFilesMatch(InjectorPayload payload,string installRoot,IReadOnlyDictionary<string,ComponentSettings> defaults)
     {
         try
         {
@@ -98,6 +99,12 @@ internal static class LauncherUpdate
                 if(op.Operation == "create-dir")
                 {
                     if(!Directory.Exists(path)) return false;
+                    continue;
+                }
+                if(op.Operation == "compare")
+                {
+                    if(!File.Exists(path) || new ComponentSettings(File.ReadAllBytes(path),path).Merge(defaults[op.Destination]) != null)
+                        return false;
                     continue;
                 }
                 if(op.Operation == "remove") { if(File.Exists(path) || Directory.Exists(path)) return false; }

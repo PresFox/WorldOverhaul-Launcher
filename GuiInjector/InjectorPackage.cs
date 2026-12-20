@@ -61,6 +61,10 @@ internal sealed record InjectorManifest(string Branch,string Version,string Mini
             switch(action)
             {
                 case "copy":
+                case "compare":
+                    if(action == "compare" && (path.EndsWith(".dll",StringComparison.OrdinalIgnoreCase) ||
+                        path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidDataException("Compare requires a settings file: " + path);
                     ComponentManifest.Fields(op,"operation","source","destination","sha256");
                     string source = ComponentManifest.Text(op,"source"); PackagePaths.Validate(source);
                     result.Add(new(action,source,path,Digest(ComponentManifest.Text(op,"sha256")),null));
@@ -90,6 +94,16 @@ internal sealed record InjectorManifest(string Branch,string Version,string Mini
                     break;
                 default: throw new InvalidDataException("Unknown launcher manifest operation: " + action);
             }
+        }
+        // A reset would erase the player's settings in either operation order.
+        var resets = result.Where(op => op.Operation == "remove-dir")
+            .Select(op => op.Destination).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach(var op in result.Where(op => op.Operation == "compare"))
+        {
+            string path = op.Destination;
+            for(int slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/',slash + 1))
+                if(resets.Contains(path[..slash]))
+                    throw new InvalidDataException("Cannot reset and compare the same settings: " + path);
         }
         return new(branch,version,minimum,result);
     }
@@ -127,19 +141,23 @@ internal static class InjectorPackage
 
     // Every referenced payload file must already match its published digest;
     // otherwise the item is not ready and the user is not prompted.
-    internal static void Verify(InjectorPayload payload,Action<string>? report = null)
+    internal static IReadOnlyDictionary<string,ComponentSettings> Verify(InjectorPayload payload,Action<string>? report = null)
     {
+        var defaults = new Dictionary<string,ComponentSettings>(StringComparer.OrdinalIgnoreCase);
         int checkedFiles = 0;
         foreach(var operation in payload.Manifest.Operations)
         {
-            // Only a copy has a Workshop source. All other paths refer to
-            // the installation, whose layout can change during the update.
-            if(operation.Operation != "copy") continue;
+            if(operation.Operation is not ("copy" or "compare")) continue;
             string source = PackagePaths.Resolve(payload.Folder,operation.Source!);
             if(!File.Exists(source)) throw new IOException("Launcher package is missing " + operation.Source + ".");
-            if(Hash(source) != operation.Sha256) throw new InvalidDataException("Launcher package hash mismatch: " + operation.Source);
+            // Use the very bytes we authenticated for the installed-key check.
+            byte[]? bytes = operation.Operation == "compare" ? File.ReadAllBytes(source) : null;
+            string digest = bytes == null ? Hash(source) : Convert.ToHexString(SHA256.HashData(bytes));
+            if(digest != operation.Sha256) throw new InvalidDataException("Launcher package hash mismatch: " + operation.Source);
+            if(bytes != null) defaults.Add(operation.Destination,new ComponentSettings(bytes,source,defaults:true));
             report?.Invoke($"Verifying launcher package · {++checkedFiles}");
         }
+        return defaults;
     }
 }
 

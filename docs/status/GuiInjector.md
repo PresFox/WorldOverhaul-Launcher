@@ -1,3 +1,18 @@
+## Settings comparison (20 December 2026)
+
+The launcher reads [`compare`](../../GuiInjector/COMPONENT_PACKAGES.md#comparing-component-settings)
+in component and launcher manifests. It verifies the Workshop payload hash
+and checks installed settings by key and section. Updates keep existing
+values, add missing keys and remove unsupported keys, including on forced
+refresh. Fifteen blank entries in the launcher defaults preserve generated
+records and optional preferences. First use fills the installation ID.
+
+An isolated Windows x64 publish passed the launcher settings, branch,
+mod config page and launcher mode suites offline. The settings fixture used
+the distribution INI. Tests covered changed values without a repair prompt,
+missing and retired keys, failed source verification and concurrent edits.
+Release Studio, release packages and game installations were untouched.
+
 ## Road markings during preparation and Play (19 December 2026)
 
 Infrastructure loads road lines from the marking catalogue. The launcher

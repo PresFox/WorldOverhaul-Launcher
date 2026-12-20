@@ -656,13 +656,17 @@ static bool MoveReplacement(const std::wstring& temporary, const std::wstring& d
     return false;
 }
 
-void WriteFileBytesAtomic(const std::wstring& path, const std::string& bytes) {
+void WriteFileBytesAtomic(const std::wstring& path, const std::string& bytes, const std::string* expected) {
     const std::wstring full = GetFullPath(path);
     const auto temporary = WriteTemporarySibling(full, bytes);
-    if (!MoveReplacement(temporary, full)) {
-        const std::string message = FormatLastError();
+    try {
+        if (expected && (IsReparsePoint(full) || ReadFileBytes(full) != *expected))
+            throw std::runtime_error("settings changed during the update; retry to keep the latest edits");
+        if (!MoveReplacement(temporary, full))
+            throw std::runtime_error("cannot replace '" + ToUtf8(path) + "': " + FormatLastError());
+    } catch (...) {
         DeleteFileIfExists(temporary);
-        throw std::runtime_error("cannot replace '" + ToUtf8(path) + "': " + message);
+        throw;
     }
 }
 

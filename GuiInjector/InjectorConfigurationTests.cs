@@ -123,7 +123,7 @@ internal static class InjectorConfigurationTests
         Check(lists.RequiredWorkshopIds.SetEquals(new ulong[]{42,43}) && lists.IncompatibleWorkshopIds.SetEquals(new ulong[]{99,ulong.MaxValue}),"Workshop lists were not loaded separately or duplicates were not collapsed.");
         Check(InjectorConfiguration.Parse(InjectorConfiguration.DefaultText).RequiredWorkshopIds.Count == 0 && InjectorConfiguration.Parse(InjectorConfiguration.DefaultText).IncompatibleWorkshopIds.Count == 0,"Commented Workshop examples activated IDs.");
         foreach (string token in new[]{"required_workshop_id","incompatible_workshop_id"})
-            foreach (string value in new[]{"0","-1","+1","1.5","18446744073709551616","abc","42 43","\"42\"",""})
+            foreach (string value in new[]{"0","-1","+1","1.5","18446744073709551616","abc","42 43","\"42\""})
                 Reject(() => InjectorConfiguration.Parse(token + "=" + value),"Invalid Workshop list ID");
         Reject(() => InjectorConfiguration.Parse("required_workshop_id=42\nincompatible_workshop_id=42"),"Contradictory Workshop lists");
         Reject(() => InjectorConfiguration.Parse("required_workshop_id=42 UNKNOWN"),"Unknown required type");
@@ -131,7 +131,7 @@ internal static class InjectorConfigurationTests
         Check(InjectorConfiguration.Parse("required_workshop_id=42 component\nrequired_workshop_id=43").RequiredWorkshopMods[42] == RequiredWorkshopType.Component
               && InjectorConfiguration.Parse("required_workshop_id=43").RequiredWorkshopMods[43] == RequiredWorkshopType.Content,"INI type casing or legacy CONTENT interpretation failed.");
         Reject(() => InjectorConfiguration.Parse("incompatible_workshop_id=42\nrequired_workshop_id=42"),"Contradictory Workshop lists in reverse order");
-        string withLists = InjectorConfiguration.DefaultText + "first_chance=0\nrequired_workshop_id=42\nincompatible_workshop_id=99\n";
+        string withLists = "first_chance=0\nrequired_workshop_id=42\nincompatible_workshop_id=99\n";
         File.WriteAllText(config.FilePath,withLists);
         config = InjectorConfiguration.LoadOrCreate(configRoot); withLists = File.ReadAllText(config.FilePath); config.SaveFirstChance(true);
         Check(File.ReadAllText(config.FilePath) == withLists.Replace("first_chance=0","first_chance=1"),"Saving a preference altered the Workshop lists.");
@@ -145,9 +145,52 @@ internal static class InjectorConfigurationTests
         Check(File.ReadAllText(config.FilePath) == "injector_guid=invalid\n","Invalid stored identity silently regenerated.");
         CheckLanguagePersistence(root);
         CheckBackendAndBranchMigration(root);
+        CheckBlankSettings(root);
         Console.WriteLine("PASS: first-launch GUID, stable reload/save, older INI backfill, separate installations, concurrent initialization and invalid/duplicate identity rejection.");
         Console.WriteLine("PASS: required/incompatible Workshop lists, empty defaults, repeat entries, strict IDs, contradictory-list rejection and persistence.");
         Console.WriteLine("PASS: launcher key=value settings, new config/launcher location, one-time token migration, language persistence, exact edit preservation and external-change protection.");
+    }
+
+    private static void CheckBlankSettings(string root)
+    {
+        const string blank = "language=en\r\ninjector_guid=\r\nui_mode=\r\ndiscord_username=\r\ncomponent_restore=\r\n"
+            + "debugger_startup=\r\nlaunch_debug=\r\nauto_start=\r\ndll_allowed=\r\nfirst_chance=\r\n"
+            + "required_workshop_id=\r\nincompatible_workshop_id=\r\nbranch_dll=\r\ninjector_workshop_id=\r\n"
+            + "retired_workshop_id=\r\nretired_injector_workshop_id=\r\n";
+        Check(InjectorConfiguration.Parse(blank) == new InjectorSettings(),"Empty settings must leave first-use choices and opt-ins unset.");
+        foreach (string invalid in new[] { "injector_guid=", "ui_mode=player", "auto_start=1", "injector_workshop_id=42",
+            "is_dev=", "steam_auto_refresh=", "unknown=", "branch_dll=invalid", "debugger_startup=\"\"", "component_restore=group" })
+            Reject(() => InjectorConfiguration.Parse(blank + invalid),invalid);
+
+        string runtime = Path.Combine(root,"blank-launcher-settings");
+        string path = InjectorConfiguration.SettingsPath(runtime);
+        Configuration.SaveAtomic(path,blank);
+        var config = InjectorConfiguration.LoadOrCreate(runtime);
+        Guid identity = config.Settings.InjectorGuid;
+        Check(identity != Guid.Empty && config.Settings.UiMode == null && File.ReadAllText(path) == blank.Replace("injector_guid=","injector_guid=" + identity),
+            "First load must fill only the empty GUID slot.");
+        config.SaveUiMode(LauncherMode.Player);
+        config.SaveDiscordUsername("player");
+        config.SaveComponentRestore("roads",["first"]);
+        config.SaveComponentRestore("rail",["second"]);
+        config.SaveDllAllowed(true);
+        config.SaveFirstChance(true);
+        config.SelectBranch("beta");
+        File.AppendAllText(path,"required_workshop_id=42 CONTENT\r\nrequired_workshop_id=43 CONTENT\r\nincompatible_workshop_id=45\r\n"
+            + "retired_workshop_id=46\r\nretired_injector_workshop_id=47\r\ndebugger_startup=\".echo ready\"\r\ndebugger_startup=\".echo ready\"\r\n");
+        config = InjectorConfiguration.LoadOrCreate(runtime);
+        var saved = config.Settings;
+        Check(saved.InjectorGuid == identity && saved.UiMode == LauncherMode.Player && saved.DiscordUsername == "player"
+            && saved.DllAllowed && saved.FirstChance && saved.ComponentRestore.Count == 2 && saved.DebuggerStartup.Length == 2
+            && saved.RequiredWorkshopIds.SetEquals(new ulong[] { 42,43 }) && saved.IncompatibleWorkshopIds.Contains(45),
+            "Saving preferences or reading repeated entries beside blank rows lost settings.");
+        config.ClearRetired();
+        config.SaveWorkshopRules(new(saved.RequiredWorkshopMods.Clear(),saved.IncompatibleWorkshopIds.Clear()));
+        string[] lines = File.ReadAllLines(path);
+        foreach (string key in new[] { "branch_dll", "injector_workshop_id", "retired_workshop_id", "retired_injector_workshop_id",
+            "required_workshop_id", "incompatible_workshop_id" })
+            Check(lines.Where(line => line.StartsWith(key + "=")).Single() == key + "=","Missing or populated placeholder for " + key);
+        Check(lines.Count(line => line.StartsWith("component_restore=")) == 2,"Component restore left an unused placeholder.");
     }
 
     private static void CheckBackendAndBranchMigration(string root)

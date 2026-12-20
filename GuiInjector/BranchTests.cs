@@ -111,6 +111,8 @@ internal static class BranchTests
             Console.WriteLine("PASS: schema 5, shared Workshop items, persisted branch switching/retry, retired IDs, exact DLL downgrade with definition preservation, corrupt-source refusal, unsubscribe failure and development exception.");
             InjectorVersionTests.Run(root).GetAwaiter().GetResult();ComponentPreparationTests.Run(root);WorkshopRulesTests.Run(root).GetAwaiter().GetResult();
             SelfTests.SuppressRemoteFeeds=true;SelfTests.SuppressSteamRefresh=true;
+            // The input-lock check exercises Share content, which only renders for creators.
+            InjectorConfiguration.LoadOrCreate(runtime).SaveUiMode(LauncherMode.ContentCreator);
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions()).SetupWithoutStarting();
             var window=new MainWindow(Path.Combine(root,"game"));window.Show();window.Navigate("settings");Dispatcher.UIThread.RunJobs();
             var selector=window.GetVisualDescendants().OfType<ComboBox>().Single(c=>c.Name=="ReleaseBranch");

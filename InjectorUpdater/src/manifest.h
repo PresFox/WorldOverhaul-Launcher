@@ -19,6 +19,7 @@ inline constexpr char kMigrationMarker[] = ".migrated";
 
 enum class OperationKind {
     Copy,
+    Compare,
     Remove,
     CreateDir,
     RemoveDir,
@@ -34,9 +35,9 @@ constexpr bool IsDirectoryOperation(OperationKind kind) {
 
 struct Operation {
     OperationKind kind = OperationKind::Copy;
-    std::string source;       // copy: package-relative source path
+    std::string source;       // copy/compare: package-relative source path
     std::string destination;  // install-root-relative file or directory
-    std::string sha256;       // copy: expected lowercase hex digest of the payload
+    std::string sha256;       // copy/compare: expected lowercase hex digest of the payload
     std::string section;      // appendSetting: must be empty (flat settings)
     std::string key;          // appendSetting: INI key
     bool has_value = false;   // appendSetting: must be true, empty string allowed

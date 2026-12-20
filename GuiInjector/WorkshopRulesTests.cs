@@ -75,7 +75,11 @@ internal static class WorkshopRulesTests
         config.SaveFirstChance(true);
         Check(config.SaveWorkshopRules(Rules(Json("[\"99\"]","[\"42\"]"))) && config.Settings.FirstChance,"Replace/removal across both lists failed or changed a preference.");
         Check(config.Settings.RequiredWorkshopIds.SetEquals(new ulong[]{99}) && config.Settings.IncompatibleWorkshopIds.SetEquals(new ulong[]{42}),"Rule removals were merged instead of replaced.");
-        Check(config.SaveWorkshopRules(Rules(Json("[]","[]"))) && config.Settings.RequiredWorkshopIds.Count == 0 && !File.ReadAllText(config.FilePath).Split('\n').Any(l => l.StartsWith("required_workshop_id=")),"Empty remote rules failed to clear active entries.");
+        Check(config.SaveWorkshopRules(Rules(Json("[]","[]"))) && config.Settings.RequiredWorkshopIds.Count == 0 &&
+            config.Settings.IncompatibleWorkshopIds.Count == 0,"Empty remote rules failed to clear active entries.");
+        foreach (string key in new[] { "required_workshop_id=", "incompatible_workshop_id=" })
+            Check(File.ReadAllLines(config.FilePath).Where(l => l.StartsWith(key)).SequenceEqual([key]),
+                "Clearing Workshop rules must leave one blank row for " + key);
         foreach (byte[] bad in new[]{Json("[42]","[]"),Json("[\"0\"]","[]"),Json("[\"01\"]","[]"),Json("[\"18446744073709551616\"]","[]"),Json("[\"42\",\"42\"]","[]"),Json("[\"42\"]","[\"42\"]"),Json("null","[]"),Json("[]","null"),Json("[]","[42]"),Json("[]","[\"99\",\"99\"]")})
             Reject(() => config.SaveWorkshopRules(Rules(bad)));
         Check(config.Settings.RequiredWorkshopIds.Count == 0,"Invalid JSON changed settings.");

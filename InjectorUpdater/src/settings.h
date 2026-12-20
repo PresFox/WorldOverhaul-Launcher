@@ -1,6 +1,6 @@
 #pragma once
 
-// Settings additions for flat key=value files under the installation root.
+// appendSetting adds individual defaults to flat key=value files.
 //
 // The file is line oriented and the updater never rewrites, reorders or
 // reformats an existing line, so user settings and comments survive
@@ -24,6 +24,12 @@ namespace updater {
 inline constexpr const char* kLauncherSettingsPath = "config/launcher/settings.ini";
 
 enum class SettingsResult { Appended, AlreadyPresent };
+
+// compare uses the authenticated file as the full set of supported settings.
+// Inspect has no side effects. Apply reads the latest player values again.
+enum class CompareMode { Inspect, Apply };
+bool CompareSettingsFile(const std::wstring& source, const std::wstring& destination, const std::string& sha256,
+                         CompareMode mode, std::string& error);
 
 // Before an update creates the new settings file, carry forward an older
 // launcher's settings so the appended defaults cannot hide existing choices.

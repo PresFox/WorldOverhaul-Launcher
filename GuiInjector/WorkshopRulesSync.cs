@@ -86,7 +86,7 @@ public sealed partial class MainWindow
             var packages = log.Run("packages.validate-manifests",() => RequiredPreparation.Packages(settings,result));
             var installer = log.Run("packages.inspect-installation",() => ComponentInstaller.Inspect(RuntimeRoot,packages,settings.BranchDlls));
             if (packages.Count > 0) GameLaunch.EnsureNotRunning(gameRoot);
-            if (overwriteCopyOnly && !settings.IsDev) SetStatus("Force refresh: restoring all manifest files, including locally edited copy-only definitions…");
+            if (overwriteCopyOnly && !settings.IsDev) SetStatus("Force refresh: restoring Workshop definitions, including locally edited copy-only files…");
             log.Run("packages.apply-and-verify",() => installer.Apply(SetStatus,token,overwriteCopyOnly));
             if (overwriteCopyOnly && !settings.IsDev) SetStatus("Manifest refresh completed and files verified. Checking installation readiness…");
             BranchReleases.VerifyInstalled(RuntimeRoot,settings);

@@ -23,7 +23,7 @@ bool ApplyDirect(const Plan& plan, Logger& logger, std::string& error) {
     // replace or remove their legacy source. Other settings never trigger it.
     const auto launcher_settings = NormalizeForComparison(CombinePath(plan.install_root, ToWide(kLauncherSettingsPath)));
     const bool migrate = std::any_of(plan.entries.begin(), plan.entries.end(), [&](const PlanEntry& entry) {
-        return entry.kind == OperationKind::AppendSetting &&
+        return (entry.kind == OperationKind::AppendSetting || entry.kind == OperationKind::Compare) &&
                NormalizeForComparison(CombinePath(plan.install_root, ToWide(entry.relative_destination))) == launcher_settings;
     });
     if (migrate && !MigrateLauncherSettings(plan.install_root, error)) {
@@ -41,12 +41,20 @@ bool ApplyDirect(const Plan& plan, Logger& logger, std::string& error) {
         const auto destination = CombinePath(plan.install_root, ToWide(entry.relative_destination));
         try {
             switch (entry.kind) {
+            case OperationKind::Compare:
             case OperationKind::Copy: {
                 if (!RevalidateLinkFreeRelativePath(plan.package_root, entry.relative_source, false, reason)) {
                     error = "unsafe source '" + entry.relative_source + "': " + reason;
                     return false;
                 }
                 const auto source = CombinePath(plan.package_root, ToWide(entry.relative_source));
+                if (entry.kind == OperationKind::Compare) {
+                    if (!CompareSettingsFile(source, destination, entry.sha256, CompareMode::Apply, reason)) {
+                        error = "cannot compare '" + entry.relative_destination + "': " + reason;
+                        return false;
+                    }
+                    break;
+                }
                 logger.Trace("apply source hash begin: " + entry.relative_source);
                 if (ToLowerAscii(Sha256HexOfFile(source)) != entry.sha256) {
                     error = "package payload '" + entry.relative_source + "' changed after verification";

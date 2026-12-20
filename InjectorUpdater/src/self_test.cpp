@@ -382,6 +382,20 @@ void TestManifest() {
     Check(!parse_ops(R"({"operation":"remove","destination":"cfg.ini"},)"
                      R"({"operation":"appendSetting","path":"cfg.ini","section":"","key":"b","value":"0"})"),
           "manifest: competing file and setting operations rejected");
+    const auto compare = [](const std::string& path) {
+        return R"({"operation":"compare","source":"payload/defaults","destination":")" + path +
+            R"(","sha256":")" + std::string(64, 'c') + R"("})";
+    };
+    const auto settings = compare("config/launcher/settings.ini");
+    const std::string clear = R"({"operation":"remove-dir","destination":"CONFIG"})";
+    Check(parse_ops(settings), "compare: file with source digest accepted");
+    Check(!parse_ops(settings + "," + clear) && !parse_ops(clear + "," + settings),
+          "compare: reject a reset in either order");
+    Check(!parse_ops(settings + "," + settings) && !parse_ops(compare("bin/test.DLL")) &&
+          !parse_ops(compare("tool.exe")) && !parse_ops(compare("config/../outside")),
+          "compare: reject multiple writers, executables and traversal");
+    Check(!parse_ops(R"({"operation":"compare","source":"defaults","destination":"settings.ini"})"),
+          "compare: missing digest rejected");
     Check(!ParseManifest(appendManifest("config/launcher/settings.ini", "", "$LANGUAGE", "\"en\""),
                          "stable", "0.1.8", manifest, error), "manifest: token setting rejected");
     Check(!ParseManifest(appendManifest("config/launcher/settings.ini", "", "dll_allowed", "null"),
@@ -450,6 +464,56 @@ void TestHashAndSettings() {
     Check(!ApplyAppendSetting(ini, "", "Semi;colon", true, "1", result, error),
           "settings: a key with ';' is refused");
     Check(ReadFileBytes(ini) == updated, "settings: invalid additions preserve file bytes");
+}
+
+void TestSettingsComparison() {
+    TempDirectory temp;
+    Plan plan;
+    plan.package_root = CombinePath(temp.path(), L"package");
+    plan.install_root = CombinePath(temp.path(), L"install");
+    CreateDirectories(plan.install_root);
+    const auto source = CombinePath(plan.package_root, L"defaults");
+    const auto target = CombinePath(plan.install_root, ToWide(kLauncherSettingsPath));
+    const std::string defaults = "# package\nui_mode=\ndiscord_username=\nrequired_workshop_id=\nlanguage=en\n";
+    const auto digest = Sha256HexOfBuffer(defaults);
+    WriteFileBytes(source, defaults);
+    std::string error;
+    const auto apply = [&] { return CompareSettingsFile(source, target, digest, CompareMode::Apply, error); };
+    Check(CompareSettingsFile(source, target, digest, CompareMode::Inspect, error) && !FileExists(target),
+          "compare: inspection never installs defaults");
+    Check(apply() && ReadFileBytes(target) == defaults, "compare: missing file gets exact defaults");
+    const std::string local = "\xef\xbb\xbf# player\r\nUI_MODE = player\r\nold=1\r\ndiscord_username=\r\n"
+                              "required_workshop_id=42 CONTENT\r\nrequired_workshop_id=43 CONTENT\r\nold=2";
+    const std::string expected = "\xef\xbb\xbf# player\r\nUI_MODE = player\r\ndiscord_username=\r\n"
+                                 "required_workshop_id=42 CONTENT\r\nrequired_workshop_id=43 CONTENT\r\nlanguage=en\r\n";
+    WriteFileBytes(target, local);
+    Check(CompareSettingsFile(source, target, digest, CompareMode::Inspect, error) && ReadFileBytes(target) == local,
+          "compare: preflight leaves installed preferences alone");
+    Check(apply() && ReadFileBytes(target) == expected, "compare: keep BOM, CRLF, repeated values and empty settings");
+    Check(apply() && ReadFileBytes(target) == expected, "compare: retry is idempotent");
+    WriteFileBytes(source, "tampered=1\n");
+    Check(!apply() && ReadFileBytes(target) == expected, "compare: changed source leaves settings untouched");
+    WriteFileBytes(source, defaults);
+    WriteFileBytes(target, std::string("bad\0data", 8));
+    Check(!apply() && ReadFileBytes(target) == std::string("bad\0data", 8), "compare: binary local file rejected");
+    const auto utf16 = [](const std::wstring& text) {
+        return std::string("\xff\xfe") + std::string(reinterpret_cast<const char*>(text.data()), text.size() * sizeof(wchar_t));
+    };
+    WriteFileBytes(target, utf16(L"language=ru\nold=1\n"));
+    Check(apply() && ReadFileBytes(target) == utf16(L"language=ru\nui_mode=\ndiscord_username=\nrequired_workshop_id=\n"),
+          "compare: retain an existing Unicode encoding");
+    DeleteFileIfExists(target);
+    WriteFileBytes(CombinePath(plan.install_root, L"injector.ini"), "$UI_MODE asset_creator\n$DISCORD_USERNAME player\n");
+    PlanEntry setting;
+    setting.kind = OperationKind::Compare;
+    setting.relative_source = "defaults";
+    setting.relative_destination = kLauncherSettingsPath;
+    setting.sha256 = digest;
+    plan.entries = {setting};
+    Logger logger;
+    Check(ApplyDirect(plan, logger, error) && ReadFileBytes(target) ==
+          "ui_mode=asset_creator\ndiscord_username=player\nrequired_workshop_id=\nlanguage=en\n",
+          "compare: migrate legacy preferences before merging defaults");
 }
 
 // Staging verifies every payload file against the manifest digest before a single
@@ -585,6 +649,7 @@ int RunSelfTests() {
     TestPathSafety();
     TestManifest();
     TestHashAndSettings();
+    TestSettingsComparison();
     return g_failures;
 }
 

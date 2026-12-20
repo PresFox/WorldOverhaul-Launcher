@@ -106,18 +106,9 @@ internal sealed class ModConfigDocument
         foreach(var field in descriptor.Fields.Where(f=>f.Kind is "FILE" or "FOLDER"))_ = PickerRoot(field);
         path = Configuration.Within(root, descriptor.File);
         baseline = File.Exists(path) ? File.ReadAllBytes(path) : null;
-        (encoding, preamble) = DetectEncoding(baseline ?? []);
+        (encoding, preamble) = Configuration.DetectEncoding(baseline ?? []);
         original = baseline == null ? "" : encoding.GetString(baseline, preamble.Length, baseline.Length - preamble.Length);
         Validate(original);
-    }
-    private static (Encoding, byte[]) DetectEncoding(byte[] bytes)
-    {
-        if (bytes.AsSpan().StartsWith(new byte[]{255,254,0,0})) return (new UTF32Encoding(false,false,true), [255,254,0,0]);
-        if (bytes.AsSpan().StartsWith(new byte[]{0,0,254,255})) return (new UTF32Encoding(true,false,true), [0,0,254,255]);
-        if (bytes.AsSpan().StartsWith(new byte[]{255,254})) return (new UnicodeEncoding(false,false,true), [255,254]);
-        if (bytes.AsSpan().StartsWith(new byte[]{254,255})) return (new UnicodeEncoding(true,false,true), [254,255]);
-        if (bytes.AsSpan().StartsWith(new byte[]{239,187,191})) return (new UTF8Encoding(false,true), [239,187,191]);
-        return (new UTF8Encoding(false,true), []);
     }
     private static void Validate(string text)
     {

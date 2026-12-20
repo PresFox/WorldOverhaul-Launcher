@@ -189,6 +189,55 @@ internal static class InjectorPackageTests
         File.WriteAllText(ordinaryManifest,document.ToJsonString());
         var ordinaryFeed = feed with { LauncherPackage = new(42,current,InjectorPackage.Hash(ordinaryManifest)) };
         Check(LauncherUpdate.Plan(settings,ordinaryFeed,ordinary.Folder,fresh).Kind == InjectorUpdateKind.None,"Initial stable baseline prompted for an ordinary matching package.");
+
+        // Compare authenticates the Workshop file and checks the installed key set, ignoring values.
+        const string defaultsText = "flag=1\n[editor]\nspeed=10\n";
+        const string comparePath = "config/tool/options.ini";
+        object Compare(string destination) => new { operation="compare", source="defaults.ini", destination, sha256=Hash(defaultsText) };
+        string CompareManifest(params object[] operations) => JsonSerializer.Serialize(new {
+            schemaVersion=1,type="injector",branch="stable",version=current,minimumInstallerVersion=current,operations });
+        var compare = Compare(comparePath);
+        var clearConfig = new { operation="remove-dir", destination="CONFIG" };
+        foreach(string bad in new[] {
+            CompareManifest(Compare("tool.EXE")), CompareManifest(Compare("include/tool.Dll")),
+            CompareManifest(compare,Compare("CONFIG/tool/options.ini")),
+            CompareManifest(compare,clearConfig), CompareManifest(clearConfig,compare),
+            CompareManifest(compare).Replace(Hash(defaultsText),"bad"),
+            CompareManifest(compare).Replace("defaults.ini","../defaults.ini") })
+            Reject(() => InjectorManifest.Parse(Encoding.UTF8.GetBytes(bad),"stable"),bad);
+
+        string compareFolder = Fixture("compare-item",false);
+        string compareRoot = Baseline(Fixture("compare-installed"),current);
+        string defaultsFile = Path.Combine(compareFolder,"defaults.ini");
+        string localFile = Path.Combine(compareRoot,comparePath);
+        string compareJson = CompareManifest(compare);
+        LauncherUpdatePlan ComparePlan(string json)
+        {
+            File.WriteAllText(Path.Combine(compareFolder,"manifest.json"),json);
+            return LauncherUpdate.Plan(settings,feed with { LauncherPackage = new(42,current,Hash(json)) },compareFolder,compareRoot);
+        }
+        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.Unavailable,"Missing defaults prompted.");
+        File.WriteAllText(defaultsFile,"flag=2");
+        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.Unavailable,"Modified defaults prompted.");
+        const string invalidDefaults = "flag=1\nFLAG=2";
+        File.WriteAllText(defaultsFile,invalidDefaults);
+        Check(ComparePlan(compareJson.Replace(Hash(defaultsText),Hash(invalidDefaults))).Kind == InjectorUpdateKind.Unavailable,
+            "Malformed defaults with matching hash prompted.");
+        File.WriteAllText(defaultsFile,defaultsText);
+        Receipt(compareRoot,"stable",current,Hash(compareJson));
+        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.Upgrade,"Missing settings file was ignored.");
+        Directory.CreateDirectory(Path.GetDirectoryName(localFile)!);
+        const string edited = "# mine\nFLAG=0\n[Editor]\n";
+        File.WriteAllText(localFile,edited);
+        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.Upgrade && File.ReadAllText(localFile) == edited,
+            "Missing section key must request repair without editing the installation.");
+        File.AppendAllText(localFile,"Speed=7\n");
+        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.None,"Edited settings repeatedly triggered repair.");
+        File.AppendAllText(localFile,"other=2\n");
+        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.Upgrade && File.ReadAllText(localFile).Contains("other=2"),
+            "Unsupported setting must request repair without editing the installation.");
+        File.WriteAllText(localFile,edited + "Speed=7\n");
+        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.None,"Repair repeated after removing the unsupported key.");
         // A republished payload for the same branch and version carries a new
         // authenticated digest: the receipt records the applied digest, so the
         // change is still offered until it is applied, and a decline or restart

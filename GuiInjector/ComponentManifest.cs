@@ -38,7 +38,7 @@ internal sealed record ComponentManifest(ulong WorkshopId, string Version, List<
             PackagePaths.Validate(destination);
             if (action == "copy") action = "update";
             if (action is "remove" or "remove-dir" or "create-dir") { Fields(op,"operation","destination"); result.Add(new(action,destination,null,null,null)); continue; }
-            if (action is not ("copy-only" or "update")) throw new InvalidDataException("Unknown manifest operation: " + action);
+            if (action is not ("copy-only" or "update" or "compare")) throw new InvalidDataException("Unknown manifest operation: " + action);
             string source = Text(op,"source"); PackagePaths.Validate(source);
             if (op.TryGetProperty("files",out var files))
             {

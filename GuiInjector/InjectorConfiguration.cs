@@ -65,21 +65,31 @@ internal sealed partial class InjectorConfiguration
         # Edit this file, then use Settings > Reload launcher configuration.
         # Only affects the launcher; game/component enable flags are separate.
         # injector_guid is generated once on first launch and retained locally.
+        injector_guid=
+        discord_username=
         # First-chance exception logging is always enabled (up to 1,000 per session).
         # first_chance is retained as a preference but no longer disables capture.
+        first_chance=
         # ui_mode is saved after choosing Player, Content editor or Content creator.
+        ui_mode=
         # Language preference is reserved; language switching is not enabled yet.
         language=en
         release_branch=stable
         is_dev=0
         launch_debug=0
+        debugger_startup=
         auto_start=0
         dll_allowed=0
+        component_restore=
         # Branch switching rewrites the entries below automatically: the selected
         # branch's expected DLL versions (branch_dll), its launcher payload item
         # (injector_workshop_id) and any items waiting to be unsubscribed
         # (retired_workshop_id, retired_injector_workshop_id). The launcher
         # package is never installed as a component or content requirement.
+        branch_dll=
+        injector_workshop_id=
+        retired_workshop_id=
+        retired_injector_workshop_id=
         steam_auto_refresh=1
         # Steam helper timeout, in seconds (5 through 120).
         steam_timeout_seconds=30
@@ -100,6 +110,7 @@ internal sealed partial class InjectorConfiguration
         # required_workshop_id=123456789 COMPONENT 1.0.0
         # required_workshop_id=234567890 CONTENT
         # Legacy entries without a type are read as CONTENT.
+        required_workshop_id=
 
         # Incompatible Workshop mods
         # Repeat incompatible_workshop_id with one positive decimal Workshop ID.
@@ -109,6 +120,7 @@ internal sealed partial class InjectorConfiguration
         # A successful catalogue sync replaces these lists.
         # Missing required subscriptions are added through Steam automatically.
         # Preparation removes incompatible items from the optional Workshop whitelist.
+        incompatible_workshop_id=
         """ + "\n";
 
     internal static string FileInRuntimeRoot(string runtimeRoot, string filename)
@@ -220,6 +232,9 @@ internal sealed partial class InjectorConfiguration
                 if (equals <= 0) throw new InvalidDataException("Expected key=value.");
                 string key = line[..equals].Trim().ToLowerInvariant(), value = line[(equals+1)..].Trim();
                 if (!Regex.IsMatch(key,@"\A[a-z_][a-z0-9_]*\z")) throw new InvalidDataException("Invalid setting key; use key=value.");
+                // A blank collection row reserves the key without supplying an item.
+                if (value.Length == 0 && key is ("debugger_startup" or "retired_workshop_id" or "retired_injector_workshop_id"
+                    or "branch_dll" or "component_restore" or "required_workshop_id" or "incompatible_workshop_id")) continue;
                 if (key == "debugger_startup") { settings = settings with { DebuggerStartup = settings.DebuggerStartup.Add(DevelopmentDebugger.ParseStartup(value)) }; continue; }
                 if (key == "retired_workshop_id") { settings = settings with { RetiredWorkshopIds = settings.RetiredWorkshopIds.Add(BranchReleases.Id(value)) }; continue; }
                 if (key == "retired_injector_workshop_id") { settings = settings with { RetiredInjectorWorkshopIds = settings.RetiredInjectorWorkshopIds.Add(BranchReleases.Id(value)) }; continue; }
@@ -261,6 +276,9 @@ internal sealed partial class InjectorConfiguration
                     continue;
                 }
                 if (!seen.Add(key)) throw new InvalidDataException("Duplicate " + key + ".");
+                // Even a blank preference occupies its single slot.
+                if (value.Length == 0 && key is ("injector_guid" or "ui_mode" or "injector_workshop_id"
+                    or "launch_debug" or "auto_start" or "dll_allowed" or "first_chance")) continue;
                 bool Flag() => value.ToLowerInvariant() switch { "0" or "false" => false, "1" or "true" => true, _ => throw new InvalidDataException(key + " must be 0, 1, false or true.") };
                 string Url(bool allowRelative = true)
                 {
@@ -386,9 +404,12 @@ internal sealed partial class InjectorConfiguration
     {
         string replacement = "component_restore=" + group + " " + string.Join(',',enabledIds);
         string pattern = @"^[\t ]*(?i:component_restore)[\t ]*=[\t ]*" + Regex.Escape(group) + @"[\t ]+[^\r\n]*(?=\r?$)";
+        var row = Regex.Match(original,pattern,RegexOptions.Multiline);
+        if (!row.Success)
+            row = Regex.Match(original,@"^[\t ]*(?i:component_restore)[\t ]*=[\t ]*(?=\r?$)",RegexOptions.Multiline);
         string newline = original.Contains("\r\n") ? "\r\n" : "\n";
-        string text = Regex.IsMatch(original,pattern,RegexOptions.Multiline)
-            ? Regex.Replace(original,pattern,_ => replacement,RegexOptions.Multiline)
+        string text = row.Success
+            ? original[..row.Index] + replacement + original[(row.Index + row.Length)..]
             : original + (original.Length == 0 || original.EndsWith('\n') ? "" : newline) + replacement + newline;
         SaveText(text);
     }
@@ -406,7 +427,12 @@ internal sealed partial class InjectorConfiguration
             string entries = string.Concat(ids.Order().Select(id => token + "=" + id.ToString(CultureInfo.InvariantCulture) + (suffix?.Invoke(id) ?? "") + newline));
             string pattern = @"^[\t ]*" + Regex.Escape(token) + @"[\t ]*=[^\r\n]*(?:\r?\n|$)";
             bool found = false;
-            string updated = Regex.Replace(text,pattern,_ => { if (found) return ""; found = true; return entries; },RegexOptions.Multiline | RegexOptions.IgnoreCase);
+            string updated = Regex.Replace(text,pattern,_ =>
+            {
+                if (found) return "";
+                found = true;
+                return entries.Length == 0 ? token + "=" + newline : entries;
+            },RegexOptions.Multiline | RegexOptions.IgnoreCase);
             if (found || entries.Length == 0) return updated;
             var header = Regex.Match(updated,@"^[\t ]*# " + Regex.Escape(heading) + @"[\t ]*(?:\r?\n|$)",RegexOptions.Multiline | RegexOptions.IgnoreCase);
             if (header.Success)

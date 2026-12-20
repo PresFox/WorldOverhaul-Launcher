@@ -23,6 +23,7 @@ set(_updater_sources
     src/manifest.cpp
     src/proton_shortcut.cpp
     src/settings.cpp
+    src/compare.cpp
     src/transaction.cpp
     src/self_test.cpp
     src/updater.cpp)

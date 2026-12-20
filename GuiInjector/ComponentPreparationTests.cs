@@ -16,6 +16,7 @@ internal static class ComponentPreparationTests
     internal static void Run(string root)
     {
         root = Path.Combine(root,"preparation");
+        CompareSettings(Path.Combine(root,"compare"));
         string package = Path.Combine(root,"package"), runtime = Path.Combine(root,"runtime");
         void Write(string folder,string path,string value) => Configuration.SaveAtomic(Configuration.Within(folder,path),value);
         static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -209,5 +210,99 @@ internal static class ComponentPreparationTests
         Reject(() => DownloadCompletion.Wait(42,() => true,() => {},() => 9,() => true,() => false,() => {},() => {}));
         Console.WriteLine("PASS: download request rejection, failed callback, callback-before-install, installed-without-callback timeout, and one request per attempt (fake Steam).");
         Console.WriteLine("PASS: manifest version/ID, copy-only preservation and new defaults, hashed updates, explicit removal, conflicts, paths, corruption, locks, cancellation, interrupted retry, content without manifest and disabled whitelist gate.");
+    }
+
+    private static void CompareSettings(string root)
+    {
+        string package = Path.Combine(root,"package"), runtime = Path.Combine(root,"runtime");
+        const string destination = "config/example/settings.ini";
+        const string supplied = "# Defaults\ntutorials=1\nhideDLC=all\nhints=1\nurl=one=two\n#disabled=1\n";
+        const string original = "\uFEFF# My settings\r\n Tutorials = 0\r\nold=1\r\nhideDLC=\r\n;hints=0\r\nOLD=2";
+        const string expected = "\uFEFF# My settings\r\n Tutorials = 0\r\nhideDLC=\r\n;hints=0\r\nhints=1\r\nurl=one=two\r\n";
+        string target = Configuration.Within(runtime,destination);
+        string source = Configuration.Within(package,"payload/0001");
+        static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        void CheckFile(string text) => Check(File.ReadAllBytes(target).SequenceEqual(Encoding.UTF8.GetBytes(text)),
+            "Compare changed a local value, comment, encoding or line ending, or missed a setting.");
+        void Manifest(params object[] operations) => Configuration.SaveAtomic(Path.Combine(package,"manifest.json"),
+            JsonSerializer.Serialize(new { schemaVersion = 1, workshopId = "42", version = "2.0", operations }));
+        ComponentPackage Read() => new(package,ComponentManifest.Read(package,42,"2.0"));
+        ComponentInstaller Plan() => ComponentInstaller.Inspect(runtime,[Read()]);
+
+        Configuration.SaveAtomic(source,supplied);
+        var compare = new { operation="compare", source="payload/0001", destination, sha256=Hash(supplied) };
+        Manifest(compare);
+        Check(BranchReleases.Files(Read()).Single().Destination == destination,"Compare source missing from package inventory.");
+        var plan = Plan();
+        Reject(()=>plan.Apply(_=>Configuration.SaveAtomic(target,"created=1\n"),CancellationToken.None));
+        CheckFile("created=1\n");
+        File.Delete(target);
+        plan.Apply(_=>{},CancellationToken.None);
+        CheckFile(supplied);
+        Configuration.SaveAtomic(target,original);
+        Reject(()=>plan.Verify());
+        plan.Apply(_=>{},CancellationToken.None,overwriteCopyOnly:true);
+        CheckFile(expected);
+        File.SetLastWriteTimeUtc(target,new DateTime(2020,1,1,0,0,0,DateTimeKind.Utc));
+        DateTime stamp = File.GetLastWriteTimeUtc(target);
+        plan.Apply(_=>{},CancellationToken.None);
+        Plan().Verify(verifyCopyOnly:true);
+        CheckFile(expected);
+        Check(stamp == File.GetLastWriteTimeUtc(target),"Compare rewrote a complete settings file.");
+        Configuration.SaveAtomic(source,"corrupt");
+        Reject(()=>plan.Apply(_=>{},CancellationToken.None));
+        CheckFile(expected);
+        Configuration.SaveAtomic(source,supplied);
+        Configuration.SaveAtomic(target,original);
+        Reject(()=>plan.Apply(_=>Configuration.SaveAtomic(target,"tutorials=0\nexternal=1\n"),CancellationToken.None));
+        CheckFile("tutorials=0\nexternal=1\n");
+        plan.Apply(message=>{ if (message.StartsWith("Verifying")) Configuration.SaveAtomic(source,"changed=1"); },CancellationToken.None);
+        const string refreshed = "tutorials=0\nhideDLC=all\nhints=1\nurl=one=two\n";
+        CheckFile(refreshed);
+        Configuration.SaveAtomic(target,refreshed + "retired=1\n");
+        Reject(()=>plan.Verify());
+        Configuration.SaveAtomic(source,supplied);
+
+        const string tokens = "$ENABLED ON\n$SPEED 10\n";
+        const string sections = "top=1\n[Traffic]\nmode=auto\nlimit=50\n[Rail]\nmode=auto\n[New]\nflag=1\n";
+        Configuration.SaveAtomic(Path.Combine(package,"defaults/traffic.ini"),tokens);
+        Configuration.SaveAtomic(Path.Combine(package,"defaults/render.ini"),sections);
+        string traffic = Configuration.Within(runtime,"config/example/traffic.ini");
+        string render = Configuration.Within(runtime,"config/example/render.ini");
+        Configuration.SaveAtomic(traffic,"$enabled OFF\n$RETIRED 3\n");
+        File.WriteAllText(render,"[traffic]\nmode=manual\n[Rail]\nlimit=8\n; note",Encoding.Unicode);
+        var directory = new { operation="compare", source="defaults", destination="config/example",
+            files=new[] { new { path="traffic.ini", sha256=Hash(tokens) }, new { path="render.ini", sha256=Hash(sections) } } };
+        var other = new { operation="update", source="defaults", destination="config/example",
+            files=new[] { new { path="traffic.ini", sha256=Hash(tokens) } } };
+        Manifest(directory,compare);
+        Plan().Apply(_=>{},CancellationToken.None);
+        Check(File.ReadAllText(traffic)=="$enabled OFF\n$SPEED 10\n" &&
+            File.ReadAllBytes(render).AsSpan().StartsWith(Encoding.Unicode.GetPreamble()) &&
+            File.ReadAllText(render)=="top=1\n[traffic]\nmode=manual\nlimit=50\n[Rail]\n; note\nmode=auto\n[New]\nflag=1\n",
+            "Compare lost a token, section identity or encoding.");
+        Manifest(other,compare);
+        Plan().Apply(_=>{},CancellationToken.None);
+        Check(File.ReadAllText(traffic)==tokens,"A sibling update did not apply.");
+        CheckFile(refreshed);
+        Manifest(directory,other);
+        Reject(()=>Plan());
+        Manifest(new { operation="remove-dir", destination="config/example" },compare);
+        Reject(()=>Plan());
+        Manifest(new { operation="compare", source="payload/0001", destination });
+        Reject(()=>Read());
+        const string duplicated = "hints=1\nHINTS=0\n";
+        Configuration.SaveAtomic(source,duplicated);
+        Configuration.SaveAtomic(traffic,"$ENABLED OFF\n");
+        Manifest(other,new { operation="compare", source="payload/0001", destination, sha256=Hash(duplicated) });
+        Reject(()=>Plan().Apply(_=>{},CancellationToken.None));
+        Check(File.ReadAllText(traffic)=="$ENABLED OFF\n","Invalid defaults allowed an earlier update to run.");
+        CheckFile(refreshed);
+        Configuration.SaveAtomic(source,supplied);
+        Manifest(compare);
+        Configuration.SaveAtomic(target,"bad\0data");
+        Reject(()=>Plan().Apply(_=>{},CancellationToken.None));
+        CheckFile("bad\0data");
+        Console.WriteLine("PASS: compare preserves values on refresh, adds missing keys, removes obsolete keys, verifies staged defaults, protects concurrent edits and checks sectioned and token settings.");
     }
 }

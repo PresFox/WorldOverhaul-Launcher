@@ -6,11 +6,11 @@ namespace updater {
 class Logger;
 struct PlanEntry {
     OperationKind kind = OperationKind::Copy;
-    std::string relative_source;       // copy: package-relative source
+    std::string relative_source;       // copy/compare: package-relative source
     std::string relative_destination;  // install-root-relative file or directory
-    std::wstring source;               // copy: absolute package source
+    std::wstring source;               // copy/compare: absolute package source
     std::wstring destination;          // absolute install-root destination
-    std::string sha256;                // copy: expected digest of the payload
+    std::string sha256;                // copy/compare: expected digest of the payload
     std::string section;               // appendSetting
     std::string key;                   // appendSetting
     bool has_value = false;            // appendSetting

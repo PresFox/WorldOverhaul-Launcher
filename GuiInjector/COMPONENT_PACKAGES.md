@@ -22,6 +22,8 @@ Component upload folders contain `workshopconfig.ini`, `previewimage.png`,
   "operations": [
     {"operation":"copy-only", "source":"payload/definitions", "destination":"config/example",
      "files":[{"path":"example.ini", "sha256":"<64 hex characters>"}]},
+    {"operation":"compare", "source":"payload/defaults.ini", "destination":"config/example/settings.ini",
+     "sha256":"<64 hex characters>"},
     {"operation":"update", "source":"payload/wo_infrastructure.dll", "destination":"bin/wo_infrastructure.dll",
      "sha256":"<64 hex characters>"},
     {"operation":"remove-dir", "destination":"vfx/example/obsolete"},
@@ -50,6 +52,9 @@ Component packages cannot remove the receipt's parent directories.
 
 - `copy-only`: copy missing files; retain existing files even when hashes differ.
   A directory lists every supplied file, so later releases can add definitions.
+- `compare` installs a missing settings file in full. For an existing file it
+  keeps player values, adds missing keys and removes unsupported keys, even
+  during a definition reset. Supply one file or a directory with a `files` list.
 - `update`: copy missing/different files, verified against SHA-256, including
   explicitly managed configuration files. Local edits to listed files are replaced
   during normal preparation. Additional local files in a directory are retained.
@@ -66,6 +71,38 @@ installing the replacements. That also discards local edits under the reset
 path, including files normally preserved by `copy-only`. Use a launcher
 `migrate.json` for a one-time reset. Keep all other packages out of the
 reset tree. Conflicting package destinations fail before installation.
+
+### Comparing component settings
+
+**Supply every supported key.** Omitting a key or commenting it out in the
+defaults removes its active rows from the player's file. A blank entry such
+as `discord_username=` declares a supported key and preserves a saved name.
+There is no separate removal list.
+
+The launcher verifies the Workshop file against its manifest SHA-256. It
+checks the installed file by key and section only. A different local hash
+never triggers a replacement or repair for `compare`. Normal preparation,
+Resync and forced refresh all use this rule.
+
+Names in active `key=value` and `$TOKEN value` rows match within each
+`[section]`, ignoring case and whitespace around the name. For example, if
+the player has `tutorials=0` and `old=1` and the package supplies `tutorials=1`
+and `hints=1`, the result is `tutorials=0` and `hints=1`. Repeating the update
+leaves this file untouched.
+
+Existing supported rows retain their values, including blank values and
+repeated local entries. Comments, formatting, encoding and line endings
+survive the merge. Blank lines and comments from the defaults are skipped
+when merging. Declare each key once per section in the defaults. Duplicate
+declarations stop preparation.
+
+Within one package, a `compare` operation can share a directory with an
+explicit file list. Omit the compared files from the other list. The launcher
+rejects duplicate file destinations and any reset that would delete the
+settings before comparison. Older launchers reject unknown operations, so
+upgrade the launcher before distributing component manifests with `compare`.
+
+### Refresh and verification
 
 Settings **Force refresh definitions** reruns preparation with a one-shot override:
 existing `copy-only` files are restored to their declared package hashes as well.
@@ -237,12 +274,23 @@ The payload README documents installation ownership and upgrade preservation.
 Core/Infrastructure content still comes from Workshop; Easy Start is not bundled.
 No installer construction, signing, uploading or live deployment happens here.
 
-## Launcher settings additions
+## Launcher settings
 
-The launcher package uses its separate `appendSetting` operation for
-`config/launcher/settings.ini`; copy/remove operations cannot manage this file.
-Settings are UTF-8 flat `key=value` lines, with repeated keys only for collection
-records. For example:
+The standalone updater accepts a single file per `compare` operation in
+`manifest.json` or an authenticated one-time `migrate.json`. It applies
+the [same key rules](#comparing-component-settings) as component preparation.
+
+```json
+{"operation":"compare","source":"payload/defaults.ini","destination":"config/launcher/settings.ini","sha256":"<64 hex characters>"}
+```
+
+Use the [complete launcher defaults](distribution/config/launcher/settings.ini).
+One blank declaration per collection preserves all local records for that key.
+Ship the new launcher reader before using `compare` in a normal manifest.
+Older readers reject the operation before handoff and may reject blank IDs.
+
+The separate `appendSetting` operation still adds a single missing key
+without removing any other settings.
 
 ```json
 {"operation":"appendSetting","path":"config/launcher/settings.ini","section":"","key":"language","value":"en"}

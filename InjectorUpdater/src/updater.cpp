@@ -10,6 +10,7 @@
 #include "log.h"
 #include "manifest.h"
 #include "proton_shortcut.h"
+#include "settings.h"
 #include "transaction.h"
 #include "util.h"
 #include <shellapi.h>
@@ -417,7 +418,7 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
         entry.value = operation.value;
         entry.destination = CombinePath(plan.install_root, ToWide(operation.destination));
 
-        if (operation.kind == OperationKind::Copy) {
+        if (operation.kind == OperationKind::Copy || operation.kind == OperationKind::Compare) {
             if (!RevalidateLinkFreeRelativePath(plan.package_root, operation.source, false, error)) {
                 error = "unsafe package source '" + operation.source + "': " + error;
                 return false;
@@ -438,18 +439,20 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
                 error = "the package payload is larger than the supported 2 GiB";
                 return false;
             }
-            std::string actual;
-            try {
-                logger.Trace("hash begin: " + ToUtf8(entry.source));
-                actual = ToLowerAscii(Sha256HexOfFile(entry.source));
-                logger.Trace("hash complete: " + actual);
-            } catch (const std::exception& failure) {
-                error = std::string("cannot hash package payload '") + operation.source + "': " + failure.what();
-                return false;
-            }
-            if (actual != entry.sha256) {
-                error = "package payload '" + operation.source + "' does not match the manifest SHA-256";
-                return false;
+            // Compare authenticates the exact bytes it parses after checking the destination.
+            if (operation.kind == OperationKind::Copy) {
+                try {
+                    logger.Trace("hash begin: " + ToUtf8(entry.source));
+                    const auto actual = ToLowerAscii(Sha256HexOfFile(entry.source));
+                    logger.Trace("hash complete: " + actual);
+                    if (actual != entry.sha256) {
+                        error = "package payload '" + operation.source + "' does not match the manifest SHA-256";
+                        return false;
+                    }
+                } catch (const std::exception& failure) {
+                    error = std::string("cannot hash package payload '") + operation.source + "': " + failure.what();
+                    return false;
+                }
             }
         }
 
@@ -493,6 +496,11 @@ bool BuildPlan(const Options& options, Plan& plan, std::string& error, Logger& l
         } else if (!cleared && !RevalidateLinkFreeRelativePath(plan.install_root, operation.destination,
                                                                IsDirectoryOperation(operation.kind), reason)) {
             error = "destination '" + operation.destination + "' is unsafe: " + reason;
+            return false;
+        }
+        if (operation.kind == OperationKind::Compare &&
+            !CompareSettingsFile(entry.source, entry.destination, entry.sha256, CompareMode::Inspect, reason)) {
+            error = "cannot compare '" + operation.destination + "': " + reason;
             return false;
         }
         // Probe the surviving parent for a deletion, never a directory it removes.

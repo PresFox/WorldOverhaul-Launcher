@@ -56,16 +56,29 @@ internal static class Configuration
         SaveAtomicBytes(path, new UTF8Encoding(false).GetBytes(contents));
     }
 
-    internal static void SaveAtomicBytes(string path, byte[] contents, bool overwrite = true)
+    internal static void SaveAtomicBytes(string path, byte[] contents, bool overwrite = true, byte[]? expectedContents = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllBytes(temp, contents);
+            // Check after writing the temporary file, immediately before replacement.
+            if (expectedContents != null && !File.ReadAllBytes(path).AsSpan().SequenceEqual(expectedContents))
+                throw new IOException("Settings changed during preparation. Retry to keep the latest edits: " + path);
             File.Move(temp, path, overwrite);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    internal static (Encoding, byte[]) DetectEncoding(byte[] bytes)
+    {
+        if (bytes.AsSpan().StartsWith(new byte[]{255,254,0,0})) return (new UTF32Encoding(false,false,true), [255,254,0,0]);
+        if (bytes.AsSpan().StartsWith(new byte[]{0,0,254,255})) return (new UTF32Encoding(true,false,true), [0,0,254,255]);
+        if (bytes.AsSpan().StartsWith(new byte[]{255,254})) return (new UnicodeEncoding(false,false,true), [255,254]);
+        if (bytes.AsSpan().StartsWith(new byte[]{254,255})) return (new UnicodeEncoding(true,false,true), [254,255]);
+        if (bytes.AsSpan().StartsWith(new byte[]{239,187,191})) return (new UTF8Encoding(false,true), [239,187,191]);
+        return (new UTF8Encoding(false,true), []);
     }
 
     public static List<MenuEntry> ReadMenu(string text)

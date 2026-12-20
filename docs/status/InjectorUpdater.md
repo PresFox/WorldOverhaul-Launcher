@@ -1,3 +1,22 @@
+## Settings comparison (20 December 2026)
+
+The standalone updater supports single-file [`compare`](../../GuiInjector/COMPONENT_PACKAGES.md#launcher-settings)
+in normal updates and authenticated one-time migrations. It verifies the
+packaged defaults against the manifest and merges by key and section. Local
+values survive, missing keys receive defaults and unsupported keys are
+removed. A missing file receives the complete defaults. An existing file
+is checked for concurrent changes before replacement.
+
+Older launchers reject `compare` in a normal manifest before starting the
+updater. Upgrade the launcher reader first. An authenticated `migrate.json`
+requires an updater that understands its operations and runs only on an
+installation without the migration marker.
+
+The isolated x64 Release updater passed 202 self-tests and 32 offline process
+checks using a stand-in parent. Both manifest paths covered preflight failure,
+preserving player values, removing unsupported keys and retrying an update.
+No live Workshop update or game installation was involved.
+
 ## Proton shortcut repair (19 December 2026)
 
 After verifying the parent and update package, the non-elevated updater checks

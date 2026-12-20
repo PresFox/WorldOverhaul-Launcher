@@ -92,7 +92,7 @@ internal sealed partial class InjectorConfiguration
                 .Where(line => line.Length > 0 && !line.StartsWith('#')).ToArray();
             if (lines.Length != 1 || lines[0] is not ("$FIRST_CHANCE 0" or "$FIRST_CHANCE 1"))
                 throw new InvalidDataException("Cannot import legacy preferences.ini: expected one $FIRST_CHANCE 0|1 setting.");
-            defaults += "first_chance=" + lines[0][^1] + "\n";
+            defaults = ReplaceSetting(defaults,"first_chance",lines[0][^1].ToString());
         }
         return (defaults,false);
     }

@@ -125,7 +125,7 @@ internal static class BranchReleases
     }
     internal static IEnumerable<(string Source,string Destination,string Hash)> Files(ComponentPackage package)
     {
-        foreach(var op in package.Manifest.Operations.Where(o=>o.Operation is "copy-only" or "update" or "copy")) {
+        foreach(var op in package.Manifest.Operations.Where(o=>o.Operation is "copy-only" or "update" or "copy" or "compare")) {
             if(op.Files is {} files)foreach(var f in files)yield return (PackagePaths.Resolve(package.Folder,op.Source+"/"+f.Path),op.Destination+"/"+f.Path,f.Sha256);
             else yield return (PackagePaths.Resolve(package.Folder,op.Source!),op.Destination,op.Sha256!);
         }
@@ -167,6 +167,9 @@ internal sealed partial class InjectorConfiguration
         foreach(ulong id in retired.Order())text+="retired_workshop_id="+id.ToString(CultureInfo.InvariantCulture)+nl;
         if(injectorId!=0)text+="injector_workshop_id="+injectorId.ToString(CultureInfo.InvariantCulture)+nl;
         foreach(ulong id in retiredInjectors.Where(x=>x!=injectorId).Order())text+="retired_injector_workshop_id="+id.ToString(CultureInfo.InvariantCulture)+nl;
+        // Keep a slot for each managed key already present when its last value goes away.
+        foreach (string key in new[] { "branch_dll", "retired_workshop_id", "injector_workshop_id", "retired_injector_workshop_id" })
+            if (HasSetting(original,key) && !HasSetting(text,key)) text += key + "=" + nl;
         if(System.Text.Encoding.UTF8.GetByteCount(text)>64*1024)throw new InvalidDataException("Branch metadata exceeds configuration limit.");
         return text;
     }

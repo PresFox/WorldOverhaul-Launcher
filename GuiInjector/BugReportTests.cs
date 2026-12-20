@@ -26,7 +26,8 @@ internal static class BugReportTests
         string original = File.ReadAllText(config.FilePath);
         config.SaveDiscordUsername("reporter.test");
         Check(InjectorConfiguration.LoadOrCreate(runtime).Settings.DiscordUsername == "reporter.test", "Username not persisted.");
-        Check(File.ReadAllText(config.FilePath).StartsWith(original) && config.Settings.InjectorGuid != Guid.Empty,"Username save lost existing settings.");
+        Check(File.ReadAllText(config.FilePath) == original.Replace("discord_username=","discord_username=reporter.test")
+            && config.Settings.InjectorGuid != Guid.Empty,"Username save changed settings outside its blank row.");
         Reject(() => config.SaveDiscordUsername("name\nfirst_chance=1"));
         Reject(() => config.SaveDiscordUsername(new string('x',81)));
         File.AppendAllText(config.FilePath,"# external edit\n");
