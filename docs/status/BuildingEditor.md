@@ -1,5 +1,16 @@
 # Building Editor status
 
+## Beam width and reach (2026-12-20)
+
+The beam guides and strength readout now use the era-adjusted strength
+directly. Narrowing a beam slows the falloff within its existing reach.
+This applies to both ordinary and far lights.
+
+Published Debug, matched the installed gameDev editor EXE and DLL and
+reopened the local 8647 Headquarters. The C3D frame loaded the night
+material. The viewer rejected all eight cached contract 3 effects.
+Illumination still needs a cache refresh. No tests or game launch.
+
 ## Far lights (2026-12-20)
 
 The WorldLight panel reads `farlightMaxStrength` and edits `$FARLIGHT` on

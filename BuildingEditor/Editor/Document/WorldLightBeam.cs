@@ -46,7 +46,7 @@ internal sealed record WorldLightBeam
             catalogue.Settings.EffectiveStrength(lamp.Strength, fixture.Size, era, placed ?? era, lamp.FarLight));
     }
 
-    // Use the same full angles for the renderer, overlay and reach readout.
+    // Use the same full angles for the renderer and overlay.
     internal static WorldLightAngle? Opening(WorldLightShape shape, WorldLightVariant variant, WorldLightAngle? requested)
     {
         if (shape == WorldLightShape.Point || variant.HorizontalAngle is not float width) return null;
@@ -57,21 +57,7 @@ internal sealed record WorldLightBeam
             ? Limit(requested?.Vertical, height) : null);
     }
 
-    // Core's BeamStrength, applied after era limits. Only NativeViewer applies
-    // this gain to the light sent to the shader. Here it sizes the guide.
-    internal static float BeamStrength(float strength, WorldLightAngle? opening, bool farLight = false)
-    {
-        if (opening is not { } angle) return strength;
-        const double halfRadians = Math.PI / 360;
-        double h = angle.Horizontal * halfRadians;
-        double solidAngle = angle.Vertical is float v
-            ? 4 * Math.Asin(Math.Sin(h) * Math.Sin(v * halfRadians))
-            : 2 * Math.PI * (1 - Math.Cos(h));
-        if (!(solidAngle > 0) || !double.IsFinite(solidAngle)) return strength;
-        float cap = farLight ? WorldLightSettings.MaximumFarStrength : WorldLightSettings.MaximumAuthoredStrength;
-        return (float)Math.Min(cap, strength * Math.Max(1, MathF.PI / solidAngle));
-    }
-
+    // Core applies beam gain only to falloff. The guide uses the era-adjusted strength directly.
     internal static float LightReach(float strength) => strength > .3f ? MathF.Sqrt(strength / .3f - 1f) : 0f;
 
     internal static Vector2 HeldTurn(WorldLightVariant variant, WorldLightLamp lamp)
@@ -105,7 +91,7 @@ internal sealed record WorldLightBeam
         Direction = Vector3.TransformNormal(emitter.Direction ?? Vector3.UnitZ, pose);
         Up = Vector3.TransformNormal(emitter.Up ?? Vector3.UnitY, pose);
         var angle = Opening(shape, variant, lamp.Angle);
-        Reach = LightReach(BeamStrength(strength, angle, lamp.FarLight));
+        Reach = LightReach(strength);
         if (shape == WorldLightShape.Point)
         {
             Scale = new(1.2f);

@@ -356,13 +356,11 @@ internal sealed partial class WorldLightPanel
                 var fixture = _panel.Fixture(i)!;
                 var authored = _panel.Lamp(i);
                 var lamp = preview?.GetValueOrDefault(i) ?? authored;
-                var angle = WorldLightBeam.Opening(fixture.Shape, fixture.GetVariant(_panel.Era)!, lamp.Angle);
                 float effective = settings.EffectiveStrength(lamp.Strength, fixture.Size, _panel.Era, _panel.Placed, lamp.FarLight);
                 float maximum = settings.MaximumStrength(fixture.Size, _panel.Era, lamp.FarLight);
-                float beam = WorldLightBeam.BeamStrength(effective, angle, lamp.FarLight);
-                float reach = WorldLightBeam.LightReach(beam);
+                float reach = WorldLightBeam.LightReach(effective);
                 string fallback = authored.FarLight && !lamp.FarLight ? " · Far light limit reached" : "";
-                return (Reach: reach, Tip: $"#{i+1} · {effective:0.##} of {maximum:0.##} · Beam {beam:0.##} · Reach {reach:0.#} m{fallback}");
+                return (Reach: reach, Tip: $"#{i+1} · {effective:0.##} of {maximum:0.##} · Reach {reach:0.#} m{fallback}");
             }).ToArray();
             string near = readings.Min(r => r.Reach).ToString("0.#");
             string far = readings.Max(r => r.Reach).ToString("0.#");

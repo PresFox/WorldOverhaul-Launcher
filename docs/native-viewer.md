@@ -67,20 +67,21 @@ night rendering as XML scene buildings. Both paths appear in `getState`
 when supplied.
 
 The viewer checks `WO_WORLD_LIGHT_CONTRACT` in each composed Core shader.
-It requires contract 5. If the marker is missing, invalid or different, the viewer reports the
+It requires contract 6. If the marker is missing, invalid or different, the viewer reports the
 effect and versions on standard error and draws that surface without world
 lights. Compatible surfaces keep their lighting. `worldLights.rowContract`
-reports 5 and `worldLights.rejectedShaders` lists rejected
+reports 6 and `worldLights.rejectedShaders` lists rejected
 effects. The Building Editor shows a warning when the list is nonempty.
 Run the game once with WorldOverhaul, load a map and reopen the editor to
 use the refreshed shaders. Only Core writes its cache.
 
 Set `"farLamp": true` on a free or mounted lamp for up to 1 km reach.
-Supply strength before beam concentration, from 0 to 300000 for a far lamp
-or 0 to 12000 for an ordinary lamp. For a spot or rectangular beam
-the viewer multiplies strength by `max(1, π / solidAngle)` up to the reach limit.
-Both colour and reach use that result. The reference is a 120° cone.
-Point lights retain their input strength.
+Supply strength from 0 to 300000 for a far lamp or 0 to 12000 for an ordinary
+lamp. The viewer uses this strength directly for colour and reach. For spots
+and rectangular beams, texel 4.w holds `sqrt(max(1, π / solidAngle))`.
+Point lamps have a gain of 1. Core divides the squared distance in the
+falloff by this gain, so narrower beams stay brighter within the same reach.
+Shadow projection still uses the lens near plane.
 
 The first 16 far lamps use the shared list in the last row of the 256 × 129
 grid texture. They occupy no ordinary cell slots. Additional far lamps use

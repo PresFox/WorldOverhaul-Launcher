@@ -17,9 +17,7 @@ constexpr float cell_size = 16.0f;
 constexpr float near_plane = 0.1f;
 constexpr float end_brightness = 0.3f;
 constexpr float max_strength = 12000.0f;
-// worldLight limits authored input to 300000. Core caps a concentrated beam at exactly 1 km.
 constexpr float max_far_strength = 300000.0f;
-constexpr float max_far_beam_strength = end_brightness * (1000.0f * 1000.0f + 1.0f);
 constexpr float reference_beam = 3.14159265f; // Solid angle of Core's 120-degree reference cone.
 constexpr float max_aperture = 10.0f;
 constexpr float texel_target = 0.025f;
@@ -122,19 +120,17 @@ struct Beam {
     float tan_x{1.0f}, tan_y{1.0f}, cos_outer{-1.0f}, cos_inner{-1.0f};
 };
 
-// Core light_math.cpp BeamStrength. Compute the solid angle in double precision
-// so narrow beams get the same gain as in the game.
-float beam_strength(const WorldLight& light) {
-    if (light.shape == WorldLightShape::Point) return light.strength;
+// Core's BeamGain slows the shader's falloff without changing colour or reach.
+float beam_gain(const WorldLight& light) {
+    if (light.shape == WorldLightShape::Point) return 1.0f;
     constexpr double half_radians = std::numbers::pi / 360.0;
     const double beam = light.shape == WorldLightShape::Spot
         ? 2.0 * std::numbers::pi * (1.0 - std::cos(light.cone_angle * half_radians))
         : 4.0 * std::asin(std::sin(light.horizontal_angle * half_radians) *
                           std::sin(light.vertical_angle * half_radians));
-    if (!(beam > 0.0) || !std::isfinite(beam)) return light.strength;
-    const double gain = std::max(1.0, static_cast<double>(reference_beam) / beam);
-    const double cap = light.far_lamp ? max_far_beam_strength : max_strength;
-    return static_cast<float>(std::min(static_cast<double>(light.strength) * gain, cap));
+    if (!(beam > 0.0) || !std::isfinite(beam)) return 1.0f;
+    const double gain = std::sqrt(std::max(1.0, static_cast<double>(reference_beam) / beam));
+    return std::isfinite(gain) ? static_cast<float>(gain) : 1.0f;
 }
 
 Beam beam_angles(const WorldLight& light) {
@@ -355,8 +351,6 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
         }
         if (light.range > 0) // Core's migration for a legacy explicit reach.
             light.strength = std::min(max_strength, end_brightness * (light.range * light.range + 1));
-        // Concentrate the local copy once, before the reach cutoff and colour packing.
-        light.strength = beam_strength(light);
         if (light.strength <= end_brightness) continue;
         const float range = std::sqrt(light.strength / end_brightness - 1);
         const Beam beam = beam_angles(light);
@@ -411,7 +405,7 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
                 static_cast<float>(light.shape),
             first.forward[0], first.forward[1], first.forward[2], x_scale,
             first.right[0], first.right[1], first.right[2], y_scale,
-            first.up[0], first.up[1], first.up[2], z_near,
+            first.up[0], first.up[1], first.up[2], beam_gain(light),
             beam.tan_x, beam.tan_y, beam.cos_outer, beam.cos_inner,
             static_cast<float>(edge), static_cast<float>(count), light.always ? 1.0f : 0.0f, candidate.lens,
         };

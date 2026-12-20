@@ -1,5 +1,18 @@
 # NativeViewer status
 
+## Core contract 6 (20 December 2026)
+
+NativeViewer requires contract 6. Texel 4.w carries the square-root beam
+gain for Core's falloff calculation. Colour and reach use the supplied
+strength. The near plane stays in the shadow projection matrix. The far
+list and ordinary lamp grid are unchanged.
+
+Built RelWithDebInfo and matched the installed gameDev viewer. The installed
+Core DLL matches the new Core build. The editor's Headquarters frame still
+reported the eight contract 3 effects as rejected and zero of two lamps
+published. No tests or game launch. Contract 6 falloff remains unverified
+until the game refreshes the cache.
+
 ## Core contract 5 and far lamps (20 December 2026)
 
 NativeViewer requires shader contract 5. Free lights, mounted fixtures

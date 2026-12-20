@@ -70,7 +70,9 @@ The world has room for 16 far lights across all buildings. The preview assumes t
 
 ### Aim a beam
 
-**Show beam handles** starts on. A spotlight shows a cone, a floodlight a pyramid and a point light a ball and a ground disc. The guides use the preview era’s reach, angles and fixture joints. **Strength** shows the unobstructed reach in metres beside the percentage. On a group it shows the range of reaches. Narrowing a spot or flood beam concentrates the light and extends its reach up to about 200 m for ordinary lights or 1 km for far lights. The saved strength stays the same. When part of a beam hits the building, the blocked sections stop there while the clear sections can extend farther. Handles follow the central ray. **No shadows** allows the guide to pass through the building.
+**Show beam handles** starts on. A spotlight shows a cone, a floodlight a pyramid and a point light a ball and a ground disc. The guides use the preview era’s reach, angles and fixture joints. **Strength** shows the unobstructed reach in metres beside the percentage. On a group it shows the range of reaches. Narrowing a spot or flood beam makes it brighter at a distance while its maximum reach stays fixed. At an effective strength of 4,000 the light reaches about 115.5 m at any beam width.
+
+When part of a beam hits the building, the blocked sections stop there while the clear sections can extend farther. Handles follow the central ray. **No shadows** allows the guide to pass through the building.
 
 The aiming guide is visible even in daylight. A night-only fixture illuminates surfaces after dark and needs compatible Core shaders. A lamp without a colour uses yellow for the guide. Click the four-arrow button to hide the guides.
 

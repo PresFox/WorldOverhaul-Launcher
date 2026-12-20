@@ -19,7 +19,7 @@ struct WorldLight {
     std::uint64_t fixture_part{}; // Resolved instance, owner and part identity. Zero is unbound.
     float aperture_radius{}, aperture_width{}, aperture_height{}; // Spot radius or full Rect dimensions, metres.
     bool no_shadows{}; // Skip pictures but keep terrain occlusion.
-    bool far_lamp{}; // Core contract 5: use the shared far list instead of ordinary cells.
+    bool far_lamp{}; // Use the shared far list instead of ordinary cells.
 };
 
 struct WorldLightFace {
@@ -32,7 +32,7 @@ struct WorldLightFace {
     }
 };
 
-inline constexpr unsigned world_light_row_contract = 5;
+inline constexpr unsigned world_light_row_contract = 6;
 inline constexpr unsigned world_light_atlas_size = 4096;
 inline constexpr unsigned world_light_grid_cells = 128;
 inline constexpr unsigned world_light_grid_width = world_light_grid_cells * 2;

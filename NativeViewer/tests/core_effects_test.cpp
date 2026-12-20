@@ -79,14 +79,14 @@ void test_contract() {
     using native_viewer::world_light_shader_contract;
     check(!world_light_shader_contract("#define WO_WORLD_LIGHT 1\r\n#define WO_WORLD_LIGHT_GLINT 1\r\n"),
           "Unversioned road effect reported a contract");
-    check(!world_light_shader_contract("// #define WO_WORLD_LIGHT_CONTRACT 5\n"),
+    check(!world_light_shader_contract("// #define WO_WORLD_LIGHT_CONTRACT 6\n"),
           "A comment changed the shader contract");
     check(world_light_shader_contract("header\n#define WO_WORLD_LIGHT_CONTRACT 2\nblock") == 2,
           "Core receiver contract without a road define was missed");
-    check(world_light_shader_contract("header\n#define WO_WORLD_LIGHT_CONTRACT 5\nblock") == 5,
-          "Core contract for the far lamp list was missed");
-    check(world_light_shader_contract("#define WO_WORLD_LIGHT 1\r\n#define WO_WORLD_LIGHT_CONTRACT 5\r\n"
-                                      "#define WO_WORLD_LIGHT_GLINT 1\r\n") == 5,
+    check(world_light_shader_contract("header\n#define WO_WORLD_LIGHT_CONTRACT 6\nblock") == 6,
+          "Core contract for beam gain was missed");
+    check(world_light_shader_contract("#define WO_WORLD_LIGHT 1\r\n#define WO_WORLD_LIGHT_CONTRACT 6\r\n"
+                                      "#define WO_WORLD_LIGHT_GLINT 1\r\n") == 6,
           "Versioned Infrastructure contract was missed");
     check(world_light_shader_contract(" \t# define WO_WORLD_LIGHT_CONTRACT\t17") == 17,
           "Future shader contract was missed");
@@ -125,7 +125,7 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
     effects.initialize(game, staging);
     const auto check_installed = [&](std::string_view name, const std::string& relative) {
         const auto contract = native_viewer::world_light_shader_contract(read(game / relative));
-        if (contract == 5) {
+        if (contract == 6) {
             check(effects.lit(name) && effects.resolve(name) == "../../" + relative,
                   "Compatible installed receiver was not selected");
         } else {
@@ -143,7 +143,7 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
         if (fs::exists(game / stock)) copy_fixture(game, root, stock);
         copy_fixture(game, root, stock + "x");
         copy_fixture(game, root, staged + "x");
-        stage_contract(game, root, staged, "5");
+        stage_contract(game, root, staged, "6");
     }
     check_installed(road, staged_road);
     check(fs::is_empty(staging), "Selecting a staged Core effect created a private copy");
@@ -152,19 +152,19 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
         check_installed(water, staged_water);
         for (const auto file : {"media_soviet/shaders_d3d11/default_water.inix",
                                "WorldOverhaul/cache/core/shaders/core/wo_default_water.inix"}) copy_fixture(game, root, file);
-        stage_contract(game, root, staged_water, "5");
+        stage_contract(game, root, staged_water, "6");
         effects.initialize(root, staging);
         check(effects.lit(water) && effects.resolve(water) == std::string("../../") + staged_water,
-              "The disposable contract 5 water pair was not accepted");
+              "The disposable contract 6 water pair was not accepted");
         write(root / composed_water, "mismatched composition");
         effects.initialize(root, staging);
         check(!effects.lit(water) && effects.resolve(water) == water, "Mismatched Core water was accepted");
-        for (const auto version : {"4", "6"}) {
+        for (const auto version : {"5", "7"}) {
             stage_contract(game, root, staged_water, version);
             effects.initialize(root, staging);
             check(!effects.lit(water) && effects.resolve(water) == water, "Unsupported Core water was accepted");
         }
-        stage_contract(game, root, staged_water, "5");
+        stage_contract(game, root, staged_water, "6");
     } else {
         check(!effects.lit(water) && effects.resolve(water) == water, "Legacy cache did not keep stock water");
     }
@@ -174,16 +174,16 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
     for (const auto file : {installed_road, staged_road_binary}) copy_fixture(game, root, file);
     const auto text = root / staged_road;
     const auto binary = root / staged_road_binary;
-    stage_contract(game, root, staged_road, "5");
+    stage_contract(game, root, staged_road, "6");
     effects.initialize(root, staging);
     check(effects.lit(road) && effects.resolve(road) == std::string("../../") + staged_road,
-          "The fresh contract 5 road pair was not accepted");
+          "The fresh contract 6 road pair was not accepted");
     check(effects.rejected().empty(), "Compatible shaders produced a rejection warning");
     for (const auto name : stock_effects)
         check(effects.lit(name) && effects.resolve(name) == "../../WorldOverhaul/cache/core/shaders/core/wo_" + std::string(name),
-              "A disposable contract 5 receiver was rejected");
+              "A disposable contract 6 receiver was rejected");
 
-    for (const auto version : {"", "1", "2", "3", "4", "invalid", "6"}) {
+    for (const auto version : {"", "1", "2", "3", "4", "5", "invalid", "7"}) {
         stage_contract(game, root, staged_road, version);
         effects.initialize(root, staging);
         check(!effects.lit(road) && effects.resolve(road).starts_with("../../private/"),
@@ -192,7 +192,7 @@ void test_installed_selection(const fs::path& game, const fs::path& root) {
               "Incorrect shader rejection list for partially compatible cache");
         if (has_water) check(effects.lit(water), "Unsupported road contract disabled compatible water");
     }
-    stage_contract(game, root, staged_road, "5");
+    stage_contract(game, root, staged_road, "6");
     const auto text_time = fs::last_write_time(text);
     effects.initialize(root, staging);
     check(effects.lit(road), "Restoring the matching Core road did not restore lighting");

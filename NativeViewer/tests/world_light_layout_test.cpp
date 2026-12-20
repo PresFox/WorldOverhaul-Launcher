@@ -35,6 +35,10 @@ std::array<float, 4> project(const WorldLightFace& face, const Vec3& point) {
     return clip;
 }
 
+// sqrt(pi / solid angle) for the fixed 90-degree cone and 90 by 60-degree rectangle.
+const float spot_gain = static_cast<float>(std::sqrt(1.0 / (2.0 - std::numbers::sqrt2)));
+const float rect_gain = static_cast<float>(std::sqrt(std::numbers::pi / (4.0 * std::asin(std::numbers::sqrt2 / 4.0))));
+
 WorldLight make_light(WorldLightShape shape, float range) {
     WorldLight light{};
     light.shape = shape;
@@ -42,12 +46,6 @@ WorldLight make_light(WorldLightShape shape, float range) {
     light.cone_angle = 90;
     light.horizontal_angle = 90;
     light.vertical_angle = 60;
-    // Keep the requested reach after Core concentrates the beam. These are the
-    // solid angles of the fixed 90° cone and 90° x 60° rectangle, divided by pi.
-    if (shape == WorldLightShape::Spot)
-        light.strength = static_cast<float>(light.strength * (2.0 - std::numbers::sqrt2));
-    if (shape == WorldLightShape::Rect)
-        light.strength = static_cast<float>(light.strength * 4.0 * std::asin(std::numbers::sqrt2 / 4.0) / std::numbers::pi);
     return light;
 }
 
@@ -127,22 +125,22 @@ void test_rows_and_projection() {
     const auto row = std::span(layout.rows).first(world_light_row_floats);
     check(row[0] == 2 && row[1] == 1 && row[2] == 4 && near(row[3], 20) && row[7] == 0,
         "incorrect spot position, strength-derived range or shape");
-    constexpr float beam_strength = 0.3f * (20 * 20 + 1);
-    check(near(row[4], 0.00303527f * beam_strength) && near(row[5], 0.2158605f * beam_strength) &&
-        near(row[6], beam_strength), "incorrect sRGB transfer or beam strength scaling");
+    check(near(row[4], 0.00303527f * spot.strength) && near(row[5], 0.2158605f * spot.strength) &&
+        near(row[6], spot.strength), "incorrect sRGB transfer or authored strength scaling");
     check(row[8] == 0 && row[9] == 1 && row[10] == 0, "spot direction was not normalized");
     check(row[12] == -1 && row[13] == 0 && row[14] == 0, "spot vertical look-at did not use world Z");
-    check(row[16] == 0 && row[17] == 0 && row[18] == 1 && row[19] == 0.1f, "incorrect spot up or near plane");
+    check(row[16] == 0 && row[17] == 0 && row[18] == 1 && near(row[19], spot_gain), "incorrect spot up or gain");
     check(near(row[20], 1) && near(row[21], 1) && near(row[22], 0.7071068f) && near(row[23], 0.809017f),
         "incorrect spot half angles or inner falloff");
     check(row[24] == 512 && row[25] == 1 && row[26] == 1 && row[27] == 0, "incorrect spot tile, face count or mode");
     const float guard = 510.0f / 512.0f;
     const auto spot_clip = project(layout.faces[0], {0, 3, 4});
-    check(near(spot_clip[3], 2) && near(spot_clip[0] / spot_clip[3], guard) && near(spot_clip[1], 0),
-        "spot row-vector projection disagrees with guard band");
+    check(near(spot_clip[3], 2) && near(spot_clip[0] / spot_clip[3], guard) && near(spot_clip[1], 0) &&
+        near(project(layout.faces[0], {2, 1.1f, 4})[2], 0), "incorrect spot guard band or near plane");
 
     const auto rect_row = std::span(layout.rows).subspan(world_light_row_floats, world_light_row_floats);
-    check(rect_row[7] == 1 && rect_row[26] == 0, "incorrect rect shape or mode");
+    check(rect_row[7] == 1 && rect_row[26] == 0 && near(rect_row[6], rect.strength) && near(rect_row[19], rect_gain),
+        "incorrect rect shape, mode, strength or gain");
     check(near(rect_row[20], 1) && near(rect_row[21], 0.5773503f) && rect_row[22] == -1 && rect_row[23] == -1,
         "incorrect rect beam angles");
     const auto rect_clip = project(layout.faces[1], {3 + 2 * rect_row[21], 3, 9});
@@ -155,8 +153,8 @@ void test_rows_and_projection() {
         Vec3{1, 0, 0}, Vec3{-1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, -1, 0}, Vec3{0, 0, 1}, Vec3{0, 0, -1}
     };
     const auto point_row = std::span(layout.rows).last(world_light_row_floats);
-    check(point_row[7] == 2 && point_row[24] == 32 && point_row[25] == 6 &&
-        near(point_row[11], 30.0f / 32.0f), "incorrect point shape, guard band, or tile");
+    check(point_row[7] == 2 && point_row[19] == 1 && point_row[24] == 32 && point_row[25] == 6 &&
+        near(point_row[11], 30.0f / 32.0f), "incorrect point shape, gain, guard band or tile");
     for (unsigned face = 0; face < axes.size(); ++face) {
         Vec3 target = point.position;
         for (unsigned axis = 0; axis < target.size(); ++axis) target[axis] += 0.2f * axes[face][axis];
@@ -195,7 +193,6 @@ void test_grid() {
     check(cell(layout, center + 1, center + 1).front() == 0, "range circle filled a diagonal corner");
 
     light.position = {8, -500, 8};
-    light.cone_angle = 130; // No gain or rounding at exact tangency.
     light.strength = 0.3f * (8 * 8 + 1);
     auto tangent = build_world_light_layout(std::array{light}, 0, 0);
     check(cell(tangent, center, center)[0] == 1 && cell(tangent, center, center)[1] == 0 &&
@@ -203,7 +200,7 @@ void test_grid() {
 }
 
 void test_lenses_and_reach() {
-    static_assert(world_light_row_contract == 5 && world_light_grid_rows == 129);
+    static_assert(world_light_row_contract == 6 && world_light_grid_rows == 129);
     auto spot = make_light(WorldLightShape::Spot, 1);
     spot.position = {1027, 0, 8};
     spot.aperture_radius = 4;
@@ -212,21 +209,20 @@ void test_lenses_and_reach() {
     rect.aperture_width = 2;
     rect.aperture_height = 4;
     auto dark = spot;
-    dark.cone_angle = 130; // Keep the zero-reach threshold exact.
     dark.strength = 0.3f;
     dark.always = true;
     const auto layout = build_world_light_layout(std::array{spot, rect, dark}, 0, 0);
     check(layout.count == 2 && !layout.has_always, "wide lens was culled or a zero-reach lamp was published");
     const auto spot_row = std::span(layout.rows).first(world_light_row_floats);
-    check(near(spot_row[2], 4) && near(spot_row[3], 1) && near(spot_row[19], 4) && near(spot_row[27], 4),
-        "spot apex, lens offset or reach disagrees with Core");
+    check(near(spot_row[2], 4) && near(spot_row[3], 1) && near(spot_row[19], spot_gain) && near(spot_row[27], 4) &&
+        near(project(layout.faces[0], spot.position)[2], 0), "incorrect spot apex, lens plane, gain or reach");
     check(cell(layout, world_light_grid_cells - 1, world_light_grid_cells / 2).front() == 1,
         "spot lens extent missing from the outer grid cell");
 
     const auto rect_row = std::span(layout.rows).last(world_light_row_floats);
     const float lens = 2.0f / std::tan(30.0f * 3.14159265f / 180.0f);
-    check(near(rect_row[2], 8 - lens) && near(rect_row[19], lens) && near(rect_row[27], lens) && near(rect_row[3], 6),
-        "rect lens did not take the larger offset of its two axes");
+    check(near(rect_row[2], 8 - lens) && near(rect_row[19], rect_gain) && near(rect_row[27], lens) && near(rect_row[3], 6),
+        "incorrect rect apex, lens offset, gain or reach");
     constexpr unsigned center = world_light_grid_cells / 2;
     check(cell(layout, center + 1, center)[0] == 2, "rect lens corner missing from the grid");
     const auto at_lens = project(layout.faces[1], rect.position);
