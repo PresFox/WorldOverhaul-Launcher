@@ -18,282 +18,102 @@ internal static class InjectorPackageTests
     internal static async Task Run(string root)
     {
         string work = Path.Combine(root,"injector-package"); Directory.CreateDirectory(work);
-        string exeHash = Hash("launcher-binary"), iniHash = Hash("settings");
-        // Fixture versions track the running launcher so a future version bump
-        // cannot silently change which classification a case exercises.
         var installed = InjectorBuild.Installed;
         string current = installed.ToString(3);
         string upgradeVersion = $"{installed.Major}.{installed.Minor}.{installed.Build + 1}";
-        string lowerVersion = $"{installed.Major}.{installed.Minor}.{Math.Max(0,installed.Build - 1)}";
-        string higherVersion = $"{installed.Major}.{installed.Minor + 1}.0";
-        const string model = "vfx/launcher/trainmodels/METRO/train.nmf";
-        string manifest = JsonSerializer.Serialize(new{
-            schemaVersion=1,type="injector",branch="stable",version=upgradeVersion,minimumInstallerVersion=current,
-            operations=new object[]{
-                new{operation="copy",source="payload/worldOverhaul.exe",destination="worldOverhaul.exe",sha256=exeHash},
-                new{operation="copy",source="payload/core.ini",destination="include/core.ini",sha256=iniHash},
-                new{operation="remove",destination="include/old.ini"},
-                new{operation="appendSetting",path="config/launcher/settings.ini",section="",key="new_flag",value="1"},
-                new{operation="remove-dir",destination="vfx/launcher"},
-                new{operation="create-dir",destination="vfx/launcher"},
-                new{operation="copy",source="payload/"+model,destination=model,sha256=Hash("model")},
-                new{operation="create-dir",destination="cache/empty"},
-                new{operation="remove-dir",destination="state"},
-                new{operation="remove",destination="config/obsolete.ini"},
-                new{operation="appendSetting",path="config/example/settings.ini",section="",key="enabled",value="1"}
-            }});
-        var parsed = InjectorManifest.Parse(Encoding.UTF8.GetBytes(manifest),"stable");
-        Check(parsed.Version == upgradeVersion && parsed.MinimumInstallerVersion == current && parsed.Operations.Count == 11 &&
-              parsed.Operations[3].Setting?.Value == "1" && parsed.Operations[^1].Setting?.Path == "config/example/settings.ini",
-            "Launcher manifest fields lost.");
-        foreach (string bad in new[]{
-            manifest.Replace("\"branch\":\"stable\"","\"branch\":\"beta\""),
-            manifest.Replace("\"type\":\"injector\"","\"type\":\"component\""),
-            manifest.Replace($"\"version\":\"{upgradeVersion}\"","\"version\":\"latest\""),
-            manifest.Replace("\"destination\":\"worldOverhaul.exe\"","\"destination\":\"../worldOverhaul.exe\""),
-            manifest.Replace("\"destination\":\"worldOverhaul.exe\"","\"destination\":\"launcher-baseline.json\""),
-            manifest.Replace("\"destination\":\"include/old.ini\"","\"destination\":\"worldoverhaul_updater.exe\""),
-            manifest.Replace("\"destination\":\"worldOverhaul.exe\"","\"destination\":\"include/worldoverhaul_updater.exe\""),
-            manifest.Replace("\"destination\":\"vfx/launcher\"","\"destination\":\"../vfx\""),
-            manifest.Replace("\"destination\":\"state\"","\"destination\":\".migrated\""),
-            manifest.Replace("cache/empty","STATE/gui_injector/injector-update-receipt.json"),
-            manifest.Replace("cache/empty","include/core.ini/subdir"),
-            manifest.Replace("cache/empty","/"),
-            manifest.Replace("\"destination\":\"include/core.ini\"","\"destination\":\"worldOverhaul.exe\""),
-            manifest.Replace("\"path\":\"config/launcher/settings.ini\"","\"path\":\"../configuration.ini\""),
-            manifest.Replace("\"key\":\"new_flag\"","\"key\":\"bad key\""),
-            manifest.Replace("\"operation\":\"remove\"","\"operation\":\"execute\""),
-            manifest.Replace("\"value\":\"1\"","\"value\":\"line\\nbreak\""),
-            manifest.Replace(exeHash,"bad")})
-            Reject(() => InjectorManifest.Parse(Encoding.UTF8.GetBytes(bad),"stable"),bad);
-
-        // Only flat key=value additions are valid; producer and updater agree.
-        var lowerKey = InjectorManifest.Parse(Encoding.UTF8.GetBytes(manifest.Replace("\"key\":\"new_flag\"","\"key\":\"NEW_FLAG\"")),"stable");
-        Check(lowerKey.Operations[3].Setting?.Key == "new_flag","Settings key was not normalized.");
-        var emptyValue = InjectorManifest.Parse(Encoding.UTF8.GetBytes(manifest.Replace("\"value\":\"1\"","\"value\":\"\"")),"stable");
-        Check(emptyValue.Operations[3].Setting?.Value == "","Empty settings value was lost.");
-        foreach (string bad in new[]{
-            manifest.Replace("\"path\":\"config/launcher/settings.ini\"","\"path\":\"include/core.ini\""),
-            manifest.Replace("\"value\":\"1\"","\"value\":null"),
-            manifest.Replace("\"key\":\"new_flag\"","\"key\":\"$new_flag\""),
-            manifest.Replace("\"key\":\"new_flag\"","\"key\":\"1flag\""),
-            manifest.Replace("\"key\":\"new_flag\"","\"key\":\"bad=key\""),
-            manifest.Replace("\"key\":\"new_flag\"","\"key\":\"bad.key\""),
-            manifest.Replace("\"key\":\"new_flag\"","\"key\":\"\""),
-            manifest.Replace("\"section\":\"\"","\"section\":\"Launcher\""),
-            manifest.Replace("\"section\":\"\"","\"section\":\"[Bad]\"")})
-            Reject(() => InjectorManifest.Parse(Encoding.UTF8.GetBytes(bad),"stable"),bad);
-        int sequence = 0;
-        (string Folder,string Digest) Publish(string version,string minimum,string branch="stable",string key="new_flag")
+        string lowerVersion = installed.Build > 0 ? $"{installed.Major}.{installed.Minor}.{installed.Build - 1}" :
+            installed.Minor > 0 ? $"{installed.Major}.{installed.Minor - 1}.0" : $"{Math.Max(0,installed.Major - 1)}.0.0";
+        string Fixture(string name,bool updater = true)
         {
-            // Every publish is its own directory: the corrupt/missing fixtures
-            // must not mutate the verified payload later cases reuse.
-            string target = Path.Combine(work,"item-"+sequence+++"-"+branch+"-"+version+"-"+minimum);
-            Directory.CreateDirectory(Path.Combine(target,"payload"));
-            File.WriteAllText(Path.Combine(target,"payload","worldOverhaul.exe"),"launcher-binary");
-            File.WriteAllText(Path.Combine(target,"payload","core.ini"),"settings");
-            string asset = Path.Combine(target,"payload",model);
-            Directory.CreateDirectory(Path.GetDirectoryName(asset)!);
-            File.WriteAllText(asset,"model");
-            File.WriteAllText(Path.Combine(target,"manifest.json"),manifest
-                .Replace("\"branch\":\"stable\"","\"branch\":\""+branch+"\"")
-                .Replace($"\"version\":\"{upgradeVersion}\"","\"version\":\""+version+"\"")
-                .Replace($"\"minimumInstallerVersion\":\"{current}\"","\"minimumInstallerVersion\":\""+minimum+"\"")
-                .Replace("\"key\":\"new_flag\"","\"key\":\""+key+"\""));
-            return (target,Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(target,"manifest.json")))));
+            string dir = Path.Combine(work,name);
+            Directory.CreateDirectory(dir);
+            if(updater) File.WriteAllText(InjectorHandoff.UpdaterPath(dir),"updater");
+            return dir;
         }
-        var (folder,digest) = Publish(upgradeVersion,current);
-        var requirement = new InjectorRequirement(42,"stable",upgradeVersion,digest);
-        var payload = InjectorPackage.Read(folder,requirement);
-        Check(payload.Manifest.Branch == "stable" && payload.Folder == Path.GetFullPath(folder),"Launcher payload identity lost.");
-        InjectorPackage.Verify(payload);
-        var damagedAsset = Publish(upgradeVersion,current);
-        File.AppendAllText(Path.Combine(damagedAsset.Folder,"payload",model),"changed");
-        Reject(() => InjectorPackage.Verify(InjectorPackage.Read(damagedAsset.Folder,requirement)),"VFX hash mismatch");
-        Reject(() => InjectorPackage.Read(folder,requirement with { ManifestSha256 = Hash("other") }),"manifest digest mismatch");
-        Reject(() => InjectorPackage.Read(folder,requirement with { Version = higherVersion }),"manifest version mismatch");
-        var corrupt = Publish(upgradeVersion,current);
-        File.AppendAllText(Path.Combine(corrupt.Folder,"payload","core.ini"),"tampered");
-        Reject(() => InjectorPackage.Verify(InjectorPackage.Read(corrupt.Folder,requirement)),"payload hash mismatch");
-        var missing = Publish(upgradeVersion,current);
-        File.Move(Path.Combine(missing.Folder,"payload","worldOverhaul.exe"),Path.Combine(missing.Folder,"payload","moved.exe"));
-        Reject(() => InjectorPackage.Verify(InjectorPackage.Read(missing.Folder,requirement)),"missing payload file");
+        string Baseline(string name,string version,bool updater = true)
+        {
+            string dir = Fixture(name,updater);
+            File.WriteAllText(Path.Combine(dir,InjectorState.BaselineFileName),JsonSerializer.Serialize(new{schemaVersion=1,version}));
+            return dir;
+        }
+        void Receipt(string dir,string branch,string version,string hash) =>
+            Configuration.SaveAtomic(Path.Combine(dir,InjectorState.ReceiptRelativePath),
+                JsonSerializer.Serialize(new{schemaVersion=1,branch,version,manifestSha256=hash}));
 
-        // Prompt only when a downloaded payload verifies and reports a real
-        // change. The comparison is anchored to durable on-disk state: the
-        // installer's immutable launcher-baseline.json marker and the
-        // updater-owned receipt. Neither is process memory, so a declined prompt,
-        // a restart or a rolled-back update keeps offering the same payload.
         var settings = new InjectorSettings { ReleaseBranch = "stable", InjectorWorkshopId = 42 };
-        string Fixture(string name,bool updater=true) { string dir = Path.Combine(work,"root-"+name); Directory.CreateDirectory(dir); if(updater) File.WriteAllText(Path.Combine(dir,"worldoverhaul_updater.exe"),"updater"); return dir; }
-        string Baseline(string installRoot,string version) { File.WriteAllText(Path.Combine(installRoot,"launcher-baseline.json"),JsonSerializer.Serialize(new{schemaVersion=1,version})); return installRoot; }
-        void Receipt(string installRoot,string branch,string version,string hash) { string dir = Path.Combine(installRoot,"state","gui_injector"); Directory.CreateDirectory(dir); File.WriteAllText(Path.Combine(dir,"injector-update-receipt.json"),JsonSerializer.Serialize(new{schemaVersion=1,branch,version,manifestSha256=hash})); }
-        var older = Publish(lowerVersion,lowerVersion);
-        var newer = Publish(higherVersion,higherVersion);
-        var same = Publish(current,current);
-        // The same branch and version published again with different settings is
-        // a different authenticated manifest digest.
-        var republished = Publish(current,current,key:"OtherFlag");
-        var betaSamePayload = Publish(current,current,"beta");
-        Check(same.Digest != republished.Digest,"Republished fixture did not change the manifest digest.");
-        string fresh = Baseline(Fixture("fresh"),current);
-        string installedCurrent = Baseline(Fixture("installed-current"),current); Receipt(installedCurrent,"stable",current,same.Digest);
-        string betaApplied = Baseline(Fixture("beta-applied"),current); Receipt(betaApplied,"beta",current,betaSamePayload.Digest);
-        string malformed = Baseline(Fixture("malformed-receipt"),current);
-        string receiptDir = Path.Combine(malformed,"state","gui_injector"); Directory.CreateDirectory(receiptDir);
-        File.WriteAllText(Path.Combine(receiptDir,"injector-update-receipt.json"),"{not json");
+        string digest = Hash("feed digest");
         var feed = new InjectorVersionInfo("",LauncherPackage:new(42,upgradeVersion,digest));
+        string fresh = Baseline("fresh",current);
+        string folder = Fixture("workshop",false);
         Check(LauncherUpdate.Plan(settings,feed,null,fresh).Kind == InjectorUpdateKind.Unavailable,"Missing payload folder prompted.");
         Check(LauncherUpdate.Plan(settings,feed,Path.Combine(work,"absent"),fresh).Kind == InjectorUpdateKind.Unavailable,"Absent payload folder prompted.");
-        Check(LauncherUpdate.Plan(settings,feed,corrupt.Folder,fresh).Kind == InjectorUpdateKind.Unavailable,"Tampered payload prompted.");
         Check(LauncherUpdate.Plan(settings,null,folder,fresh).Kind == InjectorUpdateKind.None,"Unpublished feed prompted.");
         Check(LauncherUpdate.Plan(settings with { IsDev = true },feed,folder,fresh).Kind == InjectorUpdateKind.None,"Development mode prompted.");
         var launcherSettings = SteamInventory.LauncherOnlySettings(settings with { RequiredWorkshopMods = settings.RequiredWorkshopMods.SetItem(123,RequiredWorkshopType.Component), InjectorWorkshopId = 99 },42);
         Check(launcherSettings.RequiredWorkshopIds.Count == 0 && launcherSettings.InjectorWorkshopId == 42,"Launcher preparation must exclude mods and use the fresh feed item.");
-        var upgrade = LauncherUpdate.Plan(settings,feed,folder,fresh);
-        Check(upgrade.Kind == InjectorUpdateKind.Upgrade && upgrade.Payload is not null && upgrade.Detail.Contains(upgradeVersion),"Ready upgrade not classified.");
-        Check(LauncherUpdate.Plan(settings,feed,folder,fresh).Kind == InjectorUpdateKind.Upgrade,"Declined upgrade stopped prompting after a restart.");
-        // Without the baseline marker or the updater the installation cannot
-        // update itself through the Workshop yet and needs the installer once.
         Check(LauncherUpdate.Plan(settings,feed,folder,Fixture("no-marker")).Kind == InjectorUpdateKind.InstallerRequired,"Missing baseline marker did not require the installer.");
-        Check(LauncherUpdate.Plan(settings,feed,folder,Baseline(Fixture("no-updater",false),current)).Kind == InjectorUpdateKind.InstallerRequired,"Missing updater did not require the installer.");
-        var rollbackFeed = feed with { LauncherPackage = new(42,lowerVersion,older.Digest) };
-        var rollback = LauncherUpdate.Plan(settings,rollbackFeed,older.Folder,fresh);
-        Check(rollback.Kind == InjectorUpdateKind.Downgrade,"Branch rollback not allowed.");
-        var installer = LauncherUpdate.Plan(settings,feed with { LauncherPackage = new(42,higherVersion,newer.Digest) },newer.Folder,fresh);
-        Check(installer.Kind == InjectorUpdateKind.InstallerRequired,"Newer installer baseline not required.");
-        // A reset requires a receipt even if the surviving files already match.
-        void InstallCopies(string packageFolder,string destination)
+        Check(LauncherUpdate.Plan(settings,feed,folder,Baseline("no-updater",current,false)).Kind == InjectorUpdateKind.InstallerRequired,"Missing updater did not require the installer.");
+
+        // Neither the prompt nor the handoff should need a readable manifest.
+        // In particular, never substitute a digest or version from a stale item.
+        string manifest = Path.Combine(folder,"manifest.json");
+        void CheckHandoff()
         {
-            var manifest = InjectorManifest.Parse(File.ReadAllBytes(Path.Combine(packageFolder,"manifest.json")),"stable");
-            foreach(var op in manifest.Operations.Where(op => op.Operation == "create-dir"))
-                Directory.CreateDirectory(PackagePaths.Resolve(destination,op.Destination));
-            foreach(var op in manifest.Operations.Where(op => op.Operation == "copy"))
-            {
-                string target = PackagePaths.Resolve(destination,op.Destination);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(PackagePaths.Resolve(packageFolder,op.Source!),target,true);
-            }
+            var plan = LauncherUpdate.Plan(settings,feed,folder,fresh);
+            Check(plan.Kind == InjectorUpdateKind.Upgrade && plan.Detail.Contains(upgradeVersion),"Update offer depended on the Workshop manifest.");
+            var handoff = InjectorHandoff.CreateRequest(plan.Payload!,fresh,InjectorHandoff.ReadyFile(fresh),4242,100);
+            Check(handoff.Version == upgradeVersion && handoff.Branch == "stable" && handoff.ManifestSha256 == digest &&
+                  handoff.PackageFolder == Path.GetFullPath(folder) && handoff.UpdaterPath == InjectorHandoff.UpdaterPath(fresh) &&
+                  plan.Payload!.Requirement.WorkshopId == 42,"Handoff identity must come from the feed and Steam.");
         }
-        InstallCopies(same.Folder,fresh);
-        InstallCopies(same.Folder,installedCurrent);
-        InstallCopies(same.Folder,malformed);
-        var sameVersionFeed = feed with { LauncherPackage = new(42,current,same.Digest) };
-        var reset = LauncherUpdate.Plan(settings,sameVersionFeed,same.Folder,fresh);
-        Check(reset.Kind == InjectorUpdateKind.Upgrade && reset.Detail.Contains("vfx/launcher"),"An unconfirmed reset was skipped or not disclosed.");
-        var ordinary = Publish(current,current);
-        string ordinaryManifest = Path.Combine(ordinary.Folder,"manifest.json");
-        var document = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ordinaryManifest))!;
-        var actions = document["operations"]!.AsArray();
-        foreach(var action in actions.Where(a => a!["operation"]!.GetValue<string>() == "remove-dir").ToArray()) actions.Remove(action);
-        File.WriteAllText(ordinaryManifest,document.ToJsonString());
-        var ordinaryFeed = feed with { LauncherPackage = new(42,current,InjectorPackage.Hash(ordinaryManifest)) };
-        Check(LauncherUpdate.Plan(settings,ordinaryFeed,ordinary.Folder,fresh).Kind == InjectorUpdateKind.None,"Initial stable baseline prompted for an ordinary matching package.");
+        CheckHandoff();
+        File.WriteAllText(manifest,"{invalid");
+        CheckHandoff();
+        File.WriteAllText(manifest,"{\"schemaVersion\":999,\"version\":\"0.0.1\",\"operations\":[{\"operation\":\"future-operation\"}]}");
+        CheckHandoff();
+        using (File.Open(manifest,FileMode.Open,FileAccess.Read,FileShare.None)) CheckHandoff();
+        Check(!File.Exists(Path.Combine(fresh,InjectorState.ReceiptRelativePath)),"Offering an update wrote a receipt.");
+        Check(!SteamInventory.LauncherNeedsDownload(5,false) && SteamInventory.LauncherNeedsDownload(5,true) &&
+              SteamInventory.LauncherNeedsDownload(13,false),"Steam retry must refresh an apparently current item after preflight failure.");
+        Check(SteamInventory.SelfStart(fresh,"--steam-prepare-launcher",42,true).ArgumentList.Contains("--refresh-launcher") &&
+              !SteamInventory.SelfStart(fresh,"--steam-prepare-launcher",42).ArgumentList.Contains("--refresh-launcher") &&
+              !SteamInventory.SelfStart(fresh,"--steam-prepare",0,true).ArgumentList.Contains("--refresh-launcher"),
+              "Refresh request leaked outside the launcher retry.");
 
-        // Compare authenticates the Workshop file and checks the installed key set, ignoring values.
-        const string defaultsText = "flag=1\n[editor]\nspeed=10\n";
-        const string comparePath = "config/tool/options.ini";
-        object Compare(string destination) => new { operation="compare", source="defaults.ini", destination, sha256=Hash(defaultsText) };
-        string CompareManifest(params object[] operations) => JsonSerializer.Serialize(new {
-            schemaVersion=1,type="injector",branch="stable",version=current,minimumInstallerVersion=current,operations });
-        var compare = Compare(comparePath);
-        var clearConfig = new { operation="remove-dir", destination="CONFIG" };
-        foreach(string bad in new[] {
-            CompareManifest(Compare("tool.EXE")), CompareManifest(Compare("include/tool.Dll")),
-            CompareManifest(compare,Compare("CONFIG/tool/options.ini")),
-            CompareManifest(compare,clearConfig), CompareManifest(clearConfig,compare),
-            CompareManifest(compare).Replace(Hash(defaultsText),"bad"),
-            CompareManifest(compare).Replace("defaults.ini","../defaults.ini") })
-            Reject(() => InjectorManifest.Parse(Encoding.UTF8.GetBytes(bad),"stable"),bad);
-
-        string compareFolder = Fixture("compare-item",false);
-        string compareRoot = Baseline(Fixture("compare-installed"),current);
-        string defaultsFile = Path.Combine(compareFolder,"defaults.ini");
-        string localFile = Path.Combine(compareRoot,comparePath);
-        string compareJson = CompareManifest(compare);
-        LauncherUpdatePlan ComparePlan(string json)
+        var same = feed with { LauncherPackage = new(42,current,digest) };
+        var republished = feed with { LauncherPackage = new(42,current,Hash("revised")) };
+        var rollback = feed with { LauncherPackage = new(42,lowerVersion,Hash("rollback")) };
+        Check(LauncherUpdate.Plan(settings,same,folder,fresh).Kind == InjectorUpdateKind.None,"Fresh same-version installation prompted.");
+        string applied = Baseline("installed",lowerVersion);
+        Receipt(applied,"stable",current,digest);
+        foreach (string branch in new[]{"stable","beta"})
         {
-            File.WriteAllText(Path.Combine(compareFolder,"manifest.json"),json);
-            return LauncherUpdate.Plan(settings,feed with { LauncherPackage = new(42,current,Hash(json)) },compareFolder,compareRoot);
+            var selected = settings with { ReleaseBranch=branch };
+            Check(LauncherUpdate.Plan(selected,same,folder,applied).Kind == InjectorUpdateKind.None,"Applied release prompted again.");
+            Check(LauncherUpdate.Plan(selected,feed,folder,applied).Kind == InjectorUpdateKind.Upgrade,"Shared launcher upgrade skipped.");
+            Check(LauncherUpdate.Plan(selected,republished,folder,applied).Kind == InjectorUpdateKind.Upgrade,"Same-version revision skipped.");
         }
-        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.Unavailable,"Missing defaults prompted.");
-        File.WriteAllText(defaultsFile,"flag=2");
-        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.Unavailable,"Modified defaults prompted.");
-        const string invalidDefaults = "flag=1\nFLAG=2";
-        File.WriteAllText(defaultsFile,invalidDefaults);
-        Check(ComparePlan(compareJson.Replace(Hash(defaultsText),Hash(invalidDefaults))).Kind == InjectorUpdateKind.Unavailable,
-            "Malformed defaults with matching hash prompted.");
-        File.WriteAllText(defaultsFile,defaultsText);
-        Receipt(compareRoot,"stable",current,Hash(compareJson));
-        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.Upgrade,"Missing settings file was ignored.");
-        Directory.CreateDirectory(Path.GetDirectoryName(localFile)!);
-        const string edited = "# mine\nFLAG=0\n[Editor]\n";
-        File.WriteAllText(localFile,edited);
-        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.Upgrade && File.ReadAllText(localFile) == edited,
-            "Missing section key must request repair without editing the installation.");
-        File.AppendAllText(localFile,"Speed=7\n");
-        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.None,"Edited settings repeatedly triggered repair.");
-        File.AppendAllText(localFile,"other=2\n");
-        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.Upgrade && File.ReadAllText(localFile).Contains("other=2"),
-            "Unsupported setting must request repair without editing the installation.");
-        File.WriteAllText(localFile,edited + "Speed=7\n");
-        Check(ComparePlan(compareJson).Kind == InjectorUpdateKind.None,"Repair repeated after removing the unsupported key.");
-        // A republished payload for the same branch and version carries a new
-        // authenticated digest: the receipt records the applied digest, so the
-        // change is still offered until it is applied, and a decline or restart
-        // does not advance the receipt.
-        var republishedFeed = feed with { LauncherPackage = new(42,current,republished.Digest) };
-        Check(LauncherUpdate.Plan(settings,republishedFeed,republished.Folder,installedCurrent).Kind == InjectorUpdateKind.Upgrade,"Republished same-version manifest was ignored.");
-        Check(LauncherUpdate.Plan(settings,republishedFeed,republished.Folder,installedCurrent).Kind == InjectorUpdateKind.Upgrade,"Declined republished manifest stopped prompting.");
-        Check(LauncherUpdate.Plan(settings,sameVersionFeed,same.Folder,installedCurrent).Kind == InjectorUpdateKind.None,"Applied same-version digest prompted again.");
-        File.Delete(Path.Combine(installedCurrent,model));
-        Check(LauncherUpdate.Plan(settings,sameVersionFeed,same.Folder,installedCurrent).Kind == InjectorUpdateKind.Upgrade,"Missing VFX did not trigger a repair.");
-        InstallCopies(same.Folder,installedCurrent);
-        Directory.Delete(Path.Combine(installedCurrent,"cache/empty"));
-        Check(LauncherUpdate.Plan(settings,sameVersionFeed,same.Folder,installedCurrent).Kind == InjectorUpdateKind.Upgrade,"Missing requested directory did not trigger a repair.");
-        InstallCopies(same.Folder,installedCurrent);
-        // Missing or malformed durable state falls back to the known stable
-        // baseline instead of guessing a branch or advancing the receipt.
-        Check(LauncherUpdate.Plan(settings,ordinaryFeed,ordinary.Folder,malformed).Kind == InjectorUpdateKind.None,"Malformed receipt did not fall back to the baseline.");
-        Check(LauncherUpdate.Plan(settings,sameVersionFeed,same.Folder,malformed).Kind == InjectorUpdateKind.Upgrade,"Malformed receipt suppressed a folder reset.");
-        Check(LauncherUpdate.Plan(settings,rollbackFeed,older.Folder,malformed).Kind == InjectorUpdateKind.Downgrade,"Malformed receipt blocked a legitimate rollback.");
-        Check(InjectorUpdate.Requirement(sameVersionFeed)?.WorkshopId==42,"Shared launcher package lost its Workshop ID.");
-        foreach(string runtimeBranch in new[]{"stable","beta"}) {
-            var selected=settings with { ReleaseBranch=runtimeBranch };
-            Check(LauncherUpdate.Plan(selected,sameVersionFeed,same.Folder,installedCurrent).Kind==InjectorUpdateKind.None,"Runtime branch switch triggered a launcher change.");
-            Check(LauncherUpdate.Plan(selected,feed,folder,installedCurrent).Kind==InjectorUpdateKind.Upgrade,"Universal launcher upgrade was skipped on a runtime branch.");
+        Receipt(applied,"stable",current,Hash("revised"));
+        Check(LauncherUpdate.Plan(settings,republished,folder,applied).Kind == InjectorUpdateKind.None,"Revised receipt prompted again.");
+        Receipt(applied,"beta",current,digest);
+        Check(LauncherUpdate.Plan(settings,same,folder,applied).Kind == InjectorUpdateKind.Upgrade,"Previous launcher channel was ignored.");
+        if (lowerVersion != current)
+        {
+            string partial = Baseline("partial",lowerVersion);
+            Check(LauncherUpdate.Plan(settings,same,folder,partial).Kind == InjectorUpdateKind.Upgrade,"Missing completion receipt suppressed retry.");
+            Receipt(partial,"stable",lowerVersion,Hash("rollback"));
+            Check(LauncherUpdate.Plan(settings,rollback,folder,partial).Kind == InjectorUpdateKind.Downgrade,"Stale receipt suppressed rollback.");
+            Check(LauncherUpdate.Plan(settings,same,folder,partial).Kind == InjectorUpdateKind.Upgrade,"Stale receipt suppressed retry.");
+            File.WriteAllText(Path.Combine(partial,InjectorState.ReceiptRelativePath),"{invalid");
+            Check(LauncherUpdate.Plan(settings,same,folder,partial).Kind == InjectorUpdateKind.Upgrade,"Malformed receipt suppressed retry.");
+            Receipt(partial,"stable",current,digest);
+            Check(LauncherUpdate.Plan(settings,same,folder,partial).Kind == InjectorUpdateKind.None,"Completed retry prompted again.");
         }
 
-        // The running launcher version is authority, not the receipt. An MSI
-        // upgrade or reinstall replaces worldOverhaul.exe outside the updater
-        // transaction and can leave a receipt for the previous version, so a
-        // stale receipt whose recorded version no longer names the running
-        // launcher is discarded instead of suppressing the selected branch.
-        var staleNewerInstaller = Baseline(Fixture("stale-receipt-newer-installer"),lowerVersion);
-        Receipt(staleNewerInstaller,"stable",lowerVersion,older.Digest);
-        var staleRollback = LauncherUpdate.Plan(settings,rollbackFeed,older.Folder,staleNewerInstaller);
-        Check(staleRollback.Kind == InjectorUpdateKind.Downgrade,$"Stale receipt {lowerVersion} suppressed the rollback to the running launcher {current}: {staleRollback.Kind}");
-        // The baseline marker is only the dependency floor: a running launcher
-        // newer than the baseline marker, with no receipt at all, must still offer
-        // the selected branch instead of treating the baseline as current.
-        var missingReceiptNewerApp = Baseline(Fixture("missing-receipt-newer-app"),lowerVersion);
-        var missingRollback = LauncherUpdate.Plan(settings,rollbackFeed,older.Folder,missingReceiptNewerApp);
-        Check(missingRollback.Kind == InjectorUpdateKind.Downgrade,$"A missing receipt with a running launcher newer than the baseline suppressed the rollback: {missingRollback.Kind}");
-        // Equal version with a different published digest stays pending until the
-        // receipt records the applied digest for the running version, and only a
-        // receipt that names the running version can clear it (the republished
-        // feed defined above already carries the same running version).
-        Check(LauncherUpdate.Plan(settings,republishedFeed,republished.Folder,installedCurrent).Kind == InjectorUpdateKind.Upgrade,$"Equal-version republished digest was not pending: {republished.Digest}");
-        var republishedApplied = Baseline(Fixture("republished-applied"),current); Receipt(republishedApplied,"stable",current,republished.Digest);
-        InstallCopies(republished.Folder,republishedApplied);
-        Check(LauncherUpdate.Plan(settings,republishedFeed,republished.Folder,republishedApplied).Kind == InjectorUpdateKind.None,"An applied republished digest for the running version still prompted.");
-
-        File.WriteAllText(Path.Combine(republishedApplied,"worldOverhaul.exe"),"partial update");
-        Check(LauncherUpdate.Plan(settings,republishedFeed,republished.Folder,republishedApplied).Kind == InjectorUpdateKind.Upgrade,"Partial update with current version and receipt was not retryable.");
         string updaterPackage = Fixture("standalone-updater-package",false);
         string bootstrapRoot = Fixture("standalone-updater-install",false);
-        string sourceUpdater = Path.Combine(updaterPackage,InjectorManifest.UpdaterName);
-        string installedUpdater = Path.Combine(bootstrapRoot,InjectorManifest.UpdaterName);
+        string sourceUpdater = Path.Combine(updaterPackage,InjectorHandoff.UpdaterName);
+        string installedUpdater = Path.Combine(bootstrapRoot,InjectorHandoff.UpdaterName);
         InjectorHandoff.RefreshUpdater(bootstrapRoot,updaterPackage,CancellationToken.None);
         Check(!File.Exists(installedUpdater),"Missing Workshop updater should be ignored.");
         File.WriteAllText(sourceUpdater,"new updater");
@@ -432,26 +252,9 @@ internal static class InjectorPackageTests
         try { await InjectorHandoff.WaitForReady(request,() => null,() => (false,null),TimeSpan.FromSeconds(5),new CancellationToken(true)); } catch (OperationCanceledException) { cancelled = true; }
         Check(cancelled,"Cancellation ignored.");
 
-        // Handoff uses Workshop in place without changing files or attributes.
-        var sourcePayload = InjectorPackage.Read(folder,requirement);
-        var beforeFiles = Directory.GetFiles(folder,"*",SearchOption.AllDirectories)
-            .ToDictionary(p => p,p => (InjectorPackage.Hash(p),File.GetAttributes(p)));
-        var verified = InjectorHandoff.RecheckManifest(sourcePayload,CancellationToken.None);
-        Check(verified.Folder == sourcePayload.Folder,"Handoff moved the Workshop source.");
-        Check(!Directory.Exists(Path.Combine(root,"cache/gui_injector/staging")),"Handoff created a duplicate payload.");
-        Check(beforeFiles.Count == Directory.GetFiles(folder,"*",SearchOption.AllDirectories).Length &&
-            beforeFiles.All(pair => pair.Value == (InjectorPackage.Hash(pair.Key),File.GetAttributes(pair.Key))),"Verification modified Workshop files.");
-        bool sourceCancelled = false;
-        try { InjectorHandoff.RecheckManifest(sourcePayload,new CancellationToken(true)); }
-        catch(OperationCanceledException) { sourceCancelled = true; }
-        Check(sourceCancelled,"Source verification ignored cancellation.");
-        string sourceFile = PackagePaths.Resolve(folder,InjectorManifest.FileName);
-        byte[] originalSource = File.ReadAllBytes(sourceFile);
-        File.WriteAllText(sourceFile,"changed after prompt");
-        Reject(() => InjectorHandoff.RecheckManifest(sourcePayload,CancellationToken.None),"changed Workshop manifest after prompt");
-        File.Delete(sourceFile);
-        Reject(() => InjectorHandoff.RecheckManifest(sourcePayload,CancellationToken.None),"missing Workshop manifest after prompt");
-        File.WriteAllBytes(sourceFile,originalSource);
-        Console.WriteLine("PASS: launcher manifest path and hash rules, directory resets, nested VFX copies and repair, prompt classification, handoff CLI identity, ready/exit/timeout/cancel outcomes, in-place Workshop verification and source revalidation. Fake HTTP/local files only.");
+        var rejected = await InjectorHandoff.WaitForReady(request,() => null,() => (true,InjectorHandoff.PreflightFailed),
+            TimeSpan.Zero,CancellationToken.None);
+        Check(!rejected.Ready && rejected.Detail.Contains("Resync"),"Failed preflight needs retry guidance.");
+        Console.WriteLine("PASS: launcher update offers and handoff use feed identity without opening manifests, Steam retry, updater refresh, receipts, ready/exit/timeout/cancel outcomes. Local files only.");
     }
 }

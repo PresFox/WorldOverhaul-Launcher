@@ -12,16 +12,15 @@ internal sealed record HandoffRequest(string UpdaterPath,string PackageFolder,st
     string Version,string ReadyFile,int ParentPid,long ParentStartTicks);
 internal sealed record HandoffResult(bool Ready,int? ExitCode,string Detail);
 
-// Launching the separate updater directly against the verified Workshop package.
-// The launcher never applies the payload itself: it hands the updater the exact
-// package/version/digest it validated, waits for the ready handshake and only
-// then exits. The updater owns applying the payload and restarting the
-// launcher; it waits for this process to exit and never kills it.
+// The updater receives the feed identity and Workshop folder, validates the
+// package and signals readiness before the launcher closes.
 internal static class InjectorHandoff
 {
+    internal const string UpdaterName = "worldoverhaul_updater.exe";
+    internal const int PreflightFailed = 5; // InjectorUpdater/src/updater.h
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(120);
 
-    internal static string UpdaterPath(string runtimeRoot) => Configuration.Within(runtimeRoot,InjectorManifest.UpdaterName);
+    internal static string UpdaterPath(string runtimeRoot) => Configuration.Within(runtimeRoot,UpdaterName);
 
     // The updater must already be a real file at the install root: an installation
     // without it cannot apply a Workshop payload yet and needs the installer once.
@@ -41,23 +40,16 @@ internal static class InjectorHandoff
     internal static string ReadyFile(string runtimeRoot) =>
         Path.Combine(Configuration.Within(runtimeRoot,"cache/gui_injector"),"launcher-update-" + Guid.NewGuid().ToString("N") + ".ready");
 
-    // The launcher already verified the copies before prompting. Recheck
-    // the package identity here. Native preflight hashes the selected files
-    // before signalling ready, including a migration's own copy sources.
-    internal static InjectorPayload RecheckManifest(InjectorPayload payload,CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        var verified = InjectorPackage.Read(payload.Folder,payload.Requirement);
-        token.ThrowIfCancellationRequested();
-        SessionLog.Current?.Write($"Launcher update manifest verified: {verified.Folder}; manifestSha256={verified.ManifestSha256}");
-        return verified;
-    }
+    internal static HandoffRequest CreateRequest(InjectorPayload payload,string installRoot,string readyFile,int parentPid,long parentStartTicks) =>
+        new(UpdaterPath(installRoot),payload.Folder,installRoot,payload.Requirement.ManifestSha256,
+            payload.Requirement.Branch,payload.Requirement.Version,readyFile,parentPid,parentStartTicks);
+
     // The root Workshop updater is deliberately outside the launcher manifest,
     // so releases remain readable by older launchers. Refresh it before prompts.
     internal static void RefreshUpdater(string runtimeRoot,string? workshopFolder,CancellationToken token,Func<string,Version>? readVersion = null)
     {
         if(string.IsNullOrWhiteSpace(workshopFolder)) return;
-        string source = PackagePaths.Resolve(workshopFolder,InjectorManifest.UpdaterName);
+        string source = PackagePaths.Resolve(workshopFolder,UpdaterName);
         if(!File.Exists(source)) return; // Older Workshop packages do not carry it.
         string target = UpdaterPath(runtimeRoot);
         readVersion ??= path => {
@@ -146,7 +138,7 @@ internal static class InjectorHandoff
     }
 
     // The launcher closes only after the updater proves it preflighted the exact
-    // Workshop payload this launcher verified and is waiting for this process to exit. Any
+    // Workshop payload identified by the feed and is waiting for this process to exit. Any
     // premature updater exit, timeout or cancellation keeps the launcher open.
     internal static async Task<HandoffResult> WaitForReady(HandoffRequest request,Func<string?> read,Func<(bool Exited,int? ExitCode)> state,TimeSpan limit,CancellationToken token,Func<int,string?>? processIdentity = null)
     {
@@ -160,6 +152,8 @@ internal static class InjectorHandoff
             if(state() is (true, var exitCode))
             {
                 SessionLog.Current?.Write($"ERROR Launcher updater exited without a live handshake: exitCode={exitCode}");
+                if (exitCode == PreflightFailed)
+                    return new(false,exitCode,"The updater could not verify the package or installation. Check logs/updater/updater.log and use Resync to retry.");
                 return new(false,exitCode,$"The updater exited before it was ready (exit code {exitCode}). Check logs/updater/updater.log.");
             }
             string? content = read();
@@ -188,7 +182,7 @@ internal static class InjectorHandoff
     // document (BuildReadyText in updater.cpp): the launcher requires the exact
     // member set and validates every field instead of searching for a substring,
     // so a stale or hand-written "ready" can never satisfy the identity of the
-    // payload verified here. The process named by updaterPid must still be running
+    // requested update. The process named by updaterPid must still be running
     // the installed updater, so a handshake outlives neither the payload nor the
     // process that would apply it.
     private static readonly HashSet<string> ReadyFields = new(StringComparer.Ordinal)

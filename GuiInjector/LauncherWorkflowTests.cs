@@ -1,7 +1,4 @@
 ﻿using System.Reflection;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
@@ -127,6 +124,8 @@ internal static class LauncherWorkflowTests
             var prompt = window.OwnedWindows.Single(w => w.Name == "LauncherUpdateDialog");
             var postpone = prompt.GetVisualDescendants().OfType<Button>().Single(b => b.Content is "Not now");
             Check(postpone.IsEffectivelyEnabled && VisibleOpacity(postpone) == 1,"Preparation disabled or dimmed its update dialog.");
+            Check(prompt.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Text?.Contains("remove folders") == true),
+                "Update prompt lost the local edits warning.");
             Click(prompt,postpone);
             Check(decision.IsCompletedSuccessfully && !decision.Result && !home.IsEffectivelyEnabled,
                 "The update prompt must accept a decision and leave the main window locked.");
@@ -186,14 +185,11 @@ internal static class LauncherWorkflowTests
             Check(starts == 1,"Unprepared launcher invoked game start.");
             window.Navigate("diagnostics"); Dispatcher.UIThread.RunJobs();
             Check(Buttons().Any(x => x.Content as string == "Reload launcher configuration"),"Diagnostics reload missing.");
-            // A verified launcher payload offers the restart dialog and a decline
-            // keeps the launcher open; a current or unpublished launcher never prompts.
-            var updateWork = Path.Combine(root,"launcher-update"); Directory.CreateDirectory(Path.Combine(updateWork,"payload"));
-            File.WriteAllText(Path.Combine(updateWork,"payload","worldOverhaul.exe"),"binary");
-            string binaryHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("binary")));
-            File.WriteAllText(Path.Combine(updateWork,"manifest.json"),JsonSerializer.Serialize(new{schemaVersion=1,type="injector",branch="stable",version="0.1.9",minimumInstallerVersion="0.1.8",operations=new object[]{new{operation="copy",source="payload/worldOverhaul.exe",destination="worldOverhaul.exe",sha256=binaryHash}}}));
-            string manifestDigest = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(updateWork,"manifest.json"))));
-            var updatePayload = InjectorPackage.Read(updateWork,new InjectorRequirement(42,"stable","0.1.9",manifestDigest));
+            // The updater verifies the package only after the user accepts.
+            var updateWork = Path.Combine(root,"launcher-update");
+            Directory.CreateDirectory(updateWork);
+            string manifestDigest = new string('A',64);
+            var updatePayload = new InjectorPayload(new InjectorRequirement(42,"stable","0.1.9",manifestDigest),updateWork);
             var gateConfig = (InjectorConfiguration)typeof(MainWindow).GetField("injectorConfig",flags)!.GetValue(window)!;
             var gateFeed = new InjectorVersionInfo("",LauncherPackage:new(42,"0.1.9",manifestDigest));
             var blockedGate = (Task<bool>)Call("EnsureLauncherCurrent",gateConfig,gateFeed,new SteamResult(SteamInventory.AppId,"fake",[]))!;
@@ -204,7 +200,7 @@ internal static class LauncherWorkflowTests
             var offerReady = (Task)Call("OfferLauncherUpdate",new LauncherUpdatePlan(InjectorUpdateKind.Upgrade,updatePayload,"Launcher update 0.1.8 to 0.1.9 is ready."))!;
             Dispatcher.UIThread.RunJobs();
             var updateDialog = window.OwnedWindows.Single(x => x.Name == "LauncherUpdateDialog");
-            Check(!offerReady.IsCompleted,"Verified launcher payload did not prompt for the update.");
+            Check(!offerReady.IsCompleted,"Published launcher update did not prompt.");
             updateDialog.GetVisualDescendants().OfType<Button>().Single(x => x.Content as string == "Not now").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs(); offerReady.GetAwaiter().GetResult();
             Check(!(bool)typeof(MainWindow).GetField("launcherUpdateApplied",flags)!.GetValue(window)!,"Declined launcher update closed the launcher.");

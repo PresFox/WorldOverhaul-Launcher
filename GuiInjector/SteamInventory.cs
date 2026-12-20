@@ -42,16 +42,16 @@ internal static partial class SteamInventory
     public static SteamResult Query(string gameRoot) => QueryCore(gameRoot, null);
     public static SteamResult QueryDlcs(string gameRoot) => QueryCore(gameRoot, null, dlcsOnly:true);
 
-    public static SteamResult EnsureRequired(string gameRoot, bool prepare = false, bool retire = false, ulong launcherWorkshopId = 0)
+    public static SteamResult EnsureRequired(string gameRoot, bool prepare = false, bool retire = false, ulong launcherWorkshopId = 0, bool refreshLauncher = false)
     {
         GameLaunch.ValidateGameVersion(gameRoot);
         var config = InjectorConfiguration.LoadOrCreate(Path.Combine(gameRoot,"WorldOverhaul"));
-        return QueryCore(gameRoot, launcherWorkshopId != 0 ? LauncherOnlySettings(config.Settings,launcherWorkshopId) : config.Settings,prepare,retire);
+        return QueryCore(gameRoot, launcherWorkshopId != 0 ? LauncherOnlySettings(config.Settings,launcherWorkshopId) : config.Settings,prepare,retire,refreshLauncher:launcherWorkshopId != 0 && refreshLauncher);
     }
 
     internal static InjectorSettings LauncherOnlySettings(InjectorSettings settings,ulong workshopId) => settings with { RequiredWorkshopMods = settings.RequiredWorkshopMods.Clear(), InjectorWorkshopId = workshopId };
 
-    private static SteamResult QueryCore(string gameRoot, InjectorSettings? requiredSettings,bool prepare = false,bool retire = false,bool dlcsOnly = false)
+    private static SteamResult QueryCore(string gameRoot, InjectorSettings? requiredSettings,bool prepare = false,bool retire = false,bool dlcsOnly = false,bool refreshLauncher = false)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) throw new PlatformNotSupportedException("Run the Windows x64 injector in Windows or the game's Wine/Proton environment.");
         gameRoot = InstallationPaths.ResolveDirectory(gameRoot);
@@ -138,8 +138,7 @@ internal static partial class SteamInventory
             SessionLog.Current?.Write($"Steam inventory: subscribedCount={subscribed.Count}");
             // The branch launcher payload is a Workshop item like the components,
             // but it is never a component/content requirement: it is subscribed and
-            // downloaded so the launcher can verify it, and it is only ever applied
-            // through the updater. Development mode keeps the local launcher.
+            // downloaded for the standalone updater to verify and install. Development mode keeps the local launcher.
             ulong injectorId = requiredSettings is { IsDev: false } ? requiredSettings.InjectorWorkshopId : 0;
             List<RequiredSubscription>? subscriptions = null;
             if (requiredSettings != null && !retire)
@@ -178,7 +177,7 @@ internal static partial class SteamInventory
                 return InstallationPaths.ResolveDirectory(folder);
             }
             if (prepare && requiredSettings != null)
-                DownloadRequired(library,ugc,requiredSettings,injectorId,callbacks,id => state(ugc,id),InstalledFolder,message => Console.WriteLine("PROGRESS " + message),progress);
+                DownloadRequired(library,ugc,requiredSettings,injectorId,callbacks,id => state(ugc,id),InstalledFolder,message => Console.WriteLine("PROGRESS " + message),progress,refreshLauncher);
             var items = new List<WorkshopItem>();
             foreach (ulong id in subscribed.Order())
             {
@@ -197,7 +196,7 @@ internal static partial class SteamInventory
         finally { if (initialized) { SessionLog.Current?.Write("SteamAPI_Shutdown starting"); shutdown(); } NativeLibrary.Free(library); }
     }
 
-    public static ProcessStartInfo SelfStart(string gameRoot, string command, ulong launcherWorkshopId = 0)
+    public static ProcessStartInfo SelfStart(string gameRoot, string command, ulong launcherWorkshopId = 0, bool refreshLauncher = false)
     {
         string executable = Environment.ProcessPath ?? throw new IOException("Cannot locate injector executable.");
         var info = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = gameRoot, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
@@ -209,13 +208,14 @@ internal static partial class SteamInventory
         if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) info.ArgumentList.Add(typeof(Program).Assembly.Location);
         info.ArgumentList.Add(command); info.ArgumentList.Add("--game-root"); info.ArgumentList.Add(gameRoot);
         if (launcherWorkshopId != 0) { info.ArgumentList.Add("--launcher-workshop-id"); info.ArgumentList.Add(launcherWorkshopId.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+        if (launcherWorkshopId != 0 && refreshLauncher) info.ArgumentList.Add("--refresh-launcher");
         return info;
     }
-    public static Task<SteamResult> QueryIsolated(string gameRoot, CancellationToken token, int timeoutSeconds, bool ensureRequired = false,bool prepare = false,Action<string>? report = null,bool retire = false,ulong launcherWorkshopId = 0)
+    public static Task<SteamResult> QueryIsolated(string gameRoot, CancellationToken token, int timeoutSeconds, bool ensureRequired = false,bool prepare = false,Action<string>? report = null,bool retire = false,ulong launcherWorkshopId = 0,bool refreshLauncher = false)
     {
         if (timeoutSeconds < 5 || timeoutSeconds > (prepare ? 7350 : 120)) throw new ArgumentOutOfRangeException(nameof(timeoutSeconds));
         string mode = launcherWorkshopId != 0 ? "--steam-prepare-launcher" : retire ? "--steam-retire-branch" : prepare ? "--steam-prepare" : ensureRequired ? "--steam-ensure-required" : "--steam-inventory";
-        var start = SelfStart(gameRoot,mode,launcherWorkshopId);
+        var start = SelfStart(gameRoot,mode,launcherWorkshopId,refreshLauncher);
         return QueryHelper(start,mode,token,timeoutSeconds,ensureRequired || prepare || retire,report);
     }
     public static Task<SteamResult> QueryDlcsIsolated(string gameRoot, CancellationToken token, int timeoutSeconds = 20)

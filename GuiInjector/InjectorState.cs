@@ -66,7 +66,7 @@ internal static class InjectorState
     // What the update decision compares against. The running launcher is the
     // installed launcher: the updater replaces worldOverhaul.exe and restarts it,
     // so the process version is authoritative and the installer baseline marker
-    // only gates the payload's dependency minimum. The receipt supplies the
+    // identifies the version installed without a receipt. The receipt supplies the
     // installed branch and the applied digest only while it names that same
     // launcher version; a receipt for another version is stale (an MSI upgrade or
     // reinstall replaced the launcher outside the updater transaction) and is

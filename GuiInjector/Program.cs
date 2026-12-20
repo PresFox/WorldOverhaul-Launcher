@@ -251,7 +251,19 @@ internal static class Program
                 var root = InstallationPaths.ResolveDirectory(Argument(args, "--game-root") ?? throw new ArgumentException("--game-root is required"));
                 // Stream to the parent. A helper must never truncate or contend for its log file.
                 helperLog = new SessionLog(Path.Combine(root,"WorldOverhaul"),line => Console.WriteLine("DIAGNOSTIC " + JsonSerializer.Serialize(line)));
-                var result = helperLog.Run("steam.query",() => args.Contains("--steam-dlcs") ? SteamInventory.QueryDlcs(root) : args.Contains("--steam-prepare-launcher") ? SteamInventory.EnsureRequired(root,prepare:true,launcherWorkshopId:BranchReleases.Id(Argument(args,"--launcher-workshop-id") ?? throw new ArgumentException("--launcher-workshop-id is required"))) : args.Contains("--steam-retire-branch") ? SteamInventory.EnsureRequired(root,retire:true) : args.Contains("--steam-prepare") ? SteamInventory.EnsureRequired(root,true) : args.Contains("--steam-ensure-required") ? SteamInventory.EnsureRequired(root) : SteamInventory.Query(root));
+                var result = helperLog.Run("steam.query",() =>
+                {
+                    if (args.Contains("--steam-dlcs")) return SteamInventory.QueryDlcs(root);
+                    if (args.Contains("--steam-prepare-launcher"))
+                    {
+                        ulong id = BranchReleases.Id(Argument(args,"--launcher-workshop-id") ?? throw new ArgumentException("--launcher-workshop-id is required"));
+                        return SteamInventory.EnsureRequired(root,prepare:true,launcherWorkshopId:id,refreshLauncher:args.Contains("--refresh-launcher"));
+                    }
+                    if (args.Contains("--steam-retire-branch")) return SteamInventory.EnsureRequired(root,retire:true);
+                    if (args.Contains("--steam-prepare")) return SteamInventory.EnsureRequired(root,prepare:true);
+                    if (args.Contains("--steam-ensure-required")) return SteamInventory.EnsureRequired(root);
+                    return SteamInventory.Query(root);
+                });
                 Console.WriteLine(JsonSerializer.Serialize(result));
                 return 0;
             }

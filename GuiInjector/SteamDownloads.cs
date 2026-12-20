@@ -108,7 +108,7 @@ internal static partial class SteamInventory
         }
     }
 
-    private static void DownloadRequired(nint library,nint ugc,InjectorSettings settings,ulong injectorId,Action pump,Func<ulong,uint> state,Func<ulong,string> folder,Action<string> report,DownloadCall progress)
+    private static void DownloadRequired(nint library,nint ugc,InjectorSettings settings,ulong injectorId,Action pump,Func<ulong,uint> state,Func<ulong,string> folder,Action<string> report,DownloadCall progress,bool refreshLauncher)
     {
         if (settings.RequiredWorkshopIds.Count == 0 && injectorId == 0) return;
         using var callback = new DownloadCallback(library);
@@ -132,31 +132,18 @@ internal static partial class SteamInventory
             if (!needsDownload) { report($"Workshop {id} · installed and current according to Steam"); continue; }
             WaitForDownload(library,ugc,id,settings,budget,pump,state,report,progress,callback);
         }
-        // Steam's cached Installed/current flags can outlive a newly published
-        // launcher release. Compare the actual package with the feed as we do
-        // for components, so Resync can recover instead of rejecting it forever.
+        // The helper only needs Steam's item state. If native preflight failed,
+        // Resync requests one fresh download even when Steam still reports current.
         if (injectorId != 0)
         {
             pump(); uint flags = state(injectorId);
-            bool needsDownload = !Current(flags);
-            if (!needsDownload)
-            {
-                var feed = InjectorVersionFeed.Download(settings,CancellationToken.None).GetAwaiter().GetResult();
-                var requirement = InjectorUpdate.Requirement(feed);
-                if (requirement == null || requirement.WorkshopId != injectorId)
-                    throw new IOException("Launcher feed changed during preparation. Resync to retry.");
-                try { InjectorPackage.Verify(InjectorPackage.Read(folder(injectorId),requirement)); }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException)
-                {
-                    SessionLog.Current?.WriteException($"HANDLED Launcher {injectorId} installed package check failed; requesting download",ex);
-                    needsDownload = true;
-                }
-            }
-            SessionLog.Current?.Write($"Launcher payload {injectorId}: initialState={DescribeState(flags)}; needsDownload={needsDownload}");
-            if (!needsDownload) report($"Launcher payload {injectorId} · downloaded and verified");
+            bool needsDownload = LauncherNeedsDownload(flags,refreshLauncher);
+            SessionLog.Current?.Write($"Launcher payload {injectorId}: initialState={DescribeState(flags)}; retry={refreshLauncher}; needsDownload={needsDownload}");
+            if (!needsDownload) report($"Launcher payload {injectorId} · current according to Steam");
             else WaitForDownload(library,ugc,injectorId,settings,budget,pump,state,report,progress,callback);
         }
     }
+    internal static bool LauncherNeedsDownload(uint flags,bool refreshLauncher) => refreshLauncher || !Current(flags);
     internal static bool Current(uint flags) => (flags & 5) == 5 && (flags & (2u | 8u | 16u | 32u)) == 0;
     internal static string DescribeState(uint flags) => $"0x{flags:X8} [{new WorkshopItem(0,flags,"",0,0,0,0).Status}]";
 }

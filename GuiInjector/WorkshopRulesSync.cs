@@ -61,7 +61,9 @@ public sealed partial class MainWindow
             SetStatus("Checking the launcher update with Steam…");
             var launcherInventory = await log.RunAsync("steam.prepare-launcher",() => SteamInventory.QueryIsolated(gameRoot,token,
                 config.Settings.SteamTimeoutSeconds + config.Settings.SteamDownloadTimeoutSeconds + 10,
-                prepare:true,report:SetStatus,launcherWorkshopId:launcherRequirement.WorkshopId));
+                prepare:true,report:SetStatus,launcherWorkshopId:launcherRequirement.WorkshopId,
+                refreshLauncher:retryLauncherDownload == launcherRequirement.WorkshopId));
+            retryLauncherDownload = 0;
             if (!ReferenceEquals(config,injectorConfig) || File.ReadAllText(config.FilePath) != launcherSnapshot)
                 throw new IOException("Injector configuration changed during launcher preparation. Resync to retry.");
             if (!await EnsureLauncherCurrent(config,branchFeed,launcherInventory)) return;

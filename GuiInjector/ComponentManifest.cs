@@ -85,7 +85,7 @@ internal static class PackagePaths
         Validate(relative);
         const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
         const string receipt = InjectorState.ReceiptRelativePath;
-        if (Path.GetFileName(relative).Equals(InjectorManifest.UpdaterName,comparison) ||
+        if (Path.GetFileName(relative).Equals(InjectorHandoff.UpdaterName,comparison) ||
             Overlaps(relative,InjectorState.BaselineFileName) || Overlaps(relative,".migrated") ||
             (Overlaps(relative,receipt) && !(directory && receipt.StartsWith(relative + "/",comparison))))
             throw new InvalidDataException("This update path is reserved by the installer or updater: " + relative);

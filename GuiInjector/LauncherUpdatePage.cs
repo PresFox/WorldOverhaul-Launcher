@@ -10,8 +10,9 @@ public sealed partial class MainWindow
     private bool launcherUpdateApplied;
     private bool pendingUpdateRestart;
     private bool launcherPromptShown;
+    private ulong retryLauncherDownload;
 
-    // Offer the launcher update only for a verified, ready payload. A None plan
+    // Offer an update based on the published release and installed state. A None plan
     // (current or unpublished) never interrupts. Unavailable payloads block preparation.
     internal async Task OfferLauncherUpdate(LauncherUpdatePlan plan)
     {
@@ -36,12 +37,12 @@ public sealed partial class MainWindow
 
     internal async Task<bool> ConfirmLauncherUpdate(LauncherUpdatePlan plan)
     {
-        var dialog = new Window { Name = "LauncherUpdateDialog", Title = "WorldOverhaul — Launcher update ready",
+        var dialog = new Window { Name = "LauncherUpdateDialog", Title = "WorldOverhaul — Launcher update available",
             Width = 520, SizeToContent = SizeToContent.Height, CanResize = false, ShowInTaskbar = false,
             WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var content = new StackPanel { Margin = new(24), Spacing = 18 };
         content.Children.Add(new TextBlock { Text = plan.Detail, TextWrapping = TextWrapping.Wrap });
-        content.Children.Add(new TextBlock { Text = "The launcher must update before mod updates or Play can proceed. It will close, apply the verified launcher payload and restart.", TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(new TextBlock { Text = "Update the launcher to continue to Play. The updater will check the package before the launcher closes. It can replace files and remove folders inside WorldOverhaul, including local edits. The launcher will restart after the update.", TextWrapping = TextWrapping.Wrap });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 12 };
         bool accepted = false;
         buttons.Children.Add(StyleLauncherAction(ActionButton("Update and restart",() => { accepted = true; dialog.Close(); }), "launcherSave"));
@@ -51,27 +52,18 @@ public sealed partial class MainWindow
         return accepted && !lifetime.IsCancellationRequested;
     }
 
-    // Verify the Workshop source, hand the updater the exact identity we verified, then
-    // close only when it reports ready. Every other outcome keeps the launcher open.
+    // Only the updater reads the Workshop manifest. The launcher stays open
+    // until the updater confirms the exact release selected from the feed.
     internal async Task ApplyLauncherUpdate(InjectorPayload payload)
     {
         var token = operationCancellation?.Token ?? lifetime.Token;
-        SetStatus("Verifying the Workshop launcher update…");
-        InjectorPayload verified;
-        try { verified = await Task.Run(() => InjectorHandoff.RecheckManifest(payload,token),token); }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException)
-        {
-            log.WriteException("ERROR Launcher update could not be verified",ex);
-            SetStatus("The launcher update could not be verified: " + ex.Message);
-            return;
-        }
+        token.ThrowIfCancellationRequested();
         string ready = InjectorHandoff.ReadyFile(RuntimeRoot);
         Directory.CreateDirectory(Path.GetDirectoryName(ready)!);
         long startTicks;
         try { using var process = Process.GetCurrentProcess(); startTicks = process.StartTime.ToUniversalTime().Ticks; }
         catch (Exception ex) { log.Write("WARNING Launcher start time unavailable: " + ex.Message); startTicks = 0; }
-        var request = new HandoffRequest(InjectorHandoff.UpdaterPath(RuntimeRoot),verified.Folder,RuntimeRoot,verified.ManifestSha256,
-            verified.Requirement.Branch,verified.Manifest.Version,ready,Environment.ProcessId,startTicks);
+        var request = InjectorHandoff.CreateRequest(payload,RuntimeRoot,ready,Environment.ProcessId,startTicks);
         SetStatus("Waiting for the updater to verify the launcher payload…");
         HandoffResult result = await InjectorHandoff.RunAsync(request,token);
         if (result.Ready)
@@ -83,6 +75,8 @@ public sealed partial class MainWindow
             SetStatus("Launcher update verified; restarting the launcher.");
             return;
         }
+        if (result.ExitCode == InjectorHandoff.PreflightFailed)
+            retryLauncherDownload = payload.Requirement.WorkshopId;
         log.Write("Launcher update not applied: " + result.Detail);
         SetStatus(result.Detail);
     }

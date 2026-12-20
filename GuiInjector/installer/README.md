@@ -36,7 +36,7 @@ The MSI checks the Loader file identity, version resource, x64 machine type and 
 
 Only the `launcher` subfolder of each asset tree belongs in this payload. The builder rejects component folders, linked paths, debug symbols and generated `.state` files or subtrees. Release Studio compares the paths and SHA-256 hashes of the three launcher trees with the MSI inventory before marking the installer prepared. To check a built MSI offline, run `python test_installer.py --tables-only <msi> <installer-input>` from this directory.
 
-Stable and Beta share one launcher Workshop package. Its manifest records the minimum installer baseline needed for that update. The launcher checks the installed baseline before applying it. Installer publication is independent of the public `version.json` catalogue. [Feed contract](../../website/README.md)
+Stable and Beta share one launcher Workshop package. Its manifest records the minimum installer baseline needed for that update. The launcher checks that the baseline record and updater are present. The standalone updater checks the minimum version before signalling readiness. Installer publication is independent of the public `version.json` catalogue. [Feed contract](../../website/README.md)
 
 ## Windows installation
 

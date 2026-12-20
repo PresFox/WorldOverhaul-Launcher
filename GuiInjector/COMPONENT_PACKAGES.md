@@ -286,8 +286,14 @@ the [same key rules](#comparing-component-settings) as component preparation.
 
 Use the [complete launcher defaults](distribution/config/launcher/settings.ini).
 One blank declaration per collection preserves all local records for that key.
-Ship the new launcher reader before using `compare` in a normal manifest.
-Older readers reject the operation before handoff and may reject blank IDs.
+Launcher 0.5.3 rejects `compare` in a launcher manifest before handoff. Keep
+the update that delivers the new launcher readable by 0.5.3. Users who skip
+that update still need a compatible upgrade path. Bundle the standalone
+updater with a higher file version so existing installations refresh it.
+Once updated, the launcher passes the feed identity and Workshop folder to
+the updater without reading the launcher's manifest. The updater must
+understand each command. Component manifests still use the launcher's own
+component reader.
 
 The separate `appendSetting` operation still adds a single missing key
 without removing any other settings.

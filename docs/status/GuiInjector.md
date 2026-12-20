@@ -1,3 +1,25 @@
+## Launcher update handoff (20 December 2026)
+
+Only the standalone updater reads and validates the launcher Workshop
+manifest. The launcher and Steam helper no longer interpret operations,
+scan the package or compare installed files against the manifest. The
+launcher passes the identity from version.json to the updater and waits
+for its ready signal. A failed preflight leaves the launcher open. The next
+Resync in that session requests another download of the same Workshop item.
+
+The running version and the updater's receipt determine whether to offer
+the release. A fresh installer can match the feed without a receipt. A
+matching version outside the installer baseline with no matching receipt
+prompts for a retry. The update prompt warns about local edits without
+listing individual paths. Component manifests still use the component reader.
+
+The isolated Windows x64 build passed the launcher settings, branch and
+handoff integration suites. With a stand-in parent, the real updater rejected
+a wrong digest, an unsupported operation and an insufficient installer
+baseline before readiness. A valid retry applied the file after parent exit,
+wrote the matching receipt and restarted the stand-in. No game installation,
+live Steam item or release package was changed.
+
 ## Settings comparison (20 December 2026)
 
 The launcher reads [`compare`](../../GuiInjector/COMPONENT_PACKAGES.md#comparing-component-settings)
