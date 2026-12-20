@@ -51,7 +51,7 @@ struct Buffers {
         frame->GetDevice(&device);
         device->GetImmediateContext(&context);
         rows.create(device.Get(),world_light_row_texels,world_light_max_rows,DXGI_FORMAT_R32G32B32A32_FLOAT);
-        cells.create(device.Get(),world_light_grid_width,world_light_grid_cells,DXGI_FORMAT_R16G16B16A16_UINT);
+        cells.create(device.Get(),world_light_grid_width,world_light_grid_rows,DXGI_FORMAT_R16G16B16A16_UINT);
         atlas.create(device.Get(),world_light_atlas_size,world_light_atlas_size,DXGI_FORMAT_R32_FLOAT,true);
         if(FAILED(device->CreateRenderTargetView(atlas.texture.Get(),nullptr,&clear_target)))
             throw std::runtime_error("Cannot clear world light atlas");

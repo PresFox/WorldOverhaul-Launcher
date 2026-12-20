@@ -8,6 +8,8 @@ namespace WorldOverhaul.BuildingEditor.Document;
 
 internal static class WorldLightPreview
 {
+    internal const int FarLightSlots = 16;
+
     private static readonly JsonSerializerOptions WireOptions = new()
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -72,7 +74,8 @@ internal static class WorldLightPreview
             apertureWidth = flood ? (float?)emitter.ApertureWidth : null,
             apertureHeight = flood ? (float?)emitter.ApertureHeight : null,
             colorSrgb = new { r = lamp.Color.R, g = lamp.Color.G, b = lamp.Color.B },
-            strength = settings.EffectiveStrength(lamp.Strength, fixture.Size, era, placed),
+            strength = settings.EffectiveStrength(lamp.Strength, fixture.Size, era, placed, lamp.FarLight),
+            farLamp = lamp.FarLight,
             mode = lamp.Mode switch { WorldLightMode.Always => "always", WorldLightMode.Off => "off", _ => "night" },
             group = lamp.Group,
             noShadows = lamp.NoShadows,

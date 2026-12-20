@@ -67,21 +67,25 @@ night rendering as XML scene buildings. Both paths appear in `getState`
 when supplied.
 
 The viewer checks `WO_WORLD_LIGHT_CONTRACT` in each composed Core shader.
-It accepts markers 3 and 4. Core changed how it computes light strength
-on the CPU in contract 4. The shader and row layout stayed the same.
-An unmarked effect uses contract 1.
-If the version is unsupported or the declaration is invalid, the viewer reports the
+It requires contract 5. If the marker is missing, invalid or different, the viewer reports the
 effect and versions on standard error and draws that surface without world
 lights. Compatible surfaces keep their lighting. `worldLights.rowContract`
-reports 4 and `worldLights.rejectedShaders` lists rejected
+reports 5 and `worldLights.rejectedShaders` lists rejected
 effects. The Building Editor shows a warning when the list is nonempty.
 Run the game once with WorldOverhaul, load a map and reopen the editor to
 use the refreshed shaders. Only Core writes its cache.
 
-Supply strength before beam concentration. For a spot or rectangular beam
-the viewer multiplies strength by `max(1, π / solidAngle)`, capped at 12000.
+Set `"farLamp": true` on a free or mounted lamp for up to 1 km reach.
+Supply strength before beam concentration, from 0 to 300000 for a far lamp
+or 0 to 12000 for an ordinary lamp. For a spot or rectangular beam
+the viewer multiplies strength by `max(1, π / solidAngle)` up to the reach limit.
 Both colour and reach use that result. The reference is a 120° cone.
 Point lights retain their input strength.
+
+The first 16 far lamps use the shared list in the last row of the 256 × 129
+grid texture. They occupy no ordinary cell slots. Additional far lamps use
+ordinary cells and the ordinary strength limit. The Building Editor applies
+the fixture size and era limits before sending these extra lamps.
 
 Pass this JSON to `--world-lights` or send it with `command` set to
 `replaceWorldLights`. The example uses the late pan-and-tilt spotlight.
@@ -149,8 +153,10 @@ Use `shadow: true` on a part to also cast a sun shadow.
 ```
 
 A turn replaces all three angles, with omitted axes set to zero. Group edits
-apply `mode`, `colorSrgb` or linear `color`, `strength`, `needsPower` or `noShadows` to all matching lamps at
-once. Group names accept up to 63 letters, digits and underscores, ignoring
+apply `mode`, `colorSrgb` or linear `color`, `strength`, `needsPower`, `farLamp` or `noShadows` to all matching lamps at
+once. When clearing `farLamp` on a group with strengths above 12000, supply
+a valid ordinary strength in the same command.
+Group names accept up to 63 letters, digits and underscores, ignoring
 ASCII case. Power can target a `buildingId` or reset all buildings and fixtures.
 As in Core, a power cut affects power-dependent lamps only while it is dark.
 Free world lights ignore power. Replacing the lighting scene resets overrides.

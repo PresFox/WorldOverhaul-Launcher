@@ -47,13 +47,15 @@ public sealed record WorldLightFixture(
 
 public sealed record WorldLightSettings(
     float SmallMaximumStrength = 4000f, float MediumMaximumStrength = 8000f, float LargeMaximumStrength = 12000f,
-    float OldEraLimiter = 50f, float MidEraLimiter = 25f, float LateEraLimiter = 0f)
+    float OldEraLimiter = 50f, float MidEraLimiter = 25f, float LateEraLimiter = 0f,
+    float FarLightMaximumStrength = WorldLightSettings.MaximumFarStrength)
 {
     public const float MaximumAuthoredStrength = 12000f;
+    public const float MaximumFarStrength = 300000f;
 
-    public float MaximumStrength(WorldLightSize size, WorldLightEra era)
+    public float MaximumStrength(WorldLightSize size, WorldLightEra era, bool farLight = false)
     {
-        float maximum = size switch
+        float maximum = farLight ? FarLightMaximumStrength : size switch
         {
             WorldLightSize.Small => SmallMaximumStrength,
             WorldLightSize.Medium => MediumMaximumStrength,
@@ -71,18 +73,27 @@ public sealed record WorldLightSettings(
 
     // worldLight saves a percentage at construction, then applies it to the new
     // maximum at each era change. Even a zero placement cap counts as full.
-    public float PlacementPercent(float authoredStrength, WorldLightSize size, WorldLightEra placed)
+    public float PlacementPercent(float authoredStrength, WorldLightSize size, WorldLightEra placed, bool farLight = false)
     {
-        float cap = MaximumStrength(size, placed);
+        float cap = MaximumStrength(size, placed, farLight);
         return authoredStrength < cap ? Math.Max(0, authoredStrength) / cap * 100f : 100f;
     }
 
-    public float EffectiveStrength(float authoredStrength, WorldLightSize size, WorldLightEra era) =>
-        Math.Clamp(authoredStrength, 0f, MaximumStrength(size, era));
+    // Both a toggle and a full world far list retain each lamp's own percentage.
+    internal WorldLightLamp WithFarLight(WorldLightLamp lamp, WorldLightSize size, WorldLightEra placed, bool farLight)
+    {
+        if (lamp.FarLight == farLight) return lamp;
+        float percent = PlacementPercent(lamp.Strength, size, placed, lamp.FarLight);
+        return lamp with { FarLight = farLight, Strength = MaximumStrength(size, placed, farLight) * (percent / 100f) };
+    }
 
-    public float EffectiveStrength(float authoredStrength, WorldLightSize size, WorldLightEra era, WorldLightEra placed) =>
-        placed == era ? EffectiveStrength(authoredStrength, size, era) :
-        PlacementPercent(authoredStrength, size, placed) / 100f * MaximumStrength(size, era);
+    public float EffectiveStrength(float authoredStrength, WorldLightSize size, WorldLightEra era, bool farLight = false) =>
+        Math.Clamp(authoredStrength, 0f, MaximumStrength(size, era, farLight));
+
+    public float EffectiveStrength(float authoredStrength, WorldLightSize size, WorldLightEra era, WorldLightEra placed,
+        bool farLight = false) =>
+        placed == era ? EffectiveStrength(authoredStrength, size, era, farLight) :
+        PlacementPercent(authoredStrength, size, placed, farLight) / 100f * MaximumStrength(size, era, farLight);
 }
 
 /// <summary>Editor metadata read from the selected game's installed WorldLight files.</summary>
@@ -91,8 +102,14 @@ public sealed class WorldLightCatalogue
     private const int MaximumCatalogueBytes = 16 * 1024 * 1024;
     private static readonly (WorldLightEra Era, string Key)[] EraKeys =
         [(WorldLightEra.Default, "default"), (WorldLightEra.Old, "old"), (WorldLightEra.Mid, "mid"), (WorldLightEra.Late, "late")];
-    private static readonly string[] SettingKeys =
-        ["smallMaxStrength", "midMaxStrength", "largeMaxStrength", "oldEraLimiter", "midEraLimiter", "lateEraLimiter"];
+    private static readonly (string Name, float Maximum)[] SettingKeys =
+    [
+        ("smallMaxStrength", WorldLightSettings.MaximumAuthoredStrength),
+        ("midMaxStrength", WorldLightSettings.MaximumAuthoredStrength),
+        ("largeMaxStrength", WorldLightSettings.MaximumAuthoredStrength),
+        ("oldEraLimiter", 100f), ("midEraLimiter", 100f), ("lateEraLimiter", 100f),
+        ("farlightMaxStrength", WorldLightSettings.MaximumFarStrength),
+    ];
 
     private readonly Dictionary<string, WorldLightFixture> _byId;
     private readonly string? _settingsPath;
@@ -162,7 +179,7 @@ public sealed class WorldLightCatalogue
     {
         var defaults = new WorldLightSettings();
         float[] values = [defaults.SmallMaximumStrength, defaults.MediumMaximumStrength, defaults.LargeMaximumStrength,
-            defaults.OldEraLimiter, defaults.MidEraLimiter, defaults.LateEraLimiter];
+            defaults.OldEraLimiter, defaults.MidEraLimiter, defaults.LateEraLimiter, defaults.FarLightMaximumStrength];
         string text;
         try
         {
@@ -195,30 +212,30 @@ public sealed class WorldLightCatalogue
                 continue;
             }
             string key = line[..equals].Trim(' ', '\t', '\r');
-            int index = Array.FindIndex(SettingKeys, name => name.Equals(key, StringComparison.OrdinalIgnoreCase));
+            int index = Array.FindIndex(SettingKeys, setting => setting.Name.Equals(key, StringComparison.OrdinalIgnoreCase));
             if (index < 0 || seen[index])
             {
                 warnings.Add(index < 0
                     ? $"WorldLight settings line {lineNumber} has unknown key '{key}'."
-                    : $"WorldLight settings line {lineNumber} repeats '{SettingKeys[index]}'. The first entry applies.");
+                    : $"WorldLight settings line {lineNumber} repeats '{SettingKeys[index].Name}'. The first entry applies.");
                 continue;
             }
 
             seen[index] = true;
             string word = line[(equals + 1)..].Trim(' ', '\t', '\r');
-            float maximum = index < 3 ? WorldLightSettings.MaximumAuthoredStrength : 100f;
+            var (name, maximum) = SettingKeys[index];
             // from_chars accepts a signed exponent, but accepts only a minus sign at the start.
             const NumberStyles style = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
             if (word.Any(c => c is not (>= '0' and <= '9' or '-' or '+' or '.' or 'e' or 'E')) || word.StartsWith('+') ||
                 !float.TryParse(word, style, CultureInfo.InvariantCulture, out float value) ||
                 !(value >= 0f && value <= maximum) || (value == 0f && HasNonzeroSignificand(word)))
             {
-                warnings.Add($"WorldLight settings line {lineNumber} needs a value from 0 to {maximum} for '{SettingKeys[index]}'. The default applies.");
+                warnings.Add($"WorldLight settings line {lineNumber} needs a value from 0 to {maximum} for '{name}'. The default applies.");
                 continue;
             }
             values[index] = value;
         }
-        return new(values[0], values[1], values[2], values[3], values[4], values[5]);
+        return new(values[0], values[1], values[2], values[3], values[4], values[5], values[6]);
     }
 
     private static bool HasNonzeroSignificand(string word)

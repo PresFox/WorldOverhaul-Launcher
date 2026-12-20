@@ -1,5 +1,17 @@
 # Building Editor status
 
+## Far lights (2026-12-20)
+
+The WorldLight panel reads `farlightMaxStrength` and edits `$FARLIGHT` on
+any fixture. Toggling preserves each selected lamp's placement percentage.
+The preview, reach readout and beam guides use the same 16 available slots
+and apply ordinary limits to further lights without changing their flags.
+
+Published Debug and matched the installed gameDev EXE and DLL to the build.
+The local 8647 Headquarters reopened and displayed a C3D frame. Its night
+material loaded. NativeViewer rejected the eight cached contract 3 shaders,
+so illumination remains unverified. No tests or game launch.
+
 ## WorldLight mouse controls (2026-12-19)
 
 The wheel rotates a light only during placement or a mount drag. With a

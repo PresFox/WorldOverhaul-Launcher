@@ -17,6 +17,9 @@ constexpr float cell_size = 16.0f;
 constexpr float near_plane = 0.1f;
 constexpr float end_brightness = 0.3f;
 constexpr float max_strength = 12000.0f;
+// worldLight limits authored input to 300000. Core caps a concentrated beam at exactly 1 km.
+constexpr float max_far_strength = 300000.0f;
+constexpr float max_far_beam_strength = end_brightness * (1000.0f * 1000.0f + 1.0f);
 constexpr float reference_beam = 3.14159265f; // Solid angle of Core's 120-degree reference cone.
 constexpr float max_aperture = 10.0f;
 constexpr float texel_target = 0.025f;
@@ -75,8 +78,9 @@ WorldLight checked_light(WorldLight light) {
         throw std::invalid_argument("all world light numbers must be finite");
     if (light.range < 0.0f || light.range > 200.0f)
         throw std::invalid_argument("world light legacy range must be from 0 to 200 metres");
-    if (light.strength < 0.0f || light.strength > max_strength)
-        throw std::invalid_argument("world light strength must be from 0 to 12000");
+    if (light.strength < 0.0f || light.strength > (light.far_lamp ? max_far_strength : max_strength))
+        throw std::invalid_argument(light.far_lamp ? "far lamp strength must be from 0 to 300000"
+                                                  : "world light strength must be from 0 to 12000");
     if (std::ranges::any_of(light.color, [](float channel) { return channel < 0.0f || channel > 1.0f; }))
         throw std::invalid_argument("world light color channels must be from 0 to 1");
 
@@ -129,7 +133,8 @@ float beam_strength(const WorldLight& light) {
                           std::sin(light.vertical_angle * half_radians));
     if (!(beam > 0.0) || !std::isfinite(beam)) return light.strength;
     const double gain = std::max(1.0, static_cast<double>(reference_beam) / beam);
-    return static_cast<float>(std::min(static_cast<double>(light.strength) * gain, static_cast<double>(max_strength)));
+    const double cap = light.far_lamp ? max_far_beam_strength : max_strength;
+    return static_cast<float>(std::min(static_cast<double>(light.strength) * gain, cap));
 }
 
 Beam beam_angles(const WorldLight& light) {
@@ -308,6 +313,7 @@ struct PackedLight {
     std::array<float, world_light_row_floats> row;
     std::array<WorldLightFace, max_faces> faces;
     unsigned face_count;
+    bool far_lamp;
 };
 
 } // namespace
@@ -332,15 +338,21 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
     WorldLightLayout layout{};
     layout.grid_params = {grid_origin(focus_x), grid_origin(focus_z), 1.0f / cell_size,
         static_cast<float>(world_light_grid_cells)};
-    layout.grid.resize(world_light_grid_width * world_light_grid_cells * 4);
+    layout.grid.resize(world_light_grid_width * world_light_grid_rows * 4);
     if (lights.empty()) return layout;
     if (!finite(focus_x)) focus_x = 0;
     if (!finite(focus_z)) focus_z = 0;
 
     std::vector<Candidate> wanted;
     wanted.reserve(lights.size());
+    std::size_t far_designated = 0;
     for (std::size_t index = 0; index < lights.size(); ++index) {
         WorldLight light = checked_light(lights[index]);
+        // Reserve in input order before culling so a camera move cannot promote another lamp.
+        if (light.far_lamp && ++far_designated > world_light_far_slots) {
+            light.far_lamp = false;
+            light.strength = std::min(light.strength, max_strength);
+        }
         if (light.range > 0) // Core's migration for a legacy explicit reach.
             light.strength = std::min(max_strength, end_brightness * (light.range * light.range + 1));
         // Concentrate the local copy once, before the reach cutoff and colour packing.
@@ -384,7 +396,7 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
             ? Basis{{0,0,1},{1,0,0},{0,1,0}} : face_basis(light, 0);
         Vec3 apex = light.position;
         for (unsigned axis = 0; axis < 3; ++axis) apex[axis] -= first.forward[axis] * candidate.lens;
-        PackedLight entry{candidate.index, candidate.reach, {}, {}, count};
+        PackedLight entry{candidate.index, candidate.reach, {}, {}, count, light.far_lamp};
         const auto faces = std::span(entry.faces).first(count);
         for (unsigned face = 0; face < count; ++face)
             faces[face] = {face_matrix(apex, face == 0 ? first : face_basis(light, face), x_scale, y_scale, z_near, z_far),
@@ -413,13 +425,21 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
     std::ranges::sort(packed, {}, &PackedLight::index);
     layout.rows.reserve(packed.size() * world_light_row_floats);
     std::array<float, world_light_max_rows> ranks{};
+    unsigned far_written = 0;
     for (const auto& entry : packed) {
         layout.rows.insert(layout.rows.end(), entry.row.begin(), entry.row.end());
         layout.faces.insert(layout.faces.end(), entry.faces.begin(), entry.faces.begin() + entry.face_count);
         const WorldLight& light = lights[entry.index];
         layout.has_always |= light.always;
+        const unsigned row = layout.count++;
+        if (entry.far_lamp) {
+            // The first four texels of the final row hold up to 16 one-based indices.
+            // Any unused slots stay zero and terminate the shader's scan.
+            layout.grid[world_light_far_slot_base + far_written++] = static_cast<std::uint16_t>(row + 1);
+            continue;
+        }
         const Vec3 color{entry.row[4], entry.row[5], entry.row[6]};
-        ranks[layout.count++] = dot(color, {0.2126f, 0.7152f, 0.0722f}) * entry.row[3];
+        ranks[row] = dot(color, {0.2126f, 0.7152f, 0.0722f}) * entry.row[3];
         add_to_grid(layout, light, entry.reach, ranks);
     }
     return layout;

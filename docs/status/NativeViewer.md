@@ -1,5 +1,17 @@
 # NativeViewer status
 
+## Core contract 5 and far lamps (20 December 2026)
+
+NativeViewer requires shader contract 5. Free lights, mounted fixtures
+and group edits accept `farLamp`. The last grid row holds up to 16 far
+lamps outside the ordinary cell lists. A far beam can reach 1 km.
+
+Built RelWithDebInfo and matched the installed gameDev viewer to the build.
+The editor displayed a C3D frame of the local Headquarters. The viewer
+reported all eight contract 3 shaders as rejected and published zero of
+two lamps, with no missing bindings. Contract 5 illumination awaits a Core
+cache refresh. No tests or game launch.
+
 ## Core beam strength (19 December 2026)
 
 NativeViewer uses Core contract 4 for brightness and reach, including

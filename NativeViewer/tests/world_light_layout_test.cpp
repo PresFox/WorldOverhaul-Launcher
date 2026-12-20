@@ -176,7 +176,7 @@ void test_grid() {
     check(empty.count == 0 && empty.faces.empty() && empty.rows.empty() && !empty.has_always,
         "empty layout contains lamps");
     check(empty.grid_params == std::array{-1040.0f, -992.0f, 0.0625f, 128.0f}, "incorrect snapped grid origin");
-    check(empty.grid.size() == world_light_grid_width * world_light_grid_cells * 4 &&
+    check(empty.grid.size() == world_light_grid_width * world_light_grid_rows * 4 &&
         std::ranges::all_of(empty.grid, [](auto index) { return index == 0; }), "incorrect empty grid texture");
 
     auto light = make_light(WorldLightShape::Spot, 10);
@@ -203,7 +203,7 @@ void test_grid() {
 }
 
 void test_lenses_and_reach() {
-    static_assert(world_light_row_contract == 4);
+    static_assert(world_light_row_contract == 5 && world_light_grid_rows == 129);
     auto spot = make_light(WorldLightShape::Spot, 1);
     spot.position = {1027, 0, 8};
     spot.aperture_radius = 4;

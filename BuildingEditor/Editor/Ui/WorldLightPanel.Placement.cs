@@ -387,6 +387,28 @@ internal sealed partial class WorldLightPanel
         _view.RefreshBeams();
     }
 
+    // The preview world contains this building alone. Assign slots in definition
+    // order, including switched-off lamps, without changing the saved flags.
+    IEnumerable<(int Index, WorldLightLamp Lamp, WorldLightVariant Variant)> PreviewLamps(bool committedOnly = false)
+    {
+        if (_catalogue.Error != null) yield break;
+        int remaining = WorldLightPreview.FarLightSlots;
+        int count = _blocks.Count + (!committedOnly && Adding ? 1 : 0);
+        int shown = 0;
+        for (int i = 0; i < count && shown < WorldLightBlocks.MaximumLamps; i++)
+        {
+            var lamp = committedOnly
+                ? (_blocks[i] is { CanEdit: true, HasRequiredFields: true } block ? block.Lamp : null)
+                : Displayed(i);
+            if (lamp == null || _catalogue.Find(lamp.Fixture) is not { } fixture ||
+                fixture.GetVariant(Era) is not { Emitter: not null } variant) continue;
+            if (lamp.FarLight && remaining-- <= 0)
+                lamp = _catalogue.Settings.WithFarLight(lamp, fixture.Size, Placed, false);
+            shown++;
+            yield return (i, lamp, variant);
+        }
+    }
+
     void PreviewScene(IReadOnlyDictionary<int, Vector2>? turns = null)
     {
         if (!PreviewActive) return;
@@ -395,11 +417,10 @@ internal sealed partial class WorldLightPanel
         List<FixtureTurn>? joints = _rotationTimer.IsEnabled ? [] : null;
         var beams = new List<WorldLightBeam>();
         var uncolored = new HashSet<int>();
-        int count = _catalogue.Error != null ? 0 : _blocks.Count + (Adding ? 1 : 0);
         var groups = _selected.Select(i => Lamp(i).Group).Where(name => name.Length > 0).ToHashSet();
-        for (int i = 0; i < count && lamps.Count < WorldLightBlocks.MaximumLamps; ++i)
+        foreach (var (i, preview, variant) in PreviewLamps())
         {
-            if (Displayed(i) is not { } lamp || Fixture(i)?.GetVariant(Era) is not { Emitter: not null } variant) continue;
+            var lamp = preview;
             if (turns != null && turns.TryGetValue(i, out var turn)) lamp = lamp with { Turn = turn };
             // The serialised fixture remains at its authored aim. Only the displayed
             // guide and the matching live yaw joint get the temporary turn.
@@ -431,8 +452,7 @@ internal sealed partial class WorldLightPanel
             return;
         }
         // Other tabs show only committed lamps, never a drag or an unplaced fixture.
-        lamps ??= _blocks.Where(b => b.CanEdit && b.HasRequiredFields)
-            .Take(WorldLightBlocks.MaximumLamps).Select(b => b.Lamp).ToArray();
+        lamps ??= PreviewLamps(committedOnly: true).Select(entry => entry.Lamp).ToArray();
         _fixtureSite = SiteWithoutModel;
         _view.SetLampPreview(lamps.Count == 0 ? null :
             WorldLightPreview.Serialize(_catalogue, lamps, Era, Placed, _fixtureSite), joints);

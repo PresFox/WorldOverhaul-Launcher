@@ -165,7 +165,7 @@ std::optional<unsigned> world_light_shader_contract(std::string_view text) {
         if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()) return std::nullopt;
         declared = version;
     }
-    return declared.value_or(1);
+    return declared;
 }
 
 void CoreEffects::initialize(const fs::path& game_root, const fs::path& private_directory) {
@@ -200,8 +200,7 @@ void CoreEffects::initialize(const fs::path& game_root, const fs::path& private_
         const auto staged = read_file(text);
         if (!has_light_variables(staged, false) || !is_current(staged)) return;
         const auto contract = world_light_shader_contract(staged);
-        // Contract 4 only changed the CPU's beam strength. Both shaders consume identical rows.
-        if (contract != 3u && contract != world_light_row_contract) {
+        if (contract != world_light_row_contract) {
             std::cerr << "World lights disabled for " << game_name << " (shader contract "
                       << (contract ? std::to_string(*contract) : "invalid")
                       << ", viewer rows " << world_light_row_contract << ")\n";

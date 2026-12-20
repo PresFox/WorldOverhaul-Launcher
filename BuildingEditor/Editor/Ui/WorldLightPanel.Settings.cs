@@ -152,6 +152,7 @@ internal sealed partial class WorldLightPanel
         readonly TextBlock _modeName = Heading("");
         readonly Border _colour = new() { Width = 36, Height = 36, CornerRadius = new CornerRadius(4) };
         readonly CheckBox _noShadows = new() { Content = "No shadows", FontSize = 12 };
+        readonly CheckBox _farLight = new() { Name = "LampFarLight", Content = "Far light", FontSize = 12 };
         readonly TextBlock _title = Heading("");
         readonly Border _heading;
         readonly WorldLightPanel _panel;
@@ -202,8 +203,8 @@ internal sealed partial class WorldLightPanel
             {
                 EditSelection((lamp, fixture) =>
                 {
-                    float cap = _panel._catalogue.Settings.MaximumStrength(fixture.Size, _panel.Placed);
-                    return cap > 0 ? lamp with { Strength = cap * percent / 100f } : lamp;
+                    float cap = _panel._catalogue.Settings.MaximumStrength(fixture.Size, _panel.Placed, lamp.FarLight);
+                    return cap > 0 ? lamp with { Strength = cap * (percent / 100f) } : lamp;
                 });
             }, fitCaption: true);
             _spot = new(icons, "Spot", "Spot beam", "°", 5, 179, value =>
@@ -219,10 +220,22 @@ internal sealed partial class WorldLightPanel
             {
                 if (_noShadows.IsChecked is bool value) EditSelection((lamp, _) => lamp with { NoShadows = value });
             };
+            ToolTip.SetTip(_farLight, $"Reach up to 1 km. The first {WorldLightPreview.FarLightSlots} far lights in the world use the extended range. Others shine as ordinary lights.");
+            _farLight.IsCheckedChanged += (_, _) =>
+            {
+                if (_panel._binding || _farLight.IsChecked is not bool enabled) return;
+                EditSelection((lamp, fixture) =>
+                    _panel._catalogue.Settings.WithFarLight(lamp, fixture.Size, _panel.Placed, enabled));
+                // Re-read the percentage and enabled state, including a zero cap,
+                // without applying the group's average to individual lamps.
+                _panel._binding = true;
+                try { BindStrength(); }
+                finally { _panel._binding = false; }
+            };
             Children.Add(Row("*,*", _spot, _strength));
             Children.Add(Row("*,*", _width, _height));
             Children.Add(Row("*,*", _rpm, panel._testRotation));
-            Children.Add(_noShadows);
+            Children.Add(Row("*,*", _noShadows, _farLight));
         }
 
         public void UpdateRotationButton()
@@ -248,10 +261,9 @@ internal sealed partial class WorldLightPanel
             ShowMode();
             var shadows = _members.Select(i => _panel.Lamp(i).NoShadows).Distinct().ToArray();
             _noShadows.IsChecked = shadows.Length == 1 ? shadows[0] : null;
-            var settings = _panel._catalogue.Settings;
-            _strength.IsEnabled = _members.Any(i => settings.MaximumStrength(_panel.Fixture(i)!.Size, _panel.Placed) > 0);
-            _strength.Set(_members.Average(i => settings.PlacementPercent(_panel.Lamp(i).Strength, _panel.Fixture(i)!.Size, _panel.Placed)), 100);
-            ShowStrength();
+            var farLights = _members.Select(i => _panel.Lamp(i).FarLight).Distinct().ToArray();
+            _farLight.IsChecked = farLights.Length == 1 ? farLights[0] : null;
+            BindStrength();
             var rotating = _members.Where(i => _panel.Fixture(i)!.Mount == WorldLightMount.PanRotate).ToArray();
             _rpm.IsVisible = rotating.Length > 0;
             if (_rpm.Parent is Grid rotationRow) rotationRow.IsVisible = _rpm.IsVisible;
@@ -320,19 +332,37 @@ internal sealed partial class WorldLightPanel
             foreach (var (value, button) in _modes) button.IsChecked = modes.Length == 1 && modes[0] == value;
         }
 
+        void BindStrength()
+        {
+            var settings = _panel._catalogue.Settings;
+            _strength.IsEnabled = _members.Any(i =>
+                settings.MaximumStrength(_panel.Fixture(i)!.Size, _panel.Placed, _panel.Lamp(i).FarLight) > 0);
+            _strength.Set(_members.Average(i =>
+            {
+                var lamp = _panel.Lamp(i);
+                return settings.PlacementPercent(lamp.Strength, _panel.Fixture(i)!.Size, _panel.Placed, lamp.FarLight);
+            }), 100);
+            ShowStrength();
+        }
+
         void ShowStrength()
         {
             var settings = _panel._catalogue.Settings;
+            var preview = _panel._blocks.Count >= WorldLightPreview.FarLightSlots
+                ? _panel.PreviewLamps().ToDictionary(entry => entry.Index, entry => entry.Lamp) : null;
             // Report the full reach even when the aiming guide ends at a nearby wall.
             var readings = _members.Select(i =>
             {
                 var fixture = _panel.Fixture(i)!;
-                var lamp = _panel.Lamp(i);
+                var authored = _panel.Lamp(i);
+                var lamp = preview?.GetValueOrDefault(i) ?? authored;
                 var angle = WorldLightBeam.Opening(fixture.Shape, fixture.GetVariant(_panel.Era)!, lamp.Angle);
-                float effective = settings.EffectiveStrength(lamp.Strength, fixture.Size, _panel.Era, _panel.Placed);
-                float beam = WorldLightBeam.BeamStrength(effective, angle);
+                float effective = settings.EffectiveStrength(lamp.Strength, fixture.Size, _panel.Era, _panel.Placed, lamp.FarLight);
+                float maximum = settings.MaximumStrength(fixture.Size, _panel.Era, lamp.FarLight);
+                float beam = WorldLightBeam.BeamStrength(effective, angle, lamp.FarLight);
                 float reach = WorldLightBeam.LightReach(beam);
-                return (Reach: reach, Tip: $"#{i+1} · {effective:0.##} of {settings.MaximumStrength(fixture.Size, _panel.Era):0.##} · Beam {beam:0.##} · Reach {reach:0.#} m");
+                string fallback = authored.FarLight && !lamp.FarLight ? " · Far light limit reached" : "";
+                return (Reach: reach, Tip: $"#{i+1} · {effective:0.##} of {maximum:0.##} · Beam {beam:0.##} · Reach {reach:0.#} m{fallback}");
             }).ToArray();
             string near = readings.Min(r => r.Reach).ToString("0.#");
             string far = readings.Max(r => r.Reach).ToString("0.#");

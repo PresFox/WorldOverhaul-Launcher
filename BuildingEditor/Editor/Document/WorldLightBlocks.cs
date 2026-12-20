@@ -25,6 +25,7 @@ public sealed record WorldLightLamp(string Fixture, Vector3 Position, float Stre
     public string Group { get; init; } = "";
     public float TurnsPerMinute { get; init; }
     public bool NoShadows { get; init; }
+    public bool FarLight { get; init; }
 }
 
 /// <summary>A lamp block in a specific document snapshot. Line indices are zero-based.</summary>
@@ -65,12 +66,12 @@ public static class WorldLightBlocks
     const string EndSuffix = "_ADD";
     const string Fixture = "$FIXTURE", Position = "$POSITION", Strength = "$STRENGTH", Rotation = "$ROTATION",
         Turn = "$TURN", Color = "$COLOR", Angle = "$ANGLE", Mode = "$MODE", Group = "$GROUP",
-        Rotate = "$ROTATE", NoShadows = "$NO_SHADOWS";
+        Rotate = "$ROTATE", NoShadows = "$NO_SHADOWS", FarLight = "$FARLIGHT";
     static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase;
     static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     static readonly char[] WordBlanks = [' ', '\t', '\r', '\n'];
     static readonly char[] CoreBlanks = [' ', '\t', '\r', '\n', '\v', '\f'];
-    static readonly string[] Fields = [Fixture, Position, Strength, Rotation, Turn, Color, Angle, Mode, Group, Rotate, NoShadows];
+    static readonly string[] Fields = [Fixture, Position, Strength, Rotation, Turn, Color, Angle, Mode, Group, Rotate, NoShadows, FarLight];
 
     public static IReadOnlyList<WorldLightBlock> Read(BuildingDocument document) => Scan(document).Blocks;
 
@@ -343,6 +344,18 @@ public static class WorldLightBlocks
         if (structureProblem != null) problems.Add($"Line {start + 1}: {structureProblem}");
         var seen = new HashSet<string>(IgnoreCase);
         var valid = new HashSet<string>(IgnoreCase);
+        (int Line, string Operands)? strength = null;
+        void ReadField(int line, string field, string operands)
+        {
+            if (!TryReadField(field, operands, lamp, out var read))
+                problems.Add($"Line {line + 1}: Invalid {field}.");
+            else
+            {
+                lamp = read;
+                valid.Add(field);
+            }
+        }
+
         for (int i = start + 1; i < until; i++)
         {
             var part = Parts(document.Text.Lines[i].Text);
@@ -354,14 +367,11 @@ public static class WorldLightBlocks
             }
             if (!seen.Add(field))
                 problems.Add($"Line {i + 1}: Duplicate {field}. The first one is used.");
-            else if (!TryReadField(field, part.Operands, lamp, out var read))
-                problems.Add($"Line {i + 1}: Invalid {field}.");
-            else
-            {
-                lamp = read;
-                valid.Add(field);
-            }
+            else if (field == Strength) strength = (i, part.Operands);
+            else ReadField(i, field, part.Operands);
         }
+        // The first $FARLIGHT may follow $STRENGTH. A malformed first flag still counts as seen.
+        if (strength is { } row) ReadField(row.Line, Strength, row.Operands);
         string[] missing = Fields.Where(field => Required(field) && !valid.Contains(field)).ToArray();
         foreach (string field in missing)
             problems.Add($"Line {start + 1}: The lamp needs a valid {field}.");
@@ -376,6 +386,7 @@ public static class WorldLightBlocks
     }
 
     static bool Required(string field) => field is Fixture or Position or Strength;
+    static float StrengthLimit(WorldLightLamp lamp) => lamp.FarLight ? WorldLightSettings.MaximumFarStrength : MaximumStrength;
 
     static bool TryReadField(string field, string operands, WorldLightLamp current, out WorldLightLamp lamp)
     {
@@ -389,7 +400,7 @@ public static class WorldLightBlocks
             case Position when TryNumbers(words, 3, out var position):
                 lamp = current with { Position = new Vector3(position[0], position[1], position[2]) };
                 return true;
-            case Strength when TryNumbers(words, 1, out var strength) && strength[0] is >= 0 and <= MaximumStrength:
+            case Strength when TryNumbers(words, 1, out var strength) && strength[0] >= 0 && strength[0] <= StrengthLimit(current):
                 lamp = current with { Strength = strength[0] };
                 return true;
             case Rotation when TryNumbers(words, 3, out var rotation):
@@ -424,6 +435,9 @@ public static class WorldLightBlocks
             case NoShadows when words.Length == 0:
                 lamp = current with { NoShadows = true };
                 return true;
+            case FarLight when words.Length == 0:
+                lamp = current with { FarLight = true };
+                return true;
             default:
                 return false;
         }
@@ -443,8 +457,8 @@ public static class WorldLightBlocks
     {
         ArgumentNullException.ThrowIfNull(lamp);
         if (!IsName(lamp.Fixture)) throw new ArgumentException("Choose a fixture ID of up to 63 letters, digits or underscores.", nameof(lamp));
-        if (!float.IsFinite(lamp.Strength) || lamp.Strength is < 0 or > MaximumStrength)
-            throw new ArgumentException($"Strength must be between 0 and {MaximumStrength}.", nameof(lamp));
+        if (!float.IsFinite(lamp.Strength) || lamp.Strength < 0 || lamp.Strength > StrengthLimit(lamp))
+            throw new ArgumentException($"Strength must be between 0 and {StrengthLimit(lamp)}.", nameof(lamp));
         if (!Finite(lamp.Position) || !Finite(lamp.Rotation) || !float.IsFinite(lamp.Turn.X) || !float.IsFinite(lamp.Turn.Y))
             throw new ArgumentException("Position, rotation and turn must contain finite values.", nameof(lamp));
         if (lamp.Angle is { } angle && (!ValidAngle(angle.Horizontal) || (angle.Vertical is float v && !ValidAngle(v))))
@@ -516,6 +530,7 @@ public static class WorldLightBlocks
         Group when lamp.Group.Length > 0 => lamp.Group.ToUpperInvariant(),
         Rotate when lamp.TurnsPerMinute != 0 => Numbers(lamp.TurnsPerMinute),
         NoShadows when lamp.NoShadows => "",
+        FarLight when lamp.FarLight => "",
         _ => null
     };
 

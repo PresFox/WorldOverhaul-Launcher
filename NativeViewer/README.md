@@ -420,8 +420,11 @@ leaves the previous list in place.
 
 Coordinates are world metres. Flat preview ground is at Y = 10. Use
 `colorSrgb` for integer RGB channels from 0 to 255 or `color` for linear RGB
-from 0 to 1. Strength runs from 0 to 12000. Core contract 4 concentrates
-spot and rectangular beams by `max(1, π / solidAngle)`, capped at 12000.
+from 0 to 1. Strength runs from 0 to 12000 for ordinary lights.
+Set `"farLamp": true` for up to 300000 strength and 1 km reach.
+The [shared far list](../docs/native-viewer.md#fixture-lighting) holds 16 lamps.
+Core concentrates spot and rectangular beams by `max(1, π / solidAngle)`
+up to the reach limit for that lamp.
 Point lamps keep their strength. The resulting beam strength sets the colour
 and reach of `sqrt(beamStrength / 0.3 - 1)` metres. The light goes dark at
 or below 0.3 after concentration. Omit `range`
@@ -436,8 +439,8 @@ between 0 and 180, exclusive. For a finite lens, give a spot its
 `apertureHeight` in metres. The distance falloff starts at the lens.
 
 Set `"noShadows": true` on a lamp to skip shadow pictures. Terrain still blocks
-the beam when terrain blocking is enabled. The viewer accepts Core shader
-markers 3 and 4, which use the same shader and row layout.
+the beam when terrain blocking is enabled. The viewer requires Core shader
+contract 5 for world lights.
 If `worldLights.rejectedShaders` lists older effects, run the game once with
 WorldOverhaul, load a map and restart the viewer.
 

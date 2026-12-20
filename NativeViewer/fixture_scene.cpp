@@ -109,6 +109,7 @@ PreviewLamp read_lamp(const Json& item, bool mounted) {
     if (item.has("group")) lamp.group = group_name(item);
     if (auto v = item.find("needsPower")) lamp.needs_power = v->as_bool();
     if (auto v = item.find("noShadows")) light.no_shadows = v->as_bool();
+    if (auto v = item.find("farLamp")) light.far_lamp = v->as_bool();
     if (item.has("part")) {
         if (!mounted) throw std::invalid_argument("A part-bound lamp belongs inside its fixture");
         lamp.part = name(item,"part");
@@ -256,7 +257,7 @@ std::size_t FixtureScene::edit(const Json& request) {
     if (command != "setWorldLightGroup") throw std::invalid_argument("Unknown world light command");
     const auto group = group_name(request);
     if (group.empty() || !(request.has("mode") || request.has("color") || request.has("colorSrgb") ||
-        request.has("strength") || request.has("needsPower") || request.has("noShadows")))
+        request.has("strength") || request.has("needsPower") || request.has("noShadows") || request.has("farLamp")))
         throw std::invalid_argument("Specify a group and at least one lamp setting");
     std::vector<std::pair<PreviewLamp*,PreviewLamp>> changes;
     const auto collect = [&](auto& lamps) {
@@ -270,6 +271,7 @@ std::size_t FixtureScene::edit(const Json& request) {
             }
             if (auto v = request.find("needsPower")) next.needs_power = v->as_bool();
             if (auto v = request.find("noShadows")) next.light.no_shadows = v->as_bool();
+            if (auto v = request.find("farLamp")) next.light.far_lamp = v->as_bool();
             validate_world_light(next.light);
         }
     };
