@@ -1,11 +1,13 @@
 #include "world_light_renderer.h"
 #include "world_light_height.h"
 #include "world_light_trees.h"
+#include "preview_clock.h"
 #include "engine_host.h"
 #include "../InjectorUpdater/src/json.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <set>
@@ -63,6 +65,9 @@ constexpr float off[4]{};
 struct WorldLightRenderer::Impl {
     EngineHost& host;
     const WorldLightHeightSettings settings;
+    static constexpr double blink_day_seconds = 86400.0;
+    const std::chrono::steady_clock::time_point blink_start = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point blink_sample{};
     WorldLightHeight ground;
     int terrain_mode{};
     std::vector<Receiver> receivers;
@@ -86,8 +91,7 @@ struct WorldLightRenderer::Impl {
 
     void set_state(const Receiver& r,bool enable) const {
         auto values=state;
-        // A mix of old and new Core effects is valid. Only receivers with a
-        // complete height binding may sample the live map.
+        // Only receivers with a complete height binding may sample the live map.
         if(r.height_tex)values[3]=static_cast<float>(terrain_mode);
         vector(r.effect,r.state,enable?values.data():off);
     }
@@ -210,7 +214,8 @@ void WorldLightRenderer::detach_terrain(){
     impl_->ground.reset();
     impl_->terrain_mode=0;
 }
-void WorldLightRenderer::begin(ID3D11Resource* frame,void* terrain,float x,float z,float darkness,bool enabled){
+void WorldLightRenderer::begin(ID3D11Resource* frame,void* terrain,float x,float z,float darkness,
+                               const PreviewTime& time,bool enabled){
     auto& s=*impl_;
     s.armed=false;
     s.terrain_mode=0;
@@ -227,7 +232,12 @@ void WorldLightRenderer::begin(ID3D11Resource* frame,void* terrain,float x,float
     if(s.settings.mode && std::ranges::any_of(s.receivers,&Receiver::height_tex) &&
        s.ground.update(s.host,terrain,s.gpu->device.Get(),s.settings.taps))
         s.terrain_mode=s.settings.mode;
-    s.state={1.f,std::clamp(darkness,0.f,1.f),1.f/world_light_atlas_size,0.f};
+    // Sample once for every receiver in this frame. Controlled playback also
+    // covers seeks and recording, where renderer wall time must not affect a shot.
+    s.blink_sample=std::chrono::steady_clock::now();
+    const double seconds=time.controlled ? time.seconds() :
+        std::chrono::duration<double>(s.blink_sample-s.blink_start).count();
+    s.state={1.f,std::clamp(darkness,0.f,1.f),static_cast<float>(std::fmod(seconds,s.blink_day_seconds)),0.f};
     s.active=s.armed=true;
     for(const auto& r:s.receivers)s.begin_receiver(r);
 }
@@ -242,6 +252,24 @@ void WorldLightRenderer::end(){
         if(s.terrain_mode && r.height_tex)s.resource(r.effect,r.height_tex,nullptr);
     }
     s.active=false;
+}
+// The hidden building preview draws on demand. Tell it when the displayed
+// frame expires, using the same clock and cycle as the shader.
+std::optional<double> WorldLightRenderer::next_blink_seconds() const {
+    const auto& s=*impl_;
+    if(!s.armed)return std::nullopt;
+    std::optional<double> delay;
+    for(const auto& lamp:s.lights){
+        if(lamp.blink_period==0 || lamp.blink_on>=1 || (!lamp.always && s.state[1]<=0) ||
+           (lamp.range==0 && lamp.strength<=0.3f))continue;
+        const float cycles=s.state[2]/lamp.blink_period+lamp.blink_phase;
+        const float phase=cycles-std::floor(cycles);
+        const double seconds=((phase<lamp.blink_on ? lamp.blink_on : 1.f)-phase)*lamp.blink_period;
+        if(!delay || seconds<*delay)delay=seconds;
+    }
+    if(!delay)return std::nullopt;
+    const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-s.blink_sample).count();
+    return std::max(0.0,std::min(*delay,s.blink_day_seconds-s.state[2])-elapsed);
 }
 updater::Json WorldLightRenderer::status()const{
     using updater::Json;

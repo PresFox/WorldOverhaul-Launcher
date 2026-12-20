@@ -72,8 +72,13 @@ WorldLight checked_light(WorldLight light) {
     if (!all_finite(light.position) || !all_finite(light.direction) || !all_finite(light.up) ||
         !all_finite(light.color) || !finite(light.strength) || !finite(light.range) ||
         !finite(light.cone_angle) || !finite(light.horizontal_angle) || !finite(light.vertical_angle) ||
-        !finite(light.aperture_radius) || !finite(light.aperture_width) || !finite(light.aperture_height))
+        !finite(light.aperture_radius) || !finite(light.aperture_width) || !finite(light.aperture_height) ||
+        !finite(light.blink_period) || !finite(light.blink_on) || !finite(light.blink_phase))
         throw std::invalid_argument("all world light numbers must be finite");
+    if (light.blink_period != 0.0f &&
+        (light.blink_period < 0.05f || light.blink_period > 3600.0f ||
+         light.blink_on <= 0.0f || light.blink_on > 1.0f || light.blink_phase < 0.0f || light.blink_phase >= 1.0f))
+        throw std::invalid_argument("blinking needs blinkPeriod in [0.05, 3600] seconds, blinkOn in (0, 1] and blinkPhase in [0, 1)");
     if (light.range < 0.0f || light.range > 200.0f)
         throw std::invalid_argument("world light legacy range must be from 0 to 200 metres");
     if (light.strength < 0.0f || light.strength > (light.far_lamp ? max_far_strength : max_strength))
@@ -413,6 +418,10 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
             entry.row[28 + 2 * face] = static_cast<float>(faces[face].x);
             entry.row[29 + 2 * face] = static_cast<float>(faces[face].y);
         }
+        // Texel 10 follows all six possible face offsets, even for shadowless lamps.
+        entry.row[40] = light.blink_period;
+        entry.row[41] = light.blink_on;
+        entry.row[42] = light.blink_phase;
         packed.push_back(entry);
     }
 

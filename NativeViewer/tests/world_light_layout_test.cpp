@@ -112,6 +112,9 @@ void test_rows_and_projection() {
     spot.position = {2, 1, 4};
     spot.color = {world_light_srgb_to_linear(10), world_light_srgb_to_linear(128), world_light_srgb_to_linear(255)};
     spot.always = true;
+    spot.blink_period = 2;
+    spot.blink_on = 0.25f;
+    spot.blink_phase = 0.75f;
     auto rect = make_light(WorldLightShape::Rect, 20);
     rect.position = {3, 5, 7};
     rect.direction = {0, 0, 9};
@@ -132,7 +135,9 @@ void test_rows_and_projection() {
     check(row[16] == 0 && row[17] == 0 && row[18] == 1 && near(row[19], spot_gain), "incorrect spot up or gain");
     check(near(row[20], 1) && near(row[21], 1) && near(row[22], 0.7071068f) && near(row[23], 0.809017f),
         "incorrect spot half angles or inner falloff");
-    check(row[24] == 512 && row[25] == 1 && row[26] == 1 && row[27] == 0, "incorrect spot tile, face count or mode");
+    check(row[24] == 512 && row[25] == 1 && row[26] == 1 && row[27] == 0 &&
+        row[40] == spot.blink_period && row[41] == spot.blink_on && row[42] == spot.blink_phase && row[43] == 0,
+        "incorrect spot tile, face count, mode or blink settings");
     const float guard = 510.0f / 512.0f;
     const auto spot_clip = project(layout.faces[0], {0, 3, 4});
     check(near(spot_clip[3], 2) && near(spot_clip[0] / spot_clip[3], guard) && near(spot_clip[1], 0) &&
@@ -200,7 +205,7 @@ void test_grid() {
 }
 
 void test_lenses_and_reach() {
-    static_assert(world_light_row_contract == 6 && world_light_grid_rows == 129);
+    static_assert(world_light_row_contract == 7 && world_light_grid_rows == 129 && world_light_row_floats == 44);
     auto spot = make_light(WorldLightShape::Spot, 1);
     spot.position = {1027, 0, 8};
     spot.aperture_radius = 4;
@@ -296,7 +301,9 @@ void test_no_shadows() {
     for (unsigned i = 0; i < bare.count; ++i) {
         const auto row = std::span(bare.rows).subspan(i * world_light_row_floats, world_light_row_floats);
         check(row[11] == 1 && row[15] == 1 && row[24] == 0 && row[25] == 0 &&
-              row[27] == normal.rows[i * world_light_row_floats + 27], "incorrect pictureless lamp row");
+              row[27] == normal.rows[i * world_light_row_floats + 27] &&
+              std::ranges::all_of(row.subspan(28, 12), [](float value) { return value == 0; }) &&
+              row[40] == 0 && row[41] == 0.5f && row[42] == 0 && row[43] == 0, "incorrect pictureless lamp row");
     }
     point.no_shadows = false;
     rect.no_shadows = false;

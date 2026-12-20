@@ -22,6 +22,7 @@ internal sealed class BuildingFrameStream : IDisposable
     public int Width { get; }
     public int Height { get; }
     public WriteableBitmap? Bitmap { get; private set; }
+    public TimeSpan? NextBlink { get; private set; }
 
     public BuildingFrameStream(int width, int height)
     {
@@ -51,6 +52,8 @@ internal sealed class BuildingFrameStream : IDisposable
         if (disposed) return false;
         token.ThrowIfCancellationRequested();
         ReadPublishedPixels(reply);
+        NextBlink = reply.TryGetProperty("nextBlinkSeconds", out var delay)
+            ? TimeSpan.FromSeconds(Math.Max(0.001, delay.GetDouble())) : null;
         return true;
     }
 

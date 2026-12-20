@@ -1,5 +1,18 @@
 # NativeViewer status
 
+## Core contract 7 (20 December 2026)
+
+NativeViewer requires contract 7. The eleventh texel carries blink period,
+on fraction and phase. The shader clock uses elapsed seconds in live views
+and frame time in controlled playback. Free lamps, mounted lamps and group
+edits accept `blinkPeriod`, `blinkOn` and `blinkPhase`. On-demand captures
+report the delay to the next blink for the Building Editor.
+
+Built RelWithDebInfo and matched the installed gameDev viewer. The local
+Headquarters displayed a C3D frame with three lamps requested and none
+published. Core's eight cached effects use contract 3 and were rejected.
+No tests or game launch. Visual verification awaits a Core cache refresh.
+
 ## Core contract 6 (20 December 2026)
 
 NativeViewer requires contract 6. Texel 4.w carries the square-root beam

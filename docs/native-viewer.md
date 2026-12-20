@@ -67,10 +67,10 @@ night rendering as XML scene buildings. Both paths appear in `getState`
 when supplied.
 
 The viewer checks `WO_WORLD_LIGHT_CONTRACT` in each composed Core shader.
-It requires contract 6. If the marker is missing, invalid or different, the viewer reports the
+It requires contract 7. If the marker is missing, invalid or different, the viewer reports the
 effect and versions on standard error and draws that surface without world
 lights. Compatible surfaces keep their lighting. `worldLights.rowContract`
-reports 6 and `worldLights.rejectedShaders` lists rejected
+reports 7 and `worldLights.rejectedShaders` lists rejected
 effects. The Building Editor shows a warning when the list is nonempty.
 Run the game once with WorldOverhaul, load a map and reopen the editor to
 use the refreshed shaders. Only Core writes its cache.
@@ -87,6 +87,24 @@ The first 16 far lamps use the shared list in the last row of the 256 × 129
 grid texture. They occupy no ordinary cell slots. Additional far lamps use
 ordinary cells and the ordinary strength limit. The Building Editor applies
 the fixture size and era limits before sending these extra lamps.
+
+Free and mounted lamps can blink. These fields work in a lamp definition
+and in `setWorldLightGroup`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `blinkPeriod` | 0 | Seconds per full cycle, from 0.05 to 3600. Zero keeps the lamp steady. |
+| `blinkOn` | 0.5 | Fraction of the cycle spent on, greater than 0 and at most 1. |
+| `blinkPhase` | 0 | Starting point in the cycle, from 0 up to but excluding 1. |
+
+For two alternating lamps, give both a period of 1 second and leave
+`blinkOn` at 0.5. Set the second lamp’s `blinkPhase` to 0.5.
+The viewer measures elapsed seconds independently of the hour of day.
+During controlled playback it uses the frame number divided by the frame
+rate, so pausing, seeking and recording keep the flashes in sync with the shot.
+In an on-demand preview, `captureEditorFrame` can return `nextBlinkSeconds`.
+The Building Editor uses this delay to refresh a stationary view at the next
+blink without resending the fixtures. Controlled frames omit this field.
 
 Pass this JSON to `--world-lights` or send it with `command` set to
 `replaceWorldLights`. The example uses the late pan-and-tilt spotlight.
@@ -149,13 +167,14 @@ Use `shadow: true` on a part to also cast a sun shadow.
 
 ```jsonl
 {"id":1,"command":"setFixtureTurn","fixture":"tower","part":"rotate","turn":{"yaw":35}}
-{"id":2,"command":"setWorldLightGroup","group":"YARD","mode":"always","strength":4}
+{"id":2,"command":"setWorldLightGroup","group":"YARD","mode":"always","strength":4,"blinkPeriod":2,"blinkOn":0.25}
 {"id":3,"command":"setWorldLightPower","powered":false}
 ```
 
 A turn replaces all three angles, with omitted axes set to zero. Group edits
-apply `mode`, `colorSrgb` or linear `color`, `strength`, `needsPower`, `farLamp` or `noShadows` to all matching lamps at
-once. When clearing `farLamp` on a group with strengths above 12000, supply
+apply `mode`, `colorSrgb` or linear `color`, `strength`, `needsPower`, `farLamp`,
+`noShadows` and the blink fields to all matching lamps at once. Omitted
+blink fields keep their values. When clearing `farLamp` on a group with strengths above 12000, supply
 a valid ordinary strength in the same command.
 Group names accept up to 63 letters, digits and underscores, ignoring
 ASCII case. Power can target a `buildingId` or reset all buildings and fixtures.

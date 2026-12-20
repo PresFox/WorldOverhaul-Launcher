@@ -1,4 +1,5 @@
 #include "engine_host.h"
+#include "world_light_renderer.h"
 #include "frame_stream.h"
 #include "footpath_photo.h"
 #include "road_comparison.h"
@@ -2813,6 +2814,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     draw_scene(0.f);
                     const auto sequence=frame_stream->publish(candidate.as_int64());
                     response.set("playback",playback_state(scene.preview_time()));
+                    if(!scene.preview_time().controlled){
+                        if(const auto delay=engine.world_lights().next_blink_seconds())
+                            response.set("nextBlinkSeconds",Json::Number(*delay));
+                    }
                     response.set("vehicleMotion",scene.vehicle_motion_status());
                     response.set("effects",scene.effects().status(scene.preview_time()));
                     if(capture_metadata)response.set("captureMetadata",native_viewer::capture_frame_metadata(scene));

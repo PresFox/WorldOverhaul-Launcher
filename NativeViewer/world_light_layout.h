@@ -20,6 +20,7 @@ struct WorldLight {
     float aperture_radius{}, aperture_width{}, aperture_height{}; // Spot radius or full Rect dimensions, metres.
     bool no_shadows{}; // Skip pictures but keep terrain occlusion.
     bool far_lamp{}; // Use the shared far list instead of ordinary cells.
+    float blink_period{}, blink_on{0.5f}, blink_phase{}; // Seconds (zero = steady), on fraction, phase in cycles.
 };
 
 struct WorldLightFace {
@@ -32,7 +33,7 @@ struct WorldLightFace {
     }
 };
 
-inline constexpr unsigned world_light_row_contract = 6;
+inline constexpr unsigned world_light_row_contract = 7;
 inline constexpr unsigned world_light_atlas_size = 4096;
 inline constexpr unsigned world_light_grid_cells = 128;
 inline constexpr unsigned world_light_grid_width = world_light_grid_cells * 2;
@@ -41,13 +42,13 @@ inline constexpr unsigned world_light_grid_rows = world_light_grid_cells + 1;
 inline constexpr unsigned world_light_far_slots = 16;
 inline constexpr unsigned world_light_far_slot_base =
     world_light_grid_cells * world_light_grid_cells * world_light_grid_slots_per_cell;
-inline constexpr unsigned world_light_row_texels = 10;
+inline constexpr unsigned world_light_row_texels = 11;
 inline constexpr unsigned world_light_row_floats = world_light_row_texels * 4;
 inline constexpr unsigned world_light_max_rows = 1024;
 
 struct WorldLightLayout {
     std::vector<WorldLightFace> faces; // Table order, with point faces in +X, -X, +Y, -Y, +Z, -Z order.
-    std::vector<float> rows;           // WLLightTex: RGBA32_FLOAT, ten texels per light.
+    std::vector<float> rows;           // WLLightTex: RGBA32_FLOAT, eleven texels per light.
     std::vector<std::uint16_t> grid;   // WLGridTex: RGBA16_UINT, two texels per cell, then the far list row.
     std::array<float, 4> grid_params; // WL_Grid: origin X/Z, reciprocal cell size, grid cells.
     unsigned count{};

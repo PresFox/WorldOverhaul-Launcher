@@ -68,6 +68,10 @@ The editor rereads `WorldOverhaul/config/worldlight/settings.ini` when you open 
 
 The world has room for 16 far lights across all buildings. The preview assumes this building is alone and gives the slots to the first 16 far lights in file order. Any others shine at their ordinary size and era limits. They keep the flag when you save.
 
+To make a lamp blink, use **Edit ini** and put `$BLINK 2 0.25` inside its lamp block. It shines for half a second every two seconds. The first number is the full cycle in seconds (0.05 to 3600). The optional second number is the fraction spent on (greater than 0 through 1, default 0.5). The optional third number sets the starting phase (0 up to but excluding 1, default 0). For alternating lights, use `$BLINK 1` on one and `$BLINK 1 0.5 0.5` on the other. Remove the line for steady light.
+
+Blinking follows real time in the viewport. The beam guide stays visible while you aim. As with other lamps, **Night** mode needs darkness and illumination needs compatible Core shaders.
+
 ### Aim a beam
 
 **Show beam handles** starts on. A spotlight shows a cone, a floodlight a pyramid and a point light a ball and a ground disc. The guides use the preview era’s reach, angles and fixture joints. **Strength** shows the unobstructed reach in metres beside the percentage. On a group it shows the range of reaches. Narrowing a spot or flood beam makes it brighter at a distance while its maximum reach stays fixed. At an effective strength of 4,000 the light reaches about 115.5 m at any beam width.

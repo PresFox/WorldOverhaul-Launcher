@@ -436,9 +436,14 @@ between 0 and 180, exclusive. For a finite lens, give a spot its
 `apertureRadius` or a rectangular light its full `apertureWidth` and
 `apertureHeight` in metres. The distance falloff starts at the lens.
 
+Set `"blinkPeriod": 2, "blinkOn": 0.25` for half a second of light every two
+seconds. Use `blinkPhase` to stagger lamps, measured in fractions of a cycle.
+The [blink settings](../docs/native-viewer.md#fixture-lighting) follow the
+playback clock during a recording. A zero period keeps the lamp steady.
+
 Set `"noShadows": true` on a lamp to skip shadow pictures. Terrain still blocks
 the beam when terrain blocking is enabled. The viewer requires Core shader
-contract 6 for world lights.
+contract 7 for world lights.
 If `worldLights.rejectedShaders` lists older effects, run the game once with
 WorldOverhaul, load a map and restart the viewer.
 

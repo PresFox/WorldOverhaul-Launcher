@@ -1,5 +1,17 @@
 # Building Editor status
 
+## Blinking fixtures (2026-12-20)
+
+The editor reads and preserves worldLight's `$BLINK` line and sends the
+period, on fraction and phase to NativeViewer. Set the line in **Edit ini**.
+The viewport requests a frame at each blink transition without resubmitting
+the fixtures. The beam guides remain steady.
+
+Published Debug and matched both installed gameDev editor files. Reopened
+the local 8647 Headquarters with a C3D frame, night material and no missing
+bindings. The eight cached shaders still use contract 3, so blinking and
+illumination remain unverified. No tests or game launch.
+
 ## Beam width and reach (2026-12-20)
 
 The beam guides and strength readout now use the era-adjusted strength

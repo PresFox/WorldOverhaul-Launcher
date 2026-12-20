@@ -43,6 +43,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     BuildingScene? previewScene;
     BuildingSite previewSite;
     bool pending, scheduled, failed, disposed, hasReportedReady;
+    IDisposable? blinkTimer;
+    bool blinkDue;
 
     sealed record GeometryState(BuildingScene? Main, BuildingScene? Underground, float Cut, bool Wire);
     sealed record FrameState(GeometryState Model, bool Grid, bool Underground, NativeViewerCamera Camera,
@@ -222,6 +224,21 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
         Dispatcher.UIThread.Post(() => { if (!disposed) running = UpdateAsync(); }, DispatcherPriority.Render);
     }
 
+    // The viewer already timed the next on/off edge against the captured frame.
+    // A blink requests pixels only. Keep the camera, fixtures and shadow maps.
+    void RefreshBlink()
+    {
+        blinkTimer = null;
+        if (disposed || failed || overview != null || presented?.Lamps == null) return;
+        if (!viewport.IsEffectivelyVisible || TopLevel.GetTopLevel(viewport) is Window { WindowState: WindowState.Minimized })
+        {
+            blinkTimer = DispatcherTimer.RunOnce(RefreshBlink, TimeSpan.FromMilliseconds(250));
+            return;
+        }
+        blinkDue = true;
+        Invalidate();
+    }
+
     PixelSize ViewSize()
     {
         var scale = TopLevel.GetTopLevel(viewport)?.RenderScaling ?? 1;
@@ -383,8 +400,11 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                     }, token);
                 }
                 bool dug = await ApplyTerrainEditsAsync(client, state, token);
-                if (sceneChanged || dug)
+                if (sceneChanged || dug || blinkDue)
                 {
+                    blinkTimer?.Dispose();
+                    blinkTimer = null;
+                    blinkDue = false;
                     if (!await frames!.CaptureAsync(client, token)) return;
                     // The atlas is built during drawing. Inspect it only after
                     // a new fixture set has actually reached the renderer.
@@ -412,6 +432,8 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
                     if (disposed || token.IsCancellationRequested) return;
                     frames.PresentFrame();
                     presented = state;
+                    if (state.Lamps != null && frames.NextBlink is { } delay)
+                        blinkTimer = DispatcherTimer.RunOnce(RefreshBlink, delay);
                     DisplayedProjection = state.Overview ? null : projection;
                     if (!hasReportedReady)
                     {
@@ -551,6 +573,7 @@ internal sealed class BuildingGameView(string gameRoot, BuildingViewport viewpor
     async Task StopAsync()
     {
         disposed = true;
+        blinkTimer?.Dispose();
         lifetime.Cancel();
         viewport.ReleaseNativeEditorOverlays();
         DeliverScreenshots(false);

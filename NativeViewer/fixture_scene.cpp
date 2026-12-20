@@ -81,6 +81,12 @@ void set_mode(PreviewLamp& lamp, const std::string& mode) {
     lamp.light.always = mode == "always";
 }
 
+void read_blink(WorldLight& light, const Json& item) {
+    if (item.has("blinkPeriod")) light.blink_period = number(item,"blinkPeriod");
+    if (item.has("blinkOn")) light.blink_on = number(item,"blinkOn");
+    if (item.has("blinkPhase")) light.blink_phase = number(item,"blinkPhase");
+}
+
 PreviewLamp read_lamp(const Json& item, bool mounted) {
     PreviewLamp lamp;
     auto& light = lamp.light;
@@ -110,6 +116,7 @@ PreviewLamp read_lamp(const Json& item, bool mounted) {
     if (auto v = item.find("needsPower")) lamp.needs_power = v->as_bool();
     if (auto v = item.find("noShadows")) light.no_shadows = v->as_bool();
     if (auto v = item.find("farLamp")) light.far_lamp = v->as_bool();
+    read_blink(light, item);
     if (item.has("part")) {
         if (!mounted) throw std::invalid_argument("A part-bound lamp belongs inside its fixture");
         lamp.part = name(item,"part");
@@ -257,7 +264,8 @@ std::size_t FixtureScene::edit(const Json& request) {
     if (command != "setWorldLightGroup") throw std::invalid_argument("Unknown world light command");
     const auto group = group_name(request);
     if (group.empty() || !(request.has("mode") || request.has("color") || request.has("colorSrgb") ||
-        request.has("strength") || request.has("needsPower") || request.has("noShadows") || request.has("farLamp")))
+        request.has("strength") || request.has("needsPower") || request.has("noShadows") || request.has("farLamp") ||
+        request.has("blinkPeriod") || request.has("blinkOn") || request.has("blinkPhase")))
         throw std::invalid_argument("Specify a group and at least one lamp setting");
     std::vector<std::pair<PreviewLamp*,PreviewLamp>> changes;
     const auto collect = [&](auto& lamps) {
@@ -272,6 +280,7 @@ std::size_t FixtureScene::edit(const Json& request) {
             if (auto v = request.find("needsPower")) next.needs_power = v->as_bool();
             if (auto v = request.find("noShadows")) next.light.no_shadows = v->as_bool();
             if (auto v = request.find("farLamp")) next.light.far_lamp = v->as_bool();
+            read_blink(next.light, request);
             validate_world_light(next.light);
         }
     };

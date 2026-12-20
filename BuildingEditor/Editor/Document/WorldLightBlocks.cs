@@ -14,6 +14,9 @@ public readonly record struct WorldLightColor(byte R, byte G, byte B)
 /// <summary>One full angle for a spot, or horizontal and vertical full angles for a flood.</summary>
 public readonly record struct WorldLightAngle(float Horizontal, float? Vertical = null);
 
+/// <summary>Period in seconds, with on-time and starting phase in fractions of a cycle.</summary>
+public readonly record struct WorldLightBlink(float Period, float On = 0.5f, float Phase = 0f);
+
 /// <summary>Authored lamp values and the defaults used when optional tokens are absent.</summary>
 public sealed record WorldLightLamp(string Fixture, Vector3 Position, float Strength)
 {
@@ -26,6 +29,7 @@ public sealed record WorldLightLamp(string Fixture, Vector3 Position, float Stre
     public float TurnsPerMinute { get; init; }
     public bool NoShadows { get; init; }
     public bool FarLight { get; init; }
+    public WorldLightBlink? Blink { get; init; }
 }
 
 /// <summary>A lamp block in a specific document snapshot. Line indices are zero-based.</summary>
@@ -66,12 +70,12 @@ public static class WorldLightBlocks
     const string EndSuffix = "_ADD";
     const string Fixture = "$FIXTURE", Position = "$POSITION", Strength = "$STRENGTH", Rotation = "$ROTATION",
         Turn = "$TURN", Color = "$COLOR", Angle = "$ANGLE", Mode = "$MODE", Group = "$GROUP",
-        Rotate = "$ROTATE", NoShadows = "$NO_SHADOWS", FarLight = "$FARLIGHT";
+        Rotate = "$ROTATE", NoShadows = "$NO_SHADOWS", FarLight = "$FARLIGHT", Blink = "$BLINK";
     static readonly StringComparer IgnoreCase = StringComparer.OrdinalIgnoreCase;
     static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
     static readonly char[] WordBlanks = [' ', '\t', '\r', '\n'];
     static readonly char[] CoreBlanks = [' ', '\t', '\r', '\n', '\v', '\f'];
-    static readonly string[] Fields = [Fixture, Position, Strength, Rotation, Turn, Color, Angle, Mode, Group, Rotate, NoShadows, FarLight];
+    static readonly string[] Fields = [Fixture, Position, Strength, Rotation, Turn, Color, Angle, Mode, Group, Rotate, NoShadows, FarLight, Blink];
 
     public static IReadOnlyList<WorldLightBlock> Read(BuildingDocument document) => Scan(document).Blocks;
 
@@ -438,6 +442,16 @@ public static class WorldLightBlocks
             case FarLight when words.Length == 0:
                 lamp = current with { FarLight = true };
                 return true;
+            case Blink when words.Length is >= 1 and <= 3 && TryNumbers(words, words.Length, out var cycle):
+                var blink = cycle.Length switch
+                {
+                    1 => new WorldLightBlink(cycle[0]),
+                    2 => new WorldLightBlink(cycle[0], cycle[1]),
+                    _ => new WorldLightBlink(cycle[0], cycle[1], cycle[2]),
+                };
+                if (!ValidBlink(blink)) return false;
+                lamp = current with { Blink = blink };
+                return true;
             default:
                 return false;
         }
@@ -466,6 +480,8 @@ public static class WorldLightBlocks
         if (!Enum.IsDefined(lamp.Mode)) throw new ArgumentException("Choose Night, Always or Off.", nameof(lamp));
         if (!ValidSpeed(lamp.TurnsPerMinute))
             throw new ArgumentException("Rotation speed must be between -120 and 120 turns per minute.", nameof(lamp));
+        if (lamp.Blink is { } blink && !ValidBlink(blink))
+            throw new ArgumentException("Blink period must be 0.05 to 3600 seconds, on-time above 0 and up to 1, and phase from 0 to less than 1.", nameof(lamp));
         ValidateGroup(lamp.Group);
     }
 
@@ -479,6 +495,8 @@ public static class WorldLightBlocks
         name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
     static bool ValidAngle(float number) => number is > 0 and < 180;
     static bool ValidSpeed(float number) => number is >= -120 and <= 120;
+    static bool ValidBlink(WorldLightBlink blink) => blink.Period is >= 0.05f and <= 3600 &&
+        blink.On is > 0 and <= 1 && blink.Phase is >= 0 and < 1;
     static bool Finite(Vector3 vector) => float.IsFinite(vector.X) && float.IsFinite(vector.Y) && float.IsFinite(vector.Z);
     static string Numbers(params float[] values) => string.Join(" ", values.Select(value => value == 0 ? "0" : value.ToString("R", Invariant)));
 
@@ -531,6 +549,8 @@ public static class WorldLightBlocks
         Rotate when lamp.TurnsPerMinute != 0 => Numbers(lamp.TurnsPerMinute),
         NoShadows when lamp.NoShadows => "",
         FarLight when lamp.FarLight => "",
+        Blink when lamp.Blink is { } blink => blink.Phase != 0 ? Numbers(blink.Period, blink.On, blink.Phase) :
+            blink.On != 0.5f ? Numbers(blink.Period, blink.On) : Numbers(blink.Period),
         _ => null
     };
 

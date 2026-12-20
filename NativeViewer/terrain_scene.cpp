@@ -1644,7 +1644,7 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
     auto& lamps=s.host->world_lights();
     struct EndLighting { WorldLightRenderer& lamps; ~EndLighting(){lamps.end();} } end_lighting{lamps};
     lamps.begin(frame_device_resource(),s.environment.terrain?static_cast<void*>(s.terrain):nullptr,
-        s.position.x,s.position.z,s.clock.darkness,
+        s.position.x,s.position.z,s.clock.darkness,s.preview_time,
         !s.underground_enabled&&(!footpath_icon||include_photo_lights));
     s.fn<void(*)(void*,void*,void*)>("?BeginNormal@C3D_POSTEFFECT@@QEAAXPEAVC3D_TIMER@@PEAVC3D_LIGHTING@@@Z")(s.post,s.timer,s.lighting);
     if(s.environment.sky){

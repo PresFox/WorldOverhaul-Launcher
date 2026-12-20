@@ -2,6 +2,7 @@
 #include "world_light_layout.h"
 #include "world_light_depth.h"
 #include <filesystem>
+#include <optional>
 #include <string>
 
 struct ID3D11Resource;
@@ -9,6 +10,7 @@ namespace updater { class Json; }
 
 namespace native_viewer {
 enum class SceneSeason;
+struct PreviewTime;
 // One set of receiver bindings per native device. C3D owns the effect pointers.
 class WorldLightRenderer {
 public:
@@ -19,10 +21,12 @@ public:
     void set_forest(void* native, SceneSeason season);
     void detach_forest(void* native);
     void replace(std::vector<WorldLight> lights, std::vector<WorldLightCaster> casters);
-    void begin(ID3D11Resource* frame, void* terrain, float camera_x, float camera_z, float darkness, bool enabled);
+    void begin(ID3D11Resource* frame, void* terrain, float camera_x, float camera_z, float darkness,
+               const PreviewTime& time, bool enabled);
     void detach_terrain();
     void vehicle(bool enable);
     void end();
+    std::optional<double> next_blink_seconds() const;
     updater::Json status() const;
 private:
     struct Impl;
