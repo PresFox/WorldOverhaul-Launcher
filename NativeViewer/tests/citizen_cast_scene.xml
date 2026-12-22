@@ -1,0 +1,28 @@
+<scene version="1">
+  <world size="80" season="grow" timeOfDay="15:00"/>
+  <citizenModels>
+    <list name="males">
+      <model id="worker1" skin="media_soviet/workers2/worker1.mtl"/>
+      <model id="worker2" skin="media_soviet/workers2/worker2.mtl"/>
+      <model file="media_soviet/workers2/proffesor1.nmf" skin="media_soviet/workers2/proffesor1.mtl"/>
+    </list>
+  </citizenModels>
+  <plazas>
+    <plaza id="square" surface="15" width="22" length="12"/>
+  </plazas>
+  <citizens>
+    <!-- Each 'male' draws one model and skin together from 'males'. -->
+    <citizen id="left" model="male" x="-2.5" z="0" yaw="110" seed="1"/>
+    <citizen id="right" model="male" x="2.5" z="0" yaw="-110" seed="4"/>
+    <citizen id="centre" model="male" x="0" z="0" yaw="180" seed="7" loop="true">
+      <animation file="idle" speed="1.25" startFrame="30"/>
+      <animation file="walk" repeat="2"/>
+    </citizen>
+    <citizen id="passerby" model="male" x="-7" z="2.5" toX="7" speedKmh="5" repeat="true"/>
+  </citizens>
+  <cameras start="map_start_1">
+    <camera id="map_start_1">
+      <key time="0" x="0" y="12" z="-6" lookX="0" lookY="11" lookZ="0" fov="44"/>
+    </camera>
+  </cameras>
+</scene>

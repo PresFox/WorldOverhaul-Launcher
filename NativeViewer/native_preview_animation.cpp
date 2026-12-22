@@ -241,6 +241,18 @@ std::optional<std::array<float,16>> NativePreviewAnimation::bone_matrix(
 }
 
 void NativePreviewAnimation::draw(void* shader, const PreviewTime& time) const {
+    draw_passes(shader,time,{});
+}
+
+void NativePreviewAnimation::draw_workers(void* shader, const PreviewTime& time, std::span<const WorkerDraw> workers) {
+    if (workers.empty()) return;
+    for (const auto& worker : workers)
+        if (!worker.clip || !worker.clip->worker_skin_ || &worker.clip->host_ != &workers.front().clip->host_)
+            throw std::invalid_argument("Worker draw requires a bound citizen clip from the current engine");
+    workers.front().clip->draw_passes(shader,time,workers);
+}
+
+void NativePreviewAnimation::draw_passes(void* shader, const PreviewTime& time, std::span<const WorkerDraw> workers) const {
     if (!shader) throw std::invalid_argument("Animation requires the C3D model shader");
     using Void = void (*)(void*);
     auto* middlepoint = host_.middlepoint();
@@ -264,13 +276,19 @@ void NativePreviewAnimation::draw(void* shader, const PreviewTime& time) const {
         host_.resolve<Void>("?RenderingSetDefaultMaterial@C3D_MIDDLEPOINT@@QEAAXXZ")(middlepoint);
     }
     const auto passes = shader_method<unsigned (*)(void*)>(shader, 0x30)(shader);
-    const auto sample = frame(time);
     for (unsigned pass = 0; pass < passes; ++pass) {
         shader_method<void (*)(void*, unsigned, int)>(shader, 0x40)(shader, pass, -1);
-        set_node(middlepoint, node_.data(), true, true, false, 0.f);
-        // The worker draw uses native default material parameters and the
-        // 72-bone mWorldMatrixArray_2 palette instead of mWorldMatrixArray.
-        render(mesh_, 0, sample, 0, true, worker_skin_, nullptr, 0.f, -1, 0, 0.f, worker_skin_, -1.f);
+        const auto issue = [&](const NativePreviewAnimation& animation) {
+            set_node(middlepoint, animation.node_.data(), true, true, false, 0.f);
+            render(animation.mesh_, 0, animation.frame(time), 0, true, worker_skin_, nullptr, 0.f, -1, 0, 0.f, worker_skin_, -1.f);
+        };
+        if (workers.empty()) issue(*this);
+        // Share the worker shader and its 72-bone palette setup across the crowd.
+        // Each pose is consumed immediately before the clip is reused.
+        for (const auto& worker : workers) {
+            worker.clip->set_motion(worker.position,worker.rotation,worker.frame);
+            issue(*worker.clip);
+        }
         shader_method<Void>(shader, 0x48)(shader);
     }
     shader_method<Void>(shader, 0x38)(shader);

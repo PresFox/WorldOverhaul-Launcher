@@ -9,6 +9,7 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #ifndef NOMINMAX
@@ -98,12 +99,30 @@ std::uint8_t era_value(std::wstring era) {
 } // namespace
 
 struct CitizenPreviewCatalogue::Impl {
+    struct Model {
+        fs::path mesh;
+        std::vector<std::string> bones;
+        std::vector<fs::path> skins;
+    };
+    struct Clip {
+        fs::path path;
+        std::vector<std::string> tracks;
+        std::map<std::uint32_t,bool> fits;
+    };
+    struct PathLess {
+        bool operator()(const fs::path& a, const fs::path& b) const noexcept {
+            return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE) == CSTR_LESS_THAN;
+        }
+    };
     fs::path media, world, local;
     looks::Data data;
     std::vector<std::string> messages;
-    std::vector<fs::path> models;
+    std::vector<Model> models;
+    std::map<fs::path,std::uint32_t,PathLess> model_paths;
     std::map<const looks::FileRef*, fs::path> materials;
     std::map<std::wstring, bool> material_validity;
+    mutable std::mutex clip_mutex;
+    mutable std::map<const looks::FileRef*,Clip> clips;
 
     fs::path physical(const looks::FileRef& file) const {
         fs::path root;
@@ -166,10 +185,45 @@ struct CitizenPreviewCatalogue::Impl {
 
     static bool model_available(const void* context, std::uint32_t index) noexcept {
         const auto& self = *static_cast<const Impl*>(context);
-        return index < self.models.size() && !self.models[index].empty();
+        return index < self.models.size() && !self.models[index].mesh.empty();
     }
     static bool material_available(const void* context, const looks::FileRef& file) noexcept {
         return static_cast<const Impl*>(context)->materials.contains(&file);
+    }
+
+    fs::path first_clip(std::uint32_t model, const looks::ClipCandidates& candidates) const {
+        // The parsed catalogue owns each FileRef, including references shared through
+        // clipOwner. Read tracks on first use and check each distinct skeleton once.
+        const std::lock_guard lock(clip_mutex);
+        for (const auto* file : candidates.files) {
+            if (!file) continue;
+            auto [entry,added] = clips.try_emplace(file);
+            auto& clip = entry->second;
+            if (added) {
+                auto path = physical(*file);
+                std::uint32_t frames{};
+                if (!path.empty() && rig::ReadClipTracks(path,clip.tracks,frames)) clip.path = std::move(path);
+            }
+            if (clip.path.empty()) continue;
+            auto [fit,unchecked] = clip.fits.try_emplace(model,false);
+            if (unchecked) fit->second = rig::Fits(models[model].bones,clip.tracks);
+            if (fit->second) return clip.path;
+        }
+        return {};
+    }
+
+    std::optional<CitizenPreviewLook> named(std::uint32_t index, std::uint64_t seed) const {
+        if (!model_available(this,index)) return std::nullopt;
+        const auto& model = models[index];
+        CitizenPreviewLook look;
+        look.mesh_path = model.mesh;
+        look.model_id = data.models[index].id;
+        if (!model.skins.empty()) look.material_path = model.skins[next(seed) % model.skins.size()];
+        if (const auto* walk = looks::FindPurpose(data,"walk"))
+            look.walk_clip_path = first_clip(index,looks::ClipsFor(data,index,*walk,nullptr));
+        if (const auto* idle = looks::FindPurpose(data,"idle"))
+            look.idle_clip_path = first_clip(index,looks::ClipsFor(data,index,*idle,nullptr));
+        return look;
     }
 };
 
@@ -194,9 +248,12 @@ CitizenPreviewCatalogue::CitizenPreviewCatalogue(const fs::path& media_root, con
         self.models.resize(self.data.models.size());
         for (std::size_t i = 0; i < self.data.models.size(); ++i) {
             auto path = self.physical(self.data.models[i].mesh);
-            std::vector<std::string> bones;
-            if (!path.empty() && rig::ReadMeshBones(path, bones)) self.models[i] = std::move(path);
-            else self.messages.push_back("Citizen preview mesh unavailable: " + self.data.models[i].mesh.path);
+            auto& model = self.models[i];
+            if (!path.empty() && rig::ReadMeshBones(path,model.bones)) {
+                model.mesh = std::move(path);
+                self.model_paths.emplace(model.mesh,static_cast<std::uint32_t>(i));
+                self.model_paths.emplace(fs::weakly_canonical(model.mesh),static_cast<std::uint32_t>(i));
+            } else self.messages.push_back("Citizen preview mesh unavailable: " + self.data.models[i].mesh.path);
         }
         // FileRefs belong to immutable parsed nodes and remain stable for the
         // lifetime of this adapter. Core's availability callbacks skip missing
@@ -204,8 +261,13 @@ CitizenPreviewCatalogue::CitizenPreviewCatalogue(const fs::path& media_root, con
         for (const auto& node : self.data.nodes) for (const auto& outfit : node.looks)
             for (const auto& file : outfit.materials) {
                 auto path = self.physical(file);
-                if (!path.empty() && self.valid_material(path)) self.materials.emplace(&file, std::move(path));
-                else if (path.empty()) self.messages.push_back("Citizen preview material unavailable: " + file.path);
+                if (!path.empty() && self.valid_material(path)) {
+                    if (outfit.model < self.models.size() && assets::HasExtension(file.path,".mtl")) {
+                        auto& skins = self.models[outfit.model].skins;
+                        if (std::ranges::find(skins,path) == skins.end()) skins.push_back(path);
+                    }
+                    self.materials.emplace(&file,std::move(path));
+                } else if (path.empty()) self.messages.push_back("Citizen preview material unavailable: " + file.path);
             }
     } catch (const std::exception& error) {
         self.data.usable = false;
@@ -246,29 +308,42 @@ std::optional<CitizenPreviewLook> CitizenPreviewCatalogue::select(const std::wst
         if (pick.model >= self.models.size() || !pick.material) return std::nullopt;
         const auto material = self.materials.find(pick.material);
         if (material == self.materials.end()) return std::nullopt;
-        CitizenPreviewLook look{self.models[pick.model], material->second, self.data.models[pick.model].id,
+        CitizenPreviewLook look{self.models[pick.model].mesh, material->second, self.data.models[pick.model].id,
             0.1f, assets::HasExtension(material->second.string(), ".dds")};
         if (!resolve_clips) return look; // Static road crowds need no NAF reads.
-        std::vector<std::string> model_bones;
-        if (!rig::ReadMeshBones(self.models[pick.model], model_bones)) return std::nullopt;
-        const auto first_usable_clip = [&](const looks::ClipCandidates& candidates) {
-            for (const auto* file : candidates.files) {
-                if (!file) continue;
-                auto path = self.physical(*file);
-                if (path.empty()) continue;
-                std::vector<std::string> tracks;
-                std::uint32_t frames{};
-                if (rig::ReadClipTracks(path, tracks, frames) && rig::Fits(model_bones, tracks)) return path;
-            }
-            return fs::path{};
-        };
-        look.walk_clip_path = first_usable_clip(pick.clips);
+        look.walk_clip_path = self.first_clip(pick.model,pick.clips);
         if (const auto* idle = looks::FindPurpose(self.data, "idle")) {
             const auto idle_path = looks::ResolvePurpose(self.data, *idle, facts, nullptr);
             const auto* path_clip = looks::DeepestClip(self.data, idle_path);
-            look.idle_clip_path = first_usable_clip(looks::ClipsFor(self.data, pick.model, *idle, path_clip));
+            look.idle_clip_path = self.first_clip(pick.model,looks::ClipsFor(self.data, pick.model, *idle, path_clip));
         }
         return look;
+    } catch (...) { return std::nullopt; }
+}
+
+std::optional<CitizenPreviewLook> CitizenPreviewCatalogue::named(const std::string& id, std::uint64_t seed) const noexcept {
+    try {
+        if (!usable()) return std::nullopt;
+        return impl_->named(looks::FindModel(impl_->data,id),seed);
+    } catch (...) { return std::nullopt; }
+}
+
+std::optional<CitizenPreviewLook> CitizenPreviewCatalogue::named(const char* id, std::uint64_t seed) const noexcept {
+    try {
+        if (!id) return std::nullopt;
+        return named(std::string(id),seed);
+    } catch (...) { return std::nullopt; }
+}
+
+std::optional<CitizenPreviewLook> CitizenPreviewCatalogue::named(const fs::path& mesh, std::uint64_t seed) const noexcept {
+    try {
+        if (!usable() || mesh.empty()) return std::nullopt;
+        const auto path = (impl_->media / mesh).lexically_normal();
+        const auto& paths = impl_->model_paths;
+        auto found = paths.find(path);
+        if (found == paths.end()) found = paths.find(fs::weakly_canonical(path));
+        if (found == paths.end()) return std::nullopt;
+        return impl_->named(found->second,seed);
     } catch (...) { return std::nullopt; }
 }
 } // namespace native_viewer

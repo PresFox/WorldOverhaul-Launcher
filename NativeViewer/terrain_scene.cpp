@@ -45,6 +45,7 @@
 #include <sstream>
 #include <map>
 #include <mutex>
+#include <numbers>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -466,25 +467,42 @@ struct TerrainScene::Impl {
     struct Citizen {
         SceneCitizen person;
         SceneCitizenAsset asset;
-        std::unique_ptr<NativePreviewAnimation> walk,idle;
+        std::vector<std::shared_ptr<NativePreviewAnimation>> clips;
     };
     std::vector<Citizen> citizens;
+    std::vector<NativePreviewAnimation::WorkerDraw> citizen_draws;
     SceneCitizenPose citizen_pose(const Citizen& actor,double seconds) {
         auto pose=sample_scene_citizen(actor.asset,actor.person,seconds);
         pose.position.y=scene_ground(pose.position.x,pose.position.z);
         return pose;
     }
-    void bind_citizen(Citizen& actor) {
-        const auto& look=actor.asset.look;
-        const auto mesh=look.mesh_path.u8string(),mtl=look.material_path.u8string();
-        const auto pose=citizen_pose(actor,0);
-        const auto bind=[&](const std::filesystem::path& path) {
-            auto resource=load_resource({mesh.begin(),mesh.end()},{mtl.begin(),mtl.end()});
-            return std::make_unique<NativePreviewAnimation>(*host,resource.mesh,path,
-                pose.position,SceneVector{0,pose.heading_radians,0},look.scale,true);
-        };
-        if(pose.walking)actor.walk=bind(actor.asset.walk_animation_path);
-        if(!pose.walking||!actor.person.repeat)actor.idle=bind(actor.asset.idle_animation_path);
+    void bind_citizens(std::vector<Citizen>& actors) {
+        // Each private C3D mesh owns exactly one animation slot. Share its owner, never
+        // borrow the raw mesh for a second clip. The render thread sets pose per draw.
+        using Path=std::filesystem::path;
+        using Key=std::tuple<Path,Path,Path,float>;
+        std::map<Key,std::shared_ptr<NativePreviewAnimation>> bound;
+        for(auto& actor:actors)try {
+            const auto& asset=actor.asset;
+            const auto& look=asset.look;
+            const auto bind=[&](const Path& path) {
+                auto& clip=bound[{look.mesh_path,look.material_path,path,look.scale}];
+                if(!clip) {
+                    const auto mtl=look.material_path.u8string();
+                    auto* material=load_material({mtl.begin(),mtl.end()},look.material_is_texture?look.mesh_path:Path{});
+                    auto resource=load_bound_mesh(look.mesh_path,material,false);
+                    clip=std::make_shared<NativePreviewAnimation>(*host,resource.mesh,path,
+                        SceneVector{},SceneVector{},look.scale,true);
+                }
+                return clip;
+            };
+            actor.clips.clear();
+            if(asset.sequence.empty()) {
+                actor.clips.resize(2);
+                if(asset.idle_frame_count)actor.clips[0]=bind(asset.idle_animation_path);
+                if(asset.walk_frame_count)actor.clips[1]=bind(asset.walk_animation_path);
+            }else for(const auto& step:asset.sequence)actor.clips.push_back(bind(step.path));
+        }catch(const std::exception& e){throw std::runtime_error(actor.person.id+": "+e.what());}
     }
     ModelResource cached_resource(const std::string& model_path,const std::string& material_path,bool mirror);
     std::vector<ModelResource> prepare_motion(const VehicleMotion& movement);
@@ -494,7 +512,7 @@ struct TerrainScene::Impl {
     ModelResource load_resource(const std::string& model_path,const std::string& material_path,bool bake_mirror=false,void* reuse=nullptr);
     ModelResource transient_resource(const ModelInstanceState&,bool bake_mirror,const std::set<void*>& reserved);
     ModelBounds selected_bounds(const ModelResource& resource,int part);
-    void* load_material(const std::string& material_path);
+    void* load_material(const std::string& material_path,const std::filesystem::path& skin_mesh={});
     SceneSeason season{SceneSeason::Harvest};
     std::vector<PrimitiveState> primitives;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> guide_context;
@@ -1229,7 +1247,7 @@ void TerrainScene::initialize(EngineHost& host){
     if(s.underground_enabled)s.ensure_underground();
     s.fixture_meshes=s.prepare_fixtures(s.fixtures);
     if(s.motion)s.motion_models=s.prepare_motion(*s.motion);
-    for(auto& actor:s.citizens)s.bind_citizen(actor);
+    s.bind_citizens(s.citizens);
     s.effects.attach(host,[&s](const PreviewClip& clip){
         return s.load_resource(clip.model,clip.material).mesh;
     });
@@ -1525,15 +1543,16 @@ void TerrainScene::set_citizens(std::span<const SceneCitizen> people,const std::
                                 const std::filesystem::path& content,SceneSeason season) {
     if(people.empty()){clear_citizens();return;}
     CitizenPreviewCatalogue catalogue(media,content);
-    if(!catalogue.usable())throw std::runtime_error("Cannot load the installed citizen catalogue");
+    if(people.size()>scene_citizen_limit)throw std::invalid_argument("Too many scene citizens");
+    SceneCitizenCache cache;
     std::vector<Impl::Citizen> prepared;
+    prepared.reserve(people.size());
     for(const auto& person:people)try {
-        auto asset=prepare_scene_citizen(catalogue,media,person,season);
-        if(!asset||asset->look.material_is_texture)
-            throw std::invalid_argument("No compatible citizen mesh, MTL and animation");
-        auto& actor=prepared.emplace_back(Impl::Citizen{person,std::move(*asset),{},{}});
-        impl_->bind_citizen(actor);
+        auto asset=prepare_scene_citizen(catalogue,media,person,season,&cache);
+        if(!asset)throw std::invalid_argument("No compatible look in the installed citizen catalogue");
+        prepared.push_back({person,std::move(*asset),{}});
     }catch(const std::exception& e){throw std::runtime_error(person.id+": "+e.what());}
+    impl_->bind_citizens(prepared);
     impl_->citizens.swap(prepared);
 }
 void TerrainScene::clear_citizens() noexcept {impl_->citizens.clear();}
@@ -1545,8 +1564,14 @@ updater::Json TerrainScene::citizen_status() const {
         const auto pose=impl_->citizen_pose(actor,impl_->playback.state().seconds());
         entry.set("id",Json::String(actor.person.id));
         entry.set("model",Json::String(actor.asset.look.model_id));
+        if(!actor.person.model_list.empty())entry.set("modelList",Json::String(actor.person.model_list));
+        entry.set("yaw",Json::Number(pose.heading_radians * (180.0/std::numbers::pi)));
+        const auto mesh=actor.asset.look.mesh_path.u8string();
+        entry.set("mesh",Json::String({mesh.begin(),mesh.end()}));
         const auto material=actor.asset.look.material_path.u8string();
-        const auto clip=(pose.walking?actor.asset.walk_animation_path:actor.asset.idle_animation_path).u8string();
+        const auto clip=(!actor.asset.sequence.empty()?actor.asset.sequence[pose.clip_index].path:
+            pose.walking?actor.asset.walk_animation_path:actor.asset.idle_animation_path).u8string();
+        if(!actor.asset.sequence.empty())entry.set("animationIndex",Json::Integer(pose.clip_index));
         entry.set("material",Json::String({material.begin(),material.end()}));
         entry.set("animation",Json::String({clip.begin(),clip.end()}));
         entry.set("walking",Json::Bool(pose.walking));
@@ -1794,11 +1819,16 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         s.draw_model(false,false,false,footpath_icon,instance_prefix);
         s.draw_model(false,true,false,footpath_icon,instance_prefix);
         if(!footpath_icon)s.effects.draw_model(s.model_shader,s.preview_time);
-        if(!footpath_icon&&instance_prefix.empty())for(auto& actor:s.citizens) {
-            const auto pose=s.citizen_pose(actor,s.preview_time.seconds());
-            auto& clip=pose.walking?actor.walk:actor.idle;
-            clip->set_motion(pose.position,{0,pose.heading_radians,0},pose.source_frame);
-            clip->draw(s.model_shader,s.preview_time);
+        if(!footpath_icon&&instance_prefix.empty()&&!s.citizens.empty()) {
+            s.citizen_draws.clear();
+            s.citizen_draws.reserve(s.citizens.size());
+            for(auto& actor:s.citizens) {
+                const auto pose=s.citizen_pose(actor,s.preview_time.seconds());
+                s.citizen_draws.push_back({actor.clips[pose.clip_index].get(),pose.position,
+                    {0,pose.heading_radians,0},pose.source_frame});
+            }
+            NativePreviewAnimation::draw_workers(s.model_shader,s.preview_time,s.citizen_draws);
+            s.citizen_draws.clear();
         }
         if(!footpath_icon)s.draw_primitives(true);
         if(draw_content)draw_content();
@@ -1893,12 +1923,12 @@ updater::Json TerrainScene::capture_lighting() const {
     return result;
 }
 
-void* TerrainScene::Impl::load_material(const std::string& material_path){
+void* TerrainScene::Impl::load_material(const std::string& material_path,const std::filesystem::path& skin_mesh){
     auto& s=*this;if(!s.host)throw std::runtime_error("Scene not initialized");
     namespace fs=std::filesystem;
     const auto material=fs::absolute(fs::u8path(material_path)).lexically_normal();
     if(!fs::is_regular_file(material))throw std::invalid_argument("Material file must exist");
-    const auto key=material.generic_string();
+    const auto key=material.generic_string()+(skin_mesh.empty()?std::string{}:"|"+skin_mesh.generic_string());
     if(auto found=s.materials.find(key);found!=s.materials.end())return found->second;
     auto prefix=s.fn<void(*)(const char*)>("?C3DPath_SetPathPrefix@@YAXPEBD@Z");
     struct Restore{decltype(prefix) fn;~Restore(){fn("media_soviet/");}} restore{prefix};
@@ -1908,19 +1938,47 @@ void* TerrainScene::Impl::load_material(const std::string& material_path){
     const auto& cache=s.staging_directory;
     const auto cached=cache/("material-"+std::to_string(++s.material_serial)+".mtl");
     s.material_copies.push_back(cached);
-    std::ifstream input(material);if(!input)throw std::runtime_error("Could not open viewer material");std::ostringstream rewritten;std::string line;
-    while(std::getline(input,line)){
-        std::istringstream row(line);std::string token;row>>token;
-        if(token=="$TEXTURE"||token=="$TEXTURE_MTL"||token=="$TEXTURE_NOMIP"||token=="$TEXTURE_NOMIP_MTL"||token=="$TEXTURECUBE"){
-            int slot{};std::string texture_name;if(!(row>>slot>>std::quoted(texture_name,'"','\0')))throw std::invalid_argument("Invalid material texture directive");
-            auto texture_file=fs::u8path(texture_name);if(!texture_file.is_absolute()){auto local=material.parent_path()/texture_file;texture_file=fs::is_regular_file(local)?local:fs::current_path()/"media_soviet"/texture_file;}
-            texture_file=visuals.texture_path(texture_file);
-            if(!fs::is_regular_file(texture_file))texture_file=vehicle_pack_texture(material,fs::u8path(texture_name));
-            if(texture_file.empty())throw std::invalid_argument("Material texture missing: "+texture_name);
-            if(token=="$TEXTURE_MTL")token="$TEXTURE";if(token=="$TEXTURE_NOMIP_MTL")token="$TEXTURE_NOMIP";
-            const auto resolved_texture=material_texture_path(texture_file,cache,s.material_copies,s.staged_textures,native_asset_path);
-            rewritten<<token<<" "<<slot<<" "<<resolved_texture<<"\n";
-        }else rewritten<<line<<"\n";
+    std::ostringstream rewritten;
+    if(!skin_mesh.empty()){
+        // A direct citizen skin supplies diffuse only. Bind it under the mesh's
+        // actual submaterial names, using the game's neutral specular and bump.
+        std::ifstream mesh(skin_mesh,std::ios::binary);
+        std::uint32_t count{};
+        mesh.seekg(8);
+        if(!mesh.read(reinterpret_cast<char*>(&count),sizeof(count))||!count||count>256)
+            throw std::invalid_argument("Invalid citizen submaterial count");
+        mesh.seekg(0x14);
+        const auto texture=[&](const fs::path& path) {
+            return material_texture_path(visuals.texture_path(path),cache,s.material_copies,s.staged_textures,native_asset_path);
+        };
+        const auto media=fs::current_path()/"media_soviet";
+        const auto diffuse=texture(material),spec=texture(media/"blankspecular.dds"),bump=texture(media/"blankbump.dds");
+        for(unsigned i=0;i<count;++i){
+            std::array<char,64> name{};
+            if(!mesh.read(name.data(),name.size()))throw std::invalid_argument("Truncated citizen material names");
+            const auto end=std::find(name.begin(),name.end(),'\0');
+            if(end==name.end()||end==name.begin()||std::any_of(name.begin(),end,[](unsigned char c){return c<=32||c=='$';}))
+                throw std::invalid_argument("Citizen model needs an explicit MTL for this material name");
+            rewritten<<"$SUBMATERIAL "<<name.data()<<"\n$TEXTURE 0 "<<diffuse<<"\n$TEXTURE 1 "<<spec
+                <<"\n$TEXTURE 2 "<<bump<<"\n$DIFFUSECOLOR 1 1 1 1\n$SPECULARCOLOR 1 1 1 1\n"
+                <<"$AMBIENTCOLOR 1 1 1 1\n$SPECULARPOWER 2\n";
+        }
+        rewritten<<"$END\n";
+    }else{
+        std::ifstream input(material);if(!input)throw std::runtime_error("Could not open viewer material");std::string line;
+        while(std::getline(input,line)){
+            std::istringstream row(line);std::string token;row>>token;
+            if(token=="$TEXTURE"||token=="$TEXTURE_MTL"||token=="$TEXTURE_NOMIP"||token=="$TEXTURE_NOMIP_MTL"||token=="$TEXTURECUBE"){
+                int slot{};std::string texture_name;if(!(row>>slot>>std::quoted(texture_name,'"','\0')))throw std::invalid_argument("Invalid material texture directive");
+                auto texture_file=fs::u8path(texture_name);if(!texture_file.is_absolute()){auto local=material.parent_path()/texture_file;texture_file=fs::is_regular_file(local)?local:fs::current_path()/"media_soviet"/texture_file;}
+                texture_file=visuals.texture_path(texture_file);
+                if(!fs::is_regular_file(texture_file))texture_file=vehicle_pack_texture(material,fs::u8path(texture_name));
+                if(texture_file.empty())throw std::invalid_argument("Material texture missing: "+texture_name);
+                if(token=="$TEXTURE_MTL")token="$TEXTURE";if(token=="$TEXTURE_NOMIP_MTL")token="$TEXTURE_NOMIP";
+                const auto resolved_texture=material_texture_path(texture_file,cache,s.material_copies,s.staged_textures,native_asset_path);
+                rewritten<<token<<" "<<slot<<" "<<resolved_texture<<"\n";
+            }else rewritten<<line<<"\n";
+        }
     }
     {std::ofstream output(cached);output<<rewritten.str();if(!output)throw std::runtime_error("Could not prepare viewer material");}
     prefix("");
@@ -2379,7 +2437,7 @@ void TerrainScene::shutdown() noexcept {
     s.rendered_capture_bloom={};
     if(!s.host)return;
     s.effects.detach();
-    for(auto& actor:s.citizens){actor.walk.reset();actor.idle.reset();}
+    for(auto& actor:s.citizens)actor.clips.clear();
     s.host->world_lights().detach_terrain();
     s.ocean_haze.shutdown();
     s.guide_depth.Reset();

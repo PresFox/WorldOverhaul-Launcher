@@ -238,11 +238,100 @@ and a steam locomotive along two 140 m curves each. The camera starts
   coordinate stays unchanged. Walk once and switch to idle on arrival, or use
   `repeat="true"` to walk back and forth. Speed defaults to 5 km/h and accepts
   0 through 20. Walks follow a straight line. Place both ends clear of obstacles.
-- The installed looks catalogue chooses a model, material and compatible
+- With no `model`, the installed looks catalogue chooses a model, material and compatible
   native walk and idle animations. Use `era="old"`, `mid`, `late` or
   `default` for the catalogue root. Specify an integer `seed` to keep the
   person reproducible when reordering the list. Changing the season reselects
   the outfit and mesh for that seed at the current point on the walk.
+- Set `yaw` to face a fixed direction, in degrees from −360 to 360. Zero faces
+  +Z, 90 faces +X and 180 faces −Z. Without it, walkers face their direction
+  of travel and stationary people start facing +Z. Feet follow terrain height.
+- Each scene supports 1,024 citizens, separate from the 512 general scene items.
+  Citizens sharing a mesh, skin, animation and scale reuse that loaded clip.
+  Each still has a separate pose, position and draw call.
+
+### Pick models and skins from a list
+
+The [cast example](../NativeViewer/tests/citizen_cast_scene.xml) uses installed
+assets. Put `citizenModels` beside `citizens` in the scene. Each citizen draws
+one entry, keeping its model and skin together.
+
+```xml
+<citizenModels>
+  <list name="males">
+    <model id="worker1" skin="media_soviet/workers2/worker1.mtl"/>
+    <model id="worker2" skin="media_soviet/workers2/worker2.mtl"/>
+    <model file="media_soviet/workers2/proffesor1.nmf"
+           skin="media_soviet/workers2/proffesor1.mtl"/>
+  </list>
+  <list name="onlookers" alias="guest">
+    <model id="workerin1"/>
+    <model id="workerin2"/>
+  </list>
+</citizenModels>
+<citizens>
+  <citizen id="andrei" model="male" x="-2" yaw="90"/>
+  <citizen id="boris" model="male" x="2" yaw="-90" seed="7"/>
+  <citizen id="vera" model="guest" z="4" yaw="180"/>
+</citizens>
+```
+
+- List names and aliases ignore case. An exact match wins. Otherwise the
+  viewer tries the name with an **s** appended, so `male` finds `males`.
+  Use `alias` for irregular names. If neither matches, the name refers to
+  an installed catalogue model.
+- Every entry is equally likely. List picks are based on the citizen ID,
+  so reordering citizens, seeking or rendering another take keeps the same
+  cast. Use `seed` (0–10,000,000) to choose a different draw or reproduce
+  a draw on another citizen. Changing the list contents or order can change picks.
+- Use `id` from `WorldOverhaul/vfx/core/citizens/citizens.json` or a `file`
+  pointing to a skinned NMF. A catalogue ID can pick an available MTL for
+  that model. A file needs a `skin`. Use an MTL for a complete material, or
+  a diffuse DDS for all submaterials with the game's neutral specular and bump.
+  Repeat a model on separate rows with different skins for outfit choices.
+- To cast one exact person, set `model="worker1"` or
+  `model="people/actor.nmf" skin="people/actor.mtl"` directly on a citizen.
+  The citizen's `skin`, `scale`, `walk` and `idle` override the selected entry.
+  Native workers use scale 0.1. A custom mesh outside the catalogue needs
+  compatible NAF files for the poses it uses. You can set `walk` and `idle`
+  on the list entry or specify the sequence below.
+
+### Play a clip or an ordered sequence
+
+Use `animation="idle"`, `animation="walk"` or a compatible NAF path for one
+clip. For several clips, omit that attribute and put them in playback order
+inside the citizen. These example paths assume a `dance` folder beside the XML.
+
+```xml
+<citizens>
+  <citizen id="solo" model="worker1" yaw="180"
+           animation="dance/worker1_75_01.naf" loop="true"/>
+  <citizen id="partner" model="worker1" x="2" yaw="160" loop="false">
+    <animation file="idle" startFrame="30" speed="1.25"/>
+    <animation file="dance/worker1_150_03.naf" repeat="2"/>
+    <animation file="dance/worker1_150_04.naf"/>
+  </citizen>
+</citizens>
+```
+
+- `loop="true"` is the default and restarts the entire sequence.
+  `loop="false"` holds the final pose after the last clip.
+  A sequence may contain up to 64 entries. Clips switch directly without blending.
+- Each animation takes optional `repeat` (1–10,000 plays), `speed` (0.01–100
+  times the file's frame rate) and zero-based `startFrame` (the first sample
+  on each play). The model's `walk` and `idle` work as clip names here too.
+  As in the game's worker clock, the last sample closes the loop. A 193-sample
+  dance at 30 fps runs for 192 intervals, or 6.4 seconds.
+- An explicit animation controls the pose throughout the scene. Movement
+  still follows the separate `toX`, `toZ`, `speedKmh` and citizen-level
+  `repeat` settings. Leave out the destination to animate in place.
+  Every chosen clip must fit the selected skeleton.
+
+The [dance example](../NativeViewer/tests/citizen_dance_scene.xml) uses the
+five Worker 1 clips from the workspace's `Assets/Animations/native_workers/dance_clips/worker1`
+folder. Open it from its original location or update the relative paths.
+Both examples open as editable drafts in the Scene Editor. Press **F5**
+for 3D playback. Citizen lists and choreography are authored in XML.
 
 ## Place grass and trees
 
@@ -564,8 +653,8 @@ indicators use script mounts or derive them from front and rear lights.
 
 This is a preview simulation. It samples up to ten minutes at 10 Hz with
 interpolation between steps, then holds the last vehicle poses. It handles
-up to 24 vehicles and 64 citizens. Each citizen plays its own walk or idle
-animation. Citizens have no sound or particle emitters.
+up to 24 vehicles and 1,024 citizens. Each citizen plays its own automatic
+walk and idle poses or an authored sequence. Citizens have no sound or particle emitters.
 
 ## Vehicle effects
 
@@ -823,8 +912,10 @@ At the default 30 fps, frame 420 is the crossing shot. Inspect `scene`,
 `motionRoutes`, `traffic` and `citizens` in `getState`. Each driver reports
 `waitingFor`, `indicator`, `flashing`, `effects` and any `diagnostics`.
 `captureEditorFrame` includes the same traffic and citizen lists for the
-rendered frame. Each citizen reports the current
-model, material, animation, frame and position. Reload with `preserveView:true`
+rendered frame. Each citizen reports the current model, mesh, material,
+animation, frame, position, yaw in degrees and walking state. List picks
+include `modelList`. Authored clips include the zero-based `animationIndex`.
+Reload with `preserveView:true`
 to keep the camera. [Single vehicle playback](native-viewer-playback.md)
 also accepts `route` and `destination` on this network. Calling
 `setVehicleMotion` replaces the group with that one vehicle.

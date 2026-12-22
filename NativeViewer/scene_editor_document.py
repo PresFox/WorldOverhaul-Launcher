@@ -21,6 +21,11 @@ from scene_editor_plazas import validate_plazas
 
 _SAMPLES = 513
 _RESOURCE_ATTRIBUTES = {"definition", "renderConfig", "script"}
+_CITIZEN_RESOURCES = {
+    "model": ("file", "skin", "walk", "idle"),
+    "citizen": ("model", "skin", "walk", "idle", "animation"),
+    "animation": ("file",),
+}
 _HEIGHT_LIMIT = 500.0
 _ITEM_LIMIT = 512
 TREE_LIMIT = 50_000
@@ -129,6 +134,7 @@ class SceneDocument:
         self.world = ET.SubElement(self.root, "world", {"size": self._fmt(self.size)})
         self.heights = np.zeros((_SAMPLES, _SAMPLES), dtype=np.float32)
         self.path: Path | None = None
+        self.example_folder: Path | None = None
         self.min_height = 0.0
         self.max_height = 100.0
         self.dirty = False
@@ -205,6 +211,8 @@ class SceneDocument:
             raise ValueError("World size must be between 64 and 4000 metres") from error
         validate_lights(root, self.game, size, root.findall("lights/light"))
         validate_plazas(root, size, root.findall("plazas/plaza"))
+        if len(root.findall("citizens/citizen")) > 1024:
+            raise ValueError("A scene supports up to 1,024 citizens.")
         minimum = self._xml_number(world, "minHeight", 0.0)
         maximum = self._xml_number(world, "maxHeight", 100.0)
         if abs(self._xml_number(world, "waterLevel", 0.0)) > _HEIGHT_LIMIT:
@@ -237,6 +245,7 @@ class SceneDocument:
         self.min_height, self.max_height = minimum, maximum
         self.heights = heights
         self.path = path
+        self.example_folder = None
         self._protected_images = {source} if source is not None else set()
         self._managed_heightmap = None
         self.dirty = False
@@ -307,10 +316,11 @@ class SceneDocument:
         return index
 
     def _identifiers(self) -> set[str]:
-        return {item.get("id") for item in self.root.iter() if item.get("id")}
+        return {item.get("id") for item in self.root.iter() if item.tag != "model" and item.get("id")}
 
     def _identified_item_count(self) -> int:
-        return sum(1 for item in self.root.iter() if item.tag not in {"tree", "light", "plaza"} and item.get("id"))
+        return sum(1 for item in self.root.iter()
+                   if item.tag not in {"tree", "light", "plaza", "citizen", "model"} and item.get("id"))
 
     def _edited(self) -> None:
         self.dirty = True
@@ -1221,13 +1231,19 @@ class SceneDocument:
 
         # Keep each definition beside its own models and materials. Never write
         # to a path taken from an imported scene (including ../ references).
-        if self.path is not None and xml_path.parent != self.path.parent:
+        source_folder = self.path.parent if self.path is not None else self.example_folder
+        if source_folder is not None and xml_path.parent != source_folder:
             for element in root.iter():
-                for attribute in _RESOURCE_ATTRIBUTES:
+                for attribute in _CITIZEN_RESOURCES.get(element.tag, _RESOURCE_ATTRIBUTES):
                     value = element.get(attribute)
                     if not value or not _local_resource(value):
                         continue
-                    source = (self.path.parent / Path(value)).resolve()
+                    # Preserve catalogue IDs, named lists and the two built-in clip names.
+                    if attribute == "model" and not value.lower().endswith(".nmf"):
+                        continue
+                    if (attribute == "animation" or element.tag == "animation") and value in ("idle", "walk"):
+                        continue
+                    source = (source_folder / Path(value)).resolve()
                     element.set(attribute, str(source))
 
         world.set("heightmap", os.path.relpath(target, xml_path.parent))

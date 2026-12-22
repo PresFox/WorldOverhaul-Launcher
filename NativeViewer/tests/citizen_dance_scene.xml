@@ -1,0 +1,43 @@
+<scene version="1">
+  <!-- Workspace example. The dance clips live in Assets, outside the installed game. -->
+  <world size="80" season="grow" timeOfDay="16:00"/>
+  <citizenModels>
+    <list name="males">
+      <model id="worker1" skin="media_soviet/workers2/worker1.mtl"/>
+      <model id="worker2" skin="media_soviet/workers2/worker2.mtl"/>
+      <model id="proffesor1" skin="media_soviet/workers2/proffesor1.mtl"/>
+    </list>
+  </citizenModels>
+  <plazas>
+    <plaza id="square" surface="25" width="22" length="14"/>
+    <plaza id="floor" surface="15" width="9">
+      <point x="0" z="0"/>
+    </plaza>
+  </plazas>
+  <citizens>
+    <!-- Two 6.4-second dances, followed by two 3.2-second dances. -->
+    <citizen id="lead" model="worker1" skin="media_soviet/workers2/worker1.mtl" x="0" z="-1" yaw="180" loop="true">
+      <animation file="../../../../Assets/Animations/native_workers/dance_clips/worker1/worker1_75_01.naf"/>
+      <animation file="../../../../Assets/Animations/native_workers/dance_clips/worker1/worker1_75_02.naf"/>
+      <animation file="../../../../Assets/Animations/native_workers/dance_clips/worker1/worker1_150_03.naf"/>
+      <animation file="../../../../Assets/Animations/native_workers/dance_clips/worker1/worker1_150_04.naf"/>
+    </citizen>
+    <citizen id="left" model="worker1" skin="media_soviet/workers2/worker1.dds" x="-2" yaw="155" loop="true">
+      <animation file="../../../../Assets/Animations/native_workers/dance_clips/worker1/worker1_150_04.naf" repeat="2"/>
+      <animation file="../../../../Assets/Animations/native_workers/dance_clips/worker1/worker1_300_05.naf" repeat="2"/>
+    </citizen>
+    <citizen id="right" model="worker1" skin="media_soviet/workers2/worker1.dds" x="2" yaw="-155"
+             animation="../../../../Assets/Animations/native_workers/dance_clips/worker1/worker1_150_04.naf"/>
+    <citizen id="guest1" model="male" x="-4.2" z="0.8" yaw="112" seed="4"/>
+    <citizen id="guest2" model="male" x="-3.3" z="2.8" yaw="135" seed="1"/>
+    <citizen id="guest3" model="male" x="-1.6" z="4" yaw="165" seed="7"/>
+    <citizen id="guest4" model="male" x="1.7" z="3.9" yaw="205" seed="1"/>
+    <citizen id="guest5" model="male" x="3.1" z="2.7" yaw="230" seed="4"/>
+    <citizen id="guest6" model="male" x="4.3" z="1.5" yaw="242"/>
+  </citizens>
+  <cameras start="map_start_1">
+    <camera id="map_start_1">
+      <key time="0" x="0" y="12.2" z="-7" lookX="0" lookY="11" lookZ="0" fov="42"/>
+    </camera>
+  </cameras>
+</scene>

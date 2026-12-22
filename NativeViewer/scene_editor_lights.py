@@ -67,7 +67,7 @@ def validate_lights(root, game, size, lights):
     hosts = {e.get("id"): e for e in root.findall("infrastructure/*") if e.tag in _SEGMENT}
     hosts.update((e.get("id"), e) for e in root.findall("buildings/building"))
     hosts.update((e.get("id"), e) for e in root.findall("vegetation/*") if e.tag in {"tree", "grove"})
-    used = {e.get("id") for e in root.iter() if e.tag != "light" and e.get("id")}
+    used = {e.get("id") for e in root.iter() if e.tag not in ("light", "model") and e.get("id")}
     fixtures = _catalogue(game / "WorldOverhaul") if any("parentPart" in e.attrib for e in lights) else {}
     previous = {}
     for lamp in lights:

@@ -1,5 +1,19 @@
 # NativeViewer status
 
+## Citizen casting and animation (22 December 2026)
+
+[Scene XML](../native-viewer-scenes.md#pick-models-and-skins-from-a-list)
+accepts reusable model and skin lists, fixed headings and individual
+animation sequences. The scene limit is 1,024 people, independent of
+the general scene item count. Matching actors share the same loaded
+animation resources and worker shader pass. Scene Editor previews and
+Save As preserve relative citizen assets, list names and clip choices.
+
+Built RelWithDebInfo, compiled the Scene Editor sources and matched the
+gameDev executable to the build. The standalone dance example rendered
+three performers and six guests in different outfits. No test suite or
+game launch. Full crowd performance and all clip boundaries remain unmeasured.
+
 ## Scene lights and plazas (22 December 2026)
 
 The Scene Editor and scene XML now place WorldLight catalogue fixtures

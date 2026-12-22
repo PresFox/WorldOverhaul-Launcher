@@ -56,7 +56,7 @@ def validate_plazas(root, size, plazas):
         return
     if len(plazas) > 4096:
         raise ValueError("A scene supports at most 4096 plazas.")
-    used = {e.get("id") for e in root.iter() if e.tag != "plaza" and e.get("id")}
+    used = {e.get("id") for e in root.iter() if e.tag not in ("plaza", "model") and e.get("id")}
     total = 0
     for plaza in plazas:
         key = plaza.get("id", "")

@@ -29,7 +29,15 @@ public:
     std::optional<std::array<float,16>> bone_matrix(const std::string& bone, const PreviewTime& time) const;
     void draw(void* shader, const PreviewTime& time) const;
 
+    struct WorkerDraw {
+        NativePreviewAnimation* clip;
+        SceneVector position, rotation;
+        float frame;
+    };
+    static void draw_workers(void* shader, const PreviewTime& time, std::span<const WorkerDraw> workers);
+
 private:
+    void draw_passes(void* shader, const PreviewTime& time, std::span<const WorkerDraw> workers) const;
     using MeshDestroy = void (*)(void*);
     using NodeTransform = void (*)(void*, const SceneVector*, const SceneVector*, const SceneVector*);
     void set_transform(SceneVector position, SceneVector rotation);

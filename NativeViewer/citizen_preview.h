@@ -39,6 +39,13 @@ public:
     std::optional<CitizenPreviewLook> select(const std::wstring& era, int season,
         std::uint64_t stable_seed, bool resolve_clips=false) const noexcept;
 
+    // Explicit actors keep the requested mesh. Missing MTLs or compatible clips
+    // leave the corresponding paths empty for a scene-supplied override.
+    std::optional<CitizenPreviewLook> named(const std::string& id, std::uint64_t seed) const noexcept;
+    std::optional<CitizenPreviewLook> named(const std::filesystem::path& mesh, std::uint64_t seed) const noexcept;
+    // Resolve string literals as catalogue IDs without overload ambiguity.
+    std::optional<CitizenPreviewLook> named(const char* id, std::uint64_t seed) const noexcept;
+
 private:
     struct Impl;
     std::shared_ptr<Impl> impl_;

@@ -15,6 +15,7 @@
 #include <map>
 #include <numbers>
 #include <numeric>
+#include <random>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -47,7 +48,7 @@ struct Element {
     explicit Element(IXmlReader* reader):name(read_name(reader)) {
         HRESULT hr=reader->MoveToFirstAttribute();
         while(hr==S_OK) {
-            if(attributes.size()>=(name=="light"?32u:16u))throw std::invalid_argument("Too many attributes");
+            if(attributes.size()>=((name=="light"||name=="citizen")?32u:16u))throw std::invalid_argument("Too many attributes");
             auto key=read_name(reader);
             LPCWSTR text{};UINT length{};
             check(reader->GetValue(&text,&length));
@@ -245,6 +246,131 @@ fs::path resource(const SceneFile& scene,const fs::path& game,const std::string&
     bool installed=_wcsicmp(first.c_str(),L"WorldOverhaul")==0||_wcsicmp(first.c_str(),L"media_soviet")==0;
     return ((installed?game:scene.file.parent_path())/path).lexically_normal();
 }
+
+bool has_suffix(const fs::path& path,const wchar_t* extension) {
+    return _wcsicmp(path.extension().c_str(),extension)==0;
+}
+
+std::string model_key(std::string name) {
+    if(name.find_first_not_of(" \t\r\n")==name.npos||name.find_first_of("/\\:")!=name.npos||
+        has_suffix(fs::u8path(name),L".nmf"))
+        throw std::invalid_argument("Expected a citizen model name or catalogue ID, got "+name);
+    for(auto& c:name)if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+    return name;
+}
+
+fs::path citizen_clip(const SceneFile& scene,const fs::path& game,const std::string& file,bool named=false) {
+    if(named&&(file=="walk"||file=="idle"))return fs::u8path(file);
+    auto path=resource(scene,game,file);
+    if(!has_suffix(path,L".naf"))throw std::invalid_argument("Expected a citizen animation .naf file, got "+file);
+    return path;
+}
+
+SceneCitizenModel read_citizen_model(Element& e,const SceneFile& scene,const fs::path& game) {
+    SceneCitizenModel model;
+    if(e.name=="model") {
+        if(e.attributes.contains("id")==e.attributes.contains("file"))
+            throw std::invalid_argument("A citizen list entry needs either a catalogue id or a model file");
+        if(e.attributes.contains("file"))model.file=resource(scene,game,e.get("file"));
+        else model.id=e.get("id");
+    }else if(e.attributes.contains("model")) {
+        const auto ref=e.get("model");
+        if(has_suffix(fs::u8path(ref),L".nmf"))model.file=resource(scene,game,ref);
+        else model.id=ref; // Resolve list references once every list is available.
+    }else {
+        if(e.attributes.contains("skin")||e.attributes.contains("walk")||e.attributes.contains("idle")||e.attributes.contains("scale"))
+            throw std::invalid_argument("Specify a citizen model before setting its skin, walk, idle or scale");
+        return model;
+    }
+    if(!model.id.empty())model_key(model.id);
+    if(!model.file.empty()) {
+        if(!has_suffix(model.file,L".nmf"))throw std::invalid_argument("Expected a citizen model .nmf file");
+        if(!e.attributes.contains("skin"))throw std::invalid_argument("A citizen .nmf model needs a skin");
+    }
+    if(e.attributes.contains("skin")) {
+        model.skin=resource(scene,game,e.get("skin"));
+        if(!has_suffix(model.skin,L".mtl")&&!has_suffix(model.skin,L".dds"))
+            throw std::invalid_argument("Expected a citizen skin .mtl or .dds file");
+    }
+    if(e.attributes.contains("walk"))model.walk=citizen_clip(scene,game,e.get("walk"));
+    if(e.attributes.contains("idle"))model.idle=citizen_clip(scene,game,e.get("idle"));
+    model.scale=e.number("scale",model.scale,.001f,100);
+    return model;
+}
+
+// Model lists have their own namespace. A citizen can refer to a list later
+// in the file. Only the chosen model and the list's canonical name survive.
+struct CitizenModels {
+    struct List {
+        std::string name;
+        std::vector<SceneCitizenModel> models;
+    };
+    struct Reference {
+        std::size_t index;
+        bool default_seed,override_scale;
+    };
+    std::vector<List> lists;
+    std::map<std::string,std::size_t> names;
+    std::vector<Reference> references;
+
+    void begin(Element& e) {
+        if(e.name!="list")throw std::invalid_argument("Expected list in citizenModels");
+        const auto add=[&](const std::string& name) {
+            if(!names.emplace(model_key(name),lists.size()).second)
+                throw std::invalid_argument("Duplicate citizen model list name or alias "+name);
+        };
+        auto name=e.get("name");
+        add(name);
+        if(e.attributes.contains("alias"))add(e.get("alias"));
+        lists.push_back({std::move(name),{}});
+    }
+
+    void resolve(std::vector<SceneCitizen>& citizens) const {
+        for(const auto& list:lists)
+            if(list.models.empty())throw std::invalid_argument("Empty citizen model list "+list.name);
+        for(const auto& ref:references) {
+            auto& citizen=citizens[ref.index];
+            const auto key=model_key(citizen.model.id);
+            auto it=names.find(key);
+            if(it==names.end())it=names.find(key+"s");
+            if(it==names.end())continue; // Direct catalogue ID.
+            const auto& list=lists[it->second];
+            citizen.model_list=list.name;
+            // A stable per-ID seed keeps list and skin choices independent of XML order.
+            // Explicit seeds intentionally give the same draw to different citizens.
+            if(ref.default_seed) {
+                citizen.seed=2166136261u;
+                for(unsigned char c:citizen.id)citizen.seed=(citizen.seed^c)*16777619u;
+            }
+            std::mt19937 rng(citizen.seed);
+            const auto draw=(std::uint64_t(rng())*list.models.size())>>32;
+            auto chosen=list.models[draw];
+            if(!citizen.model.skin.empty())chosen.skin=std::move(citizen.model.skin);
+            if(!citizen.model.walk.empty())chosen.walk=std::move(citizen.model.walk);
+            if(!citizen.model.idle.empty())chosen.idle=std::move(citizen.model.idle);
+            if(ref.override_scale)chosen.scale=citizen.model.scale;
+            citizen.model=std::move(chosen);
+        }
+    }
+};
+
+SceneCitizenAnimation read_animation(Element& e,const SceneFile& scene,const fs::path& game) {
+    SceneCitizenAnimation clip;
+    clip.file=citizen_clip(scene,game,e.get("file"),true);
+    clip.speed=e.number("speed",1,.01f,100);
+    const auto integer=[&](const char* key,unsigned& value) {
+        if(!e.attributes.contains(key))return;
+        const auto text=e.get(key);
+        const auto end=text.data()+text.size();
+        const auto [pos,ec]=std::from_chars(text.data(),end,value);
+        if(ec!=std::errc{}||pos!=end)throw std::invalid_argument(std::string("Expected a nonnegative animation integer for ")+key);
+    };
+    integer("repeat",clip.repeat);
+    if(clip.repeat<1||clip.repeat>10000)throw std::invalid_argument("Animation repeat must be 1..10000");
+    integer("startFrame",clip.start_frame);
+    return clip;
+}
+
 constexpr float radians=std::numbers::pi_v<float>/180;
 ScenePlacement at_station(const SceneSegment& segment,float station) {
     const auto frame=scene_curve_frame(segment.length,segment.curve,station);
@@ -529,6 +655,8 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
     check(reader->SetInput(stream.Get()));
     std::vector<std::string> parents;
     std::set<std::string> sections,ids;
+    CitizenModels citizen_models;
+    bool shorthand_animation=false;
     unsigned general_items=0;
     unsigned tree_total=0;
     unsigned plaza_points=0;
@@ -565,13 +693,15 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     result.start_camera=e.get("start","");
                 }
                 else if(e.name!="infrastructure"&&e.name!="buildings"&&e.name!="vehicles"&&e.name!="citizens"&&
-                    e.name!="vegetation"&&e.name!="lights"&&e.name!="plazas")
+                    e.name!="vegetation"&&e.name!="lights"&&e.name!="plazas"&&e.name!="citizenModels")
                     throw std::invalid_argument("Unknown scene section "+e.name);
+            }else if(parents.size()==2&&parents.back()=="citizenModels") {
+                citizen_models.begin(e);
             }else if(parents.size()==2&&parents.back()!="world") {
                 auto id=e.get("id");
                 if(id.size()>48||id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=std::string::npos||
                     !ids.insert(id).second)throw std::invalid_argument("Invalid or duplicate scene ID "+id);
-                if(parents.back()!="lights"&&parents.back()!="plazas"&&
+                if(parents.back()!="lights"&&parents.back()!="plazas"&&parents.back()!="citizens"&&
                     !(parents.back()=="vegetation"&&e.name=="tree")&&++general_items>512)
                     throw std::invalid_argument("Scene exceeds 512 items");
                 if(parents.back()=="lights") {
@@ -626,11 +756,16 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     result.vegetation.push_back(std::move(v));
                 }else if(parents.back()=="citizens") {
                     if(e.name!="citizen")throw std::invalid_argument("Expected a citizen in citizens");
-                    if(result.citizens.size()>=64)throw std::invalid_argument("A scene supports up to 64 citizens");
+                    if(result.citizens.size()>=scene_citizen_limit)
+                        throw std::invalid_argument("A scene supports up to "+std::to_string(scene_citizen_limit)+" citizens");
                     SceneCitizen p;p.id=id;
                     auto era=e.get("era","default");
                     if(era!="default"&&era!="old"&&era!="mid"&&era!="late")throw std::invalid_argument("Unknown era "+era);
                     p.era.assign(era.begin(),era.end());
+                    const bool override_scale=e.attributes.contains("scale");
+                    p.model=read_citizen_model(e,result,game);
+                    if(!p.model.id.empty())
+                        citizen_models.references.push_back({result.citizens.size(),!e.attributes.contains("seed"),override_scale});
                     const auto seed=e.number("seed",float(result.citizens.size()+1),0,10000000);
                     if(seed!=std::floor(seed))throw std::invalid_argument("Expected an integer citizen seed");
                     p.seed=static_cast<unsigned>(seed);
@@ -638,6 +773,11 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     p.to_x=e.number("toX",p.x,-2000,2000);p.to_z=e.number("toZ",p.z,-2000,2000);
                     p.speed=e.number("speedKmh",5,0,20)/3.6f;
                     p.repeat=e.flag("repeat");
+                    if(e.attributes.contains("yaw"))p.yaw=e.number("yaw",0,-360,360);
+                    p.loop=e.flag("loop",true);
+                    shorthand_animation=e.attributes.contains("animation");
+                    if(shorthand_animation)
+                        p.animations.emplace_back().file=citizen_clip(result,game,e.get("animation"),true);
                     result.citizens.push_back(std::move(p));
                 }else if(parents.back()=="vehicles") {
                     if(e.name!="vehicle")throw std::invalid_argument("Expected a vehicle in vehicles");
@@ -724,6 +864,15 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     s.era.assign(era.begin(),era.end());
                     result.segments.push_back(std::move(s));
                 }
+            }else if(parents.size()==3&&parents.back()=="list") {
+                if(e.name!="model")throw std::invalid_argument("Expected model in citizen list");
+                citizen_models.lists.back().models.push_back(read_citizen_model(e,result,game));
+            }else if(parents.size()==3&&parents.back()=="citizen") {
+                if(e.name!="animation")throw std::invalid_argument("Expected animation in citizen");
+                if(shorthand_animation)throw std::invalid_argument("Choose the animation attribute or animation children");
+                auto& clips=result.citizens.back().animations;
+                if(clips.size()>=64)throw std::invalid_argument("A citizen supports up to 64 animations");
+                clips.push_back(read_animation(e,result,game));
             }else if(parents.size()==3&&parents.back()=="plaza") {
                 if(e.name!="point"||!e.attributes.contains("x")||!e.attributes.contains("z"))
                     throw std::invalid_argument("Expected a plaza point with x and z");
@@ -797,6 +946,7 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
         throw std::invalid_argument("Scene XML line "+std::to_string(line)+": "+error.what());
     }
     if(!sections.contains("world"))throw std::invalid_argument("Scene requires a world section");
+    citizen_models.resolve(result.citizens);
     for(const auto& camera:result.cameras) {
         if(camera.keys.empty())throw std::invalid_argument("Camera "+camera.id+" has no keys");
         if(!camera.target.empty()&&std::ranges::find(result.vehicles,camera.target,&SceneVehicle::id)==result.vehicles.end())

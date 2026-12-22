@@ -1668,8 +1668,10 @@ class Editor:
                 junction_arms(junction)
             examples = Path(__file__).resolve().with_name("tests")
             night_plaza = doc.path == examples / "night_plaza_scene.xml"
-            if night_plaza or doc.path == examples / "valley_scene.xml":
+            if doc.path.parent == examples and doc.path.name in {
+                    "valley_scene.xml", "night_plaza_scene.xml", "citizen_cast_scene.xml", "citizen_dance_scene.xml"}:
                 # Examples are editable drafts. The first save always asks for a new file.
+                doc.example_folder = examples
                 doc.path = None
             self.replace(doc)
             if night_plaza:
