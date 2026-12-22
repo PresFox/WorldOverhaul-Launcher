@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <format>
 #include <map>
@@ -16,6 +17,8 @@
 #include <numeric>
 #include <set>
 #include <stdexcept>
+#include <string_view>
+#include <unordered_map>
 
 namespace native_viewer {
 namespace {
@@ -44,7 +47,7 @@ struct Element {
     explicit Element(IXmlReader* reader):name(read_name(reader)) {
         HRESULT hr=reader->MoveToFirstAttribute();
         while(hr==S_OK) {
-            if(attributes.size()>=16)throw std::invalid_argument("Too many attributes");
+            if(attributes.size()>=(name=="light"?32u:16u))throw std::invalid_argument("Too many attributes");
             auto key=read_name(reader);
             LPCWSTR text{};UINT length{};
             check(reader->GetValue(&text,&length));
@@ -82,6 +85,144 @@ struct Element {
         if(!attributes.empty())throw std::invalid_argument("Unknown "+name+" attribute "+attributes.begin()->first);
     }
 };
+
+std::string light_name(Element& e,const char* key,bool required) {
+    if(!required&&!e.attributes.contains(key))return {};
+    auto name=e.get(key);
+    if(name.size()>63||name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")!=name.npos)
+        throw std::invalid_argument(std::string("Invalid light ")+key+" (use up to 63 letters, digits or underscores)");
+    return name;
+}
+
+std::array<float,3> light_color(Element& e,const char* key,bool linear) {
+    const auto text=e.get(key);
+    std::string_view input(text);
+    constexpr std::string_view blanks=" \t\r\n";
+    const auto invalid=[&] { return std::invalid_argument(std::string("Expected three sRGB bytes in ")+key); };
+    std::array<float,3> color{};
+    for(auto& channel:color) {
+        const auto first=input.find_first_not_of(blanks);
+        if(first==input.npos)throw invalid();
+        input.remove_prefix(first);
+        const auto token=input.substr(0,input.find_first_of(blanks));
+        std::uint8_t byte{};
+        const auto end=token.data()+token.size();
+        const auto [pos,ec]=std::from_chars(token.data(),end,byte);
+        if(ec!=std::errc{}||pos!=end)throw invalid();
+        input.remove_prefix(token.size());
+        // The shader receives linear lamp colours. Core draws wires in sRGB.
+        const double c=byte/255.;
+        channel=static_cast<float>(!linear?c:c<=.04045?c/12.92:std::pow((c+.055)/1.055,2.4));
+    }
+    if(input.find_first_not_of(blanks)!=input.npos)throw invalid();
+    return color;
+}
+
+SceneLight read_light(Element& e,const std::string& id) {
+    SceneLight result;
+    result.id=id;
+    result.era=e.get("era","default");
+    if(result.era!="default"&&result.era!="old"&&result.era!="mid"&&result.era!="late")
+        throw std::invalid_argument("Unknown light era "+result.era);
+    result.host_id=e.get("hostId","");
+    if(e.attributes.contains("hostStation")) {
+        if(result.host_id.empty())throw std::invalid_argument("hostStation requires hostId");
+        result.host_station=e.number("hostStation",0,0,1000);
+    }
+    result.parent_fixture=e.get("parentFixture","");
+    result.parent_part=e.get("parentPart","");
+    if(!result.parent_fixture.empty()&&!result.host_id.empty())
+        throw std::invalid_argument("A child light inherits its parent's host. Choose either parentFixture or hostId.");
+    if(!result.parent_part.empty()&&(result.parent_fixture.empty()||result.parent_part.size()>63))
+        throw std::invalid_argument("parentPart needs a parentFixture and a node name of up to 63 bytes");
+
+    auto& def=result.lamp;
+    auto& lamp=def.lamp;
+    auto& light=lamp.light;
+    def.fixture=light_name(e,"fixture",true);
+    if(_stricmp(def.fixture.c_str(),"NONE")==0) {
+        def.fixture="NONE";
+        light.bulb=true;
+    }
+    def.group=light_name(e,"group",false);
+    for(auto& c:def.group)if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
+    lamp.group=def.group;
+    const auto mode=e.get("mode","night");
+    if(mode!="night"&&mode!="always"&&mode!="off")throw std::invalid_argument("Light mode must be night, always or off");
+    lamp.off=mode=="off";
+    light.always=mode=="always";
+    light.no_shadows=e.flag("noShadows");
+    light.far_lamp=e.flag("farLight");
+    light.strength=e.number("strength",light.bulb?20.f:1000.f,0,light.bulb?50.f:light.far_lamp?300000.f:12000.f);
+    if(e.attributes.contains("color"))light.color=light_color(e,"color",true);
+
+    const auto at=e.placement();
+    def.pose.position={at.x,e.number("y",0,-500,500),at.z};
+    def.pose.rotation={at.yaw,e.number("pitch",0,-360,360),e.number("roll",0,-360,360)};
+    def.turn={e.number("swivel",0,-360,360),e.number("tilt",0,-360,360)};
+    def.rpm=e.number("rotate",0,-120,120);
+    const bool cone=e.attributes.contains("coneAngle"), horizontal=e.attributes.contains("horizontalAngle"),
+        vertical=e.attributes.contains("verticalAngle");
+    if(horizontal!=vertical||(cone&&horizontal))
+        throw std::invalid_argument("Choose coneAngle or both horizontalAngle and verticalAngle");
+    const auto angle=[&](const char* key) {
+        const float value=e.number(key,0,0,180);
+        if(value<=0||value>=180)throw std::invalid_argument(std::string(key)+" must be greater than 0 and less than 180");
+        return value;
+    };
+    if(cone)def.angle[0]=angle("coneAngle");
+    if(horizontal)def.angle={angle("horizontalAngle"),angle("verticalAngle")};
+    if(light.bulb&&(light.far_lamp||cone||horizontal||def.rpm!=0||def.turn[0]!=0||def.turn[1]!=0))
+        throw std::invalid_argument("A bulb cannot use farLight, beam angles, swivel, tilt or rotation speed");
+
+    if(e.attributes.contains("blinkEvery")) {
+        if(e.attributes.contains("blinkPhase")&&e.attributes.contains("blinkStart"))
+            throw std::invalid_argument("Specify blinkStart in seconds or blinkPhase in cycles");
+        const float every=e.number("blinkEvery",0,.05f,3600);
+        const float lit=e.number("blinkLitFor",every/2,0,every),start=e.number("blinkStart",0,0,every);
+        if(lit==0||start==every)
+            throw std::invalid_argument("blinkLitFor must be positive and blinkStart must be less than blinkEvery");
+        light.blink_period=every;
+        light.blink_on=std::clamp(static_cast<float>(static_cast<double>(lit)/every),1e-6f,1.f);
+        if(e.attributes.contains("blinkPhase")){
+            light.blink_phase=e.number("blinkPhase",0,0,1);
+            if(light.blink_phase>=1)throw std::invalid_argument("blinkPhase must be less than one cycle");
+        }else light.blink_phase=start==0?0.f:std::clamp(static_cast<float>(1.-static_cast<double>(start)/every),0.f,.9999f);
+    }else if(e.attributes.contains("blinkLitFor")||e.attributes.contains("blinkStart")||e.attributes.contains("blinkPhase"))
+        throw std::invalid_argument("Blink timing needs blinkEvery");
+    if(e.attributes.contains("glowRadius")&&!light.bulb)throw std::invalid_argument("glowRadius requires a bulb");
+    light.glow_radius=e.number("glowRadius",0,0,.5f);
+    if(e.attributes.contains("wire")) {
+        const auto text=e.get("wire");
+        const auto end=text.data()+text.size();
+        const auto [pos,ec]=std::from_chars(text.data(),end,light.wire);
+        if(ec!=std::errc{}||pos!=end)throw std::invalid_argument("wire must be an unsigned 32-bit integer");
+    }
+    light.wire_thickness=e.number("wireThickness",0,0,.1f);
+    if(light.wire_thickness==0)light.wire_thickness=.01f;
+    if(light.wire_thickness<.002f)throw std::invalid_argument("wireThickness must be 0 or 0.002 to 0.1 metres");
+    if(e.attributes.contains("wireColor"))light.wire_color=light_color(e,"wireColor",false);
+    return result;
+}
+
+ScenePlaza read_plaza(Element& e,const std::string& id) {
+    ScenePlaza plaza;
+    plaza.id=id;
+    const auto surface=e.get("surface");
+    const auto end=surface.data()+surface.size();
+    const auto [pos,ec]=std::from_chars(surface.data(),end,plaza.surface);
+    if(ec!=std::errc{}||pos!=end||plaza.surface<=0)
+        throw std::invalid_argument("Plaza surface must be a positive catalogue ID");
+    if(!e.attributes.contains("width"))throw std::invalid_argument("Missing plaza width");
+    plaza.width=e.number("width",0,.25f,1000);
+    plaza.tile_size=e.number("tileSize",plaza.tile_size,.5f,20);
+    if(e.attributes.contains("length")) {
+        plaza.length=e.number("length",0,.25f,1000);
+        plaza.at=e.placement();
+    }else if(e.attributes.contains("x")||e.attributes.contains("z")||e.attributes.contains("yaw"))
+        throw std::invalid_argument("A plaza with x, z or yaw needs a length. Brush strokes use point coordinates.");
+    return plaza;
+}
 
 void read_cargo(Element& e,auto& target,bool inherited=false) {
     if(e.attributes.contains("cargo")) {
@@ -196,6 +337,48 @@ std::vector<Point2> intersections(const SceneSegment& a,const SceneSegment& b) {
     return result;
 }
 
+void resolve_lights(const SceneFile& scene,const std::map<std::string,SceneSegment*>& segments) {
+    // Grove instances are named after scattering (grove:1, grove:2, ...).
+    // Validate their ordinals without expanding a 50,000-tree forest here.
+    std::unordered_map<std::string_view,unsigned> hosts;
+    if(std::ranges::any_of(scene.lights,[](const SceneLight& light){return !light.host_id.empty();})) {
+        for(const auto& b:scene.buildings)hosts.emplace(b.id,0);
+        for(const auto& v:scene.vegetation)
+            if(v.kind!=SceneVegetation::Kind::Grass)
+                hosts.emplace(v.id,v.kind==SceneVegetation::Kind::Grove?v.count:0);
+    }
+    const auto known_host=[&](std::string_view name) {
+        const auto colon=name.find(':');
+        const auto found=hosts.find(name.substr(0,colon));
+        if(found==hosts.end())return false;
+        if(colon==name.npos)return found->second==0;
+        name.remove_prefix(colon+1);
+        if(name.empty()||name.front()=='0')return false;
+        unsigned index{};
+        const auto end=name.data()+name.size();
+        const auto [pos,ec]=std::from_chars(name.data(),end,index);
+        return ec==std::errc{}&&pos==end&&index>0&&index<=found->second;
+    };
+    std::unordered_map<std::string_view,const SceneLight*> previous;
+    for(const auto& light:scene.lights) {
+        if(!light.parent_fixture.empty()) {
+            const auto parent=previous.find(light.parent_fixture);
+            if(parent==previous.end())throw std::invalid_argument("parentFixture "+light.parent_fixture+" must precede "+light.id);
+            if(!light.parent_part.empty()&&parent->second->lamp.lamp.light.bulb)
+                throw std::invalid_argument("A bulb has no parentPart for "+light.id);
+        }else if(!light.host_id.empty()) {
+            if(const auto it=segments.find(light.host_id);it!=segments.end()) {
+                if(light.host_station&&*light.host_station>it->second->length)
+                    throw std::invalid_argument(light.id+" hostStation exceeds the length of "+light.host_id);
+            }else if(light.host_station)
+                throw std::invalid_argument(light.id+" needs a network segment for hostStation");
+            else if(!known_host(light.host_id))
+                throw std::invalid_argument("Unknown light host "+light.host_id+" for "+light.id);
+        }
+        previous.emplace(light.id,&light);
+    }
+}
+
 void resolve(SceneFile& scene) {
     std::map<std::string,SceneSegment*> links;
     for(auto& segment:scene.segments) {
@@ -238,6 +421,16 @@ void resolve(SceneFile& scene) {
             throw std::invalid_argument(id+" lies outside the world. Check the centre, length and world size.");
     };
     for(const auto& b:scene.buildings)in_world(b.id,b.at.x,b.at.z);
+    // Let the renderer clip the edges. Only the centre or the brush path has to be in the world.
+    for(const auto& plaza:scene.plazas) {
+        if(plaza.length>0)in_world(plaza.id,plaza.at.x,plaza.at.z);
+        else if(plaza.points.empty())throw std::invalid_argument("Plaza "+plaza.id+" needs a length or at least one point");
+        for(const auto& [x,z]:plaza.points)in_world(plaza.id,x,z);
+    }
+    resolve_lights(scene,links);
+    for(const auto& light:scene.lights)
+        if(light.host_id.empty()&&light.parent_fixture.empty())
+            in_world(light.id,light.lamp.pose.position[0],light.lamp.pose.position[2]);
     for(const auto& v:scene.vegetation)
         in_world(v.id,std::abs(v.x)+v.half_width(),std::abs(v.z)+v.half_length());
     for(const auto& p:scene.citizens) {
@@ -338,6 +531,7 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
     std::set<std::string> sections,ids;
     unsigned general_items=0;
     unsigned tree_total=0;
+    unsigned plaza_points=0;
     XmlNodeType node;
     try {
         HRESULT hr;
@@ -370,15 +564,25 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     result.default_camera=e.get("active","");
                     result.start_camera=e.get("start","");
                 }
-                else if(e.name!="infrastructure"&&e.name!="buildings"&&e.name!="vehicles"&&e.name!="citizens"&&e.name!="vegetation")
+                else if(e.name!="infrastructure"&&e.name!="buildings"&&e.name!="vehicles"&&e.name!="citizens"&&
+                    e.name!="vegetation"&&e.name!="lights"&&e.name!="plazas")
                     throw std::invalid_argument("Unknown scene section "+e.name);
             }else if(parents.size()==2&&parents.back()!="world") {
                 auto id=e.get("id");
                 if(id.size()>48||id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=std::string::npos||
                     !ids.insert(id).second)throw std::invalid_argument("Invalid or duplicate scene ID "+id);
-                if(!(parents.back()=="vegetation"&&e.name=="tree")&&++general_items>512)
+                if(parents.back()!="lights"&&parents.back()!="plazas"&&
+                    !(parents.back()=="vegetation"&&e.name=="tree")&&++general_items>512)
                     throw std::invalid_argument("Scene exceeds 512 items");
-                if(parents.back()=="cameras") {
+                if(parents.back()=="lights") {
+                    if(e.name!="light")throw std::invalid_argument("Expected light in lights");
+                    if(result.lights.size()>=4096)throw std::invalid_argument("A scene supports up to 4096 lights");
+                    result.lights.push_back(read_light(e,id));
+                }else if(parents.back()=="plazas") {
+                    if(e.name!="plaza")throw std::invalid_argument("Expected plaza in plazas");
+                    if(result.plazas.size()>=4096)throw std::invalid_argument("A scene supports up to 4096 plazas");
+                    result.plazas.push_back(read_plaza(e,id));
+                }else if(parents.back()=="cameras") {
                     if(e.name!="camera")throw std::invalid_argument("Expected camera in cameras");
                     auto& camera=result.cameras.emplace_back();
                     camera.id=id;
@@ -520,6 +724,13 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     s.era.assign(era.begin(),era.end());
                     result.segments.push_back(std::move(s));
                 }
+            }else if(parents.size()==3&&parents.back()=="plaza") {
+                if(e.name!="point"||!e.attributes.contains("x")||!e.attributes.contains("z"))
+                    throw std::invalid_argument("Expected a plaza point with x and z");
+                auto& plaza=result.plazas.back();
+                if(plaza.length>0)throw std::invalid_argument("Use either a plaza rectangle or brush points");
+                if(++plaza_points>32768)throw std::invalid_argument("A scene supports up to 32768 plaza brush points");
+                plaza.points.push_back({e.number("x",0,-2000,2000),e.number("z",0,-2000,2000)});
             }else if(parents.size()==3&&parents.back()=="railway") {
                 auto& s=result.segments.back();
                 if(e.name!="pillar"||!e.attributes.contains("station"))

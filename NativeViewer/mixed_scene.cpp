@@ -1,4 +1,5 @@
 #include "mixed_scene.h"
+#include "scene_plazas.h"
 #include "preview_orientation.h"
 #include "rail_preview.h"
 #include "scene_building.h"
@@ -295,6 +296,7 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
         }
         append(result.network,std::move(pieces.at(s.id)),s.at,s.id,scene,shift);
     }
+    append_scene_plazas(result.network,plan,runtime,scene);
     for(const auto& b:plan.buildings)try {
         const Transform transform{b.at};
         const float base=scene.scene_ground(b.at.x,b.at.z)+b.elevation;
@@ -352,6 +354,8 @@ updater::Json scene_summary(const SceneFile& file,const TerrainScene& scene) {
     result.set("crossingPairs",Json::Integer(file.crossings.size()));
     result.set("signals",Json::Integer(file.signals.size()));
     result.set("buildings",Json::Integer(file.buildings.size()));
+    result.set("lights",Json::Integer(file.lights.size()));
+    result.set("plazas",Json::Integer(file.plazas.size()));
     result.set("vehicles",Json::Integer(file.vehicles.size()));
     result.set("citizens",Json::Integer(file.citizens.size()));
     unsigned trees=0,patches=0;

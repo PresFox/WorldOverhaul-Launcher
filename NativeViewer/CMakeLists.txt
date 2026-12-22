@@ -100,7 +100,7 @@ target_sources(WorldOverhaulNativeViewer PRIVATE comparison_identity.cpp compari
 target_sources(WorldOverhaulNativeViewer PRIVATE core_effects.cpp
   world_light_layout.cpp world_light_source.cpp world_light_depth.cpp world_light_trees.cpp
   world_light_height.cpp world_light_renderer.cpp fixture_scene.cpp fixture_transform.cpp
-  fixture_catalogue.cpp fixture_definition.cpp lamp_details.cpp)
+  fixture_catalogue.cpp fixture_definition.cpp lamp_details.cpp scene_lights.cpp scene_plazas.cpp)
 target_include_directories(WorldOverhaulNativeViewer PRIVATE ${TREE_CATALOGUE_ROOT} ../InjectorUpdater/src ${ROAD_PREVIEW_ROOT})
 set_target_properties(WorldOverhaulNativeViewer PROPERTIES
   OUTPUT_NAME "WorldOverhaul.NativeViewer"

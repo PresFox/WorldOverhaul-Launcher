@@ -12,7 +12,8 @@ struct BuildingLamp;
 class FixtureCatalogue {
 public:
     explicit FixtureCatalogue(const std::filesystem::path& mod);
-    [[nodiscard]] std::optional<Fixture> build(const BuildingLamp& lamp, std::string_view era) const;
+    // worldLight activates the first head in a building definition, and all heads on a loose lamp.
+    [[nodiscard]] std::optional<Fixture> build(const BuildingLamp& lamp, std::string_view era, bool loose = false) const;
 private:
     struct Data;
     std::shared_ptr<const Data> data_;

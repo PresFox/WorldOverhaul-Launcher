@@ -13,6 +13,7 @@
 #include "scene_recording.h"
 #include "fixture_scene.h"
 #include "fixture_network.h"
+#include "scene_lights.h"
 #include "preview_effects.h"
 #include "vehicle_motion.h"
 #include "vehicle_script_status.h"
@@ -910,12 +911,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(initial_phase)scene.set_phase(*initial_phase);
         else scene.set_time_of_day(initial_time.value_or(initial_night?0.f:12.f));
         engine.initialize(window.value,root,width,height);scene.initialize(engine);scene.set_underground(initial_underground);
+        native_viewer::FixtureScene startup_lights;
         if(!world_lights_file.empty()){
             if(std::filesystem::file_size(world_lights_file)>1024*1024)throw std::runtime_error("World lights exceed 1 MiB");
             std::ifstream input(world_lights_file,std::ios::binary);
             if(!input)throw std::runtime_error("Cannot open world lights");
             const std::string text(std::istreambuf_iterator<char>{input},{});
-            scene.replace_world_lights(native_viewer::read_fixture_scene(Json::Parse(text),world_lights_file.parent_path()));
+            startup_lights=native_viewer::read_fixture_scene(Json::Parse(text),world_lights_file.parent_path());
+            scene.replace_world_lights(startup_lights);
         }
         std::unique_ptr<native_viewer::PreparedTreeCatalogue> tree_catalogue;
         std::unique_ptr<native_viewer::ForestLayer> forest;
@@ -993,9 +996,17 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             return false;
         });
         native_viewer::SceneGrass scene_grass;
+        bool xml_lights_loaded=false;
+        const auto leave_xml_scene=[&](){
+            active_scene.reset();scene_grass={};scene.clear_citizens();scene.set_scene_camera(nullptr);
+            if(xml_lights_loaded){
+                scene.replace_world_lights(startup_lights);
+                xml_lights_loaded=false;
+            }
+        };
         const auto forget_network=[&](){
             scene.fixture_hosts_changed();
-            active_scene.reset();scene_grass={};scene.clear_citizens();scene.set_scene_camera(nullptr);
+            leave_xml_scene();
             road_path.clear();road_source_path.clear();
             motion_routes.clear();scene.clear_vehicle_motion();
         };
@@ -1439,7 +1450,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 surface_bounds.maximum.x-surface_bounds.minimum.x);
             roads.swap(candidate);scene.clear_model();
             scene.clear_vehicle_motion();
-            if(!mixed){active_scene.reset();scene_grass={};scene.clear_citizens();scene.set_scene_camera(nullptr);}
+            if(!mixed)leave_xml_scene();
             if(traffic)scene.set_vehicle_motion(std::move(traffic));
             motion_routes=std::move(data.motion_routes);
             // Replace the previous network in one batch. Adding and removing
@@ -1702,6 +1713,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 native_viewer::SceneHeightmap::load(file.heightmap,file.size,file.min_height,file.max_height);
             const auto previous_map=scene.scene_heightmap();
             native_viewer::MixedScene mixed;
+            std::function<void()> publish_lights;
             const auto prior=scene.terrain_preset();
             const auto extent=scene.terrain_extent();
             const auto water=scene.water();
@@ -1711,6 +1723,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             try {
                 if(file.water_level)scene.set_water({true,native_viewer::preview_ground_elevation+*file.water_level});
                 mixed=native_viewer::prepare_mixed_scene(std::move(file),root,content_root,scene);
+                // Do this after selecting the new heightmap, but before replacing
+                // the old scene. A missing lamp model must not wipe a good take.
+                if(xml_lights_loaded||!mixed.file.lights.empty())
+                    publish_lights=scene.prepare_scene_lights(
+                        native_viewer::scene_lights(mixed.file,runtime,scene,startup_lights));
                 scene.set_citizens(mixed.file.citizens,root/"media_soviet",runtime,mixed.file.season);
                 load_road({},L"default",mixed.file.size,preserve,{},false,false,"auto",false,6.f,{}, {},nullptr,false,&mixed);
             }catch(...){
@@ -1729,6 +1746,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(!stdio_mode)scene.playback().play(true);
             scene_grass=std::move(mixed.grass);
             active_scene=std::move(mixed.file);
+            if(publish_lights)publish_lights();
+            xml_lights_loaded=!active_scene->lights.empty()&&!startup_lights.replace_authored;
             scene.fixture_hosts_changed();
             if(!preserve&&!active_scene->start_camera.empty()) {
                 // A map start point initializes the free view only once. A

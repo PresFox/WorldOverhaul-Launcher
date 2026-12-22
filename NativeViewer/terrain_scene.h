@@ -207,6 +207,8 @@ public:
     void clear_model();
     void replace_model_instances(const std::vector<ModelInstanceState>& instances);
     void replace_world_lights(FixtureScene scene);
+    // Load native resources before changing a scene. Publish once its new hosts are available.
+    [[nodiscard]] std::function<void()> prepare_scene_lights(FixtureScene scene);
     void set_fixture_hosts(const std::filesystem::path& mod,FixtureHostResolver resolve);
     void fixture_hosts_changed();
     std::size_t edit_world_lights(const updater::Json& request);

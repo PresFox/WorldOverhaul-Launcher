@@ -1,0 +1,36 @@
+<scene version="1">
+  <world size="80" season="grow" timeOfDay="22:00"/>
+  <plazas>
+    <plaza id="border" surface="25" width="36" length="26" tileSize="3.5"/>
+    <plaza id="court" surface="15" width="33" length="23" tileSize="3.5"/>
+    <plaza id="walk" surface="18" width="5">
+      <point x="-8" z="-10"/>
+      <point x="-8" z="-18"/>
+      <point x="-16" z="-26"/>
+    </plaza>
+    <plaza id="circle" surface="18" width="10">
+      <point x="0" z="0"/>
+    </plaza>
+  </plazas>
+  <lights>
+    <light id="left" fixture="point_high_pole" x="-14" z="8" color="255 198 127" strength="140"/>
+    <light id="right" fixture="point_high_pole" x="14" z="8" color="255 198 127" strength="140"/>
+    <light id="bulb_1" fixture="NONE" x="-14" y="4.3" z="8" wire="1" color="255 201 107" strength="10"/>
+    <light id="bulb_2" fixture="NONE" x="-10" y="4" z="8" wire="1" color="255 201 107" strength="10"/>
+    <light id="bulb_3" fixture="NONE" x="-6" y="3.8" z="8" wire="1" color="255 101 66" strength="20" blinkEvery="1.6" blinkPhase="0"/>
+    <light id="bulb_4" fixture="NONE" x="-2" y="3.7" z="8" wire="1" color="69 210 255" strength="20" blinkEvery="1.6" blinkPhase="0.5"/>
+    <light id="bulb_5" fixture="NONE" x="2" y="3.7" z="8" wire="1" color="255 101 66" strength="20" blinkEvery="1.6" blinkPhase="0"/>
+    <light id="bulb_6" fixture="NONE" x="6" y="3.8" z="8" wire="1" color="69 210 255" strength="20" blinkEvery="1.6" blinkPhase="0.5"/>
+    <light id="bulb_7" fixture="NONE" x="10" y="4" z="8" wire="1" color="255 201 107" strength="10"/>
+    <light id="bulb_8" fixture="NONE" x="14" y="4.3" z="8" wire="1" color="255 201 107" strength="10"/>
+    <light id="sweep" fixture="spot_yard_searchlight" x="0" y="0.025" z="0" tilt="6" coneAngle="19" rotate="5" strength="130" color="168 218 255"/>
+    <light id="entrance" fixture="flood_high_pole_2" x="-15" z="-10" tilt="40" strength="380" color="255 222 170"/>
+    <light id="path_a" fixture="point_low_pole" x="-5" z="-14" strength="15" color="255 191 119" group="PATH"/>
+    <light id="path_b" fixture="point_low_pole" x="-6" z="-20" strength="15" color="255 191 119" group="PATH"/>
+  </lights>
+  <cameras start="map_start_1">
+    <camera id="map_start_1">
+      <key time="0" x="16" y="22" z="-27" lookX="0" lookY="11" lookZ="1" fov="48"/>
+    </camera>
+  </cameras>
+</scene>

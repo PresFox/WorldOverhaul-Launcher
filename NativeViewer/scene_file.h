@@ -1,7 +1,9 @@
 #pragma once
+#include "fixture_definition.h"
 #include "terrain_scene.h"
 #include "scene_citizen.h"
 #include "scene_camera.h"
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -66,6 +68,18 @@ struct SceneBuilding {
     float elevation{};
     std::string era{"default"};
 };
+struct SceneLight {
+    std::string id, era{"default"}, host_id, parent_fixture, parent_part;
+    std::optional<float> host_station; // Metres from the beginning of a road, railway or footpath.
+    BuildingLamp lamp; // Local to the host or parent. Free lights use Y above the terrain.
+};
+struct ScenePlaza {
+    std::string id;
+    int surface{}; // Catalogue ID
+    ScenePlacement at;
+    float width{},length{},tile_size{3.5f};
+    std::vector<std::array<float,2>> points; // World X/Z for a brush stroke. Empty for a rectangle.
+};
 struct SceneCrossing {
     std::string id, road, railway, set;
     bool closed{};
@@ -90,6 +104,8 @@ struct SceneFile {
     SceneSeason season{SceneSeason::Grow};
     std::vector<SceneSegment> segments;
     std::vector<SceneBuilding> buildings;
+    std::vector<SceneLight> lights;
+    std::vector<ScenePlaza> plazas;
     std::vector<SceneCrossing> crossings;
     std::size_t crossing_sites{}; // Resolved after the road and track widths are known.
     std::vector<SceneSignal> signals;

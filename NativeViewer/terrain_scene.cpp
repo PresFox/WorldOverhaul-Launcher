@@ -346,7 +346,7 @@ struct TerrainScene::Impl {
         auto total=fixtures.free_lights.size();
         for(const auto& f:fixtures.fixtures){
             total+=f.lamps.size();
-            if(f.building.empty())continue;
+            if(f.building.empty()||f.external_host)continue;
             auto& used=usage[f.building];
             used.lamps+=f.lamps.size();
             used.models+=!f.parts.empty();
@@ -2165,15 +2165,20 @@ void TerrainScene::set_fixture_hosts(const std::filesystem::path& mod,FixtureHos
 void TerrainScene::fixture_hosts_changed(){impl_->lamps_dirty=true;}
 void TerrainScene::replace_world_lights(FixtureScene scene){
     auto& s=*impl_;
-    auto meshes=s.prepare_fixtures(scene);
-    // Validate the complete candidate before releasing the current scene.
     (void)scene.place(s.fixture_anchors({},scene),s.clock.darkness>0);
-    s.supplied_fixtures=scene.fixtures.size();
-    s.supplied_parts=scene.part_count;
-    s.definitions_dirty=true;
-    s.fixtures=std::move(scene);
-    s.fixture_meshes=std::move(meshes);
-    s.lamps_dirty=true;
+    prepare_scene_lights(std::move(scene))();
+}
+std::function<void()> TerrainScene::prepare_scene_lights(FixtureScene scene){
+    auto meshes=impl_->prepare_fixtures(scene);
+    return [this,scene=std::move(scene),meshes=std::move(meshes)]() mutable {
+        auto& s=*impl_;
+        s.supplied_fixtures=scene.fixtures.size();
+        s.supplied_parts=scene.part_count;
+        s.definitions_dirty=true;
+        s.fixtures=std::move(scene);
+        s.fixture_meshes=std::move(meshes);
+        s.lamps_dirty=true;
+    };
 }
 std::size_t TerrainScene::edit_world_lights(const updater::Json& request){
     auto& s=*impl_;

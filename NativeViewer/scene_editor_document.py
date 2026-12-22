@@ -15,6 +15,8 @@ import numpy as np
 from PIL import Image
 
 from scene_editor_assets import Asset
+from scene_editor_lights import validate_lights, protect_light_hosts
+from scene_editor_plazas import validate_plazas
 
 
 _SAMPLES = 513
@@ -201,6 +203,8 @@ class SceneDocument:
                 raise ValueError
         except ValueError as error:
             raise ValueError("World size must be between 64 and 4000 metres") from error
+        validate_lights(root, self.game, size, root.findall("lights/light"))
+        validate_plazas(root, size, root.findall("plazas/plaza"))
         minimum = self._xml_number(world, "minHeight", 0.0)
         maximum = self._xml_number(world, "maxHeight", 100.0)
         if abs(self._xml_number(world, "waterLevel", 0.0)) > _HEIGHT_LIMIT:
@@ -306,7 +310,7 @@ class SceneDocument:
         return {item.get("id") for item in self.root.iter() if item.get("id")}
 
     def _identified_item_count(self) -> int:
-        return sum(1 for item in self.root.iter() if item.tag != "tree" and item.get("id"))
+        return sum(1 for item in self.root.iter() if item.tag not in {"tree", "light", "plaza"} and item.get("id"))
 
     def _edited(self) -> None:
         self.dirty = True
@@ -471,6 +475,90 @@ class SceneDocument:
         })
         self._edited()
         return element
+
+    def lights(self) -> list[ET.Element]:
+        """XML order controls wire connections and parent fixture references."""
+        return self.root.findall("lights/light")
+
+    def add_lights(self, placements: list[dict[str, str]]) -> list[ET.Element]:
+        """Insert a single fixture or a whole row as one undoable edit."""
+        if not placements:
+            return []
+        used = self._identifiers()
+        for attrs in placements:
+            if identifier := attrs.get("id"):
+                if identifier in used:
+                    raise ValueError(f"Scene ID {identifier} is already in use.")
+                used.add(identifier)
+        planned = []
+        index = 1
+        for attrs in placements:
+            identifier = attrs.get("id")
+            if not identifier:
+                while f"light_{index}" in used:
+                    index += 1
+                identifier = f"light_{index}"
+                index += 1
+            planned.append(ET.Element("light", {**attrs, "id": identifier}))
+        validate_lights(self.root, self.game, self.size, self.lights() + planned)
+        self.checkpoint()
+        section = self.root.find("lights")
+        if section is None:
+            section = ET.SubElement(self.root, "lights")
+        section.extend(planned)
+        self._edited()
+        return planned
+
+    def update_light(self, element: ET.Element, values: dict[str, str]) -> bool:
+        """Replace the selected light's attributes, retaining its ID and position in the wire."""
+        proposed = self.lights()
+        if element not in proposed:
+            raise ValueError("Select a light in this scene.")
+        attrs = {**values, "id": element.get("id")}
+        if element.attrib == attrs:
+            return False
+        proposed[proposed.index(element)] = ET.Element("light", attrs)
+        validate_lights(self.root, self.game, self.size, proposed)
+        self.checkpoint()
+        element.attrib = attrs
+        self._edited()
+        return True
+
+    def plazas(self) -> list[ET.Element]:
+        return self.root.findall("plazas/plaza")
+
+    def add_plaza(self, values: dict[str, str], points=()) -> ET.Element:
+        """Insert a rectangle or one brush stroke as a single undoable edit."""
+        attrs = dict(values)
+        attrs.setdefault("id", f"plaza_{self._next_id('plaza')}")
+        shape = ET.Element("plaza", attrs)
+        for x, z in points:
+            ET.SubElement(shape, "point", {"x": self._fmt(x), "z": self._fmt(z)})
+        validate_plazas(self.root, self.size, self.plazas() + [shape])
+        self.checkpoint()
+        section = self.root.find("plazas")
+        if section is None:
+            section = ET.SubElement(self.root, "plazas")
+        section.append(shape)
+        self._edited()
+        return shape
+
+    def update_plaza(self, element: ET.Element, values: dict[str, str]) -> bool:
+        """Change surface or dimensions without replacing the stroke's points."""
+        proposed = self.plazas()
+        if element not in proposed:
+            raise ValueError("Select a plaza in this scene.")
+        attrs = {**element.attrib, **values, "id": element.get("id")}
+        if attrs == element.attrib:
+            return False
+        replacement = copy.copy(element)
+        replacement.attrib = attrs
+        proposed[proposed.index(element)] = replacement
+        validate_plazas(self.root, self.size, proposed)
+        self.checkpoint()
+        element.attrib = attrs
+        self._edited()
+        return True
 
     def start_camera(self):
         cameras = self.root.find("cameras")
@@ -692,6 +780,7 @@ class SceneDocument:
         return draft
 
     def _accept_roads(self, draft, checkpoint):
+        protect_light_hosts(self, draft)
         if checkpoint:
             self.checkpoint()
         self.root, self.world = draft.root, draft.world
@@ -1002,11 +1091,11 @@ class SceneDocument:
         parents = {child: parent for parent in self.root.iter() for child in parent if child in targets}
         if not targets or len(parents) != len(targets):
             raise ValueError("Element is not part of this scene")
-        ids = {e.get("id") for e in targets if e.get("id")}
+        ids = {e.get("id") for target in targets for e in target.iter() if e.get("id")}
         for other in self.root.iter():
-            if other in targets:
+            if other in targets or other.get("id") in ids:
                 continue
-            for key in ("after", "road", "railway", "from", "to", "target", "route"):
+            for key in ("after", "road", "railway", "from", "to", "target", "route", "hostId", "parentFixture"):
                 target_id = other.get(key, "").split(":", 1)[0]
                 if target_id in ids:
                     raise ValueError(f"Cannot remove {target_id} while {other.tag} {other.get('id', '')} refers to it")

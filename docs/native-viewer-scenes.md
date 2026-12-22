@@ -17,6 +17,8 @@ as a fresh draft. **New** lets you choose another world size.
 | Raise and Lower | Adjust the radius and height per pass. Click or drag over the ground. Hold Shift to reverse the brush. |
 | Level | Place the centre dot at the height you want. Click to flatten the circle, or drag to keep that first height along the stroke. The bottom bar shows the centre height before you click and the locked height as you drag. Roll the wheel to size the brush. **Ctrl + wheel** zooms. **Ctrl+Z** undoes the stroke. |
 | Water | Enter the water level in metres and press **Apply level**. Use **0** for the scene datum. **Remove water** switches the water plane off. |
+| [Lights](#place-and-time-lights) | Click **Edit light…** to pick a fixture and its settings. Click the map to place, click a light to edit, drag to move or Shift-click to copy. **Night** and **Day** set the scene time. Press **F5** for the 3D view. |
+| [Plaza](#pave-a-plaza) | Choose a surface by its thumbnail. Use **Area** for a rectangle, **Line** for a strip, **Brush** for a freehand shape or **Paint** to change an existing surface. |
 | Road, Rail and Path | Choose a definition, click the start, then roll the wheel to bend by 5° per step. Click to build. Keep clicking to extend. Shift aligns a free endpoint to 45° steps. Right-click or Esc ends the run. |
 | Path | Choose a ground footpath or bicycle path. Lit paths place lamps along the bend. Paths snap to other paths and create no automatic junctions or crossings. |
 | Raised rail | Choose monorail or maglev. Set **Start** and **End** beam heights before placing the span. Snapping to a station, tower or existing beam sets the matching height. The bottom bar shows the grade. |
@@ -296,6 +298,95 @@ no buildings, vehicles or roads.
 For automation, `getState` reports the counts in `scene.trees` and
 `scene.grassPatches`. Its `roadTrees` array lists each tree's type and
 position. Grove members have IDs such as `pines:1` and `pines:2`.
+
+## Place and time lights
+
+Open [Night plaza](../NativeViewer/tests/night_plaza_scene.xml) in the Scene
+Editor. It opens as an untitled draft. Press **F5** to see a rotating searchlight
+and a string of bulbs above the paving. Click a coloured dot on the map to edit
+that light. A dashed ring marks a blinking light. If several share a position,
+pick the one you want from the menu.
+
+- **Light** sets the fixture, era, RGB colour, strength, group and mode.
+  The readout shows the effective strength limit and reach for this installation.
+  A bare bulb offers glow radius. Modelled fixtures offer **Far light** and
+  **No shadows**. The latter still respects terrain.
+- **Placement & aim** sets height, orientation, head swivel, tilt and beam angles.
+  A head that turns all the way around also accepts signed rotations per minute.
+  Roll the wheel over the map to turn the next placement. **Ctrl + wheel** zooms.
+- **Blink & wire** sets the cycle length in seconds, how long the light is on
+  and the timing offset. Zero cycle length keeps it steady. Leave **Lit for**
+  empty for half a cycle. **Start** delays a flash in seconds. **Phase** advances
+  it as a percentage of one cycle. Editing either updates the other.
+  For alternating lights, use the same speed and choose **Pair A** on one and
+  **Pair B** on the other. The presets select 0% and 50% with equal on and off times.
+- **Row** places evenly spaced lights between two clicks. With **Cable**
+  checked they share a new wire unless you supply a wire number. Ctrl+Z
+  undoes the row. **Attach to object** uses the nearest tree, building origin,
+  road, path or rail within 15 screen pixels. Drag with attachment off to detach.
+  Move attached lights before splitting a road or removing their host.
+
+Put a single `lights` section inside `scene`, alongside `world`. For example,
+these bulbs take turns every 0.8 seconds and the spotlight turns once in 12 seconds.
+
+```xml
+<lights>
+  <light id="a" fixture="NONE" x="-2" y="3" z="6" mode="always"
+         color="255 90 60" strength="20" wire="1" blinkEvery="1.6" blinkPhase="0"/>
+  <light id="b" fixture="NONE" x="2" y="3" z="6" mode="always"
+         color="69 210 255" strength="20" wire="1" blinkEvery="1.6" blinkPhase="0.5"/>
+  <light id="sweep" fixture="spot_yard_searchlight" mode="night" group="YARD"
+         tilt="6" coneAngle="19" rotate="5" strength="130" color="168 218 255"/>
+</lights>
+```
+
+| XML attributes | Meaning |
+|---|---|
+| `id`, `fixture`, `era` | Give each placement a unique ID. Use `NONE` or an ID from `WorldOverhaul/vfx/worldlight/content/lightfixtures/lightfixtures.json`. Era is `default`, `old`, `mid` or `late`. A multi-head model uses all its emitters. |
+| `x`, `y`, `z`, `yaw`, `pitch`, `roll` | Position in metres and orientation in degrees. Y is height above the terrain. Attached lights use local coordinates and angles. |
+| `hostId`, `hostStation` | Use a building, tree, grove member such as `pines:3`, or network segment ID. Station is metres from a segment's start and defaults to its midpoint. |
+| `parentFixture`, `parentPart` | To follow a fixture instead, name an earlier light and optionally a node on its model. It inherits the parent's host. The overhead map approximates moving nodes and grove members at their parent or grove centre. NativeViewer resolves their 3D positions. |
+| `mode`, `group` | `night` by default, `always` or `off`. An optional group name works with `setWorldLightGroup`. |
+| `color`, `strength`, `farLight`, `noShadows` | Space-separated sRGB bytes. Maximum strength is 50 for bare bulbs, 12,000 for fixtures and 300,000 for far lights. The installed `config/worldlight/settings.ini` and era can reduce fixture limits. The two flags use `true` or `false`. |
+| `swivel`, `tilt`, `rotate` | Head angles in degrees. Rotation is −120 to 120 RPM on `pan_rotate` fixtures, with zero for still. |
+| `coneAngle` or `horizontalAngle` and `verticalAngle` | Full beam angles in degrees, within the selected spot or floodlight's limits. |
+| `blinkEvery`, `blinkLitFor` | Cycle of 0.05–3,600 seconds and optional positive on-time up to one cycle. Omit blink attributes for steady light. |
+| `blinkPhase` or `blinkStart` | Specify one. XML phase is a fraction from 0 to less than 1. Start is a delay from 0 to less than one cycle in seconds. Both default to zero. |
+| `glowRadius`, `wire`, `wireThickness`, `wireColor` | Bare bulb glow radius is 0–0.5 m. Matching positive wire numbers connect lights in XML order. Thickness is 0.002–0.1 m and defaults to 0.01 m. Colour uses three sRGB bytes. |
+
+Scene lights supplement saved building lamps. An explicit `lights` array
+in a `--world-lights` file replaces the authored lights. A fixture-only
+file can accompany XML lights. There is room for 4,096 emitted lamps and
+4,096 fixture model nodes, separate from the 512 general scene items.
+Multi-head fixtures count once per head against the lamp limit.
+
+## Pave a plaza
+
+Pick a thumbnail from the installed Infrastructure surfaces. **Area** places
+a square on click or a rectangle when you drag opposite corners. The wheel
+turns it in 15° steps. **Line** joins the ends of a drag with a rounded strip.
+**Brush** paints a continuous stroke or stamps a circle. **Alt + wheel** adjusts
+width and **Ctrl + wheel** zooms. **Paint** changes the material and tile size
+without changing the outline. Use **Erase** or **Ctrl+Z** to remove paving.
+
+```xml
+<plazas>
+  <plaza id="square" surface="15" x="0" z="0" width="32" length="20" yaw="15" tileSize="3.5"/>
+  <plaza id="approach" surface="18" width="4">
+    <point x="0" z="-8"/>
+    <point x="0" z="-15"/>
+    <point x="6" z="-21"/>
+  </plaza>
+</plazas>
+```
+
+Use the numeric `id` from `WorldOverhaul/vfx/infrastructure/content/surfaces/surfaces.json`.
+Rectangles use centre coordinates, length and width. A stroke uses width
+and one or more points. A single point makes a circle. Dimensions are 0.25–1,000 m,
+tile size is 0.5–20 m and defaults to 3.5 m. Paving follows the terrain and
+is cut back at roads. Later strokes cover earlier ones. Plazas are decorative.
+Use a footpath for a route. The scene accepts 4,096 plazas and 32,768 brush
+points in total, subject to the shared geometry limit.
 
 ## Lay out the network
 

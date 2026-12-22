@@ -24,6 +24,8 @@ from scene_editor_document import SceneDocument, TREE_LIMIT
 from scene_editor_junction_dialog import open_junction_dialog
 from scene_editor_junction_map import draw_junction, junction_arms
 from scene_editor_junctions import find_joins
+from scene_editor_light_tool import LightTool
+from scene_editor_plaza_tool import PlazaTool
 from scene_editor_map import Track, View, arc_points, paths, plan_line, terrain_image, visible_terrain
 from scene_editor_station_map import station_targets, station_approach, beam_ends, connection_profile
 from scene_editor_station_ports import station_ports
@@ -41,7 +43,9 @@ TOOLS = {
     "road": ("Road", "#41565c", "Draw into or across a road to join. Click T or X to set traffic lights."),
     "footpath": ("Path", "#95602a", "Click to start a footpath, roll the wheel to bend and click to lay it. Right-click to finish."),
     "railway": ("Rail", "#784b3b", "Click a station socket to start or finish a track. Scroll to bend. Right-click to finish."),
-    "building": ("Buildings", "#70557f", "Choose a building and click to place it. Scroll to rotate before placing."),
+    "building": ("Building", "#70557f", "Choose a building and click to place it. Scroll to rotate before placing."),
+    "light": ("Lights", "#935914", "Click to place or edit. Drag to move. Shift-click copies settings. Wheel rotates. Ctrl + wheel zooms."),
+    "plaza": ("Plaza", "#88503b", "Choose a surface and drag to pave an area."),
     "signal": ("Signals", "#176d69", "Click a rail to place a signal. The arrow shows train direction."),
     "upgrade": ("Upgrade", "#285995", "Pick a replacement and click a highlighted section. Ctrl+Z undoes one change."),
     "water": ("Water", "#146b91", "Water fills the whole scene below this level. Waves can reach flat shores."),
@@ -153,6 +157,18 @@ def emblem(canvas, kind, color):
         for y in (16, 22, 28):
             line(16, y, 19, y)
             line(21, y, 24, y)
+    elif kind == "plaza":
+        canvas.create_rectangle(10, 10, 40, 37, outline=color, width=2)
+        for y in (19, 28):
+            line(10, y, 40, y)
+        for x, y in ((25, 10), (18, 19), (32, 19), (25, 28)):
+            line(x, y, x, y+9)
+    elif kind == "light":
+        canvas.create_oval(15, 8, 35, 28, fill=color, outline=color)
+        line(20, 31, 30, 31)
+        line(22, 35, 28, 35)
+        for a,b,x,y in ((8,18,11,18),(39,18,42,18),(12,5,15,8),(35,8,38,5)):
+            line(a,b,x,y)
     elif kind == "signal":
         canvas.create_rectangle(18, 7, 32, 29, outline=color, width=2)
         for y in (14, 23):
@@ -174,6 +190,8 @@ class Editor:
         self.rotation = tk.DoubleVar(value=0)
         self.aspect = tk.StringVar(value="red")
         self.reverse = tk.BooleanVar(value=False)
+        self.light_tool = LightTool(self, label, button)
+        self.plaza_tool = PlazaTool(self, label, button)
         self.preview = Preview(game, exe)
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.pending = None
@@ -248,8 +266,8 @@ class Editor:
         group = tk.Frame(side, bg=PAPER)
         group.pack(padx=14, fill="x")
         self.tiles = {}
-        rows = (("tree", "erase"), TERRAIN_TOOLS, LINE_TOOLS,
-                ("building", "signal"), ("upgrade", "water", "camera"))
+        rows = (("tree", "light", "erase"), TERRAIN_TOOLS, LINE_TOOLS,
+                ("building", "plaza", "signal"), ("upgrade", "water", "camera"))
         for column in range(6):
             group.columnconfigure(column, weight=1, uniform="tools")
         for row, keys in enumerate(rows):
@@ -324,9 +342,8 @@ class Editor:
             tile.delete("all")
             tile.configure(bg=color if active else "#e6ede9")
             emblem(tile, key, "white" if active else color)
-            compact = key not in ("tree", "erase", "building", "signal")
-            tile.scale("all", 0 if compact else 25, 0, .68 if compact else .84, .78)
-            tile.create_text(30 if compact else 46, 18, text=name, font=(FONT, 9 if compact else 10, "bold"),
+            tile.scale("all", 0, 0, .68, .78)
+            tile.create_text(30, 18, text=name, font=(FONT, 9, "bold"),
                              anchor="w", fill="white" if active else INK)
         self.hint.config(text=TOOLS[tool][2])
         for child in self.options.winfo_children():
@@ -348,6 +365,10 @@ class Editor:
             self.upgrade_options()
         elif tool == "camera":
             self.camera_tool = CameraTool(self, label, button)
+        elif tool == "light":
+            self.light_tool.options()
+        elif tool == "plaza":
+            self.plaza_tool.options()
         elif tool == "water":
             self.water_options()
         elif tool == "tree":
@@ -401,7 +422,7 @@ class Editor:
             if tool == "railway":
                 self.build_beam_panel()
             self.choose_asset(self.asset_index[tool])
-        if tool == "camera" or previous in ("railway", "camera") and tool != "railway":
+        if tool in ("camera", "light", "plaza") or previous in ("railway", "camera", "light", "plaza") and tool != "railway":
             self.draw()
 
     def select_erase_mode(self, mode):
@@ -894,6 +915,10 @@ class Editor:
             self.turn.set(max(-180, min(180, bend + steps * 5)))
         elif self.tool == "building" and self.building:
             self.rotation.set((self.rotation.get() + steps * 15) % 360)
+        elif self.tool == "light":
+            self.light_tool.rotate(steps)
+        elif self.tool == "plaza":
+            self.plaza_tool.wheel(steps, event)
         else:
             self.zoom(1.2 ** steps, event)
         self.hover(event)
@@ -952,6 +977,7 @@ class Editor:
         self.junction_buttons.clear()
         self.sockets.clear()
         self.beam_levels.clear()
+        self.plaza_tool.draw()
         for element in self.doc.root.findall("buildings/building"):
             self.draw_building(float(element.get("x", 0)), float(element.get("z", 0)),
                                float(element.get("yaw", 0)), element)
@@ -986,6 +1012,7 @@ class Editor:
         self.tree_layer = c.create_image(0, 0, anchor="nw")
         self.refresh_tree_layer()
         self.draw_context()
+        self.light_tool.draw()
         if opening := opening_view(self.doc):
             draw_camera(c, view, *opening[:2], selected=self.tool == "camera")
         # Scale bar stays readable at any zoom.
@@ -1003,7 +1030,8 @@ class Editor:
         crossings = len(self.crossing_markers)
         junctions = len(self.doc.root.findall("./infrastructure/junction"))
         self.summary.config(text=f"Trees {self.doc.tree_count()}   Roads {counts['road']}   Rails {counts['railway']}   Paths {counts['footpath']}   T/X {junctions}\n"
-                                 f"Buildings {buildings}    Signals {signals}    Crossings {crossings}")
+                                 f"Buildings {buildings}   Signals {signals}   Crossings {crossings}\n"
+                                 f"Lights {len(self.doc.lights())}   Plazas {len(self.doc.plazas())}")
         self.zoom_label.config(text=f"{view.zoom:.0%}")
         title = self.doc.path.name if self.doc.path else "Untitled scene"
         self.root.title(f"{'*' if self.doc.dirty else ''}{title} — WorldOverhaul Scene Editor")
@@ -1088,7 +1116,7 @@ class Editor:
             self.junction_buttons.append((u, v, plan.preview(), plan))
 
     def junction_at(self, event):
-        if self.anchor is not None or self.stroke is not None or self.tool in ("erase", "water", "tree", "level", "camera", "footpath"):
+        if self.anchor is not None or self.stroke is not None or self.tool in ("erase", "water", "tree", "level", "camera", "footpath", "light", "plaza"):
             return None
         for u, v, element, pending in reversed(self.junction_buttons):
             if math.hypot(u-event.x, v-event.y) <= 15:
@@ -1184,6 +1212,12 @@ class Editor:
         u, v = view.screen(x, z)
         y = self.doc.height_at(x, z)
         self.position.config(text=f"X {x:.1f}    Z {z:.1f}    Height {y:+.1f} m")
+        if self.tool == "light":
+            self.light_tool.hover(event, point)
+            return
+        if self.tool == "plaza":
+            self.plaza_tool.hover(event, point)
+            return
         target = self.socket_at(point)
         if self.anchor and self.beam_levels and self.beam_level_at(point) is not None:
             self.show_snapped_end(self.beam_level_at(point) - y)
@@ -1269,6 +1303,8 @@ class Editor:
                       width=1, tags="cursor")
 
     def cancel(self, event=None):
+        self.light_tool.cancel()
+        self.plaza_tool.cancel()
         if self.erase_count:
             self.tree_map.erased.fill(False)
             self.erase_count = 0
@@ -1368,6 +1404,12 @@ class Editor:
         if not self.inside(point):
             return
         tool = self.tool
+        if tool == "light":
+            self.light_tool.press(event, point)
+            return
+        if tool == "plaza":
+            self.plaza_tool.press(event, point)
+            return
         if tool == "camera":
             if self.anchor is None:
                 self.anchor = point
@@ -1503,6 +1545,9 @@ class Editor:
             self.terrain = None
 
     def drag(self, event):
+        if self.tool == "plaza":
+            self.plaza_tool.drag(event)
+            return
         if self.stroke is None:
             self.hover(event)
             return
@@ -1537,6 +1582,12 @@ class Editor:
         self.hover(event)
 
     def release(self, event):
+        if self.tool == "plaza":
+            self.plaza_tool.release(event)
+            return
+        if self.tool == "light" and self.light_tool.pressed is not None:
+            self.light_tool.release(event)
+            return
         if self.tool == "level" and self.stroke is not None:
             if event is not None and self.inside(point := self.cursor_point(event)) and point != self.stroke:
                 self.level_to_centre(point)
@@ -1575,7 +1626,7 @@ class Editor:
         if changed:
             self.terrain = None
             self.join_cache = None
-            if self.tool in ("water", "camera"):
+            if self.tool in ("water", "camera", "light", "plaza"):
                 self.select(self.tool)
             else:
                 self.cancel()
@@ -1615,10 +1666,15 @@ class Editor:
             list(doc.trees())
             for junction in doc.root.findall("infrastructure/junction"):
                 junction_arms(junction)
-            if doc.path == Path(__file__).resolve().with_name("tests") / "valley_scene.xml":
+            examples = Path(__file__).resolve().with_name("tests")
+            night_plaza = doc.path == examples / "night_plaza_scene.xml"
+            if night_plaza or doc.path == examples / "valley_scene.xml":
                 # Examples are editable drafts. The first save always asks for a new file.
                 doc.path = None
             self.replace(doc)
+            if night_plaza:
+                self.select("light")
+                self.message.config(text="Night plaza  ·  Click a light to edit it. F5 opens the 3D preview.")
             if getattr(self, "suggestions", None):
                 self.message.config(text="Click T+ or X+ to join existing roads and set traffic lights.")
         except (OSError, ValueError) as error:

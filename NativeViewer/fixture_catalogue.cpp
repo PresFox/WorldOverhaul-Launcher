@@ -109,14 +109,41 @@ struct Motion {
     }
 };
 
+struct Emitter {
+    std::string part;
+    WorldLight lens;
+};
+
 struct Model {
     std::size_t size{};
     std::string mount;
     std::vector<FixturePart> parts;
     std::vector<Motion> motions;
-    std::string emitter;
-    WorldLight lens;
+    std::vector<Emitter> emitters;
 };
+
+WorldLight read_lens(const Json& emitter, std::string_view shape) {
+    WorldLight lens;
+    lens.position = vector3(emitter.at("offsetM"));
+    const auto& aperture = emitter.at("aperture");
+    const auto width = number(aperture.at("widthM")), height = number(aperture.at("heightM"));
+    require(width > 0 && width <= 10 && height > 0 && height <= 10);
+    if (shape != "point") lens.direction = vector3(emitter.at("direction"),true);
+    if (shape == "spot") {
+        lens.shape = WorldLightShape::Spot;
+        lens.cone_angle = number(emitter.at("maxConeAngle"));
+        lens.aperture_radius = .5f * std::min(width,height);
+    } else if (shape == "rect") {
+        lens.shape = WorldLightShape::Rect;
+        lens.up = vector3(emitter.at("up"),true);
+        lens.horizontal_angle = number(emitter.at("maxHorizontalAngle"));
+        lens.vertical_angle = number(emitter.at("maxVerticalAngle"));
+        lens.aperture_width = width;
+        lens.aperture_height = height;
+    } else require(shape == "point");
+    validate_world_light(lens);
+    return lens;
+}
 
 Model read_model(const Json& entry, const Json& variant, const fs::path& root) {
     Model model;
@@ -156,32 +183,15 @@ Model read_model(const Json& entry, const Json& variant, const fs::path& root) {
     }
     const auto plate = entry.string_at("mountingNode");
     if (plate != "none") require(indices.contains(plate));
-    // Building definitions draw every node, but worldLight's PlaceLamp binds only emitter zero.
     const auto& emitters = variant.at("emitters").items();
-    require(!emitters.empty());
-    const auto& emitter = emitters.front();
-    model.emitter = emitter.string_at("part");
-    require(indices.contains(model.emitter));
-    auto& lens = model.lens;
-    lens.position = vector3(emitter.at("offsetM"));
+    require(!emitters.empty() && emitters.size() <= parts.size());
     const auto shape = entry.string_at("type");
-    const auto& aperture = emitter.at("aperture");
-    const auto width = number(aperture.at("widthM")), height = number(aperture.at("heightM"));
-    require(width > 0 && width <= 10 && height > 0 && height <= 10);
-    if (shape != "point") lens.direction = vector3(emitter.at("direction"),true);
-    if (shape == "spot") {
-        lens.shape = WorldLightShape::Spot;
-        lens.cone_angle = number(emitter.at("maxConeAngle"));
-        lens.aperture_radius = .5f * std::min(width,height);
-    } else if (shape == "rect") {
-        lens.shape = WorldLightShape::Rect;
-        lens.up = vector3(emitter.at("up"),true);
-        lens.horizontal_angle = number(emitter.at("maxHorizontalAngle"));
-        lens.vertical_angle = number(emitter.at("maxVerticalAngle"));
-        lens.aperture_width = width;
-        lens.aperture_height = height;
-    } else require(shape == "point");
-    validate_world_light(lens);
+    std::set<std::string> used;
+    for (const auto& emitter : emitters) {
+        const auto part = emitter.string_at("part");
+        require(indices.contains(part) && used.insert(part).second);
+        model.emitters.push_back({part,read_lens(emitter,shape)});
+    }
     return model;
 }
 } // namespace
@@ -226,14 +236,14 @@ FixtureCatalogue::FixtureCatalogue(const fs::path& mod) {
     } catch (const updater::JsonError&) { /* Bare bulbs have no catalogue dependency. */ }
 }
 
-std::optional<Fixture> FixtureCatalogue::build(const BuildingLamp& source, std::string_view era) const {
+std::optional<Fixture> FixtureCatalogue::build(const BuildingLamp& source, std::string_view era, bool loose) const {
     Fixture fixture;
     fixture.placement = source.pose;
-    auto& lamp = fixture.lamps.emplace_back(source.lamp);
-    lamp.group = source.group;
-    auto& light = lamp.light;
     const auto id = lower(source.fixture);
     if (id == "none") {
+        auto& lamp = fixture.lamps.emplace_back(source.lamp);
+        lamp.group = source.group;
+        auto& light = lamp.light;
         light.bulb = true;
         light.far_lamp = false;
         light.strength = std::clamp(light.strength,0.f,50.f);
@@ -253,22 +263,27 @@ std::optional<Fixture> FixtureCatalogue::build(const BuildingLamp& source, std::
     }
     const auto& settings = data_->settings;
     const float reduction = era == "old" ? settings[5] : era == "mid" ? settings[6] : era == "late" ? settings[7] : 0;
-    const float maximum = settings[light.far_lamp ? 4 : model.size] * (100.f - reduction) / 100.f;
-    light.strength = std::clamp(light.strength,0.f,maximum);
-    lamp.part = model.emitter;
-    const auto& lens = model.lens;
-    light.shape = lens.shape;
-    light.position = lens.position;
-    light.direction = lens.direction;
-    light.up = lens.up;
-    light.aperture_width = lens.aperture_width;
-    light.aperture_height = lens.aperture_height;
-    light.aperture_radius = lens.aperture_radius;
+    const float maximum = settings[source.lamp.light.far_lamp ? 4 : model.size] * (100.f - reduction) / 100.f;
     const bool single = source.angle[0] > 0 && source.angle[1] == 0;
     const bool pair = source.angle[0] > 0 && source.angle[1] > 0;
-    light.cone_angle = single ? std::min(source.angle[0],lens.cone_angle) : lens.cone_angle;
-    light.horizontal_angle = pair ? std::min(source.angle[0],lens.horizontal_angle) : lens.horizontal_angle;
-    light.vertical_angle = pair ? std::min(source.angle[1],lens.vertical_angle) : lens.vertical_angle;
+    for (const auto& [part,lens] : model.emitters) {
+        auto& lamp = fixture.lamps.emplace_back(source.lamp);
+        lamp.group = source.group;
+        lamp.part = part;
+        auto& light = lamp.light;
+        light.strength = std::clamp(light.strength,0.f,maximum);
+        light.shape = lens.shape;
+        light.position = lens.position;
+        light.direction = lens.direction;
+        light.up = lens.up;
+        light.aperture_width = lens.aperture_width;
+        light.aperture_height = lens.aperture_height;
+        light.aperture_radius = lens.aperture_radius;
+        light.cone_angle = single ? std::min(source.angle[0],lens.cone_angle) : lens.cone_angle;
+        light.horizontal_angle = pair ? std::min(source.angle[0],lens.horizontal_angle) : lens.horizontal_angle;
+        light.vertical_angle = pair ? std::min(source.angle[1],lens.vertical_angle) : lens.vertical_angle;
+        if (!loose) break;
+    }
     return fixture;
 }
 

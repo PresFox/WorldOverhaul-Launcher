@@ -1,5 +1,21 @@
 # NativeViewer status
 
+## Scene lights and plazas (22 December 2026)
+
+The Scene Editor and scene XML now place WorldLight catalogue fixtures
+and bare bulbs, including wired rows, RGB colours, head rotation, blink
+timing and phase, host attachments and all heads of a loose fixture.
+The [scene guide](../native-viewer-scenes.md#place-and-time-lights) covers
+the controls and the editable night plaza example. Plaza areas and brush
+strokes use installed Infrastructure materials and follow terrain. They
+add no traffic routes. No global lighting switch or new power rules.
+
+Built RelWithDebInfo and matched the installed gameDev viewer to the build.
+The Scene Editor opened the example as a draft. In its standalone 3D
+preview I saw the paving, the red and blue bulbs alternating and the
+spotlight turning across the square. No test suite or game launch.
+Nested attachments, road cuts and sloped plazas were not visually checked.
+
 ## Bulbs, attachments and saved buildings (22 December 2026)
 
 NativeViewer uses Core's contract 7 cache with its separate bulb grid.
