@@ -44,14 +44,16 @@ public sealed partial class EditorWindow
         try
         {
             var model = _modelEdit is { IsDirty: true } edit ? edit.Current : null;
-            bool incomplete = session.Problems.Any(p => p.Level == ProblemLevel.Error) ||
+            var firstError = session.Problems.FirstOrDefault(p => p.Level == ProblemLevel.Error);
+            string? missingAsset = null;
+            bool incomplete = firstError != null ||
                 session.Building.MissingMainModel || session.Building.Model.Meshes.Count == 0;
             // Only the private copy changes before publication. Keep the saved marks
             // intact until the destination is committed so retry/discard is still possible.
             session.StageProject();
             PreparedProject? Publish()
             {
-                if (name != null) return project.PublishCopy(name, incomplete, PrepareProject);
+                if (name != null) return project.PublishCopy(name, incomplete, PrepareProject, out missingAsset);
                 project.SaveInPlace(incomplete);
                 return null;
             }
@@ -99,7 +101,16 @@ public sealed partial class EditorWindow
             }
             ShowSaveMessage(_location.IsDraft ? "Saved as an editor draft" : $"Saved {_location.DisplayName}");
             if (_location.IsDraft && disable)
-                await ShowProjectMessage("Draft saved", "The building has errors or missing assets. The original remains enabled.");
+            {
+                string reason = firstError switch
+                {
+                    { Line: >= 0 } issue => $"building.ini, line {issue.Line + 1}  {issue.Token}\n{issue.Message}",
+                    { } issue => issue.Message,
+                    _ when missingAsset != null => $"The building needs the missing file {missingAsset}.",
+                    _ => "The main building model is missing or has no meshes.",
+                };
+                await ShowProjectMessage("Draft saved", $"{reason}\n\nThe original remains enabled.");
+            }
             return true;
         }
         catch (Exception ex)

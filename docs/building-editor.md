@@ -38,6 +38,8 @@ New local folders use a four-digit number and the building name, for example `12
 
 Under `media_soviet/buildingeditor`, complete buildings go into `userbuildings`. A missing asset or validation error sends a new copy to `drafts`. Reopen it under **Local buildings** and save after fixing it to move it into `userbuildings`. Use **Save as…** to keep incomplete changes to a playable building.
 
+If you requested **Disable original** and the copy becomes a draft, the dialog gives the first validation error, missing asset or model problem. The original stays enabled even after a later save moves the draft into `userbuildings`.
+
 Edits and imports stay in a private working copy until you save. Switching buildings, reloading or closing prompts you to save or discard changes. Choose **Cancel** to keep editing.
 
 ## Viewport guides
@@ -101,7 +103,7 @@ Press **Esc** to cancel a drag. Releasing the mouse records one undo step for th
 
 The panel uses the icons, slider artwork and mounting marker in the selected installation’s `WorldOverhaul/vfx/worldlight/panel` folder.
 
-In WorldOverhaul mode, fixtures load with the building and stay visible across tabs. Their light follows the clock and each lamp's mode. Underground and wireframe views hide the fixtures. Only **WorldLight** shows the markers, handles and beam guides. The guides use the installed meshes in `WorldOverhaul/vfx/worldlight/shapes` and the game’s editor sphere. Illumination uses the selected installation’s [Core effects](native-viewer.md#fixture-lighting).
+In WorldOverhaul mode, fixtures load with the building and stay visible across tabs. Their light follows the clock and each lamp's mode. Underground and wireframe views hide the fixtures. Only **WorldLight** shows the markers, handles and beam guides. The editor draws the cone and pyramid from the lamp's angles and reach. It uses WorldLight's installed meshes for the handles and the game's sphere for point lights. Illumination uses the selected installation’s [Core effects](native-viewer.md#fixture-lighting).
 
 If a cached shader is rejected, the viewport shows **Some lighting shaders couldn’t load**. Hover over the warning to see which files were rejected. **Dismiss** hides the warning for this session. You can continue to edit the building. Run the game once with WorldOverhaul and load a map to update the shaders. Then reopen the editor. The editor never rewrites the shader cache.
 

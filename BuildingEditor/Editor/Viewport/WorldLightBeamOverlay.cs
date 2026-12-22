@@ -8,7 +8,7 @@ using WorldOverhaul.BuildingEditor.Ui;
 
 namespace WorldOverhaul.BuildingEditor.Viewport;
 
-/// <summary>Project worldLight's own NMF guides on the displayed frame, above the building.</summary>
+/// <summary>Project beam faces and lines plus worldLight's aiming grips above the building.</summary>
 internal sealed partial class WorldLightBeamOverlay(string gameRoot)
 {
     static readonly Color DefaultBeam = Color.FromRgb(255, 214, 51);
@@ -42,15 +42,7 @@ internal sealed partial class WorldLightBeamOverlay(string gameRoot)
                 Paint(beam, "sphere", Matrix4x4.CreateScale(beam.Scale) *
                     Matrix4x4.CreateTranslation(beam.Light), color, 153);
             }
-            else
-            {
-                bool spot = beam.Shape == WorldLightShape.Spot;
-                var transform = Matrix4x4.CreateScale(beam.Scale) * Axes(beam, beam.Light);
-                string shape = spot ? "beam_cone" : "beam_pyramid";
-                if (DrawClipped(context, beam, shape, transform, projection, size, color)) continue;
-                Paint(beam, shape, transform, color, 31);
-                Paint(beam, shape + "_edges", transform, color, 191);
-            }
+            else DrawDirectional(context, beam, projection, size, color);
         }
 
         // All grips lie over every beam. Aim stays level even on an inverted mount.
@@ -112,8 +104,7 @@ internal sealed partial class WorldLightBeamOverlay(string gameRoot)
         try { model = NmfReader.Read(file); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            // An older installation can have the catalogue without the shapes.
-            // Keep the remaining guides and fixture editor usable.
+            EditorLog.Write($"Cannot load WorldLight guide {file}: {ex.Message}");
             model = null;
         }
         return _models[name] = model;

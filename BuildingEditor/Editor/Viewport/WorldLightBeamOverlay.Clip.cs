@@ -2,19 +2,18 @@ using System.Numerics;
 using Avalonia;
 using Avalonia.Media;
 using WorldOverhaul.BuildingEditor.Document;
-using WorldOverhaul.BuildingEditor.Formats;
 
 namespace WorldOverhaul.BuildingEditor.Viewport;
 
 internal sealed partial class WorldLightBeamOverlay
 {
-    // Keep the installed cone or pyramid until a building actually intercepts a side.
-    // Only the open ends of the NMF side triangles need subdivision. All rays
-    // begin at the same lens and each stops independently at the first face.
+    // worldLight builds beams from sides and lines. The viewport painter can
+    // project those primitives directly, including a partially blocked rim.
     readonly record struct RimSegment(Vector3 A, Vector3 B);
-    sealed class Outline(string shape, Matrix4x4 transform)
+    sealed class Outline(WorldLightShape shape, Matrix4x4 transform, bool noShadows)
     {
-        internal readonly string Shape = shape;
+        internal readonly WorldLightShape Shape = shape;
+        internal readonly bool NoShadows = noShadows;
         internal readonly Matrix4x4 Transform = transform;
         internal readonly List<RimSegment> Rim = [];
         internal readonly HashSet<Vector3> Spokes = [];
@@ -35,17 +34,16 @@ internal sealed partial class WorldLightBeamOverlay
         outlines.Clear();
     }
 
-    bool DrawClipped(DrawingContext context, WorldLightBeam beam, string shape, Matrix4x4 transform,
-        Matrix4x4 projection, Size size, Color tint)
+    void DrawDirectional(DrawingContext context, WorldLightBeam beam, Matrix4x4 projection, Size size, Color tint)
     {
-        if (beam.Lamp.NoShadows || obstacles == null || Load(shape) is not { } model) return false;
-        if (!outlines.TryGetValue(beam.Key, out var outline) || outline.Transform != transform || outline.Shape != shape)
+        var transform = Matrix4x4.CreateScale(beam.Scale) * Axes(beam, beam.Light);
+        if (!outlines.TryGetValue(beam.Key, out var outline) || outline.Transform != transform ||
+            outline.Shape != beam.Shape || outline.NoShadows != beam.Lamp.NoShadows)
         {
-            outline = new Outline(shape, transform);
-            TraceRim(outline, model, obstacles, cut, beam.Shape == WorldLightShape.Spot);
+            outline = new Outline(beam.Shape, transform, beam.Lamp.NoShadows);
+            TraceRim(outline, outline.NoShadows ? null : obstacles, cut);
             outlines[beam.Key] = outline;
         }
-        if (outline.Rim.Count == 0) return false;
         if (outline.Sides == null || outline.Projection != projection || outline.Viewport != size)
         {
             var painter = new EditorGuidePainter(context, projection, size);
@@ -75,19 +73,12 @@ internal sealed partial class WorldLightBeamOverlay
         var edge = new SolidColorBrush(Color.FromArgb(191, tint.R, tint.G, tint.B));
         context.DrawGeometry(face, null, outline.Sides);
         context.DrawGeometry(null, new Pen(edge, 2.5, lineCap: PenLineCap.Round), outline.Edges!);
-        return true;
     }
 
-    static void TraceRim(Outline outline, SceneModel model, WorldLightObstacles scene, float cutHeight, bool spot)
+    static void TraceRim(Outline outline, WorldLightObstacles? scene, float cutHeight)
     {
         var origin = outline.Transform.Translation;
-        bool clipped = false;
-        float Trace(Vector3 delta)
-        {
-            float t = scene.VisibleFraction(origin, delta, cutHeight);
-            if (t < 1) clipped = true;
-            return t;
-        }
+        float Trace(Vector3 delta) => scene?.VisibleFraction(origin, delta, cutHeight) ?? 1f;
 
         // Refine sharp depth changes at rooflines and corners. At a discontinuity
         // finish the two rims separately instead of drawing a line through the wall.
@@ -106,24 +97,26 @@ internal sealed partial class WorldLightBeamOverlay
             outline.Rim.Add(new(origin + a * ta, origin + b * tb));
         }
 
-        // The native spot mesh has 48 sides, the rectangular flood has four.
-        // Match the four longitudinal edges of each shape.
-        bool Spoke(Vector3 v) => !spot || Math.Abs(v.X) < .0001f || Math.Abs(v.Y) < .0001f;
-        foreach (var mesh in model.Meshes)
-        for (int i = 0; i + 2 < mesh.Indices.Length; i += 3)
+        // The transform already includes the reach and half-angle tangents.
+        // Four spokes run to the cardinal points of a spot or the corners of a flood.
+        bool spot = outline.Shape == WorldLightShape.Spot;
+        int sides = spot ? 48 : 4;
+        Vector3 Rim(int i)
         {
-            var a = mesh.Positions[mesh.Indices[i]];
-            var b = mesh.Positions[mesh.Indices[i + 1]];
-            var c = mesh.Positions[mesh.Indices[i + 2]];
-            if (a == Vector3.Zero) a = c;
-            else if (b == Vector3.Zero) b = c;
-            else if (c != Vector3.Zero) continue;
-            var start = Vector3.TransformNormal(a, outline.Transform);
-            var end = Vector3.TransformNormal(b, outline.Transform);
-            int count = spot ? 6 : 72;
-            var previous = start;
-            float t = Trace(previous);
-            if (Spoke(a)) outline.Spokes.Add(origin + start * t);
+            float angle = MathF.Tau * i / sides;
+            Vector3 local = spot ? new(MathF.Sin(angle), MathF.Cos(angle), 1)
+                : new(i is 0 or 3 ? -1 : 1, i < 2 ? 1 : -1, 1);
+            return Vector3.TransformNormal(local, outline.Transform);
+        }
+
+        int count = scene == null ? 1 : spot ? 6 : 72;
+        var previous = Rim(0);
+        float t = Trace(previous);
+        for (int i = 0; i < sides; ++i)
+        {
+            var start = previous;
+            var end = Rim((i + 1) % sides);
+            if (i % (sides / 4) == 0) outline.Spokes.Add(origin + start * t);
             for (int j = 1; j <= count; ++j)
             {
                 var delta = j == count ? end : Vector3.Lerp(start, end, (float)j / count);
@@ -132,8 +125,6 @@ internal sealed partial class WorldLightBeamOverlay
                 previous = delta;
                 t = next;
             }
-            if (Spoke(b)) outline.Spokes.Add(origin + end * t);
         }
-        if (!clipped) outline.Rim.Clear();
     }
 }

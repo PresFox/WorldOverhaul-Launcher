@@ -15,7 +15,8 @@ internal readonly record struct LineEdit(string Text, int Source);
 internal static class IniModel
 {
     static readonly Regex DirectiveRegex = new(@"^\s*\$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    static readonly Regex CommentRegex = new(@"^\s*(#|//|-{3,})", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    // Workshop files also use a bare "--" divider between coordinate blocks.
+    static readonly Regex CommentRegex = new(@"^\s*(#|//|-{3,}|--\s*$)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     static readonly Regex TokenRegex = new("\"[^\"]*\"|\\S+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     public static IReadOnlyList<string> Tokenize(string text)

@@ -9,7 +9,8 @@ namespace WorldOverhaul.BuildingEditor.Sources;
 internal static partial class BuildingPackage
 {
     // Missing references stay editable in a draft. Never turn off a working original for such a copy.
-    internal static bool Copy(BuildingLocation source, string destination)
+    // Report the first unavailable file to the save dialog. The log lists all of them.
+    internal static string? Copy(BuildingLocation source, string destination)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(destination);
@@ -28,7 +29,7 @@ internal static partial class BuildingPackage
         var assets = new Assets(source, destination);
         assets.CopyRenderConfig();
         Write(destination, "building.ini", assets.RewriteDefinition(definition));
-        return !assets.MissingFiles;
+        return assets.FirstMissingFile;
     }
 
     internal static bool MissingDependencies(BuildingLocation working)
@@ -36,7 +37,7 @@ internal static partial class BuildingPackage
         var assets = new Assets(working, working.Folder, inspectOnly: true);
         assets.CopyRenderConfig();
         assets.RewriteDefinition(Read(working.IniPath));
-        return assets.MissingFiles;
+        return assets.FirstMissingFile != null;
     }
 
     static BuildingText Read(string path)
@@ -61,7 +62,7 @@ internal static partial class BuildingPackage
         readonly string folder, media, destination;
         readonly string? subscribed;
         readonly bool native, inspectOnly;
-        internal bool MissingFiles { get; private set; }
+        internal string? FirstMissingFile { get; private set; }
 
         internal Assets(BuildingLocation source, string destination, bool inspectOnly = false)
         {

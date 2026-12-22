@@ -1,5 +1,22 @@
 # Building Editor status
 
+## Beam overlays and Workshop draft validation (2026-12-22)
+
+Spot and flood guides project faces and edges directly from the beam
+angles and reach. The retired whole-beam meshes are no longer required.
+Mesh clipping and the no-shadows exception share the same drawing path.
+
+The parser accepts a bare `--` separator and six numeric
+`$COST_WORK_VEHICLE_STATION` coordinates split across lines. When a draft
+prevents disabling the original, the dialog identifies the first blocker.
+
+Published Debug and matched both gameDev files to the build. The unchanged
+7566 Palace of Soviet draft went from 418 validation errors to zero with
+five informational findings and no missing dependencies. Reopened it in
+the installed editor. C3D reported one of one lamps published with zero
+missing bindings. The visual check stopped before beam confirmation.
+No save, game launch or test suite.
+
 ## Newly installed Workshop buildings (2026-12-22)
 
 The browser supplements the launcher's inventory with installed items in

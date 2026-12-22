@@ -84,7 +84,7 @@ internal static partial class BuildingPackage
             stored.Add(path, name);
             if (!File.Exists(path))
             {
-                MissingFiles = true;
+                FirstMissingFile ??= Path.GetFileName(path);
                 EditorLog.Write("Missing building asset: " + path);
                 return name;
             }

@@ -171,7 +171,7 @@ public static class LegacyGraphIni
         int count = token switch
         {
             Tram => 18,
-            Station or Parking or "$VEHICLE_PARKING_PERSONAL" => 6,
+            Station or Parking or "$VEHICLE_PARKING_PERSONAL" or "$COST_WORK_VEHICLE_STATION" => 6,
             _ when Doors.ContainsKey(token) => 6,
             _ when point => pid ? 4 : 3,
             _ => 0

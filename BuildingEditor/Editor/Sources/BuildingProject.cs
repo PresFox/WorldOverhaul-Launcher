@@ -117,10 +117,11 @@ internal sealed class BuildingProject : IDisposable
         Source = BuildingNames.ReadIdentity(Source);
     }
 
-    public T PublishCopy<T>(string name, bool incomplete, Func<BuildingProject, T> prepare)
+    public T PublishCopy<T>(string name, bool incomplete, Func<BuildingProject, T> prepare, out string? missingAsset)
     {
         using var staging = BuildingWorkspace.CreateEmpty(Source.MediaRoot);
-        if (!BuildingPackage.Copy(Working, staging.Folder)) incomplete = true;
+        missingAsset = BuildingPackage.Copy(Working, staging.Folder);
+        if (missingAsset != null) incomplete = true;
         var package = InFolder(Source, staging.Folder);
         BuildingSaveIdentity.SetName(package.IniPath, name, CopyOnly);
         int first = Random.Shared.Next(9000);
