@@ -1,5 +1,18 @@
 # Building Editor status
 
+## Newly installed Workshop buildings (2026-12-22)
+
+The browser supplements the launcher's inventory with installed items in
+the game's Workshop folder and the libraries identified by the inventory.
+It watches library timestamps between searches. Refresh rescans those
+folders without rewriting the launcher's cache. Items marked as updating
+or downloading stay excluded.
+
+The gameDev catalogue returned no matches for `2067209720` before this
+fix. The Debug build returned one openable Palace of Soviet before and
+after invalidating the index, plus Palace of Soviet Museum under its
+own ID. No test suite or game launch.
+
 ## Workshop ID search (2026-12-22)
 
 The Workshop buildings and Workshop WIP tabs match full or partial IDs

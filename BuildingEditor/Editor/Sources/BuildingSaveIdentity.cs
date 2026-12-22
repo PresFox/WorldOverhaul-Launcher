@@ -108,7 +108,8 @@ internal static class BuildingSaveIdentity
             string root = source.WorkshopRoot is { } library &&
                 Path.GetFullPath(source.Folder).StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(library))
                     + Path.DirectorySeparatorChar, PathComparison)
-                ? library : SubscribedRoot(source.Folder);
+                ? library : WorkshopInventory.ContentRoot(source.Folder)
+                    ?? throw new IOException("Cannot verify the original building's subscribed Workshop folder.");
             string relative = Path.GetRelativePath(root, source.Folder);
             if (relative == ".") throw new IOException("Select a subscribed building inside a Workshop item.");
             path = PathGuard.Within(root, Path.Combine(relative, "building.ini"));
@@ -117,18 +118,6 @@ internal static class BuildingSaveIdentity
         if (!path.Equals(Path.GetFullPath(source.IniPath), PathComparison))
             throw new IOException("The original building no longer matches the selected definition.");
         return path;
-    }
-
-    // The launcher inventory can locate subscribed items even when the game is outside Steam.
-    static string SubscribedRoot(string folder)
-    {
-        for (DirectoryInfo? item = new(folder); item != null; item = item.Parent)
-            if (item.Name.Length > 0 && item.Name.All(char.IsAsciiDigit) &&
-                item.Parent is { Name: "784150" } root &&
-                root.Parent?.Name.Equals("content", PathComparison) == true &&
-                root.Parent.Parent?.Name.Equals("workshop", PathComparison) == true)
-                return root.FullName;
-        throw new IOException("Cannot verify the original building's subscribed Workshop folder.");
     }
 
     static string Token(IniLine line)

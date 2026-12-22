@@ -7,6 +7,7 @@ internal sealed class BuildingSearchIndex(BuildingSource source, IReadOnlyList<B
     string[]? _languages;
     Row[] _rows = [];
     public IReadOnlyList<BuildingLocation> Entries => entries;
+    internal Func<bool>? LibrariesChanged { get; init; }
     readonly string[] _types = entries.SelectMany(e => e.BuildingTypes)
         .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
 

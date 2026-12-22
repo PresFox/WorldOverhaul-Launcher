@@ -145,7 +145,7 @@ public sealed class BuildingSources
         BuildingSource.Wip => "WORKSHOP WIP\nmedia_soviet / workshop_wip",
         BuildingSource.Native => "NATIVE GAME\nmedia_soviet / buildings_types · models from buildings / buildingtypes.ini",
         BuildingSource.Workshop => "WORKSHOP\nsteamapps / workshop / content / 784150 · building items only"
-            + (_workshopItems != null || File.Exists(_workshopCachePath) ? " · from the launcher's Steam list" : " · folder scan: refresh the launcher's Workshop page to use the Steam list"),
+            + (_workshopItems != null || File.Exists(_workshopCachePath) ? " · from the launcher's Steam list and installed folders" : " · folder scan"),
         _ => throw new ArgumentOutOfRangeException(nameof(source)),
     };
 
@@ -232,35 +232,49 @@ public sealed class BuildingSources
         return SortByName(entries);
     }
 
-    IReadOnlyList<BuildingLocation> ListWorkshop()
+    BuildingSearchIndex WorkshopIndex()
     {
         var entries = new List<BuildingLocation>();
+        var roots = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (_workshopContentRoot != null) roots.Add(Path.TrimEndingDirectorySeparator(_workshopContentRoot));
+        var known = new HashSet<ulong>();
         var inventory = ReadWorkshopCache();
-        if (inventory != null)
+        foreach (var item in inventory ?? [])
         {
-            foreach (var item in inventory)
-            {
-                if (!WorkshopInventory.IsInstalled(item.State)) continue;
-                if (string.IsNullOrWhiteSpace(item.Folder) || !Directory.Exists(item.Folder)) continue;
-                var config = ReadWorkshopConfig(item.Folder);
-                if (config == null || !config.IsBuilding) continue;
-                AddWorkshopEntries(entries, BuildingSource.Workshop, item.Folder, config, item.Id);
-            }
+            // A folder scan must not resurrect items Steam says are downloading.
+            bool installed = WorkshopInventory.IsInstalled(item.State);
+            if (!installed) known.Add(item.Id);
+            if (!Directory.Exists(item.Folder)) continue;
+            string? library = WorkshopInventory.ContentRoot(item.Folder);
+            if (library != null) roots.Add(library);
+            if (!installed || !known.Add(item.Id)) continue;
+            if (ReadWorkshopConfig(item.Folder) is { IsBuilding: true } config)
+                AddWorkshopEntries(entries, BuildingSource.Workshop, item.Folder, config, item.Id, library);
         }
-        else if (_workshopContentRoot is { } root && Directory.Exists(root))
+
+        // Steam can finish new subscriptions while the launcher's snapshot is unchanged.
+        // Read their metadata once per index, then check only library timestamps on search.
+        var stamps = roots.Select(path => (path, time: Mtime(path, true))).ToArray();
+        foreach (string root in roots)
         {
+            if (!Directory.Exists(root)) continue;
             foreach (string folder in Directory.EnumerateDirectories(root))
             {
-                var config = ReadWorkshopConfig(folder);
-                if (config == null || !config.IsBuilding) continue;
-                AddWorkshopEntries(entries, BuildingSource.Workshop, folder, config);
+                bool numeric = ulong.TryParse(Path.GetFileName(folder), out var id);
+                if (numeric ? known.Contains(id) : inventory != null) continue;
+                if (ReadWorkshopConfig(folder) is not { IsBuilding: true } config) continue;
+                if (numeric) known.Add(id);
+                AddWorkshopEntries(entries, BuildingSource.Workshop, folder, config, numeric ? id : null, root);
             }
         }
-        return SortByName(entries);
+        return new BuildingSearchIndex(BuildingSource.Workshop, SortByName(entries))
+        {
+            LibrariesChanged = () => stamps.Any(s => Mtime(s.path, true) != s.time),
+        };
     }
 
     void AddWorkshopEntries(List<BuildingLocation> entries, BuildingSource source, string folder,
-        WorkshopConfig? config, ulong? steamId = null)
+        WorkshopConfig? config, ulong? steamId = null, string? library = null)
     {
         // The published Steam ID can differ from the working copy's $ITEM_ID.
         // All buildings in a pack share the same search keys, including cached listings.
@@ -274,18 +288,19 @@ public sealed class BuildingSources
             foreach (string obj in config.Objects)
             {
                 string name = !string.IsNullOrEmpty(config.ItemName) && config.Objects.Count == 1 ? title : $"{title} / {obj}";
-                entries.Add(FolderLocation(source, Path.Combine(folder, obj), name, $"{folderName} / {obj}", configMtime)
+                entries.Add(FolderLocation(source, Path.Combine(folder, obj), name, $"{folderName} / {obj}", configMtime, library)
                     with { WorkshopIds = ids });
             }
         }
         else
         {
-            entries.Add(FolderLocation(source, folder, folderName, config?.ItemName ?? "", Mtime(folder, true))
+            entries.Add(FolderLocation(source, folder, folderName, config?.ItemName ?? "", Mtime(folder, true), library)
                 with { WorkshopIds = ids });
         }
     }
 
-    BuildingLocation FolderLocation(BuildingSource source, string folder, string name, string detail, double modified)
+    BuildingLocation FolderLocation(BuildingSource source, string folder, string name, string detail, double modified,
+        string? library = null)
     {
         string renderConfigPath = Path.Combine(folder, "renderconfig.ini");
         bool writable = BuildingStore.TargetOf(folder, _gameRoot) == SaveTarget.Writable;
@@ -299,7 +314,7 @@ public sealed class BuildingSources
             ? (string.IsNullOrEmpty(detail) ? "converts on open" : detail + " · converts on open")
             : detail;
         return ReadListing(new BuildingLocation(source, name, shownDetail, folder, iniPath, renderConfigPath, null,
-            _mediaRoot, _workshopContentRoot, writable, openable, modified, openable ? null : "no renderconfig.ini"));
+            _mediaRoot, library ?? _workshopContentRoot, writable, openable, modified, openable ? null : "no renderconfig.ini"));
     }
 
     BuildingLocation ReadListing(BuildingLocation source)
@@ -329,21 +344,21 @@ public sealed class BuildingSources
                 Mtime(Path.Combine(_mediaRoot, "buildingeditor", "drafts"), true)),
             BuildingSource.Wip => (Mtime(Path.Combine(_mediaRoot, "workshop_wip"), true), 0d),
             BuildingSource.Native => NativeSignature(),
-            BuildingSource.Workshop => WorkshopSignature(),
+            BuildingSource.Workshop => (Mtime(_workshopCachePath, false), 0d),
             _ => throw new ArgumentOutOfRangeException(nameof(source)),
         };
         Lazy<BuildingSearchIndex> index;
         lock (_lock)
         {
-            if (_cache.TryGetValue(source, out var hit) && hit.Signature == signature) index = hit.Index;
+            if (_cache.TryGetValue(source, out var hit) && hit.Signature == signature &&
+                (!hit.Index.IsValueCreated || hit.Index.Value.LibrariesChanged?.Invoke() != true)) index = hit.Index;
             else
             {
-                index = new(() => new BuildingSearchIndex(source, source switch
+                index = new(() => source == BuildingSource.Workshop ? WorkshopIndex() : new BuildingSearchIndex(source, source switch
                 {
                     BuildingSource.Editor => ListEditor(),
                     BuildingSource.Wip => ListWip(),
                     BuildingSource.Native => ListNative(),
-                    BuildingSource.Workshop => ListWorkshop(),
                     _ => throw new ArgumentOutOfRangeException(nameof(source)),
                 }));
                 _cache[source] = (signature, index);
@@ -360,8 +375,6 @@ public sealed class BuildingSources
 
     (double, double) NativeSignature() => (Mtime(Path.Combine(_mediaRoot, "buildings", "buildingtypes.ini"), false),
         Mtime(Path.Combine(_mediaRoot, "buildings_types"), true));
-
-    (double, double) WorkshopSignature() => (Mtime(_workshopCachePath, false), Mtime(_workshopContentRoot ?? "", true));
 
     static double Mtime(string path, bool directory)
     {

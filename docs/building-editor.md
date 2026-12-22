@@ -26,6 +26,8 @@ In **Open building**, choose the source, then combine text search with **All typ
 
 Under **Workshop buildings** or **Workshop WIP**, type all or part of a numeric **Workshop ID** in the same search box. A pack's ID matches every building in that pack. The type and WorldOverhaul filters still apply.
 
+**Workshop buildings** checks the game's Workshop folder and the Steam libraries listed by the launcher. New installations can appear before the launcher updates its list. If Steam has just finished downloading a building, use **Refresh** in this tab to rescan the folders.
+
 The editor builds a search index in memory on the first visit and reuses it until you close the editor. **Refresh** rebuilds the selected source and reloads previews. The per-building JSON stores the field `"worldOverhaul_only": "yes"` or `"no"` alongside the listing information. A **yes** lets the browser use the saved listing without opening the INI, including on refresh. With **no** or an older state file the index reads the definition. Opening a building for editing always reads its files. Saving updates the flag and listing.
 
 - **Save building** (**Ctrl+S**) asks for a name on first save. Later saves update the local building or writable Workshop WIP project in place.

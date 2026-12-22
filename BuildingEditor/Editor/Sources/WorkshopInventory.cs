@@ -39,4 +39,18 @@ public static class WorkshopInventory
     /// <summary>The launcher's installed test: the Installed bit (4) set, and none of Needs update
     /// (8), Downloading (16) or Download pending (32).</summary>
     public static bool IsInstalled(uint state) => (state & 4) != 0 && (state & (8 | 16 | 32)) == 0;
+
+    // A copied game can live outside Steam. Only discover sibling packages under
+    // a verified Workshop library, never under an arbitrary inventory path.
+    internal static string? ContentRoot(string folder)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        for (DirectoryInfo? item = new(folder); item != null; item = item.Parent)
+            if (item.Name.Length > 0 && item.Name.All(char.IsAsciiDigit) &&
+                item.Parent is { Name: "784150" } root &&
+                root.Parent?.Name.Equals("content", comparison) == true &&
+                root.Parent.Parent?.Name.Equals("workshop", comparison) == true)
+                return root.FullName;
+        return null;
+    }
 }
