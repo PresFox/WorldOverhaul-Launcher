@@ -5,10 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from scene_editor_assets import Asset
+from scene_editor_assets import Asset, _definition, _one
 
 
 _DIRECTIVE = re.compile(r'^\s*(MODEL|MATERIAL)\s+(.+)$', re.IGNORECASE)
+_EDITOR_ROOT = "buildingeditor/userbuildings"
 _SOURCES = (
     ("Stock · CWC", "cwc/buildings"),
     ("Stock · DLC 1", "dlc1/buildings"),
@@ -18,6 +19,7 @@ _SOURCES = (
     ("Stock · DLC 5", "dlc5/buildings"),
     ("Workshop subscribed", "workshop_subscribed"),
     ("Workshop WIP", "workshop_wip"),
+    ("Building Editor", _EDITOR_ROOT),
 )
 
 
@@ -72,16 +74,19 @@ def building_asset(game: Path, config: Path, source="Local") -> Asset:
         if config.is_relative_to(game / directory):
             path = config.relative_to(game)
             break
-    name = _human_name(config.parent.name)
+    name = ""
+    if config.is_relative_to(game / "media_soviet" / _EDITOR_ROOT):
+        name = _one(_definition(config.with_name("building.ini")), "NAME_STR").strip()
+    if not name or "\ufffd" in name:
+        name = _human_name(config.parent.name)
     return Asset(f"{name} [{source}]", path.as_posix())
 
 
-def installed_buildings(game: Path) -> list[Asset]:
+def installed_buildings(game: Path, *, cache: dict[Path, list[Asset]] | None = None) -> list[Asset]:
     """List usable installed building renderconfigs without modifying the installation.
 
-    Only the known stock, subscribed Workshop, and Workshop WIP building roots
-    are inspected. Saves, caches, screenshots, and unrelated media are skipped.
-    Values are paths relative to the selected game root for scene XML.
+    Cache stock and Workshop roots for the editor session. Recheck local
+    Building Editor saves on each opening, excluding drafts and workspaces.
     """
     game = Path(game)
     media = game / "media_soviet"
@@ -90,13 +95,20 @@ def installed_buildings(game: Path) -> list[Asset]:
 
     found = []
     for source_label, source_path in _SOURCES:
-        source_root = media / Path(source_path)
+        source_root = media / source_path
+        if cache is not None and source_root in cache:
+            found.extend(cache[source_root])
+            continue
         if not source_root.is_dir():
             continue
+        entries = []
         for config in source_root.rglob("renderconfig.ini"):
             package = config.parent.relative_to(source_root).as_posix()
             try:
-                found.append(building_asset(game, config, f"{source_label} · {package}"))
+                entries.append(building_asset(game, config, f"{source_label} · {package}"))
             except (OSError, ValueError):
                 continue
+        if cache is not None and source_path != _EDITOR_ROOT:
+            cache[source_root] = entries
+        found.extend(entries)
     return sorted(found, key=lambda a: (a.label.casefold(), a.value.casefold()))

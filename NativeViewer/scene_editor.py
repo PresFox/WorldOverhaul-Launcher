@@ -202,7 +202,8 @@ class Editor:
         self.asset_index = dict.fromkeys(self.assets, 0)
         self.upgrade_kind = "road"
         self.widths = {a.value: a.width for kind in LINE_TOOLS for a in self.assets[kind]}
-        self.buildings = self.building = None
+        self.building_cache = {}
+        self.building = None
         self.rotation = tk.DoubleVar(value=0)
         self.aspect = tk.StringVar(value="red")
         self.reverse = tk.BooleanVar(value=False)
@@ -718,12 +719,12 @@ class Editor:
                 messagebox.showerror("Could not load building", str(error), parent=self.root)
 
     def choose_building(self):
-        if self.buildings is None:
-            self.buildings = installed_buildings(self.game)
+        buildings = [(asset, f"{asset.label} {asset.value}".casefold())
+                     for asset in installed_buildings(self.game, cache=self.building_cache)]
         window = tk.Toplevel(self.root, bg=PAPER, padx=16, pady=12)
         window.title("Choose building")
         window.transient(self.root)
-        label(window, "Search by building, source or Workshop ID", 11, bold=True).pack(fill="x")
+        label(window, "Search by building, source, save folder or Workshop ID", 11, bold=True).pack(fill="x")
         query = tk.StringVar()
         search = ttk.Entry(window, textvariable=query, font=(FONT, 11))
         search.pack(fill="x", pady=8, ipady=4)
@@ -774,7 +775,7 @@ class Editor:
 
         def update(*_):
             words = query.get().casefold().split()
-            matches[:] = [a for a in self.buildings if all(w in a.label.casefold() for w in words)]
+            matches[:] = [asset for asset, text in buildings if all(w in text for w in words)]
             listing.delete(0, "end")
             if matches:
                 listing.insert("end", *(a.label for a in matches))

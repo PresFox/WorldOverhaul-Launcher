@@ -108,6 +108,12 @@ class minimum, measured on the inside track for a pair. Raised guideways
 use the bridge radius. The initial spacing is the line width plus at least
 0.5 m of clearance. One undo removes the whole pair and its new crossings.
 
+In **Building → Choose building…**, search for `userbuildings` to see the
+local saves in `media_soviet/buildingeditor/userbuildings`. You can combine
+that with a building name or a folder number. Reopen the chooser after
+saving in the Building Editor. It checks local saves again and keeps the
+stock and Workshop lists cached. Unpublished drafts stay out of the list.
+
 The building chooser looks beside `renderconfig.ini` for `imgpreview`, then
 `imagegui` or `preview`. It accepts PNG, JPG, JPEG, DDS, TGA and BMP images.
 The map uses the outer convex outline of the full-size models, including

@@ -1,5 +1,16 @@
 # NativeViewer status
 
+## Local buildings in the Scene Editor (22 December 2026)
+
+The building chooser lists valid `media_soviet/buildingeditor/userbuildings`
+saves with their `$NAME_STR` and folder. It refreshes local saves when the
+chooser opens and caches stock and Workshop results. Search includes paths.
+
+The hidden Tk chooser found 12 gameDev saves for `userbuildings` and three
+for `userbuildings christmas tree`. Selecting the DJ Booth and Palace of
+Soviet returned their game-relative render configurations. No game launch,
+3D render or test suite.
+
 ## Scene Editor Refresh XML button (22 December 2026)
 
 **Refresh XML** beside **Fit** reloads the open XML and heightmap through
