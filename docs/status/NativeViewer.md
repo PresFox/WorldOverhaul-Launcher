@@ -1,5 +1,16 @@
 # NativeViewer status
 
+## Scene Editor Refresh XML button (22 December 2026)
+
+**Refresh XML** beside **Fit** reloads the open XML and heightmap through
+the same path as MCP. The button asks before discarding unsaved edits.
+MCP continues to refuse a dirty draft. **F5** previews the in-memory scene.
+
+Invoked the button on a temporary scene with a hidden gameDev NativeViewer.
+The map changed from noon to 20:00 and the sampled terrain rose 4 m.
+The map centre, 2× zoom, 3D camera and paused state stayed unchanged.
+Declining the discard prompt kept the draft. No game launch or test suite.
+
 ## Scene XML guide for agents (22 December 2026)
 
 The [scene guide](../native-viewer-scenes.md#edit-xml-and-refresh-via-mcp)

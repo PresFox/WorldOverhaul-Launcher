@@ -53,8 +53,15 @@ loads an editable [valley with a lake](../NativeViewer/tests/valley_scene.xml)
 as a fresh draft. **New** lets you choose another world size.
 
 **F5** previews the current draft. After another program changes the XML
-or its heightmap, use [`reload_scene`](#refresh-the-open-scene-from-disk)
-to update the map and any open 3D preview from disk.
+or its heightmap, click **Refresh XML** beside **Fit** on the map toolbar.
+It rereads both files and updates the map and any open 3D preview. The map
+keeps its zoom and centre, and the preview keeps its camera. Playback
+returns to frame zero and keeps its playing or paused state.
+
+Open or save a scene to enable **Refresh XML**. If the scene has unsaved
+edits, choose **No** to keep them or **Yes** to discard them and reload.
+Reloading starts a fresh undo history. The [`reload_scene` MCP tool](#refresh-the-open-scene-from-disk)
+always refuses to discard edits.
 
 | Tool | How to use it |
 | --- | --- |

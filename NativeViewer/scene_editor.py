@@ -313,8 +313,9 @@ class Editor:
         body.pack(fill="both", expand=True)
         controls = tk.Frame(body, bg="#253e40", padx=12, pady=8)
         controls.pack(fill="x")
-        self.filename = label(controls, "", 10, "#e5f1ee", True)
-        self.filename.pack(side="left")
+        self.refresh_btn = button(controls, "Refresh XML", self.refresh_xml, "#385657", "white",
+                                  state="disabled", disabledforeground="#99b3ae")
+        self.refresh_btn.pack(side="right", padx=(12, 0))
         for title, action in [("Fit", self.fit), ("+", lambda: self.zoom(1.3)), ("−", lambda: self.zoom(1 / 1.3))]:
             button(controls, title, action, "#385657", "white").pack(side="right", padx=2)
         self.zoom_label = label(controls, "", 10, "#c2d7d1")
@@ -322,6 +323,9 @@ class Editor:
         tk.Checkbutton(controls, text="Grid", variable=self.grid, command=self.draw, bg=controls["bg"],
                        selectcolor=NAVY, fg="white", activeforeground=MINT, activebackground=controls["bg"],
                        font=(FONT, 10)).pack(side="right", padx=6)
+        # Let a long file name shrink before it can crowd out the map controls.
+        self.filename = label(controls, "", 10, "#e5f1ee", True)
+        self.filename.pack(side="left", fill="x", expand=True)
         foot = tk.Frame(body, bg=NAVY, padx=14, pady=8)
         foot.pack(side="bottom", fill="x")
         self.position = label(foot, "", 9, MINT)
@@ -1660,6 +1664,7 @@ class Editor:
 
     def replace(self, doc, *, preserve_view=False):
         self.doc = doc
+        self.update_refresh_button()
         self.terrain = self.tree_map = None
         self.join_cache = None
         self.anchor = self.stroke = self.pan_origin = None
@@ -1709,17 +1714,33 @@ class Editor:
         except (OSError, ValueError) as error:
             messagebox.showerror("Could not open scene", str(error), parent=self.root)
 
-    def reload_from_disk(self, done):
-        """MCP only reloads the open source. It cannot open a path or discard a draft."""
+    def update_refresh_button(self):
+        ready = self.doc.source_path is not None and self.pending is None
+        self.refresh_btn.config(state="normal" if ready else "disabled")
+
+    def refresh_xml(self):
+        def finish(result):
+            if not result["ok"]:
+                messagebox.showerror("Could not refresh scene", result["error"], parent=self.root)
+
+        self.reload_from_disk(finish, interactive=True)
+
+    def reload_from_disk(self, done, *, interactive=False):
+        """Reload the current source. Only a click in the editor can confirm discarding edits."""
         previous = self.doc
         path = previous.source_path
         if not path:
             return done({"ok": False, "error": "Open or save a scene XML first."})
-        if previous.dirty:
+        if previous.dirty and not interactive:
             return done({"ok": False, "error": "Unsaved edits. Resolve them in the editor before reloading."})
         if (self.pending or self.root.grab_current() or self.anchor is not None or self.stroke is not None
                 or self.plaza_tool.points or self.light_tool.pressed is not None):
             return done({"ok": False, "error": "Finish the edit, dialog or preview in progress, then try again."})
+        if previous.dirty and not messagebox.askyesno(
+                "Refresh XML", f"Discard unsaved edits and reload {path.name} and its heightmap from disk?\n\n"
+                "This clears undo history. Choose No to keep editing.",
+                icon="warning", default="no", parent=self.root):
+            return
 
         try:
             updated = self.read_scene(path)
@@ -1758,6 +1779,7 @@ class Editor:
             return False
         try:
             self.doc.save(Path(target))
+            self.update_refresh_button()
             self.draw()
             self.message.config(text="Saved scene and heightmap together.")
             return True
@@ -1834,6 +1856,7 @@ class Editor:
     def start_preview(self, action, *args, finished=None):
         self.preview_btn.config(text="Opening…", state="disabled")
         self.pending = self.worker.submit(action, *args)
+        self.update_refresh_button()
         self.root.after(120, self.check_preview, finished)
 
     def check_preview(self, finished=None):
@@ -1842,6 +1865,7 @@ class Editor:
             return
         task, self.pending = self.pending, None
         self.preview_btn.config(text="Preview in 3D", state="normal")
+        self.update_refresh_button()
         if finished is not None:
             error = task.exception()
             return finished(False if error else task.result(), error)
