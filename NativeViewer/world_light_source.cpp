@@ -169,29 +169,45 @@ void normalize(std::array<float, 3>& v) {
 
 } // namespace
 
-std::vector<WorldLight> read_building_lights(const std::filesystem::path& ini_path) {
+std::vector<WorldLight> read_building_lights(const std::filesystem::path& ini_path, bool* has_fixtures) {
+    if (has_fixtures) *has_fixtures = false;
     std::ifstream input(ini_path);
     if (!input) { warning(ini_path, 0, "could not read building.ini"); return {}; }
     std::vector<WorldLight> lights;
     std::optional<Block> block;
     std::string storage;
     unsigned line_number = 0;
+    bool catalogue = false;
+    std::vector<std::pair<std::string,unsigned>> fields;
     while (std::getline(input, storage)) {
         ++line_number;
         std::string_view line = trim(storage);
+        if (line_number == 1 && line.starts_with("\xEF\xBB\xBF")) line = trim(line.substr(3));
         if (line.empty() || line.front() != '$') continue;
         const auto split = line.find_first_of(" \t");
         const auto token = line.substr(0, split);
-        const auto operand = split == std::string_view::npos ? std::string_view{} : line.substr(split + 1);
         if (equal_ci(token, "$WORLDLIGHT.LAMP_ADD")) {
-            if (block) finish(ini_path, *block, lights);
+            if (block) {
+                if (!catalogue) {
+                    for (const auto& [row, line_no] : fields) {
+                        const auto i = row.find_first_of(" \t");
+                        const std::string_view text(row);
+                        parse_field(*block, ini_path, line_no, text.substr(0,i),
+                            i == std::string::npos ? std::string_view{} : text.substr(i+1));
+                    }
+                    finish(ini_path, *block, lights);
+                } else if (has_fixtures) *has_fixtures = true;
+            }
             else warning(ini_path, line_number, "lamp end without a lamp start");
             block.reset();
         } else if (equal_ci(token, "$WORLDLIGHT.LAMP")) {
             if (block) { warning(ini_path, block->first_line, "lamp block missing end; block skipped"); block.reset(); }
             block.emplace(); block->first_line = line_number;
+            catalogue = false;
+            fields.clear();
         } else if (block) {
-            parse_field(*block, ini_path, line_number, token, operand);
+            if (equal_ci(token,"$FIXTURE")) catalogue = true;
+            if (!catalogue && fields.size() < 128) fields.emplace_back(line, line_number);
         }
     }
     if (block) { warning(ini_path, block->first_line, "lamp block missing end; block skipped"); }

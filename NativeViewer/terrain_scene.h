@@ -36,6 +36,9 @@ class PreviewEffects;
 class VehicleMotion;
 struct PreviewBogieYaw;
 struct FixtureScene;
+struct Fixture;
+struct FixtureAnchor;
+using FixtureHostResolver = std::function<bool(const Fixture&, FixtureAnchor&)>;
 struct BillboardState;
 struct SceneCitizen;
 class EnhancedVisuals;
@@ -98,6 +101,8 @@ struct ModelInstanceState {
     bool guideway_slice{};
     // XML building night skin. An empty mesh path reuses the principal model.
     std::string emissive_model,emissive_material;
+    // XML render configurations can have several meshes sharing one lamp list.
+    std::string building_id,fixture_era{"default"};
 };
 struct PickResult {
     std::string kind{"empty"}, id;
@@ -202,6 +207,8 @@ public:
     void clear_model();
     void replace_model_instances(const std::vector<ModelInstanceState>& instances);
     void replace_world_lights(FixtureScene scene);
+    void set_fixture_hosts(const std::filesystem::path& mod,FixtureHostResolver resolve);
+    void fixture_hosts_changed();
     std::size_t edit_world_lights(const updater::Json& request);
     updater::Json world_light_status() const;
     std::vector<ModelInstanceState> model_instances() const;

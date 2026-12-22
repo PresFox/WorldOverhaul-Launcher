@@ -18,7 +18,7 @@ inline constexpr FixtureMatrix fixture_identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0
 struct PreviewLamp {
     WorldLight light;
     std::string group, part;
-    bool off{}, needs_power{true};
+    bool off{}, needs_power{true}, attached_blocks{};
 };
 
 struct FixturePart {
@@ -27,6 +27,9 @@ struct FixturePart {
     int parent{-1};
     bool shadow{};
     std::size_t resource{}; // Index in the scene's prepared rows. Identity is this index plus one.
+    std::optional<std::array<float, 3>> axis_vector; // An authored axis for a single static turn.
+    std::array<float, 3> spin_axis{0,1,0}, spin_pivot{};
+    float spin_rpm{}, spin_phase{};
 };
 
 struct Fixture {
@@ -35,6 +38,11 @@ struct Fixture {
     bool mirrored{};
     std::vector<FixturePart> parts;
     std::vector<PreviewLamp> lamps;
+    bool external_host{};
+    std::optional<float> host_station;
+    std::optional<std::size_t> parent_fixture, parent_resource;
+    mutable std::optional<double> stopped_at; // Core holds the head while all its lamps are off.
+    [[nodiscard]] std::string anchor_key() const;
 };
 
 struct FixtureAnchor {
@@ -51,6 +59,7 @@ struct FixtureDraw {
 struct FixtureFrame {
     std::vector<FixtureDraw> draws;
     std::vector<WorldLight> lights;
+    std::vector<WorldLight> wire_lamps; // In creation order, including lamps that are off.
     std::size_t missing_bindings{};
 };
 
@@ -62,7 +71,9 @@ struct FixtureScene {
     std::size_t part_count{};
 
     [[nodiscard]] bool has_power(const std::string& building, bool dark) const;
-    [[nodiscard]] FixtureFrame place(const std::map<std::string, FixtureAnchor>& anchors, bool dark) const;
+    [[nodiscard]] bool has_spin() const;
+    [[nodiscard]] FixtureFrame place(const std::map<std::string, FixtureAnchor>& anchors,
+        bool dark, std::optional<double> seconds = std::nullopt) const;
     std::size_t edit(const updater::Json& request);
 };
 

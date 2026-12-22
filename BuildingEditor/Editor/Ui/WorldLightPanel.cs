@@ -281,13 +281,17 @@ internal sealed partial class WorldLightPanel : Grid
         PreviewScene();
     }
 
+    bool CanUseModel(int? replacing = null) =>
+        Enumerable.Range(0, _blocks.Count).Count(i => i != replacing && !Lamp(i).IsBulb) < WorldLightBlocks.MaximumPartLamps;
+
     void Actions()
     {
         _new.IsEnabled = Writable && _blocks.Count < WorldLightBlocks.MaximumLamps &&
             _blocks.All(b => b.CanEdit) && _catalogue.Fixtures.Count > 0;
         var targets = ControlTargets();
         _duplicate.IsEnabled = _new.IsEnabled && _placementIndex == null && targets.Length > 0 &&
-            Editable(targets[0]) && Fixture(targets[0])?.GetVariant(Era) != null;
+            Editable(targets[0]) && Fixture(targets[0])?.GetVariant(Era) != null &&
+            (Lamp(targets[0]).IsBulb || CanUseModel());
         _remove.IsEnabled = Writable && targets.Length > 0 && (Adding || targets.All(i => _blocks[i].CanEdit));
         _remove.Content = targets.Length > 1 ? $"Remove {targets.Length} lights" : "Remove light";
         _changed();
@@ -300,6 +304,9 @@ internal sealed partial class WorldLightPanel : Grid
         if (_catalogue.Warnings.Count > 0) notices.Add(_catalogue.Warnings[0]);
         if (_session?.IsWritable != true) notices.Add("This building is read-only.");
         if (_blocks.Count >= WorldLightBlocks.MaximumLamps) notices.Add("Light limit reached. Remove a light to add another.");
+        else if (!CanUseModel()) notices.Add($"All {WorldLightBlocks.MaximumPartLamps} fixture slots are in use. You can still add bare bulbs.");
+        if (ControlTargets().Any(i => Fixture(i)?.GetVariant(Era)?.Emitters.Count > 1))
+            notices.Add("On a building, only this model’s first head emits light.");
         foreach (int i in ControlTargets().Where(i => i < _blocks.Count))
         {
             var block = _blocks[i];
@@ -310,7 +317,9 @@ internal sealed partial class WorldLightPanel : Grid
         _notice.Text = string.Join("\n", notices.Distinct());
         _notice.IsVisible = notices.Count > 0;
         ToolTip.SetTip(_notice, string.Join("\n", notices.Concat(_catalogue.Warnings.Skip(1))));
-        if (_placementIndex != null) Message(PlacementHint, false);
+        if (_placementIndex is int placing) Message(Fixture(placing)?.Surface == WorldLightSurface.Ground
+            ? "Click dry ground or a level yard. Wheel turns 5° · R turns 90° · Shift + wheel zooms · Esc cancels."
+            : PlacementHint, false);
     }
 
     void Message(string text, bool error = true)
@@ -325,7 +334,7 @@ internal sealed partial class WorldLightPanel : Grid
         if (TopLevel.GetTopLevel(this) is not Window owner || !Writable) return;
         var snapshot = _source;
         var current = index is int i ? Fixture(i) : null;
-        var picker = new WorldLightModelPicker(_catalogue, Era, current);
+        var picker = new WorldLightModelPicker(_catalogue, Era, current, CanUseModel(index), _icons.Picture("lamp_point_normal"));
         if (index == null) picker.Title = "Add light";
         var fixture = await picker.ShowDialog<WorldLightFixture?>(owner);
         if (fixture == null || snapshot != _source || !PreviewActive) return;
@@ -343,7 +352,7 @@ internal sealed partial class WorldLightPanel : Grid
 
     void BeginNew(WorldLightFixture fixture, WorldLightLamp? copy = null)
     {
-        if (!_new.IsEnabled || !FinishEdits()) return;
+        if (!_new.IsEnabled || !FinishEdits() || (fixture.Size != WorldLightSize.Bulb && !CanUseModel())) return;
         int i = _blocks.Count;
         _beforePlacement = _selected.ToArray();
         _selected.Clear();
@@ -361,7 +370,18 @@ internal sealed partial class WorldLightPanel : Grid
         var lamp = Lamp(i);
         var rotation = Fixture(i) is { } previous ?
             WorldLightMountPlacement.ChangeSurface(lamp.Rotation, previous.Surface, fixture.Surface) : lamp.Rotation;
-        _drafts[i] = lamp with { Fixture = fixture.Id, Rotation = rotation, Angle = null, Turn = default, TurnsPerMinute = 0 };
+        bool bulb = fixture.Size == WorldLightSize.Bulb;
+        if (!bulb && !CanUseModel(i)) return;
+        bool far = !bulb && lamp.FarLight;
+        var settings = _catalogue.Settings;
+        float strength = lamp.Strength;
+        if (lamp.IsBulb != bulb)
+        {
+            float percent = settings.PlacementPercent(strength, Fixture(i)?.Size ?? WorldLightSize.Large, Placed, lamp.FarLight);
+            strength = settings.MaximumStrength(fixture.Size, Placed, far) * (percent / 100f);
+        }
+        _drafts[i] = lamp with { Fixture = fixture.Id, Rotation = rotation, Angle = null, Turn = default,
+            TurnsPerMinute = 0, FarLight = far, Strength = strength };
         if (_placementIndex == null && WorldLightMountPlacement.Fits(_view, fixture, Era, lamp.Position, rotation, out _))
         {
             Commit();
@@ -387,7 +407,7 @@ internal sealed partial class WorldLightPanel : Grid
 
     Bitmap? Picture(string? path)
     {
-        if (path == null) return null;
+        if (string.IsNullOrEmpty(path)) return null;
         if (_pictures.TryGetValue(path, out var image)) return image;
         try
         {
@@ -411,7 +431,7 @@ internal sealed partial class WorldLightPanel : Grid
             int i = _selected[0];
             var fixture = Fixture(i);
             var preview = new Image { Name = "LampPreviewImage" + i, Width = 54, Height = 54,
-                Stretch = Stretch.Uniform, Source = Picture(fixture?.GetVariant(Era)?.PreviewPath) };
+                Stretch = Stretch.Uniform, Source = Lamp(i).IsBulb ? _icons.Picture("lamp_point_normal") : Picture(fixture?.GetVariant(Era)?.PreviewPath) };
             EnableFixtureDrag(preview, i);
             var change = EditorControls.Button("Change model", () => ChooseModel(i));
             change.Name = "LampChangeModel" + i;
@@ -420,7 +440,8 @@ internal sealed partial class WorldLightPanel : Grid
             var name = Heading(fixture?.Name ?? Lamp(i).Fixture);
             name.TextTrimming = TextTrimming.CharacterEllipsis;
             ToolTip.SetTip(name, name.Text);
-            var details = EditorControls.Caption(fixture == null ? "Missing model" : $"{fixture.Shape} · {fixture.Surface} mount");
+            var details = EditorControls.Caption(fixture == null ? "Missing model" : Lamp(i).IsBulb ?
+                "Point light · No model" : $"{fixture.Shape} · {fixture.Surface} mount");
             var labels = EditorControls.Vertical(name, details);
             labels.Spacing = 1;
             labels.VerticalAlignment = VerticalAlignment.Center;

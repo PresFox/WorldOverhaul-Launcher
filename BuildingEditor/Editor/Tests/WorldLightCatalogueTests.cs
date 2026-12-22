@@ -27,14 +27,15 @@ internal static class WorldLightCatalogueTests
             var entry = new
             {
                 id = "test_spot", name = "Test spotlight", type = "spot", sizeCategory = "small",
-                mountType = "pan_rotate", mountingSurface = "wall", asset_directory = "test_spot",
+                mountType = "pan_rotate", mountingNode = "mount", asset_directory = "test_spot",
                 era = new
                 {
                     @default = Variant("default", 70f, -20f), old = Variant("old", 45f, -10f),
                     late = Variant("late", 80f, -20f, "../model.nmf"),
                 },
             };
-            File.WriteAllText(jsonPath, JsonSerializer.Serialize(new { schemaVersion = 1, fixtures = new[] { entry, entry } }),
+            File.WriteAllText(jsonPath, JsonSerializer.Serialize(new { schemaVersion = 2,
+                fixtures = new object[] { entry, entry, TwinFloodlight() } }),
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
             Check.Require(!WorldLightCatalogue.Load(game).Installed, "assets alone do not install the component");
@@ -43,19 +44,36 @@ internal static class WorldLightCatalogueTests
             File.WriteAllBytes(Path.Combine(bin, "wo_worldlight.dll"), []);
             var defaults = WorldLightCatalogue.Load(game).Settings;
             Check.Equal(8000f, defaults.MaximumStrength(WorldLightSize.Medium, WorldLightEra.Default), "missing settings use defaults");
+            Check.Equal(300f, defaults.MaximumStrength(WorldLightSize.Tiny, WorldLightEra.Old), "tiny lights default to 600 before era reduction");
 
             string config = Directory.CreateDirectory(Path.Combine(install, "config", "worldlight")).FullName;
             File.WriteAllText(Path.Combine(config, "settings.ini"),
                 "  SMALLMAXSTRENGTH = 3e3\r\nsmallMaxStrength=1\r\nmidMaxStrength=0\r\n" +
-                "oldEraLimiter=50\r\nlateEraLimiter=101\r\nlateEraLimiter=20\r\n",
+                "oldEraLimiter=50\r\nlateEraLimiter=101\r\nlateEraLimiter=20\r\ntinyMaxStrength=420\r\n",
                 new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
             var catalogue = WorldLightCatalogue.Load(game);
             Check.Require(catalogue.Installed, "installed component detected by its DLL");
             Check.Equal<string?>(null, catalogue.Error, "usable fixtures survive invalid rows and variants");
-            Check.Equal(1, catalogue.Fixtures.Count, "first fixture ID counts");
+            Check.Equal(3, catalogue.Fixtures.Count, "two distinct modelled fixtures and a bare bulb");
+            Check.Equal(210f, catalogue.Settings.MaximumStrength(WorldLightSize.Tiny, WorldLightEra.Old), "tiny strength setting");
+            Check.Equal(50f, catalogue.Settings.MaximumStrength(WorldLightSize.Bulb, WorldLightEra.Old, true),
+                "bare bulbs keep their own cap across all eras, even with a far-light flag");
+            var bulb = catalogue.Find("none")?.GetVariant(WorldLightEra.Late);
+            Check.Require(bulb is { Parts.Count: 0, Emitters.Count: 1 } && bulb.Emitter?.Offset == Vector3.Zero,
+                "the reserved NONE fixture has one point light and no model");
+            var pole = catalogue.Find("twin_flood") ?? throw new Exception("Missing two-head pole.");
+            var pair = pole.GetVariant(WorldLightEra.Default)!;
+            Check.Require(pole.Surface == WorldLightSurface.Ground && pair.Emitters.Count == 2 &&
+                pair.Parts[2].Motion?.AxisVector == -Vector3.UnitX,
+                "a free-standing pole carries two independent tilt axes");
+            var tilted = new WorldLightLamp(pole.Id, Vector3.Zero, 100) { Turn = new(0, 30) };
+            var heads = WorldLightBeam.CreateAll(0, tilted, catalogue, WorldLightEra.Default, loose: true).ToArray();
+            Check.Require(heads.Length == 2 && heads.All(head => head.Direction.Y < -.49f) &&
+                heads[0].Direction.Z > 0 && heads[1].Direction.Z < 0, "positive tilt points both heads down");
             var spot = catalogue.Find("TEST_SPOT") ?? throw new Exception("Case-insensitive fixture lookup failed.");
             Check.Equal(WorldLightShape.Spot, spot.Shape, "spot shape");
+            Check.Equal(WorldLightSurface.Wall, spot.Surface, "a +Z mounting plate identifies a wall fixture");
             var old = spot.GetVariant(WorldLightEra.Old) ?? throw new Exception("Old variant was missing.");
             Check.Equal<float?>(45f, old.HorizontalAngle, "old-era cone angle");
             Check.Equal<float?>(null, old.VerticalAngle, "spot has one beam angle");
@@ -96,7 +114,7 @@ internal static class WorldLightCatalogueTests
             Check.Equal(4000f, new WorldLightSettings(OldEraLimiter: 100).EffectiveStrength(500, WorldLightSize.Small,
                 WorldLightEra.Late, WorldLightEra.Old), "worldLight stores a zero placement cap as 100 percent");
 
-            File.WriteAllText(jsonPath, """{"schemaVersion":"1","fixtures":[]}""");
+            File.WriteAllText(jsonPath, """{"schemaVersion":"2","fixtures":[]}""");
             var invalid = WorldLightCatalogue.Load(game);
             Check.Require(invalid.Installed && invalid.Error != null && invalid.Fixtures.Count == 0,
                 "a malformed catalogue reports an error for an installed component");
@@ -175,7 +193,10 @@ internal static class WorldLightCatalogueTests
     private static object Variant(string era, float cone, float pitchMinimum, string? model = null) => new
     {
         model = model ?? $"{era}/model.nmf", material = $"{era}/material.mtl", preview = $"{era}/preview.png",
-        textures = new[] { $"{era}/diffuse.dds" },
+        clearance = new { attachmentPlanePointM = new[] { 0, 0, 0 }, attachmentPlaneNormal = new[] { 0, 0, 1 },
+            minOpticalClearanceM = .1f },
+        boundsM = new { min = new[] { -1, -1, 0 }, max = new[] { 1, 1, 1 } },
+        construction_phases = Array.Empty<object>(),
         parts = new object[]
         {
             new { node = "mount", parent = (string?)null },
@@ -184,10 +205,39 @@ internal static class WorldLightCatalogueTests
             new { node = "head", parent = "joint", motion = new
                 { axis = "pitch", pivotM = new[] { 0f, 0.5f, 0f }, minAngle = pitchMinimum, maxAngle = 40f, defaultAngle = 0f } },
         },
-        emitter = new
+        emitters = new[] { new
         {
             part = "head", offsetM = new[] { 0f, 0.5f, 0.25f }, direction = new[] { 0f, 0f, 1f },
             aperture = new { widthM = 0.25f, heightM = 0.375f }, maxConeAngle = cone,
-        },
+        } },
     };
+
+    private static object TwinFloodlight()
+    {
+        static object Pan(string node, int sign) => new
+        {
+            node, parent = "stand", motion = new { axis = "pitch", axisVector = new[] { sign, 0, 0 },
+                pivotM = new[] { 0, 5, 0 }, minAngle = -25, maxAngle = 65, defaultAngle = 0 },
+        };
+        static object Lens(string part, int sign) => new
+        {
+            part, offsetM = new[] { 0, 5, sign }, direction = new[] { 0, 0, sign }, up = new[] { 0, 1, 0 },
+            aperture = new { widthM = .5f, heightM = .3f }, maxHorizontalAngle = 95, maxVerticalAngle = 55,
+        };
+        return new
+        {
+            id = "twin_flood", name = "Twin floodlight", type = "rect", sizeCategory = "tiny",
+            mountType = "pan", mountingNode = "none", asset_directory = "test_spot",
+            era = new { @default = new
+            {
+                model = "default/model.nmf", material = "default/material.mtl", preview = "default/preview.png",
+                boundsM = new { min = new[] { -1, 0, -2 }, max = new[] { 1, 6, 2 } },
+                parts = new object[] { new { node = "stand", parent = (string?)null }, Pan("a", 1), Pan("b", -1) },
+                emitters = new[] { Lens("a", 1), Lens("b", -1) },
+                clearance = new { attachmentPlanePointM = new[] { 0, 0, 0 }, attachmentPlaneNormal = new[] { 0, 1, 0 },
+                    minOpticalClearanceM = 4f },
+                construction_phases = Array.Empty<object>(),
+            } },
+        };
+    }
 }

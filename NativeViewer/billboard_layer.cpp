@@ -1,5 +1,6 @@
 #include "billboard_layer.h"
 #include "engine_host.h"
+#include "world_light_renderer.h"
 #include "builder/core/builder_constants.h"
 #include "registry/infrastructure_registry.h"
 #include <algorithm>
@@ -214,7 +215,75 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
      ? std::chrono::duration_cast<CrossingHalfCycle>(std::chrono::duration<double>(scene_seconds))
      : std::chrono::duration_cast<CrossingHalfCycle>(std::chrono::steady_clock::now().time_since_epoch());
  const auto flash_phase = ticks.count() & 1;
+ // Game and WorldLight glows share the weather's LIGHTS texture and C3D's
+ // colour billboard technique. The native position and tint arrays hold 50.
+ constexpr int light_batch=50;
+ const auto draw_lamps=[&](void* tex,bool soft,const Matrix& particle,const float* position,const float* tint,int count){
+  if(!tex&&lighting)tex=s.fn<void*(*)(void*,const char*)>("?TextureGet@C3D_LIGHTING@@QEAAPEAVC3DAPI_TEXTURE@@PEBD@Z")(lighting,"LIGHTS");
+  if(!tex)throw std::runtime_error("Native lighting has no LIGHTS texture for lamp glow");
+  const bool smooth=soft&&particle_depth.texture&&particle_depth.width&&particle_depth.height;
+  const char* technique=tint?(smooth?"LookLightRGBSmooth":"LookLightRGB"):(smooth?"LookLightSmooth":"LookLight");
+  s.fn<void(*)(void*,void*,const char*)>("?RenderingSetShaderPair@C3D_MIDDLEPOINT@@QEAAXPEAVC3DAPI_SHADERS@@PEBD@Z")(s.host->middlepoint(),s.shader,technique);
+  auto handle=[&](const char* name){return slot<const char*(*)(void*,const char*)>(s.shader,0x50)(s.shader,name);};
+  if(smooth){
+   const auto set_float=s.fn<void(*)(void*,const char*,float)>("?ShaderSetFloat@C3D_MIDDLEPOINT@@QEAAXPEBDM@Z");
+   set_float(s.host->middlepoint(),handle("SmoothLength"),.75f);
+   set_float(s.host->middlepoint(),handle("DepthOffset"),.35f);
+   slot<void(*)(void*,unsigned,void*)>(particle_depth.texture,0x70)(particle_depth.texture,1,s.shader);
+   alignas(16) Matrix projection{};
+   s.fn<void*(*)(void*,void*)>("?ProjGetMatrix@C3D_CAMERA@@QEAA?AVC3DMATRIX@@XZ")(camera,projection.data());
+   s.fn<void(*)(void*,const char*,const float*,const float*,unsigned,unsigned)>("?ShaderSetTextureProjectionMatrix@C3D_MIDDLEPOINT@@QEAAXPEBDVC3DMATRIX@@1II@Z")(
+       s.host->middlepoint(),"DepthProjMatrix",projection.data(),view.data(),particle_depth.width,particle_depth.height);
+  }
+  s.fn<void(*)(void*)>("?RenderingSetLightingConstants@C3D_MIDDLEPOINT@@QEAAXXZ")(s.host->middlepoint());
+  alignas(16) Matrix vp{},transposed{};s.fn<void*(*)(void*,void*)>("?ViewProjGetMatrix@C3D_CAMERA@@QEAA?AVC3DMATRIX@@XZ")(camera,vp.data());
+  for(int r=0;r<4;r++)for(int c=0;c<4;c++)transposed[r*4+c]=vp[c*4+r];
+  auto set_matrix=s.fn<void(*)(void*,const char*,const float*)>("?ShaderSetMatrix@C3D_MIDDLEPOINT@@QEAAXPEBDPEBVC3DMATRIX@@@Z");
+  set_matrix(s.host->middlepoint(),handle("WorldViewProjMatrix"),transposed.data());
+  set_matrix(s.host->middlepoint(),handle("ParticleMatrix"),particle.data());
+  slot<void(*)(void*,unsigned,void*)>(tex,0x70)(tex,0,s.shader);
+  s.fn<void(*)(void*,int)>("?RenderEffectBegin@C3D_BILLBOARD@@QEAAXW4BILLBOARD_TYPE_INDEX@@@Z")(s.native.data(),2);
+  s.fn<void(*)(void*,const float*,const float*,const float*,const float*,int,int,int)>("?RenderEffectContentLook@C3D_BILLBOARD@@QEAAXPEAVC3DVECTOR4@@PEAM01HHH@Z")(s.native.data(),position,nullptr,tint,nullptr,count,-1,-1);
+  s.fn<void(*)(void*)>("?RenderEffectEnd@C3D_BILLBOARD@@QEAAXXZ")(s.native.data());
+ };
+ // Match Core's bulb_spots.cpp. The surface glow radius affects illuminated
+ // geometry only. Even a bare bulb with zero glow radius has a visible spot.
+ const auto draw_bulbs=[&]{
+  const auto& renderer=s.host->world_lights();
+  const auto bulbs=renderer.visible_bulbs();
+  if(bulbs.empty())return;
+  const float clock=renderer.blink_seconds();
+  Vec eye{};
+  s.fn<void(*)(void*,Vec*)>("?ViewGetPosition@C3D_CAMERA@@QEAA?AVC3DVECTOR3@@XZ")(camera,&eye);
+  alignas(16) std::array<std::array<float,4>,light_batch> positions,colors;
+  int count=0;
+  const auto flush=[&]{
+   if(count)draw_lamps(nullptr,true,rotation,positions.front().data(),colors.front().data(),count);
+   count=0;
+  };
+  for(const auto& bulb:bulbs){
+   const float scale=bulb.always?1.f:darkness;
+   if(!(scale>0.f))continue;
+   if(bulb.blink_period>0.f){
+    const float turn=clock/bulb.blink_period+bulb.blink_phase;
+    if(turn-std::floor(turn)>=bulb.blink_on)continue;
+   }
+   const auto& c=bulb.color;
+   const auto rgb=mul({c[0],c[1],c[2]},bulb.strength);
+   const float most=std::max({rgb.x,rgb.y,rgb.z});
+   if(!(most>0.f)||!std::isfinite(most))continue;
+   const float level=std::clamp(std::sqrt(most/50.f),.25f,1.f)*scale/most;
+   const auto& p=bulb.position;
+   const auto delta=sub({p[0],p[1],p[2]},eye);
+   positions[count]={p[0],p[1],p[2],std::max(.5f,std::sqrt(dot(delta,delta))*.0055f)};
+   colors[count]={rgb.x*level,rgb.y*level,rgb.z*level,1.f};
+   if(++count==light_batch)flush();
+  }
+  flush();
+ };
+ bool bulbs_drawn=false;
  for(const auto* b:ordered){
+  if(!bulbs_drawn&&!b->depth_test){draw_bulbs();bulbs_drawn=true;}
   if(b->flash_phase>=0&&b->flash_phase!=flash_phase)continue;
   if(b->style==BillboardStyle::SignalGlow){
    // Native 140405510 enqueues a position/yaw/scale node and identity local
@@ -294,47 +363,20 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
   }
   if(b->style==BillboardStyle::LampGlow){
    if(b->managed_lamp() && emissive_level<=0.f)continue;
-   void* tex{};
-   if(!b->texture.empty())tex=s.texture(b->texture);
-   else if(lighting)tex=s.fn<void*(*)(void*,const char*)>("?TextureGet@C3D_LIGHTING@@QEAAPEAVC3DAPI_TEXTURE@@PEBD@Z")(lighting,"LIGHTS");
-   if(!tex)throw std::runtime_error("Native lighting has no LIGHTS texture for lamp glow");
-   const bool smooth=b->managed_lamp() && particle_depth.texture && particle_depth.width && particle_depth.height;
    // C3D building LIGHT uses the active weather tint directly. LIGHT_RGB
    // supplies the authored RGB vector to the coloured variant.
    const bool plain=b->lamp_source==LampSource::Building;
-   const char* technique=plain?(smooth?"LookLightSmooth":"LookLight"):(smooth?"LookLightRGBSmooth":"LookLightRGB");
-   s.fn<void(*)(void*,void*,const char*)>("?RenderingSetShaderPair@C3D_MIDDLEPOINT@@QEAAXPEAVC3DAPI_SHADERS@@PEBD@Z")(s.host->middlepoint(),s.shader,technique);
-   auto handle=[&](const char* name){return slot<const char*(*)(void*,const char*)>(s.shader,0x50)(s.shader,name);};
-   if(smooth){
-    const auto set_float=s.fn<void(*)(void*,const char*,float)>("?ShaderSetFloat@C3D_MIDDLEPOINT@@QEAAXPEBDM@Z");
-    set_float(s.host->middlepoint(),handle("SmoothLength"),.75f);
-    set_float(s.host->middlepoint(),handle("DepthOffset"),.35f);
-    slot<void(*)(void*,unsigned,void*)>(particle_depth.texture,0x70)(particle_depth.texture,1,s.shader);
-    alignas(16) Matrix projection{};
-    s.fn<void*(*)(void*,void*)>("?ProjGetMatrix@C3D_CAMERA@@QEAA?AVC3DMATRIX@@XZ")(camera,projection.data());
-    s.fn<void(*)(void*,const char*,const float*,const float*,unsigned,unsigned)>("?ShaderSetTextureProjectionMatrix@C3D_MIDDLEPOINT@@QEAAXPEBDVC3DMATRIX@@1II@Z")(
-        s.host->middlepoint(),"DepthProjMatrix",projection.data(),view.data(),particle_depth.width,particle_depth.height);
-   }
-   s.fn<void(*)(void*)>("?RenderingSetLightingConstants@C3D_MIDDLEPOINT@@QEAAXXZ")(s.host->middlepoint());
-   Matrix vp{},transposed{};s.fn<void*(*)(void*,void*)>("?ViewProjGetMatrix@C3D_CAMERA@@QEAA?AVC3DMATRIX@@XZ")(camera,vp.data());
-   for(int r=0;r<4;r++)for(int c=0;c<4;c++)transposed[r*4+c]=vp[c*4+r];
-   auto set_matrix=s.fn<void(*)(void*,const char*,const float*)>("?ShaderSetMatrix@C3D_MIDDLEPOINT@@QEAAXPEBDPEBVC3DMATRIX@@@Z");
-   set_matrix(s.host->middlepoint(),handle("WorldViewProjMatrix"),transposed.data());
    auto particle=rotation;
    if(!b->managed_lamp()){
     for(int i=0;i<3;i++){particle[i]*=b->width*.5f;particle[4+i]*=b->height*.5f;}
     particle[12]=particle[13]=particle[14]=0;
    }
-   set_matrix(s.host->middlepoint(),handle("ParticleMatrix"),particle.data());
-   slot<void(*)(void*,unsigned,void*)>(tex,0x70)(tex,0,s.shader);
    // EmitColouredLight submits the catalogue radius in position.w; managed
    // head colour follows the active weather, and strength belongs to the pool.
    const float position[]{b->position.x,b->position.y,b->position.z,b->managed_lamp()?b->width*.5f:1.f};
    const float level=b->lamp_source==LampSource::Road?emissive_level:b->color[3]*b->strength;
    const float tint[]{b->color[0]*level,b->color[1]*level,b->color[2]*level,1};
-   s.fn<void(*)(void*,int)>("?RenderEffectBegin@C3D_BILLBOARD@@QEAAXW4BILLBOARD_TYPE_INDEX@@@Z")(s.native.data(),2);
-   s.fn<void(*)(void*,const float*,const float*,const float*,const float*,int,int,int)>("?RenderEffectContentLook@C3D_BILLBOARD@@QEAAXPEAVC3DVECTOR4@@PEAM01HHH@Z")(s.native.data(),position,nullptr,plain?nullptr:tint,nullptr,1,-1,-1);
-   s.fn<void(*)(void*)>("?RenderEffectEnd@C3D_BILLBOARD@@QEAAXXZ")(s.native.data());
+   draw_lamps(b->texture.empty()?nullptr:s.texture(b->texture),b->managed_lamp(),particle,position,plain?nullptr:tint,1);
    continue;
   }
 
@@ -352,6 +394,7 @@ void BillboardLayer::draw(void* camera,void* lighting,float darkness,const Parti
   s.fn<void(*)(void*,const float*,const float*,int)>("?RenderEffectContentNormal@C3D_BILLBOARD@@QEAAXPEAVC3DMATRIX@@PEAVC3DVECTOR4@@H@Z")(s.native.data(),transform.data(),b->color.data(),1);
   s.fn<void(*)(void*)>("?RenderEffectEnd@C3D_BILLBOARD@@QEAAXXZ")(s.native.data());
  }
+ if(!bulbs_drawn)draw_bulbs();
 }
 std::vector<BillboardHit> BillboardLayer::pick(Vec origin,Vec direction,void* camera)const{
  const auto& s=*impl_;std::vector<BillboardHit> hits;if(!s.host||!camera)return hits;auto rotation=s.camera_matrix(camera);

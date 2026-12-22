@@ -149,10 +149,16 @@ internal static class WorldLightBlockTests
         Reject(() => WorldLightBlocks.Add(doc, first with { Strength = float.NaN }), "non-finite strength");
         Reject(() => WorldLightBlocks.Add(doc, other with { Angle = new WorldLightAngle(180) }), "angle at the native upper bound");
         var many = empty;
-        for (int i = 0; i < WorldLightBlocks.MaximumLamps; i++)
+        for (int i = 0; i < WorldLightBlocks.MaximumPartLamps; i++)
             many = WorldLightBlocks.Add(many, first with { Position = new Vector3(i, 0, 0) });
-        Check.Equal(WorldLightBlocks.MaximumLamps, WorldLightBlocks.Read(many).Count, "a building can have sixty-four lamps");
-        Reject(() => WorldLightBlocks.Add(many, first), "adding beyond the public lamp limit");
+        Reject(() => WorldLightBlocks.Add(many, first), "adding a 65th fixture");
+        var bulb = new WorldLightLamp("NONE", Vector3.Zero, 50);
+        for (int i = WorldLightBlocks.MaximumPartLamps; i < WorldLightBlocks.MaximumLamps; i++)
+            many = WorldLightBlocks.Add(many, bulb with { Position = new Vector3(i, 0, 0) });
+        var lamps = WorldLightBlocks.Read(many);
+        Check.Equal(256, lamps.Count, "a building can have 64 fixtures and 192 bulbs");
+        Reject(() => WorldLightBlocks.Add(many, bulb), "adding beyond the public lamp limit");
+        Reject(() => WorldLightBlocks.Update(many, lamps[^1], first), "changing a bulb into a 65th fixture");
     }
 
     static void BatchEdits()

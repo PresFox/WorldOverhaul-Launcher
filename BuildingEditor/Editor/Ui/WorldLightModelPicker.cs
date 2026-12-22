@@ -18,7 +18,8 @@ internal sealed class WorldLightModelPicker : Window
     ToggleButton? _selectedTile;
     WorldLightFixture? _selected;
 
-    public WorldLightModelPicker(WorldLightCatalogue catalogue, WorldLightEra era, WorldLightFixture? current)
+    public WorldLightModelPicker(WorldLightCatalogue catalogue, WorldLightEra era, WorldLightFixture? current,
+        bool allowModels = true, Bitmap? bulbIcon = null)
     {
         Name = "LampModelPicker";
         Title = "Change light model";
@@ -55,7 +56,7 @@ internal sealed class WorldLightModelPicker : Window
         buttons.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(buttons, 1);
         _selection.FontWeight = FontWeight.SemiBold;
-        _selection.Text = "Choose a light model";
+        _selection.Text = allowModels ? "Choose a light model" : "All fixture slots are in use. Choose a bare bulb.";
         var footer = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10,
@@ -63,12 +64,13 @@ internal sealed class WorldLightModelPicker : Window
         };
 
         var tiles = new UniformGrid { Columns = 5, Margin = new Thickness(8), VerticalAlignment = VerticalAlignment.Top };
-        foreach (var fixture in catalogue.Fixtures)
+        foreach (var fixture in catalogue.Fixtures.OrderByDescending(f => f.Size == WorldLightSize.Bulb))
         {
             var variant = fixture.GetVariant(era);
+            bool bulb = fixture.Size == WorldLightSize.Bulb;
             var tile = new ToggleButton
             {
-                Name = "LampModel_" + fixture.Id, IsEnabled = variant != null,
+                Name = "LampModel_" + fixture.Id, IsEnabled = variant != null && (bulb || allowModels),
                 HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch,
                 Padding = new Thickness(2), Margin = new Thickness(4), CornerRadius = new CornerRadius(EditorTheme.CardRadius),
@@ -80,7 +82,7 @@ internal sealed class WorldLightModelPicker : Window
                         new Border
                         {
                             Height = 100, Padding = new Thickness(4), Background = EditorTheme.Row,
-                            Child = Preview(variant),
+                            Child = bulb ? new Image { Width = 60, Height = 60, Source = bulbIcon, Stretch = Stretch.Uniform } : Preview(variant),
                         },
                         new Border
                         {
@@ -98,11 +100,11 @@ internal sealed class WorldLightModelPicker : Window
             };
             EditorControls.PaintChoice(tile);
             AutomationProperties.SetName(tile, fixture.Name);
-            ToolTip.SetTip(tile, $"{fixture.Name}\n{fixture.Surface} mount · {fixture.Size}");
+            ToolTip.SetTip(tile, bulb ? "Bare point light without a fixture model" : $"{fixture.Name}\n{fixture.Surface} mount · {fixture.Size}");
             tile.Click += (_, _) => SelectModel(tile, fixture, era);
             tile.DoubleTapped += (_, _) => Close(fixture);
             tiles.Children.Add(tile);
-            if (variant != null && fixture.Id.Equals(current?.Id, StringComparison.OrdinalIgnoreCase))
+            if (tile.IsEnabled && fixture.Id.Equals(current?.Id, StringComparison.OrdinalIgnoreCase))
                 SelectModel(tile, fixture, era);
         }
 
@@ -138,7 +140,8 @@ internal sealed class WorldLightModelPicker : Window
         _selected = fixture;
         _select.IsEnabled = true;
         _selection.Text = fixture.Name;
-        _details.Text = $"{fixture.Shape} · {fixture.Size} · {fixture.Surface} mount" +
+        _details.Text = fixture.Size == WorldLightSize.Bulb ? "Point light · No model · Maximum strength 50" :
+            $"{fixture.Shape} · {fixture.Size} · {fixture.Surface} mount" +
             (fixture.GetVariant(era)?.Era == era ? "" : " · Default model");
     }
 

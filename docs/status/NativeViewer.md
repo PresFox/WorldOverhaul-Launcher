@@ -1,5 +1,22 @@
 # NativeViewer status
 
+## Bulbs, attachments and saved buildings (22 December 2026)
+
+NativeViewer uses Core's contract 7 cache with its separate bulb grid.
+The viewer draws coloured bulb spots and wires, supports nested and
+spinning parts, and resolves XML building, segment and tree hosts.
+Bridges and poles use Core lighting in the main pass. Generic and XML
+buildings can load the current fixture blocks directly with installed
+catalogue and era limits. Explicit light lists still replace saved lamps.
+Power handling is unchanged. There is no global light shortcut.
+
+Built RelWithDebInfo and matched the gameDev viewer to the build. The
+Building Editor displayed a C3D frame of the local Headquarters with
+three of three lamps published and no missing bindings or shader rejection.
+The earlier contract 3 cache mismatch is resolved on this installation.
+No tests or game launch. Cables, bulbs, moving attachments and direct INI
+loading on standalone scenes still need visual verification.
+
 ## Core contract 7 (20 December 2026)
 
 NativeViewer requires contract 7. The eleventh texel carries blink period,

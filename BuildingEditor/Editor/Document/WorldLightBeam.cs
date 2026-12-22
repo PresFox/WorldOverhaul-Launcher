@@ -8,8 +8,12 @@ internal sealed record WorldLightBeam
     private const float Radians = MathF.PI / 180f;
     private readonly WorldLightVariant _variant;
     private readonly Matrix4x4 _mount;
+    private readonly Vector3 _pitchAxis = Vector3.UnitX;
+    private readonly Vector3 _yawAxis = Vector3.UnitY;
 
     public int Index { get; }
+    internal int EmitterIndex { get; }
+    internal (int Lamp, int Emitter) Key => (Index, EmitterIndex);
     public WorldLightLamp Lamp { get; }
     public WorldLightShape Shape { get; }
     public Vector2 Turn { get; }
@@ -38,22 +42,29 @@ internal sealed record WorldLightBeam
     }
 
     public static WorldLightBeam? Create(int index, WorldLightLamp lamp, WorldLightCatalogue catalogue, WorldLightEra era,
-        WorldLightEra? placed = null)
+        WorldLightEra? placed = null) => CreateAll(index, lamp, catalogue, era, placed).FirstOrDefault();
+
+    internal static IEnumerable<WorldLightBeam> CreateAll(int index, WorldLightLamp lamp, WorldLightCatalogue catalogue,
+        WorldLightEra era, WorldLightEra? placed = null, bool loose = false)
     {
         var fixture = catalogue.Find(lamp.Fixture);
-        if (fixture?.GetVariant(era) is not { Emitter: not null } variant) return null;
-        return new(index, lamp, fixture.Shape, variant,
-            catalogue.Settings.EffectiveStrength(lamp.Strength, fixture.Size, era, placed ?? era, lamp.FarLight));
+        if (fixture?.GetVariant(era) is not { } variant) yield break;
+        float strength = catalogue.Settings.EffectiveStrength(lamp.Strength, fixture.Size, era, placed ?? era, lamp.FarLight);
+        // worldLight currently creates just the first light for a building-mounted fixture.
+        int heads = loose ? variant.Emitters.Count : Math.Min(1, variant.Emitters.Count);
+        for (int head = 0; head < heads; ++head)
+            yield return new(index, lamp, fixture.Shape, variant, strength, head);
     }
 
     // Use the same full angles for the renderer and overlay.
-    internal static WorldLightAngle? Opening(WorldLightShape shape, WorldLightVariant variant, WorldLightAngle? requested)
+    internal static WorldLightAngle? Opening(WorldLightShape shape, WorldLightVariant variant, WorldLightAngle? requested,
+        WorldLightEmitter? emitter = null)
     {
-        if (shape == WorldLightShape.Point || variant.HorizontalAngle is not float width) return null;
+        if (shape == WorldLightShape.Point || (emitter?.HorizontalAngle ?? variant.HorizontalAngle) is not float width) return null;
         bool flood = shape == WorldLightShape.Flood;
         if (flood != (requested?.Vertical != null)) requested = null;
         static float Limit(float? value, float maximum) => value is > 0 ? Math.Min(value.Value, maximum) : maximum;
-        return new(Limit(requested?.Horizontal, width), flood && variant.VerticalAngle is float height
+        return new(Limit(requested?.Horizontal, width), flood && (emitter?.VerticalAngle ?? variant.VerticalAngle) is float height
             ? Limit(requested?.Vertical, height) : null);
     }
 
@@ -67,30 +78,48 @@ internal sealed record WorldLightBeam
         return new(variant.Yaw?.Hold(asked.X) ?? 0, variant.Pitch?.Hold(asked.Y) ?? 0);
     }
 
-    internal static Matrix4x4 PartRotation(WorldLightMotion motion, Vector2 turn) =>
-        motion.Axis == WorldLightTurnAxis.Yaw
-            ? Matrix4x4.CreateRotationY(turn.X * Radians, motion.Pivot)
-            : Matrix4x4.CreateRotationX(turn.Y * Radians, motion.Pivot);
+    internal static Matrix4x4 PartRotation(WorldLightMotion motion, Vector2 turn)
+    {
+        float angle = motion.Limit.Hold(motion.Axis == WorldLightTurnAxis.Yaw ? turn.X : turn.Y);
+        var rotation = Matrix4x4.CreateFromAxisAngle(motion.AxisVector, angle * Radians);
+        rotation.Translation = motion.Pivot - Vector3.TransformNormal(motion.Pivot, rotation);
+        return rotation;
+    }
 
-    internal WorldLightBeam(int index, WorldLightLamp lamp, WorldLightShape shape, WorldLightVariant variant, float strength)
+    internal WorldLightBeam(int index, WorldLightLamp lamp, WorldLightShape shape, WorldLightVariant variant, float strength,
+        int emitterIndex = 0)
     {
         Index = index;
+        EmitterIndex = emitterIndex;
         Lamp = lamp;
         Shape = shape;
         _variant = variant;
-        var emitter = variant.Emitter ?? throw new ArgumentException("Missing fixture emitter.", nameof(variant));
+        var emitter = variant.Emitters[emitterIndex];
         Turn = HeldTurn(variant, lamp);
         var angles = lamp.Rotation * Radians;
         _mount = Matrix4x4.CreateRotationZ(angles.Z) * Matrix4x4.CreateRotationX(angles.Y) * Matrix4x4.CreateRotationY(angles.X);
-        // Parts are in parent-first order. All moving parts carry the emitter.
-        var pose = _mount;
-        foreach (var part in variant.Parts)
+        // Walk from this lens to the mount. Sibling heads tilt about their own pivots and axes.
+        var pose = Matrix4x4.Identity;
+        string? node = emitter.Part;
+        if (variant.Emitters.Count == 1 && !variant.Parts.Any(p => p.Node == node))
+            node = variant.Parts.LastOrDefault()?.Node;
+        for (int i = variant.Parts.Count - 1; i >= 0 && node != null; --i)
+        {
+            var part = variant.Parts[i];
+            if (part.Node != node) continue;
             if (part.Motion is { } motion)
-                pose = PartRotation(motion, Turn) * pose;
+            {
+                if (motion.Axis == WorldLightTurnAxis.Pitch) _pitchAxis = motion.AxisVector;
+                else _yawAxis = motion.AxisVector;
+                pose *= PartRotation(motion, Turn);
+            }
+            node = part.Parent;
+        }
+        pose *= _mount;
         Light = Vector3.Transform(emitter.Offset, pose) + lamp.Position;
         Direction = Vector3.TransformNormal(emitter.Direction ?? Vector3.UnitZ, pose);
         Up = Vector3.TransformNormal(emitter.Up ?? Vector3.UnitY, pose);
-        var angle = Opening(shape, variant, lamp.Angle);
+        var angle = Opening(shape, variant, lamp.Angle, emitter);
         Reach = LightReach(strength);
         if (shape == WorldLightShape.Point)
         {
@@ -124,21 +153,36 @@ internal sealed record WorldLightBeam
         var way = target - beam.Light;
         if (way.LengthSquared() < 0.25f) return beam.Turn;
         var local = Vector3.TransformNormal(Vector3.Normalize(way), Matrix4x4.Transpose(beam._mount));
-        float level = MathF.Sqrt(local.X * local.X + local.Z * local.Z);
-        return new(level > 0.001f ? MathF.Atan2(local.X, local.Z) / Radians : beam.Turn.X,
-            MathF.Atan2(-local.Y, level) / Radians);
+        var forward = beam._variant.Emitters[beam.EmitterIndex].Direction ?? Vector3.UnitZ;
+        var yaw = beam._yawAxis;
+        var pitch = beam._pitchAxis;
+        // Swivel preserves height along its axis. Solve for the tilt that reaches that
+        // height first, then swivel the tilted lens around to the pointer.
+        float c = Vector3.Dot(pitch, forward) * Vector3.Dot(yaw, pitch);
+        float a = Vector3.Dot(yaw, forward) - c;
+        float b = Vector3.Dot(yaw, Vector3.Cross(pitch, forward));
+        float radius = MathF.Sqrt(a * a + b * b);
+        if (radius < .0001f) return beam.Turn;
+        float tilt = MathF.Atan2(b, a) + MathF.Acos(Math.Clamp((Vector3.Dot(yaw, local) - c) / radius, -1, 1));
+        var turned = Vector3.TransformNormal(forward, Matrix4x4.CreateFromAxisAngle(pitch, tilt));
+        var level = local - yaw * Vector3.Dot(local, yaw);
+        float swivel = level.LengthSquared() > .000001f
+            ? MathF.Atan2(Vector3.Dot(yaw, Vector3.Cross(turned, level)), Vector3.Dot(turned, level)) / Radians
+            : beam.Turn.X;
+        return new(swivel, tilt / Radians);
     }
 
     public static float FitTilt(WorldLightBeam beam, Vector3 eye, Vector3 pointerDirection, float currentTilt)
     {
         if (beam.Tilt is not { } grip || beam._variant.Pitch is not { } pitch || pointerDirection == Vector3.Zero)
             return currentTilt;
-        var yawMount = Matrix4x4.CreateRotationY(beam.Turn.X * Radians) * beam._mount;
-        var offset = (beam._variant.Emitter?.Direction ?? Vector3.UnitZ) * Vector3.Distance(beam.Light, grip);
+        var yawMount = Matrix4x4.CreateFromAxisAngle(beam._yawAxis, beam.Turn.X * Radians) * beam._mount;
+        var emitter = beam._variant.Emitters[beam.EmitterIndex];
+        var offset = (emitter.Direction ?? Vector3.UnitZ) * Vector3.Distance(beam.Light, grip);
         float best = currentTilt, least = float.PositiveInfinity;
         void Sample(float tilt)
         {
-            var rotation = Matrix4x4.CreateRotationX(tilt * Radians) * yawMount;
+            var rotation = Matrix4x4.CreateFromAxisAngle(beam._pitchAxis, tilt * Radians) * yawMount;
             var sight = beam.Light + Vector3.TransformNormal(offset, rotation) - eye;
             if (sight == Vector3.Zero) return;
             // Angular distance to the pointer ray, with worldLight's preference for the nearer pose.

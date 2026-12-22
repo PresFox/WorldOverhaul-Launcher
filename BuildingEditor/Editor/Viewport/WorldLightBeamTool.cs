@@ -172,7 +172,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
                 ? $"Aim   {turn.X:0.#}° / {turn.Y:0.#}°" : $"Tilt   {turn.Y:0.#}°");
         }
         _overlay.Draw(context, _view.Bounds.Size, _view.DisplayProjection, Eye, Beams, _uncolored,
-            _warnings, _hover?.Beam.Index ?? -1, _hover?.Aim ?? false, _mouse, hint, _held);
+            _warnings, _hover?.Beam, _hover?.Aim ?? false, _mouse, hint, _held);
     }
 
     Grip? Nearest(Point at)
@@ -227,9 +227,10 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
         var direction = _view.PickRay(e.Position).Direction;
         var beam = grip.Beam;
         _activate(beam.Index);
-        // Selection controls visibility. A nonempty group alone links movement.
-        var linked = Beams.Where(b => b.Index == beam.Index ||
-            beam.Lamp.Group.Length > 0 && b.Lamp.Group == beam.Lamp.Group).ToArray();
+        // All heads share one $TURN. Use the grabbed head as leader and each linked mount once.
+        var linked = Beams.Where(b => b.Key == beam.Key ||
+            b.Index != beam.Index && beam.Lamp.Group.Length > 0 && b.Lamp.Group == beam.Lamp.Group)
+            .DistinctBy(b => b.Index).ToArray();
         _press = new(grip, e.Position, linked,
             grip.Aim ? grip.Position - OnLevel(direction, grip.Position.Y) : default,
             grip.Aim ? 0 : beam.Turn.Y - WorldLightBeam.FitTilt(beam, Eye, direction, beam.Turn.Y));
@@ -281,7 +282,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
             if (value.Warning != null) _warnings[original.Index] = value.Warning;
         }
         _update(_turns, false);
-        var current = Beams.FirstOrDefault(b => b.Index == beam.Index) ?? beam;
+        var current = Beams.FirstOrDefault(b => b.Key == beam.Key) ?? beam;
         _held = current.Light + current.Direction * Math.Min(metres, current.AxisLength);
         _view.RefreshBeams();
         return true;

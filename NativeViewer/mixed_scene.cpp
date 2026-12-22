@@ -300,6 +300,8 @@ MixedScene prepare_mixed_scene(SceneFile file,const fs::path& game,const fs::pat
         const float base=scene.scene_ground(b.at.x,b.at.z)+b.elevation;
         std::vector<SceneBuildingLight> lights;
         for(auto& instance:read_scene_building(game,b.config,b.id,&lights)) {
+            instance.building_id=b.id;
+            instance.fixture_era=b.era;
             transform.place(instance.position.x,instance.position.z);
             instance.position.y+=base;
             instance.rotation.y+=b.at.yaw*radians;

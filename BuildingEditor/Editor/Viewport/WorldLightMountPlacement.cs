@@ -10,6 +10,7 @@ internal static class WorldLightMountPlacement
     const float PlaneTolerance = .001f; // metres
     const float EdgeTolerance = .00002f; // avoid hairline cracks between separately exported triangles
     const string InvalidBase = "This fixture has no flat mounting base.";
+    const string NeedsGround = "A free-standing lamp needs dry land or a level yard at ground height.";
     internal enum Target { None, Building, CheckGround }
 
     internal static bool Fits(BuildingViewport view, WorldLightFixture fixture, WorldLightEra era,
@@ -21,6 +22,12 @@ internal static class WorldLightMountPlacement
             error = "Load a building model before placing a fixture.";
             return false;
         }
+        // A replacement pole must go through the terrain check too.
+        if (fixture.Surface == WorldLightSurface.Ground)
+        {
+            error = NeedsGround;
+            return false;
+        }
         if (!WorldLightMountFootprint.TryGet(fixture, era, out var hull, out var normal, out error)) return false;
         return Fits(scene, hull, normal, position, rotation, out error);
     }
@@ -30,9 +37,9 @@ internal static class WorldLightMountPlacement
 
     internal static bool Fits(BuildingScene scene, Vector3[] hull, Vector3 mountNormal, Vector3 position, Vector3 rotation, out string error)
     {
-        if (hull.Length < 3 || !float.IsFinite(position.LengthSquared()) || !float.IsFinite(rotation.LengthSquared()))
+        if (hull.Length is 0 or 2 || !float.IsFinite(position.LengthSquared()) || !float.IsFinite(rotation.LengthSquared()))
         {
-            error = hull.Length < 3 ? InvalidBase : "The fixture position or rotation is invalid.";
+            error = hull.Length is 0 or 2 ? InvalidBase : "The fixture position or rotation is invalid.";
             return false;
         }
         var pose = MountRotation(rotation);
@@ -63,8 +70,18 @@ internal static class WorldLightMountPlacement
             return false;
         }
         target = Target.Building;
+        if (fixture.Surface == WorldLightSurface.Ground)
+        {
+            // A pole must stay upright even on sloping terrain. Only near-level
+            // building faces can be yards; check their ground height asynchronously.
+            Align(startingRotation, normal, Vector3.UnitY, out rotation, twist);
+            position = hit.Point - Vector3.TransformNormal(hull[0], MountRotation(rotation));
+            if (FaceNormal(hit, view.PickRay(pointer).Direction).Y >= .94f) target = Target.CheckGround;
+            error = NeedsGround;
+            return false;
+        }
         return TryFit(scene, hit, view.PickRay(pointer).Direction, view.CutHeight, hull, normal, startingRotation,
-            out position, out rotation, out error, twist);
+            out position, out rotation, out error, twist, fixture.GetVariant(era)!.MountPoint);
     }
 
     internal static async Task<(Vector3 Position, Vector3 Rotation, bool Supported)?> GroundMountAsync(BuildingViewport view,
@@ -73,14 +90,24 @@ internal static class WorldLightMountPlacement
     {
         if (view.GameRenderer is not { } renderer ||
             !WorldLightMountFootprint.TryGet(fixture, era, out var hull, out var normal, out _)) return null;
-        float radius = MathF.Sqrt(hull.Max(v => v.LengthSquared()));
+        var foot = fixture.GetVariant(era)!.MountPoint;
+        bool upright = fixture.Surface == WorldLightSurface.Ground;
+        if (upright && view.Scene is { } scene && scene.Pick(ray, view.CutHeight, out _, out _, out float distance))
+        {
+            var yard = ray.At(distance);
+            var below = await renderer.PickGroundAsync(new Ray(yard + Vector3.UnitY, -Vector3.UnitY), 0, token);
+            bool atGrade = below is { } land && yard.Y - land.Point.Y is >= -.001f and <= 1f;
+            var pose = Align(startingRotation, normal, Vector3.UnitY, out var standing, twist);
+            return (yard - Vector3.TransformNormal(foot, pose), standing, atGrade);
+        }
+        float radius = MathF.Sqrt(hull.Max(v => Vector3.DistanceSquared(v, foot)));
         var contact = await renderer.PickGroundAsync(ray, radius, token);
         // A centre hit can anchor the preview even if the full base straddles a ridge.
         bool supported = contact != null;
-        contact ??= await renderer.PickGroundAsync(ray, 0, token);
+        if (contact == null && radius > 0) contact = await renderer.PickGroundAsync(ray, 0, token);
         if (contact is not { } ground || view.ToScreen(ground.Point) == null) return null;
-        Align(startingRotation, normal, ground.Normal, out var rotation, twist);
-        return (ground.Point, rotation, supported);
+        var aligned = Align(startingRotation, normal, upright ? Vector3.UnitY : ground.Normal, out var rotation, twist);
+        return (ground.Point - Vector3.TransformNormal(foot, aligned), rotation, supported);
     }
 
     // Terrain placement validates a circle enclosing every orientation of the base.
@@ -96,12 +123,8 @@ internal static class WorldLightMountPlacement
             Vector3.Dot(ground.Normal, Vector3.TransformNormal(normal, MountRotation(lamp.Rotation))) >= .999f;
     }
 
-    internal static bool TryFit(BuildingScene scene, PickResult hit, Vector3 rayDirection, float cutHeight,
-        Vector3[] hull, Vector3 mountNormal, Vector3 startingRotation,
-        out Vector3 position, out Vector3 rotation, out string error, float twist = 0)
+    static Vector3 FaceNormal(PickResult hit, Vector3 rayDirection)
     {
-        position = hit.Point;
-        rotation = startingRotation;
         var mesh = hit.Mesh.Mesh;
         int i = hit.Triangle * 3;
         var a = mesh.Positions[mesh.Indices[i]];
@@ -109,29 +132,52 @@ internal static class WorldLightMountPlacement
         var c = mesh.Positions[mesh.Indices[i + 2]];
         // Use the physical face rather than its interpolated shading normals. NMF winding can vary.
         var normal = Vector3.Cross(b - a, c - a);
-        if (hull.Length < 3 || normal.LengthSquared() < 1e-20f)
+        if (normal.LengthSquared() < 1e-20f) return Vector3.Zero;
+        normal = Vector3.Normalize(normal);
+        return Vector3.Dot(normal, rayDirection) > 0 ? -normal : normal;
+    }
+
+    internal static bool TryFit(BuildingScene scene, PickResult hit, Vector3 rayDirection, float cutHeight,
+        Vector3[] hull, Vector3 mountNormal, Vector3 startingRotation,
+        out Vector3 position, out Vector3 rotation, out string error, float twist = 0, Vector3 mountPoint = default)
+    {
+        position = hit.Point;
+        rotation = startingRotation;
+        var normal = FaceNormal(hit, rayDirection);
+        if (hull.Length is 0 or 2 || normal == Vector3.Zero)
         {
-            error = hull.Length < 3 ? InvalidBase : "This face is too small to orient the light.";
+            error = hull.Length is 0 or 2 ? InvalidBase : "This face is too small to orient the light.";
             return false;
         }
-        normal = Vector3.Normalize(normal);
-        if (Vector3.Dot(normal, rayDirection) > 0) normal = -normal;
         var pose = Align(startingRotation, mountNormal, normal, out rotation, twist);
+        position -= Vector3.TransformNormal(mountPoint, pose);
+        if (hull.Length == 1) { error = ""; return true; } // A bare bulb needs just the point we picked.
         return Supported(scene, position, pose, hull, mountNormal, normal, cutHeight, out error);
     }
 
     static bool Supported(BuildingScene scene, Vector3 position, Matrix4x4 pose, Vector3[] hull,
         Vector3 mountNormal, Vector3 normal, float cutHeight, out string error)
     {
-        var localV = mountNormal == Vector3.UnitY ? Vector3.UnitZ : Vector3.UnitY;
-        var u = Vector3.TransformNormal(Vector3.UnitX, pose);
+        if (hull.Length == 1)
+        {
+            var contact = position + Vector3.TransformNormal(hull[0], pose);
+            var ray = new Ray(contact + normal * (2 * PlaneTolerance), -normal);
+            bool touches = scene.Pick(ray, cutHeight, out _, out _, out float distance) &&
+                Math.Abs(distance - 2 * PlaneTolerance) <= PlaneTolerance;
+            error = touches ? "" : "The light must touch a surface.";
+            return touches;
+        }
+        var tangent = Math.Abs(mountNormal.X) < .95f ? Vector3.UnitX : Vector3.UnitZ;
+        var localU = Vector3.Normalize(tangent - Vector3.Dot(tangent, mountNormal) * mountNormal);
+        var localV = Vector3.Cross(mountNormal, localU);
+        var u = Vector3.TransformNormal(localU, pose);
         var v = Vector3.TransformNormal(localV, pose);
         var footprint = new Vector2[hull.Length];
         var min = new Vector3(float.PositiveInfinity);
         var max = new Vector3(float.NegativeInfinity);
         for (int n = 0; n < hull.Length; ++n)
         {
-            footprint[n] = new(hull[n].X, Vector3.Dot(hull[n], localV));
+            footprint[n] = new(Vector3.Dot(hull[n], localU), Vector3.Dot(hull[n], localV));
             var corner = position + Vector3.TransformNormal(hull[n], pose);
             min = Vector3.Min(min, corner);
             max = Vector3.Max(max, corner);
@@ -142,7 +188,8 @@ internal static class WorldLightMountPlacement
             return false;
         }
         var bounds = new Bounds3(min, max).Expand(PlaneTolerance);
-        return Covered(scene, position, normal, u, v, footprint, bounds, out error);
+        var origin = position + normal * Vector3.Dot(hull[0], mountNormal);
+        return Covered(scene, origin, normal, u, v, footprint, bounds, out error);
     }
 
     internal static Vector3 ChangeSurface(Vector3 rotation, WorldLightSurface oldSurface, WorldLightSurface newSurface)

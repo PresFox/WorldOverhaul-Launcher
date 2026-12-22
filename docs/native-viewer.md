@@ -112,9 +112,17 @@ Paths in a file resolve beside the JSON. Live commands take absolute paths.
 The [Building Editor](building-editor.md#worldlight) resolves its selected
 catalogue era, applies the size and era limits and sends the current fixtures
 with `buildingId` set to `building` on all editing tabs. An empty outer
-`lights` array prevents double lighting from the saved file. Only older
-shape-based lamp definitions use the viewer's direct INI reader. Catalogue
-fixtures use the resolved fixture list, including edits still in memory.
+`lights` array prevents double lighting from the saved file.
+
+When opening a generic model or an XML scene directly, the viewer reads
+`building.ini` beside the model or render configuration. It resolves
+`$FIXTURE` from the installed version 2 catalogue and reads the strength
+limits from `config/worldlight/settings.ini`. An XML `building` can set
+`era="old"`, `"mid"`, `"late"` or `"default"` for its fixtures. A building
+with several meshes gets one set of lights. As in worldLight, only the first
+emitter shines on a building. The INI form `$BLINK 2 0.5 1` uses seconds
+for the cycle, duration and delay. The corresponding JSON fields are
+`blinkPeriod: 2`, `blinkOn: 0.25` and `blinkPhase: 0.5`.
 
 ```json
 {
@@ -147,7 +155,7 @@ to that building. Standalone fixtures use world metres and can set
 `mirrored: true` to reflect local Z. Attached fixtures inherit the building
 transform. A missing building hides its fixtures until it returns.
 
-Declare parents before children. Each building can carry up to 64 fixtures,
+Declare parents before children. Each building can carry up to 256 lamps including 64 modeled fixtures,
 each with up to 64 nodes. The scene limit is 4096 nodes. A part can
 override the fixture's model and material. Use an exact drawable node name
 or omit `node` for the entire mesh. Keep those two uses of a mesh separate.
@@ -164,6 +172,69 @@ A lamp without a binding uses fixture coordinates and skips no blocker.
 A missing binding suppresses the lamp and increments `worldLights.missingBindings`.
 Use `shadow: true` on a part to also cast a sun shadow.
 [Point, spot and rectangular beam fields](../NativeViewer/README.md#world-lights)
+
+### Mounts and moving heads
+
+Use `hostId` on a fixture for an XML building, road, rail, footpath, planted
+tree or viewer model instance. On a segment, `hostStation` is the distance
+in metres along the centreline from its start, defaulting to halfway.
+Local +Z follows the curve, +X points right and +Y points out of the surface.
+Elevated tracks use the deck height and slope. On a tree, local zero is the
+trunk base. For a tree planted by a grove use its grove ID and one-based
+index, for example `pines:1`. The following fixture puts a light 2 m to the right of a track
+and 4 m up, 20 m along it. Replace `track` with the segment ID.
+
+```json
+{"fixtures":[{"id":"platform","hostId":"track","hostStation":20,
+  "position":{"x":2,"y":4,"z":0},"parts":[],
+  "lights":[{"shape":"point","bulb":true,"mode":"always","strength":20,
+    "colorSrgb":{"r":250,"g":190,"b":85},"position":{"x":0,"y":0,"z":0}}]}]}
+```
+
+Attach a child with `parentFixture` and optionally `parentPart` on a later
+fixture. The child follows the named parent node. A lamp's `part` specifies
+which node carries it. Set `attachedBlocks: true` for the housing to cast
+its own shadow, or `ignorePart` to skip a different node of the same fixture.
+An empty `ignorePart` restores the default.
+
+On a part, `spinRpm` runs from −600 to 600. The default axis is local +Y,
+the default pivot is the part pivot and the initial angle is zero. Override
+them with `spinAxis` and `spinPivot` XYZ objects and `spinPhase` in degrees.
+Use `axisVector` for a single fixed turn about an arbitrary axis.
+Rotation and blinking share the playback clock, including pauses and seeks.
+For example, send `{"command":"setFixtureTurn","fixture":"tower","part":"rotate","spinRpm":6}`.
+
+### Bulbs and cables
+
+Use `bulb: true` on a point light with strength up to 50. Bulbs skip shadow
+pictures and terrain tests. A lit bulb has a visible coloured spot. An
+optional `glowRadius` from 0 to 0.5 m lights nearby surfaces with an extra
+glow. Bare building bulbs use `$FIXTURE NONE` and zero extra glow.
+
+```json
+{"lights":[
+  {"shape":"point","bulb":true,"mode":"always","strength":10,"wire":7,
+   "position":{"x":-2,"y":14,"z":0},"colorSrgb":{"r":255,"g":130,"b":40},
+   "wireThickness":0.02,"wireColor":{"r":55,"g":45,"b":35}},
+  {"shape":"point","bulb":true,"mode":"always","strength":10,"wire":7,
+   "position":{"x":2,"y":14,"z":0},"colorSrgb":{"r":255,"g":180,"b":75}}
+]}
+```
+
+The same positive `wire` number connects lamps in input order, first the
+free lights and then the fixtures. Even an off lamp anchors the cable.
+Each span uses its starting lamp's `wireColor` in sRGB bytes and
+`wireThickness` in metres (0.002 to 0.1, default 0.01). Zero removes a
+lamp from a string.
+
+In `worldLights`, `buildingFixtures` and `skippedFixtures` report saved
+placements and skips during catalogue resolution. The scene limit is
+4,096 created lamps, including lights supplied directly. `bulbEffects` lists the
+loaded Core shaders with bulb support. `publishedBulbs` is included in
+`published`. The separate bulb grid holds up to 4,096 bulbs and 128 per
+4 m cell. Check `bulbOverflowCells` and `bulbTableTruncated` for overflow.
+
+### Live lighting commands
 
 ```jsonl
 {"id":1,"command":"setFixtureTurn","fixture":"tower","part":"rotate","turn":{"yaw":35}}

@@ -25,7 +25,7 @@ internal sealed partial class WorldLightBeamOverlay
 
     WorldLightObstacles? obstacles;
     float cut;
-    readonly Dictionary<int, Outline> outlines = [];
+    readonly Dictionary<(int Lamp, int Emitter), Outline> outlines = [];
 
     internal void SetObstacles(WorldLightObstacles? next, float height)
     {
@@ -39,11 +39,11 @@ internal sealed partial class WorldLightBeamOverlay
         Matrix4x4 projection, Size size, Color tint)
     {
         if (beam.Lamp.NoShadows || obstacles == null || Load(shape) is not { } model) return false;
-        if (!outlines.TryGetValue(beam.Index, out var outline) || outline.Transform != transform || outline.Shape != shape)
+        if (!outlines.TryGetValue(beam.Key, out var outline) || outline.Transform != transform || outline.Shape != shape)
         {
             outline = new Outline(shape, transform);
             TraceRim(outline, model, obstacles, cut, beam.Shape == WorldLightShape.Spot);
-            outlines[beam.Index] = outline;
+            outlines[beam.Key] = outline;
         }
         if (outline.Rim.Count == 0) return false;
         if (outline.Sides == null || outline.Projection != projection || outline.Viewport != size)

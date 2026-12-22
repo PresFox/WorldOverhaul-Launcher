@@ -273,7 +273,9 @@ internal sealed partial class WorldLightPanel
                 {
                     (position, rotation, supported) = ground;
                     hasPose = true;
-                    error = supported ? "" : "The ground is uneven or wet under part of the base.";
+                    error = supported ? "" : slide.Fixture.Surface == WorldLightSurface.Ground ?
+                        "A free-standing lamp needs dry land or a level yard at ground height." :
+                        "The ground is uneven or wet under part of the base.";
                 }
             }
             catch (OperationCanceledException) { return; }
@@ -394,17 +396,17 @@ internal sealed partial class WorldLightPanel
         if (_catalogue.Error != null) yield break;
         int remaining = WorldLightPreview.FarLightSlots;
         int count = _blocks.Count + (!committedOnly && Adding ? 1 : 0);
-        int shown = 0;
-        for (int i = 0; i < count && shown < WorldLightBlocks.MaximumLamps; i++)
+        var included = new WorldLightBlocks.PlacementList();
+        for (int i = 0; i < count; i++)
         {
             var lamp = committedOnly
                 ? (_blocks[i] is { CanEdit: true, HasRequiredFields: true } block ? block.Lamp : null)
                 : Displayed(i);
             if (lamp == null || _catalogue.Find(lamp.Fixture) is not { } fixture ||
                 fixture.GetVariant(Era) is not { Emitter: not null } variant) continue;
+            if (included.TryAdd(lamp, i) != null) continue;
             if (lamp.FarLight && remaining-- <= 0)
                 lamp = _catalogue.Settings.WithFarLight(lamp, fixture.Size, Placed, false);
-            shown++;
             yield return (i, lamp, variant);
         }
     }
@@ -433,8 +435,7 @@ internal sealed partial class WorldLightPanel
                 lamp = lamp with { Turn = new(yaw, lamp.Turn.Y) };
             }
             if (_showBeams.IsChecked != true || !(_selected.Contains(i) || groups.Contains(lamp.Group))) continue;
-            if (WorldLightBeam.Create(i, lamp, _catalogue, Era, Placed) is not { } beam) continue;
-            beams.Add(beam);
+            beams.AddRange(WorldLightBeam.CreateAll(i, lamp, _catalogue, Era, Placed));
             if ((i == _blocks.Count || !_blocks[i].HasColor) && lamp.Color == WorldLightColor.White) uncolored.Add(i);
         }
         _beams.Show(beams, uncolored, Writable && _placementIndex == null && joints == null, turns != null);

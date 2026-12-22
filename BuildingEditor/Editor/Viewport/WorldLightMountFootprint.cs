@@ -15,8 +15,13 @@ internal static class WorldLightMountFootprint
     internal static bool TryGet(WorldLightFixture fixture, WorldLightEra era,
         out Vector3[] hull, out Vector3 normal, out string error)
     {
-        // The catalogue attachment plane passes through the mount origin.
-        normal = fixture.Surface == WorldLightSurface.Wall ? Vector3.UnitZ : Vector3.UnitY;
+        normal = Vector3.UnitY;
+        if (fixture.Size == WorldLightSize.Bulb)
+        {
+            hull = [Vector3.Zero];
+            error = "";
+            return true;
+        }
         if (fixture.GetVariant(era) is not { Parts.Count: > 0 } variant)
         {
             hull = [];
@@ -24,17 +29,14 @@ internal static class WorldLightMountFootprint
             return false;
         }
 
-        if (!Cache.TryGetValue(variant, out var contact))
-        {
-            var axis = normal;
-            contact = Cache.GetValue(variant, model => Read(model, axis));
-        }
+        normal = variant.MountNormal;
+        var contact = Cache.GetValue(variant, Read);
         hull = contact.Hull;
         error = contact.Error;
-        return hull.Length >= 3;
+        return contact.Error.Length == 0;
     }
 
-    static Contact Read(WorldLightVariant variant, Vector3 normal)
+    static Contact Read(WorldLightVariant variant)
     {
         SceneModel model;
         try { model = NmfReader.Read(variant.ModelPath); }
@@ -43,9 +45,9 @@ internal static class WorldLightMountFootprint
             return new([], "Cannot read the fixture base. " + ex.Message);
         }
 
-        // Only the root touches the building. NmfReader suffixes each draw group
-        // of a multi-group node with #1, #2, etc. Ignore unreferenced vertices.
-        string root = variant.Parts[0].Node;
+        // A plate may be on any stationary node. NmfReader suffixes each draw
+        // group with #1, #2, etc. Ignore unreferenced vertices.
+        var normal = variant.MountNormal;
         var points = new HashSet<Vector3>();
         var parts = variant.Parts.ToDictionary(p => p.Node, _ => new HashSet<Vector3>());
         foreach (var mesh in model.Meshes)
@@ -55,12 +57,14 @@ internal static class WorldLightMountFootprint
             foreach (var index in mesh.Indices)
             {
                 var vertex = mesh.Positions[index];
-                if (!vertices.Add(vertex) || node != root) continue;
-                float depth = Vector3.Dot(vertex, normal);
+                if (!vertices.Add(vertex) || node != variant.MountingNode) continue;
+                float depth = Vector3.Dot(vertex - variant.MountPoint, normal);
                 if (MathF.Abs(depth) <= .0001f) points.Add(vertex - depth * normal);
             }
         }
 
+        // Free-standing poles have no plate. Their foot still needs a ground contact.
+        if (variant.MountingNode == null) return new([variant.MountPoint], "", parts);
         var hull = Outline(points, normal);
         return hull.Length < 3
             ? new([], "The fixture has no flat base on its mounting plane.")

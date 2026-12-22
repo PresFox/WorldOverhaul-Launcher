@@ -38,9 +38,6 @@ public static class Problems
                     problems.Add(new Problem(!block.CanEdit && i == 0 ? ProblemLevel.Error : ProblemLevel.Warning,
                         "worldlight", block.StartLine, block.Problems[i], "$WORLDLIGHT.LAMP"));
             }
-            if (blocks.Count > WorldLightBlocks.MaximumLamps)
-                problems.Add(new Problem(ProblemLevel.Warning, "worldlight", blocks[WorldLightBlocks.MaximumLamps].StartLine,
-                    $"A building has only {WorldLightBlocks.MaximumLamps} part slots for lamps and other parts.", "$WORLDLIGHT.LAMP"));
         }
 
         foreach (var directive in document.Directives)

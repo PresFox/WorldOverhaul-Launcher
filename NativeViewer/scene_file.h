@@ -64,6 +64,7 @@ struct SceneBuilding {
     std::filesystem::path config;
     ScenePlacement at;
     float elevation{};
+    std::string era{"default"};
 };
 struct SceneCrossing {
     std::string id, road, railway, set;

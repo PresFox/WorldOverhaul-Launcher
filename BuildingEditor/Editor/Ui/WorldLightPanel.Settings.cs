@@ -61,7 +61,7 @@ internal sealed partial class WorldLightPanel
         public string Label { get; set; }
         readonly TextBlock _caption = Heading("");
         readonly string _unit;
-        public Setting(WorldLightIcons icons, string key, string label, string unit, int minimum, int maximum,
+        public Setting(WorldLightIcons icons, string key, string label, string unit, double minimum, double maximum,
             Action<float> changed, bool fitCaption = false)
         {
             Label = label;
@@ -82,6 +82,21 @@ internal sealed partial class WorldLightPanel
             UpdateLabel();
         }
         public void UpdateLabel(string detail = "") => _caption.Text = $"{Label} · {Slider.Value:0.#}{_unit}{detail}";
+        public void SetSeconds(float[] times, double minimum, double maximum, double step, bool held)
+        {
+            // Different periods in one group can clamp the same gesture to
+            // different values. Keep the thumb under the pointer until release.
+            double average = times.Average();
+            if (!held)
+            {
+                Slider.Minimum = minimum;
+                Slider.Maximum = maximum;
+                Slider.TickFrequency = Slider.SmallChange = step;
+                Slider.Value = average;
+            }
+            string value = times.Max() - times.Min() > .001f ? "Mixed" : $"{average:0.###} s";
+            _caption.Text = $"{Label} · {value}";
+        }
         public void Set(double value, double maximum)
         {
             Slider.Maximum = maximum;
@@ -130,14 +145,15 @@ internal sealed partial class WorldLightPanel
     {
         _adjustingSettings = false;
         if (Pending) Commit();
+        _settings.EndBlinkDrag();
     }
 
-    void EditSettings(int[] members, Func<WorldLightLamp, WorldLightFixture, WorldLightLamp> change)
+    void EditSettings(int[] members, Func<int, WorldLightLamp, WorldLightLamp> change)
     {
         foreach (int i in members)
         {
             var lamp = Lamp(i);
-            var next = change(lamp, Fixture(i)!);
+            var next = change(i, lamp);
             if (next != lamp) _drafts[i] = next;
         }
         if (_placementIndex == null) _error.IsVisible = false;
@@ -153,12 +169,16 @@ internal sealed partial class WorldLightPanel
         readonly Border _colour = new() { Width = 36, Height = 36, CornerRadius = new CornerRadius(4) };
         readonly CheckBox _noShadows = new() { Content = "No shadows", FontSize = 12 };
         readonly CheckBox _farLight = new() { Name = "LampFarLight", Content = "Far light", FontSize = 12 };
+        readonly CheckBox _blink = new() { Name = "LampBlink", Content = "Blink", FontSize = 12 };
         readonly TextBlock _title = Heading("");
         readonly Border _heading;
         readonly WorldLightPanel _panel;
         int[] _members = [];
         readonly WorldLightSlider _hue, _saturation;
         readonly Setting _strength, _spot, _width, _height, _rpm;
+        readonly Setting _every, _litFor, _start;
+        readonly Grid _timing;
+        Dictionary<int, WorldLightBlink?>? _beforeBlinkDrag;
 
         public LampSettings(WorldLightPanel panel)
         {
@@ -218,13 +238,14 @@ internal sealed partial class WorldLightPanel
             ToolTip.SetTip(_noShadows, "Only terrain blocks this light.");
             _noShadows.IsCheckedChanged += (_, _) =>
             {
-                if (_noShadows.IsChecked is bool value) EditSelection((lamp, _) => lamp with { NoShadows = value });
+                if (_noShadows.IsChecked is bool value)
+                    EditSelection((lamp, f) => f.Size == WorldLightSize.Bulb ? lamp : lamp with { NoShadows = value });
             };
             ToolTip.SetTip(_farLight, $"Reach up to 1 km. The first {WorldLightPreview.FarLightSlots} far lights in the world use the extended range. Others shine as ordinary lights.");
             _farLight.IsCheckedChanged += (_, _) =>
             {
                 if (_panel._binding || _farLight.IsChecked is not bool enabled) return;
-                EditSelection((lamp, fixture) =>
+                EditSelection((lamp, fixture) => fixture.Size == WorldLightSize.Bulb ? lamp :
                     _panel._catalogue.Settings.WithFarLight(lamp, fixture.Size, _panel.Placed, enabled));
                 // Re-read the percentage and enabled state, including a zero cap,
                 // without applying the group's average to individual lamps.
@@ -235,7 +256,26 @@ internal sealed partial class WorldLightPanel
             Children.Add(Row("*,*", _spot, _strength));
             Children.Add(Row("*,*", _width, _height));
             Children.Add(Row("*,*", _rpm, panel._testRotation));
-            Children.Add(Row("*,*", _noShadows, _farLight));
+            ToolTip.SetTip(_blink, "Synchronise this light with the shared clock. Switch off to shine steadily.");
+            _blink.IsCheckedChanged += (_, _) =>
+            {
+                if (_blink.IsChecked is bool enabled)
+                    EditBlink(old => enabled ? old ?? new WorldLightBlink(1f) : null);
+            };
+            _every = new(icons, "BlinkEvery", "Every", " s", 0, 10, seconds =>
+                EditBlink(old => seconds < .05f ? null : old is { } b
+                    ? new WorldLightBlink(seconds, Math.Min(seconds, b.LitFor), b.Start % seconds)
+                    : new WorldLightBlink(seconds), _every), fitCaption: true);
+            _litFor = new(icons, "BlinkLitFor", "Lit for", " s", .05, 10, seconds =>
+                EditBlink(old => old is { } b ? b with { LitFor = Math.Min(seconds, b.Every) } : null, _litFor), fitCaption: true);
+            _start = new(icons, "BlinkStart", "Start", " s", 0, 10, seconds =>
+                EditBlink(old => old is { } b ? b with { Start = seconds % b.Every } : null, _start), fitCaption: true);
+            ToolTip.SetTip(_every, "Seconds between flashes on the shared clock. Zero makes the light steady.");
+            ToolTip.SetTip(_litFor, "Seconds the light stays on during each cycle.");
+            ToolTip.SetTip(_start, "Seconds after each cycle begins. Stagger matching lights to make a chase.");
+            Children.Add(Row("1.25*,*,*", _noShadows, _farLight, _blink));
+            _timing = Row("*,*,*", _every, _litFor, _start);
+            Children.Add(_timing);
         }
 
         public void UpdateRotationButton()
@@ -259,10 +299,15 @@ internal sealed partial class WorldLightPanel
             if (!IsVisible) return;
             IsEnabled = _members.All(_panel.Editable);
             ShowMode();
-            var shadows = _members.Select(i => _panel.Lamp(i).NoShadows).Distinct().ToArray();
+            var fixtures = _members.Where(i => _panel.Fixture(i)!.Size != WorldLightSize.Bulb).ToArray();
+            _noShadows.IsVisible = _farLight.IsVisible = fixtures.Length != 0;
+            Grid.SetColumn(_blink, fixtures.Length == 0 ? 0 : 2);
+            var shadows = fixtures.Select(i => _panel.Lamp(i).NoShadows).Distinct().ToArray();
             _noShadows.IsChecked = shadows.Length == 1 ? shadows[0] : null;
-            var farLights = _members.Select(i => _panel.Lamp(i).FarLight).Distinct().ToArray();
+            var farLights = fixtures.Select(i => _panel.Lamp(i).FarLight).Distinct().ToArray();
             _farLight.IsChecked = farLights.Length == 1 ? farLights[0] : null;
+            _beforeBlinkDrag = null;
+            BindBlink();
             BindStrength();
             var rotating = _members.Where(i => _panel.Fixture(i)!.Mount == WorldLightMount.PanRotate).ToArray();
             _rpm.IsVisible = rotating.Length > 0;
@@ -291,6 +336,58 @@ internal sealed partial class WorldLightPanel
             _hue.Value = (sector < 0 ? sector + 6 : sector) * 60;
             _saturation.Value = peak == 0 ? 0 : span / peak * 100;
             SetColour();
+        }
+
+        void EditBlink(Func<WorldLightBlink?, WorldLightBlink?> change, Setting? slider = null)
+        {
+            if (_panel._binding || !IsEnabled || !IsVisible || Parent == null) return;
+            // Dragging through a shorter cycle must not permanently truncate a flash
+            // or wrap its start before the user reaches the intended duration.
+            if (_panel._adjustingSettings)
+                _beforeBlinkDrag ??= _members.ToDictionary(i => i, i => _panel.Lamp(i).Blink);
+            _panel.EditSettings(_members, (i, lamp) => lamp with
+            {
+                Blink = change(_beforeBlinkDrag == null ? lamp.Blink : _beforeBlinkDrag[i])
+            });
+            BindBlink(_panel._adjustingSettings ? slider : null);
+        }
+
+        public void EndBlinkDrag()
+        {
+            if (_beforeBlinkDrag == null) return;
+            _beforeBlinkDrag = null;
+            if (_panel._selected.Count > 0) BindBlink();
+        }
+
+        void BindBlink(Setting? held = null)
+        {
+            bool binding = _panel._binding;
+            _panel._binding = true;
+            try
+            {
+                var all = _members.Select(i => _panel.Lamp(i).Blink).ToArray();
+                var active = all.OfType<WorldLightBlink>().ToArray();
+                _blink.IsChecked = active.Length == 0 ? false : active.Length == all.Length ? true : null;
+                _timing.IsVisible = active.Length != 0 || _beforeBlinkDrag != null;
+                if (!_timing.IsVisible) return;
+
+                // Match worldLight's quarter-second rhythm and 50 ms flashes.
+                // Keep longer or finer authored timings visible without changing the INI.
+                var periods = all.Select(b => b?.Every ?? 0f).ToArray();
+                double longest = periods.Max();
+                _every.SetSeconds(periods, 0, Math.Max(10, longest), longest < .25 ? .05 : .25, held == _every);
+                _litFor.IsVisible = _start.IsVisible = active.Length != 0;
+                if (active.Length == 0) return;
+
+                var durations = active.Select(b => b.LitFor).ToArray();
+                var starts = active.Select(b => b.Start).ToArray();
+                double litStep = longest <= .05f ? .01 : .05;
+                double delayStep = longest <= .25 ? .01 : .25;
+                double last = (Math.Ceiling(longest / delayStep - .00001) - 1) * delayStep;
+                _litFor.SetSeconds(durations, Math.Min(litStep, durations.Min()), longest, litStep, held == _litFor);
+                _start.SetSeconds(starts, 0, Math.Max(last, starts.Max()), delayStep, held == _start);
+            }
+            finally { _panel._binding = binding; }
         }
 
         void BindBeam(Setting control, int[] indices, bool vertical = false)
@@ -392,7 +489,7 @@ internal sealed partial class WorldLightPanel
         void EditSelection(Func<WorldLightLamp, WorldLightFixture, WorldLightLamp> change)
         {
             if (_panel._binding || !IsEnabled || !IsVisible || Parent == null) return;
-            _panel.EditSettings(_members, change);
+            _panel.EditSettings(_members, (i, lamp) => change(lamp, _panel.Fixture(i)!));
             ShowStrength();
             UpdateRotationButton();
         }

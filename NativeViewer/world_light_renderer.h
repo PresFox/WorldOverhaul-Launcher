@@ -21,11 +21,15 @@ public:
     void set_forest(void* native, SceneSeason season);
     void detach_forest(void* native);
     void replace(std::vector<WorldLight> lights, std::vector<WorldLightCaster> casters);
+    // Sample before animating fixtures. The subsequent begin() uses this exact instant for all lamps.
+    double sample_seconds(const PreviewTime& time);
     void begin(ID3D11Resource* frame, void* terrain, float camera_x, float camera_z, float darkness,
                const PreviewTime& time, bool enabled);
     void detach_terrain();
     void vehicle(bool enable);
     void end();
+    float blink_seconds() const;
+    std::span<const WorldLight> visible_bulbs() const;
     std::optional<double> next_blink_seconds() const;
     updater::Json status() const;
 private:

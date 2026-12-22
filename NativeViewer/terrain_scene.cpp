@@ -8,6 +8,9 @@
 #include "world_light_renderer.h"
 #include "world_light_source.h"
 #include "fixture_scene.h"
+#include "fixture_catalogue.h"
+#include "fixture_definition.h"
+#include "lamp_details.h"
 #include "preview_nmf_validation.h"
 #include "enhanced_visuals.h"
 #include "graphics_settings.h"
@@ -38,6 +41,7 @@
 #include <limits>
 #include <fstream>
 #include <iomanip>
+#include <iostream>
 #include <sstream>
 #include <map>
 #include <mutex>
@@ -247,6 +251,15 @@ struct TerrainScene::Impl {
     FixtureMeshes fixture_meshes;
     FixtureScene fixtures;
     FixtureFrame fixture_frame;
+    LampWires lamp_wires;
+    FixtureHostResolver resolve_host;
+    std::filesystem::path fixture_mod;
+    std::size_t supplied_fixtures{}, supplied_parts{}, skipped_fixtures{};
+    bool definitions_dirty{true};
+    std::map<std::string,FixtureAnchor> fixed_anchors;
+    std::vector<WorldLight> authored_lamps;
+    std::vector<WorldLightCaster> building_casters;
+    double last_pose_time{-1};
     bool lamps_dark{};
     FixtureMeshes prepare_fixtures(const FixtureScene& scene);
     bool lamps_dirty{true};
@@ -267,31 +280,39 @@ struct TerrainScene::Impl {
         instance.world=placed_bounds(instance.bounds,matrix);
         instance.format=mesh_api.format(instance.resource.mesh);
     }
-    std::map<std::string,FixtureAnchor> fixture_anchors(std::string_view prefix) const {
+    std::map<std::string,FixtureAnchor> fixture_anchors(std::string_view prefix,const FixtureScene& source) const {
         std::map<std::string,FixtureAnchor> anchors;
-        if(model && model_profile==ModelShaderProfile::Generic && prefix.empty()){
+        if(source.fixtures.empty())return anchors;
+        std::set<std::string> requested;
+        for(const auto& f:source.fixtures){
+            if(f.parent_fixture||f.building.empty())continue;
+            if(f.external_host&&resolve_host&&prefix.empty()){
+                FixtureAnchor anchor;
+                if(resolve_host(f,anchor)){
+                    anchors.emplace(f.anchor_key(),anchor);
+                    continue;
+                }
+            }
+            if(!f.host_station)requested.insert(f.building);
+        }
+        if(model && prefix.empty()){
             FixtureAnchor main;
             main.building[13]=preview_ground_elevation;
             anchors.emplace("@model",main);
         }
         for(const auto& instance:instances){
             const auto& p=instance.state;
-            if(p.shader_profile!=ModelShaderProfile::Generic || !p.id.starts_with(prefix))continue;
+            if((!requested.contains(p.id)&&!requested.contains(p.building_id))||!p.id.starts_with(prefix))continue;
             FixtureAnchor anchor{instance_matrix(instance),p.mirror_x};
             // The existing viewer instance matrix already contains its reflection.
             // Factor it as M * B so Core's part and lamp rules reproduce that same transform.
             if(anchor.mirrored)for(int col=0;col<4;++col)anchor.building[8+col]*=-1;
             anchors.emplace(p.id,anchor);
+            if(!p.building_id.empty())anchors.emplace(p.building_id,anchor);
         }
         return anchors;
     }
-    void update_lamps(std::string_view prefix) {
-        const bool dark=clock.darkness>0;
-        if(!lamps_dirty && prefix==lit_prefix && lamps_dark==dark)return;
-        auto frame=fixtures.place(fixtures.fixtures.empty()?std::map<std::string,FixtureAnchor>{}:fixture_anchors(prefix),dark);
-        std::vector<WorldLightCaster> casters;
-        std::map<std::filesystem::path,std::vector<WorldLight>> definitions;
-        const auto add_caster=[&](const ModelBounds& local, WorldLightCaster caster){
+    static void add_caster(std::vector<WorldLightCaster>& casters,const ModelBounds& local, WorldLightCaster caster){
             // Transform the NMF bounds with the same basis as the visible node.
             const auto& a=local.minimum;
             const auto& b=local.maximum;
@@ -301,20 +322,99 @@ struct TerrainScene::Impl {
                 caster.extent[i]=.5f*((b.x-a.x)*std::abs(m[i])+(b.y-a.y)*std::abs(m[4+i])+(b.z-a.z)*std::abs(m[8+i]));
             }
             casters.push_back(caster);
+    }
+    void collect_building_lights(std::string_view prefix,bool dark) {
+        // Model replacements invalidate saved fixtures. A live group change,
+        // blink, turn or time-of-day change keeps the current lamp settings.
+        const bool reload=definitions_dirty||prefix!=lit_prefix;
+        if(reload){
+            fixtures.fixtures.resize(supplied_fixtures);
+            fixtures.part_count=supplied_parts;
+            fixture_meshes.resize(supplied_parts);
+            skipped_fixtures=0;
+        }
+        struct Definition {
+            std::vector<WorldLight> legacy;
+            std::vector<BuildingLamp> lamps;
         };
+        std::map<std::filesystem::path,Definition> definitions;
+        std::optional<FixtureCatalogue> catalogue;
+        std::map<std::pair<std::string,std::string>,FixtureMeshes> prepared;
+        std::set<std::string> loaded;
+        struct Usage {std::size_t lamps{},models{};};
+        std::map<std::string,Usage> usage;
+        auto total=fixtures.free_lights.size();
+        for(const auto& f:fixtures.fixtures){
+            total+=f.lamps.size();
+            if(f.building.empty())continue;
+            auto& used=usage[f.building];
+            used.lamps+=f.lamps.size();
+            used.models+=!f.parts.empty();
+        }
+        const auto mount=[&](const std::string& id,const Definition& def,std::string_view era){
+            if(def.lamps.empty())return;
+            if(!catalogue)catalogue.emplace(fixture_mod);
+            auto& used=usage[id];
+            unsigned accepted=0;
+            for(const auto& lamp:def.lamps){
+                auto f=catalogue->build(lamp,era);
+                if(!f || total>=4096 || used.lamps>=256 || (!f->parts.empty()&&used.models>=64) ||
+                   fixtures.part_count+f->parts.size()>4096){
+                    ++skipped_fixtures;
+                    continue;
+                }
+                f->id=id+"/lamp_"+std::to_string(accepted+1);
+                f->building=id;
+                if(!f->parts.empty()){
+                    // Resolve the named nodes of a variant once, then reuse the
+                    // engine resources across all placements of that variant.
+                    auto [it,inserted]=prepared.try_emplace(std::pair{lamp.fixture,f->parts.front().model});
+                    if(inserted){
+                        FixtureScene one;
+                        one.fixtures.push_back(*f);
+                        for(auto& part:one.fixtures.front().parts)part.resource=one.part_count++;
+                        try{it->second=prepare_fixtures(one);}
+                        catch(const std::exception& e){std::clog<<"WorldLight fixture "<<lamp.fixture<<" skipped. "<<e.what()<<'\n';}
+                    }
+                    if(it->second.size()!=f->parts.size()){++skipped_fixtures;continue;}
+                    for(auto& part:f->parts)part.resource=fixtures.part_count++;
+                    fixture_meshes.insert(fixture_meshes.end(),it->second.begin(),it->second.end());
+                    ++used.models;
+                }
+                ++total;
+                ++used.lamps;
+                ++accepted;
+                fixtures.fixtures.push_back(std::move(*f));
+            }
+        };
+        authored_lamps.clear();
+        building_casters.clear();
         std::set<std::string> mounted;
         for(const auto& fixture:fixtures.fixtures)if(!fixture.building.empty())mounted.insert(fixture.building);
-        const auto place=[&](const std::string& id,const std::string& path, const ModelBounds& local, WorldLightCaster caster,const std::string& definition={}){
+        const auto place=[&](const std::string& id,const std::string& path,const ModelBounds& local,
+                             WorldLightCaster caster,const std::string& definition={},std::string_view era="default"){
             const auto ini=definition.empty()?std::filesystem::u8path(path).parent_path()/"building.ini":std::filesystem::u8path(definition);
             std::error_code ec;
             const bool saved=std::filesystem::is_regular_file(ini,ec);
             if(!saved && !mounted.contains(id))return; // A generic prop isn't a building.
-            if(saved && !fixtures.replace_authored && fixtures.has_power(id,dark)){
+            if(saved && !fixtures.replace_authored && loaded.insert(id).second){
                 auto [it,inserted]=definitions.try_emplace(ini);
-                if(inserted)it->second=read_building_lights(ini);
-                append_placed_lights(frame.lights,it->second,caster.matrix);
+                if(inserted){
+                    bool has_fixtures=false;
+                    it->second.legacy=read_building_lights(ini,&has_fixtures);
+                    if(reload&&has_fixtures)it->second.lamps=read_fixture_definitions(ini);
+                }
+                if(reload)mount(id,it->second,era);
+                if(fixtures.has_power(id,dark)&&!it->second.legacy.empty()){
+                    auto& used=usage[id];
+                    const auto count=std::min({it->second.legacy.size(),4096-std::min<std::size_t>(total,4096),
+                                               256-std::min<std::size_t>(used.lamps,256)});
+                    append_placed_lights(authored_lamps,std::span(it->second.legacy).first(count),caster.matrix);
+                    total+=count;
+                    used.lamps+=count;
+                }
             }
-            add_caster(local,caster);
+            add_caster(building_casters,local,caster);
         };
         if(model && model_profile==ModelShaderProfile::Generic && prefix.empty())
             place("@model",model_file,*bounds,{model,model_material,{1,0,0,0,0,1,0,0,0,0,1,0,0,preview_ground_elevation,0,1}});
@@ -322,17 +422,35 @@ struct TerrainScene::Impl {
             const auto& p=instance.state;
             if(p.shader_profile!=ModelShaderProfile::Generic || !p.id.starts_with(prefix))continue;
             const auto material=instance.seasonal_materials[static_cast<std::size_t>(season)];
-            place(p.id,instance.resource.model,instance.bounds,{instance.resource.mesh,material?material:instance.resource.base_material,
-                instance_matrix(instance),p.mirror_x&&!instance.resource.mirror_baked,p.mesh_part},p.building_definition);
+            place(p.building_id.empty()?p.id:p.building_id,instance.resource.model,instance.bounds,
+                {instance.resource.mesh,material?material:instance.resource.base_material,
+                instance_matrix(instance),p.mirror_x&&!instance.resource.mirror_baked,p.mesh_part},p.building_definition,p.fixture_era);
         }
+        definitions_dirty=false;
+    }
+    void update_lamps(std::string_view prefix) {
+        const bool dark=clock.darkness>0;
+        const bool refresh=lamps_dirty||prefix!=lit_prefix||lamps_dark!=dark;
+        const double seconds=host->world_lights().sample_seconds(preview_time);
+        if(!refresh&&!fixtures.has_spin())return;
+        if(!refresh&&seconds==last_pose_time)return;
+        if(refresh){
+            collect_building_lights(prefix,dark);
+            fixed_anchors=fixture_anchors(prefix,fixtures);
+        }
+        auto frame=fixtures.place(fixed_anchors,dark,seconds);
+        if(!frame.wire_lamps.empty())prepare_profile(ModelShaderProfile::Vehicle);
+        frame.lights.insert(frame.lights.end(),authored_lamps.begin(),authored_lamps.end());
+        auto casters=building_casters;
         for(const auto& draw:frame.draws){
             const auto& part=fixture_meshes.at(draw.resource)[draw.mirrored];
             WorldLightCaster caster{part.resource.mesh,part.resource.base_material,draw.matrix,false,part.node};
             caster.fixture_part=draw.resource+1;
-            add_caster(part.bounds,caster);
+            add_caster(casters,part.bounds,caster);
         }
         host->world_lights().replace(std::move(frame.lights),std::move(casters));
         fixture_frame=std::move(frame);
+        last_pose_time=seconds;
         lamps_dark=dark;
         lit_prefix=prefix;
         lamps_dirty=false;
@@ -630,12 +748,12 @@ struct TerrainScene::Impl {
             auto parameter=virtual_call<const char*(*)(void*,const char*)>(effect,0x50)(effect,"EMISSIVE_Window");
             fn<void(*)(void*,const char*,const float*)>("?ShaderSetVector@C3D_MIDDLEPOINT@@QEAAXPEBDPEBVC3DVECTOR4@@@Z")(host->middlepoint(),parameter,emission.data());
         }
-        // The vehicle reflection pass shares BumpEnviro with the main pass.
-        // Keep this receiver off outside the actual vehicle draw.
-        struct VehicleLightScope {
+        // Core shares default_perpixel2 across vehicles, bridges and poles.
+        // Reflections and the shadow depth passes must leave it disarmed.
+        struct SharedLightScope {
             WorldLightRenderer* lights;
-            ~VehicleLightScope(){if(lights)lights->vehicle(false);}
-        } scope{vehicle&&!caster&&!reflection?&host->world_lights():nullptr};
+            ~SharedLightScope(){if(lights)lights->vehicle(false);}
+        } scope{effect==infrastructure_shader&&!caster&&!reflection?&host->world_lights():nullptr};
         if(scope.lights)scope.lights->vehicle(true);
         const auto passes=virtual_call<unsigned(*)(void*)>(effect,0x30)(effect);
         for(unsigned p=0;p<passes;p++){
@@ -698,6 +816,10 @@ struct TerrainScene::Impl {
                 draw_mesh(part.resource.mesh,placed,ModelShaderProfile::Vehicle,caster,false,reflection,part.node);
             }
         }
+        if(!caster&&selected(ModelShaderProfile::Vehicle)&&!fixture_frame.wire_lamps.empty())
+            lamp_wires.draw(*host,fixture_frame.wire_lamps,position,
+                reflection?reflected_camera:static_cast<void*>(camera),
+                [&](void* mesh,void* placed){draw_mesh(mesh,placed,ModelShaderProfile::Vehicle,false,false,reflection);});
         if(motion&&selected(ModelShaderProfile::Vehicle)&&instance_prefix.empty()&&!footpath_icon){
             Storage<0xc0> placed;
             fn<Ctor>("??0C3D_NODE@@QEAA@XZ")(placed);
@@ -1891,7 +2013,7 @@ void TerrainScene::load_model(const std::string& model_path,const std::string& m
     const auto resource=s.load_resource(model_path,material_path,profile==ModelShaderProfile::Vehicle);
     clear_running_gear();
     s.model=resource.mesh;s.bounds=resource.bounds;s.model_file=resource.model;s.material_file=resource.material;s.model_profile=profile;
-    s.model_material=resource.base_material;s.lamps_dirty=true;
+    s.model_material=resource.base_material;s.definitions_dirty=s.lamps_dirty=true;
 }
 ModelShaderProfile TerrainScene::model_shader_profile()const noexcept{
     return impl_->motion&&impl_->motion->in_place()?ModelShaderProfile::Vehicle:impl_->model_profile;
@@ -1918,7 +2040,7 @@ ModelBounds TerrainScene::place_material_preview_model(const std::filesystem::pa
     const ModelBounds world{add(bounds.minimum,position),add(bounds.maximum,position)};
     s.prepare_instance(instance);
     s.instances.assign(1,instance);
-    s.lamps_dirty=true;
+    s.definitions_dirty=s.lamps_dirty=true;
     return world;
 }
 TerrainScene::Impl::ModelResource TerrainScene::Impl::cached_resource(const std::string& model_path,const std::string& material_path,bool mirror){
@@ -1987,7 +2109,7 @@ void TerrainScene::replace_model_instances(const std::vector<ModelInstanceState>
         }
     }
     s.instances.swap(candidate);
-    s.lamps_dirty=true;
+    s.definitions_dirty=s.lamps_dirty=true;
 }
 TerrainScene::Impl::FixtureMeshes TerrainScene::Impl::prepare_fixtures(const FixtureScene& scene){
     FixtureMeshes resources(scene.part_count);
@@ -2030,24 +2152,35 @@ TerrainScene::Impl::FixtureMeshes TerrainScene::Impl::prepare_fixtures(const Fix
             }
         };
         load(false);
-        if(f.mirrored||!f.building.empty())load(true);
+        if(f.mirrored||f.parent_fixture||!f.building.empty())load(true);
     }
     return resources;
 }
+void TerrainScene::set_fixture_hosts(const std::filesystem::path& mod,FixtureHostResolver resolve){
+    impl_->fixture_mod=mod;
+    impl_->definitions_dirty=true;
+    impl_->resolve_host=std::move(resolve);
+    fixture_hosts_changed();
+}
+void TerrainScene::fixture_hosts_changed(){impl_->lamps_dirty=true;}
 void TerrainScene::replace_world_lights(FixtureScene scene){
     auto& s=*impl_;
     auto meshes=s.prepare_fixtures(scene);
     // Validate the complete candidate before releasing the current scene.
-    (void)scene.place(s.fixture_anchors({}),s.clock.darkness>0);
+    (void)scene.place(s.fixture_anchors({},scene),s.clock.darkness>0);
+    s.supplied_fixtures=scene.fixtures.size();
+    s.supplied_parts=scene.part_count;
+    s.definitions_dirty=true;
     s.fixtures=std::move(scene);
     s.fixture_meshes=std::move(meshes);
     s.lamps_dirty=true;
 }
 std::size_t TerrainScene::edit_world_lights(const updater::Json& request){
     auto& s=*impl_;
+    if(s.definitions_dirty)s.update_lamps({});
     auto candidate=s.fixtures;
     const auto changed=candidate.edit(request);
-    (void)candidate.place(s.fixture_anchors({}),s.clock.darkness>0);
+    (void)candidate.place(s.fixture_anchors({},candidate),s.clock.darkness>0);
     s.fixtures=std::move(candidate);
     s.lamps_dirty=true;
     return changed;
@@ -2057,6 +2190,8 @@ updater::Json TerrainScene::world_light_status()const{
     if(s.lamps_dirty||s.lamps_dark!=(s.clock.darkness>0))s.update_lamps({});
     auto state=s.host->world_lights().status();
     state.set("missingBindings",updater::Json::Integer(s.fixture_frame.missing_bindings));
+    state.set("buildingFixtures",updater::Json::Integer(s.fixtures.fixtures.size()-s.supplied_fixtures));
+    state.set("skippedFixtures",updater::Json::Integer(s.skipped_fixtures));
     state.set("powered",updater::Json::Bool(s.fixtures.powered));
     return state;
 }
@@ -2070,7 +2205,7 @@ void TerrainScene::set_flat_ground(bool enabled){
     // disabling this legacy flag must not erase a selected river or coastline.
     if(enabled)set_terrain_preset(TerrainPreset::Flat);
 }
-void TerrainScene::clear_model_instances(){impl_->instances.clear();impl_->lamps_dirty=true;}
+void TerrainScene::clear_model_instances(){impl_->instances.clear();impl_->definitions_dirty=impl_->lamps_dirty=true;}
 void TerrainScene::set_season(SceneSeason season){
     if(season!=SceneSeason::Grow&&season!=SceneSeason::Harvest&&season!=SceneSeason::Winter)
         throw std::invalid_argument("Invalid scene season");
@@ -2112,7 +2247,7 @@ std::optional<SceneVector> TerrainScene::model_instance_forward(std::string_view
     if(instance==impl_->instances.end())return std::nullopt;
     return rotate({0,0,1},instance->state.rotation);
 }
-void TerrainScene::clear_model(){clear_running_gear();impl_->model=nullptr;impl_->model_material=nullptr;impl_->lamps_dirty=true;impl_->bounds.reset();impl_->model_file.clear();impl_->material_file.clear();impl_->model_profile=ModelShaderProfile::Generic;}
+void TerrainScene::clear_model(){clear_running_gear();impl_->model=nullptr;impl_->model_material=nullptr;impl_->definitions_dirty=impl_->lamps_dirty=true;impl_->bounds.reset();impl_->model_file.clear();impl_->material_file.clear();impl_->model_profile=ModelShaderProfile::Generic;}
 std::optional<ModelBounds> TerrainScene::model_bounds()const{
     if(impl_->motion&&impl_->motion->in_place())return impl_->motion->bounds();
     auto bounds=impl_->bounds;
@@ -2265,6 +2400,8 @@ void TerrainScene::shutdown() noexcept {
     for(auto& instance:s.instances)instance.resource.mesh=nullptr;
     s.motion_models.clear();
     s.fixture_meshes.clear();s.fixture_frame={};
+    s.lamp_wires={};
+    s.fixed_anchors.clear();s.building_casters.clear();s.authored_lamps.clear();
     s.instance_resources.clear();
     s.transient_resources.clear();
     s.border={};s.border_stripe={};s.border_emblem={};

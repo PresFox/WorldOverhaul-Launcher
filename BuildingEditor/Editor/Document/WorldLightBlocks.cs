@@ -14,12 +14,16 @@ public readonly record struct WorldLightColor(byte R, byte G, byte B)
 /// <summary>One full angle for a spot, or horizontal and vertical full angles for a flood.</summary>
 public readonly record struct WorldLightAngle(float Horizontal, float? Vertical = null);
 
-/// <summary>Period in seconds, with on-time and starting phase in fractions of a cycle.</summary>
-public readonly record struct WorldLightBlink(float Period, float On = 0.5f, float Phase = 0f);
+/// <summary>All three values in a building.ini blink line are seconds on the shared lamp clock.</summary>
+public readonly record struct WorldLightBlink(float Every, float LitFor, float Start = 0f)
+{
+    public WorldLightBlink(float every) : this(every, every / 2f, 0f) { }
+}
 
 /// <summary>Authored lamp values and the defaults used when optional tokens are absent.</summary>
 public sealed record WorldLightLamp(string Fixture, Vector3 Position, float Strength)
 {
+    public bool IsBulb => string.Equals(Fixture, "NONE", StringComparison.OrdinalIgnoreCase);
     public Vector3 Rotation { get; init; }
     public Vector2 Turn { get; init; }
     public WorldLightColor Color { get; init; } = WorldLightColor.White;
@@ -62,7 +66,8 @@ public sealed class WorldLightBlock
 /// <summary>Reads and edits WorldLight's authored blocks without re-rendering the rest of the INI.</summary>
 public static class WorldLightBlocks
 {
-    public const int MaximumLamps = 64;
+    public const int MaximumLamps = 256;
+    public const int MaximumPartLamps = 64;
     public const float MaximumStrength = WorldLightSettings.MaximumAuthoredStrength;
 
     const string Open = "$WORLDLIGHT.LAMP";
@@ -104,8 +109,6 @@ public static class WorldLightBlocks
         var (blocks, at, insideOtherBlock) = Scan(document);
         if (blocks.Any(block => !block.CanEdit) || insideOtherBlock)
             throw new InvalidOperationException("Repair the malformed component block in the Text tab before adding a lamp.");
-        if (blocks.Count >= MaximumLamps)
-            throw new InvalidOperationException($"A building can have at most {MaximumLamps} WorldLight lamps.");
         RequireUniquePlacement(blocks, lamp);
 
         var lines = new List<string> { Open };
@@ -156,6 +159,7 @@ public static class WorldLightBlocks
                 occupied.TryAdd(PlacementKey.From(other.Lamp), other.StartLine);
 
         var edits = new Dictionary<int, IReadOnlyList<string>>();
+        int extraParts = 0;
         foreach (var (index, lamp) in changes)
         {
             var block = Selected(blocks, index);
@@ -166,8 +170,11 @@ public static class WorldLightBlocks
             var placement = PlacementKey.From(lamp);
             if (!occupied.TryAdd(placement, block.StartLine))
                 throw new InvalidOperationException(DuplicatePlacement(occupied[placement]));
+            if (lamp.IsBulb != block.Lamp.IsBulb) extraParts += lamp.IsBulb ? -1 : 1;
             CollectEdits(document, block, end, lamp, edits);
         }
+        if (extraParts > 0 && blocks.Count(b => !b.Lamp.IsBulb) + extraParts > MaximumPartLamps)
+            throw new InvalidOperationException(PartLimit);
         return Apply(document, edits);
     }
 
@@ -219,10 +226,14 @@ public static class WorldLightBlocks
             string? after = Render(field, lamp);
             fields.TryGetValue(field, out var matches);
             // A missing or invalid required field can have the same value as the UI's default.
-            bool repair = Required(field) && (matches == null || !TryReadField(field,
+            bool repair = !block.HasRequiredFields && Required(field) && (matches == null || !TryReadField(field,
                 Parts(document.Text.Lines[matches[0]].Text).Operands, block.Lamp, out _));
             bool ungroup = onlyField == Group && after == null && matches != null;
-            if (before == after && !repair && !ungroup) continue;
+            // A former bulb may have raw controls WorldLight ignored. Do not silently
+            // reactivate those lines or its unclamped strength on a replacement model.
+            bool replaceBulb = block.Lamp.IsBulb && !lamp.IsBulb && matches != null &&
+                field is Strength or Turn or Rotate or Angle or FarLight;
+            if (before == after && !repair && !ungroup && !replaceBulb) continue;
 
             if (after == null)
             {
@@ -281,7 +292,7 @@ public static class WorldLightBlocks
         var otherEnds = tokens.Where(token => IsComponent(token) && token.EndsWith(EndSuffix, StringComparison.OrdinalIgnoreCase))
             .ToHashSet(IgnoreCase);
         var blocks = new List<WorldLightBlock>();
-        var placements = new Dictionary<PlacementKey, int>();
+        var placements = new PlacementList();
         string? otherEnd = null;
         int start = -1;
         bool brokenLampStillOpen = false;
@@ -330,7 +341,8 @@ public static class WorldLightBlocks
     static bool IsBoundary(BuildingDocument document, string text, string token, HashSet<string> otherEnds, string? otherEnd) =>
         IgnoreCase.Equals(token, Open) || IsEnd(text) || IsOtherOpen(token, otherEnds) || otherEnds.Contains(token) ||
         IgnoreCase.Equals(token, otherEnd) ||
-        (!Fields.Contains(token, IgnoreCase) && (document.Schema.Token(token)?.Recognized == true || BuildingSchema.IsTypeToken(token)));
+        (!Fields.Contains(token, IgnoreCase) && !IgnoreCase.Equals(token, "$SIZE") &&
+            (document.Schema.Token(token)?.Recognized == true || BuildingSchema.IsTypeToken(token)));
 
     static bool IsEnd(string text) => IgnoreCase.Equals(text.Trim(), "end");
 
@@ -341,7 +353,7 @@ public static class WorldLightBlocks
     static bool IsComponent(string token) => token.StartsWith('$') && token.Contains('.');
 
     static WorldLightBlock ReadBlock(BuildingDocument document, int start, int until, int? end, string? structureProblem,
-        Dictionary<PlacementKey, int> placements)
+        PlacementList placements)
     {
         var lamp = new WorldLightLamp("", Vector3.Zero, 0);
         var problems = new List<string>();
@@ -376,15 +388,24 @@ public static class WorldLightBlocks
         }
         // The first $FARLIGHT may follow $STRENGTH. A malformed first flag still counts as seen.
         if (strength is { } row) ReadField(row.Line, Strength, row.Operands);
+        if (lamp.IsBulb)
+        {
+            // WorldLight checks the authored strength first, then ignores fixture-only controls.
+            if (lamp.FarLight) problems.Add($"Line {start + 1}: A bulb cannot be a far light. WorldLight ignores {FarLight}.");
+            if (lamp.Turn != Vector2.Zero) problems.Add($"Line {start + 1}: A bulb cannot turn. WorldLight ignores {Turn}.");
+            if (lamp.TurnsPerMinute != 0) problems.Add($"Line {start + 1}: A bulb cannot rotate. WorldLight ignores {Rotate}.");
+            if (lamp.Angle != null) problems.Add($"Line {start + 1}: A bulb shines in all directions. WorldLight ignores {Angle}.");
+            lamp = lamp with
+            {
+                Fixture = "NONE", FarLight = false, Turn = Vector2.Zero, TurnsPerMinute = 0, Angle = null,
+                Strength = Math.Min(lamp.Strength, WorldLightSettings.MaximumBulbStrength),
+            };
+        }
         string[] missing = Fields.Where(field => Required(field) && !valid.Contains(field)).ToArray();
         foreach (string field in missing)
             problems.Add($"Line {start + 1}: The lamp needs a valid {field}.");
-        if (structureProblem == null && missing.Length == 0)
-        {
-            var placement = PlacementKey.From(lamp);
-            if (placements.TryGetValue(placement, out int first)) problems.Add($"Line {start + 1}: {DuplicatePlacement(first)}");
-            else placements.Add(placement, start);
-        }
+        if (structureProblem == null && missing.Length == 0 && placements.TryAdd(lamp, start) is { } problem)
+            problems.Add($"Line {start + 1}: {problem}");
         return new WorldLightBlock(document, start, end, lamp, problems.AsReadOnly(), structureProblem == null,
             missing.Length == 0, valid.Contains(Color));
     }
@@ -471,6 +492,8 @@ public static class WorldLightBlocks
     {
         ArgumentNullException.ThrowIfNull(lamp);
         if (!IsName(lamp.Fixture)) throw new ArgumentException("Choose a fixture ID of up to 63 letters, digits or underscores.", nameof(lamp));
+        if (lamp.IsBulb && (lamp.FarLight || lamp.Turn != Vector2.Zero || lamp.TurnsPerMinute != 0 || lamp.Angle != null))
+            throw new ArgumentException("A bulb cannot use far light, aiming, rotation speed or beam angles.", nameof(lamp));
         if (!float.IsFinite(lamp.Strength) || lamp.Strength < 0 || lamp.Strength > StrengthLimit(lamp))
             throw new ArgumentException($"Strength must be between 0 and {StrengthLimit(lamp)}.", nameof(lamp));
         if (!Finite(lamp.Position) || !Finite(lamp.Rotation) || !float.IsFinite(lamp.Turn.X) || !float.IsFinite(lamp.Turn.Y))
@@ -481,7 +504,7 @@ public static class WorldLightBlocks
         if (!ValidSpeed(lamp.TurnsPerMinute))
             throw new ArgumentException("Rotation speed must be between -120 and 120 turns per minute.", nameof(lamp));
         if (lamp.Blink is { } blink && !ValidBlink(blink))
-            throw new ArgumentException("Blink period must be 0.05 to 3600 seconds, on-time above 0 and up to 1, and phase from 0 to less than 1.", nameof(lamp));
+            throw new ArgumentException("Every must be 0.05 to 3600 seconds. Lit for must be positive and at most one cycle. Start must be zero or more and less than one cycle.", nameof(lamp));
         ValidateGroup(lamp.Group);
     }
 
@@ -495,14 +518,14 @@ public static class WorldLightBlocks
         name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
     static bool ValidAngle(float number) => number is > 0 and < 180;
     static bool ValidSpeed(float number) => number is >= -120 and <= 120;
-    static bool ValidBlink(WorldLightBlink blink) => blink.Period is >= 0.05f and <= 3600 &&
-        blink.On is > 0 and <= 1 && blink.Phase is >= 0 and < 1;
+    static bool ValidBlink(WorldLightBlink blink) => blink.Every is >= 0.05f and <= 3600 &&
+        blink.LitFor > 0 && blink.LitFor <= blink.Every && blink.Start >= 0 && blink.Start < blink.Every;
     static bool Finite(Vector3 vector) => float.IsFinite(vector.X) && float.IsFinite(vector.Y) && float.IsFinite(vector.Z);
     static string Numbers(params float[] values) => string.Join(" ", values.Select(value => value == 0 ? "0" : value.ToString("R", Invariant)));
 
     // WorldLight hashes the canonical catalogue ID and the six coordinates in fixed notation
     // with three decimal places. Positive and negative zero get the same tag.
-    readonly record struct PlacementKey(string Fixture, string Position, string Rotation)
+    internal readonly record struct PlacementKey(string Fixture, string Position, string Rotation)
     {
         public static PlacementKey From(WorldLightLamp lamp) => new(lamp.Fixture.ToUpperInvariant(), VectorKey(lamp.Position), VectorKey(lamp.Rotation));
 
@@ -516,6 +539,27 @@ public static class WorldLightBlocks
     }
 
     static string DuplicatePlacement(int first) => $"This fixture already has the same position and rotation on line {first + 1}.";
+    static readonly string LampLimit = $"A building can have at most {MaximumLamps} WorldLight lamps.";
+    static readonly string PartLimit = $"Only {MaximumPartLamps} lights can have fixtures on one building. Bulbs use no building parts.";
+
+    // Both the document and the live preview admit lamps in file order. A dropped
+    // duplicate or over-budget fixture must not consume a slot for a later bulb.
+    internal sealed class PlacementList
+    {
+        readonly Dictionary<PlacementKey, int> _placements = [];
+        int _parts;
+
+        internal string? TryAdd(WorldLightLamp lamp, int line)
+        {
+            var placement = PlacementKey.From(lamp);
+            if (_placements.TryGetValue(placement, out int first)) return DuplicatePlacement(first);
+            if (_placements.Count >= MaximumLamps) return LampLimit;
+            if (!lamp.IsBulb && _parts >= MaximumPartLamps) return PartLimit;
+            _placements.Add(placement, line);
+            if (!lamp.IsBulb) _parts++;
+            return null;
+        }
+    }
 
     static void RequireUniquePlacement(IReadOnlyList<WorldLightBlock> blocks, WorldLightLamp lamp, int? current = null)
     {
@@ -524,6 +568,9 @@ public static class WorldLightBlocks
 
     internal static string? PlacementConflict(IReadOnlyList<WorldLightBlock> blocks, WorldLightLamp lamp, int? current)
     {
+        if (current == null && blocks.Count >= MaximumLamps) return LampLimit;
+        if (!lamp.IsBulb && (current == null || blocks.Any(b => b.StartLine == current && b.Lamp.IsBulb)) &&
+            blocks.Count(b => !b.Lamp.IsBulb) >= MaximumPartLamps) return PartLimit;
         var placement = PlacementKey.From(lamp);
         var duplicate = blocks.FirstOrDefault(block => block.StartLine != current && block.CanEdit &&
             block.HasRequiredFields && IgnoreCase.Equals(block.Lamp.Fixture, lamp.Fixture) &&
@@ -537,9 +584,9 @@ public static class WorldLightBlocks
 
     static string? Render(string field, WorldLightLamp lamp) => field switch
     {
-        Fixture => lamp.Fixture,
+        Fixture => lamp.IsBulb ? "NONE" : lamp.Fixture,
         Position => Numbers(lamp.Position.X, lamp.Position.Y, lamp.Position.Z),
-        Strength => Numbers(lamp.Strength),
+        Strength => Numbers(lamp.IsBulb ? Math.Min(lamp.Strength, WorldLightSettings.MaximumBulbStrength) : lamp.Strength),
         Rotation when lamp.Rotation != Vector3.Zero => Numbers(lamp.Rotation.X, lamp.Rotation.Y, lamp.Rotation.Z),
         Turn when lamp.Turn != Vector2.Zero => Numbers(lamp.Turn.X, lamp.Turn.Y),
         Color when lamp.Color != WorldLightColor.White => FormattableString.Invariant($"{lamp.Color.R} {lamp.Color.G} {lamp.Color.B}"),
@@ -549,8 +596,8 @@ public static class WorldLightBlocks
         Rotate when lamp.TurnsPerMinute != 0 => Numbers(lamp.TurnsPerMinute),
         NoShadows when lamp.NoShadows => "",
         FarLight when lamp.FarLight => "",
-        Blink when lamp.Blink is { } blink => blink.Phase != 0 ? Numbers(blink.Period, blink.On, blink.Phase) :
-            blink.On != 0.5f ? Numbers(blink.Period, blink.On) : Numbers(blink.Period),
+        Blink when lamp.Blink is { } blink => blink.Start != 0 ? Numbers(blink.Every, blink.LitFor, blink.Start) :
+            blink.LitFor != blink.Every / 2f ? Numbers(blink.Every, blink.LitFor) : Numbers(blink.Every),
         _ => null
     };
 

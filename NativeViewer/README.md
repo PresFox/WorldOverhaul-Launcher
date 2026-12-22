@@ -376,12 +376,13 @@ can still preview assets with stock effects. For roads the fallback uses the
 installed Infrastructure source when available. These fallbacks have no
 world lights. The viewer ships no copies of the lighting or road shaders.
 
-Generic models with a sibling `building.ini` read legacy shape-based lamp
-blocks. The Building Editor also sends the selected catalogue models and
-lights for [mounted fixtures](../docs/native-viewer.md#fixture-lighting),
-including unsaved edits. Lights follow the model's transform.
+Generic models and scene buildings read catalogue fixtures and older
+shape-based lamp blocks from `building.ini`. The Building Editor sends
+the current fixtures including unsaved edits. Lights follow their host,
+including rotating heads. See [mounts and moving heads](../docs/native-viewer.md#mounts-and-moving-heads)
+and [bulbs and cables](../docs/native-viewer.md#bulbs-and-cables).
 Buildings and seasonal tree meshes block light, using the material's alpha
-cutout. Vehicle draws receive light only in the main pass.
+cutout. Vehicles, bridge models and roadside poles receive light in the main pass.
 Existing road lamp glows and projected decals keep their own settings.
 
 With current Core effects, hills block world lights. The viewer samples the

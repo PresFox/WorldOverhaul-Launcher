@@ -1,5 +1,21 @@
 # Building Editor status
 
+## Installed fixture catalogue and blink timing (2026-12-22)
+
+The editor uses the schema 2 catalogue, named mounting plates and the
+installed Tiny strength setting. Free-standing poles stay upright. On
+building-mounted fixtures, only the first emitter shines, as in worldLight.
+The gallery includes a model-free bulb that saves as `$FIXTURE NONE`.
+The limits are 256 lamps in total and 64 modeled fixtures per building.
+Blink controls and the INI use seconds for cycle length, lit time and delay.
+The preview converts them to Core's fractions.
+
+Published Debug and checked the installed gameDev EXE and DLL against the
+build. The local 8647 Headquarters opened at midnight and displayed a C3D
+frame. The night material loaded and NativeViewer published all three
+lights with zero missing bindings. No test suite or game launch. New bulb
+placement and timing controls have not been exercised interactively.
+
 ## Blinking fixtures (2026-12-20)
 
 The editor reads and preserves worldLight's `$BLINK` line and sends the

@@ -14,6 +14,9 @@ namespace {
 // CPU conventions and texture layout from Core's light_math, atlas_alloc and grid.
 using Vec3 = std::array<float, 3>;
 constexpr float cell_size = 16.0f;
+constexpr float bulb_cell_size = 4.0f;
+constexpr float bulb_snap = 64.0f;
+constexpr float bulb_grid_size = world_light_bulb_cells * bulb_cell_size;
 constexpr float near_plane = 0.1f;
 constexpr float end_brightness = 0.3f;
 constexpr float max_strength = 12000.0f;
@@ -73,7 +76,8 @@ WorldLight checked_light(WorldLight light) {
         !all_finite(light.color) || !finite(light.strength) || !finite(light.range) ||
         !finite(light.cone_angle) || !finite(light.horizontal_angle) || !finite(light.vertical_angle) ||
         !finite(light.aperture_radius) || !finite(light.aperture_width) || !finite(light.aperture_height) ||
-        !finite(light.blink_period) || !finite(light.blink_on) || !finite(light.blink_phase))
+        !finite(light.blink_period) || !finite(light.blink_on) || !finite(light.blink_phase) ||
+        !finite(light.glow_radius) || !finite(light.wire_thickness) || !all_finite(light.wire_color))
         throw std::invalid_argument("all world light numbers must be finite");
     if (light.blink_period != 0.0f &&
         (light.blink_period < 0.05f || light.blink_period > 3600.0f ||
@@ -84,7 +88,18 @@ WorldLight checked_light(WorldLight light) {
     if (light.strength < 0.0f || light.strength > (light.far_lamp ? max_far_strength : max_strength))
         throw std::invalid_argument(light.far_lamp ? "far lamp strength must be from 0 to 300000"
                                                   : "world light strength must be from 0 to 12000");
-    if (std::ranges::any_of(light.color, [](float channel) { return channel < 0.0f || channel > 1.0f; }))
+    if (light.bulb) {
+        if (light.shape != WorldLightShape::Point || light.far_lamp)
+            throw std::invalid_argument("a bulb must be a point light and cannot be a far lamp");
+        if (light.strength > 50.0f || light.range > 0.0f)
+            throw std::invalid_argument("a bulb needs strength from 0 to 50 and no legacy range");
+        if (light.glow_radius < 0.0f || light.glow_radius > 0.5f)
+            throw std::invalid_argument("bulb glow radius must be from 0 to 0.5 metres");
+    }
+    if (light.wire && (light.wire_thickness < 0.002f || light.wire_thickness > 0.1f))
+        throw std::invalid_argument("wire thickness must be from 0.002 to 0.1 metres");
+    const auto invalid_channel = [](float channel) { return channel < 0.0f || channel > 1.0f; };
+    if (std::ranges::any_of(light.color, invalid_channel) || std::ranges::any_of(light.wire_color, invalid_channel))
         throw std::invalid_argument("world light color channels must be from 0 to 1");
 
     if (light.shape != WorldLightShape::Point)
@@ -261,43 +276,49 @@ float grid_origin(float focus) {
     return finite(focus) ? (std::floor(focus / cell_size) - world_light_grid_cells / 2.0f) * cell_size : 0.0f;
 }
 
-bool meets_grid(const WorldLight& light, float reach, const std::array<float, 4>& grid) {
-    const float width = world_light_grid_cells * cell_size;
+bool meets_grid(const WorldLight& light, float reach, const std::array<float, 4>& grid,
+    float width = world_light_grid_cells * cell_size) {
     const float x = light.position[0], z = light.position[2];
     const float dx = x - std::clamp(x, grid[0], grid[0] + width);
     const float dz = z - std::clamp(z, grid[1], grid[1] + width);
     return dx * dx + dz * dz <= reach * reach;
 }
 
-void add_to_grid(WorldLightLayout& layout, const WorldLight& light, float r,
-    const std::array<float, world_light_max_rows>& ranks) {
-    const float x = light.position[0] - layout.grid_params[0];
-    const float z = light.position[2] - layout.grid_params[1];
-    constexpr float last_cell = static_cast<float>(world_light_grid_cells - 1);
-    const int first_x = static_cast<int>(std::clamp(std::floor((x - r) / cell_size), 0.0f, last_cell));
-    const int last_x = static_cast<int>(std::clamp(std::floor((x + r) / cell_size), 0.0f, last_cell));
-    const int first_z = static_cast<int>(std::clamp(std::floor((z - r) / cell_size), 0.0f, last_cell));
-    const int last_z = static_cast<int>(std::clamp(std::floor((z + r) / cell_size), 0.0f, last_cell));
-    const float rank = ranks[layout.count - 1];
+template<class Visit>
+void visit_cells(const std::array<float, 4>& grid, unsigned cells, float size,
+    const WorldLight& light, float r, Visit visit) {
+    const float x = light.position[0] - grid[0];
+    const float z = light.position[2] - grid[1];
+    const auto cell_index = [=](float v) {
+        return static_cast<int>(std::clamp(std::floor(v / size), 0.0f, static_cast<float>(cells - 1)));
+    };
+    const int first_x = cell_index(x - r), last_x = cell_index(x + r);
+    const int first_z = cell_index(z - r), last_z = cell_index(z + r);
     for (int cz = first_z; cz <= last_z; ++cz) {
-        const float low_z = static_cast<float>(cz) * cell_size;
-        const float dz = z - std::clamp(z, low_z, low_z + cell_size);
+        const float low_z = static_cast<float>(cz) * size;
+        const float dz = z - std::clamp(z, low_z, low_z + size);
         for (int cx = first_x; cx <= last_x; ++cx) {
-            const float low_x = static_cast<float>(cx) * cell_size;
-            const float dx = x - std::clamp(x, low_x, low_x + cell_size);
+            const float low_x = static_cast<float>(cx) * size;
+            const float dx = x - std::clamp(x, low_x, low_x + size);
             if (!(dx * dx + dz * dz < r * r)) continue;
-
-            const auto cell = static_cast<std::size_t>(cz) * world_light_grid_cells + static_cast<unsigned>(cx);
-            auto* const slots = layout.grid.data() + cell * world_light_grid_slots_per_cell;
-            unsigned index = 0;
-            while (index < world_light_grid_slots_per_cell && slots[index] && ranks[slots[index] - 1] >= rank)
-                ++index;
-            if (index == world_light_grid_slots_per_cell) continue;
-            std::move_backward(slots + index, slots + world_light_grid_slots_per_cell - 1,
-                slots + world_light_grid_slots_per_cell);
-            slots[index] = static_cast<std::uint16_t>(layout.count);
+            visit(static_cast<std::size_t>(cz) * cells + static_cast<unsigned>(cx));
         }
     }
+}
+
+void add_to_grid(WorldLightLayout& layout, const WorldLight& light, float r,
+    const std::array<float, world_light_max_rows>& ranks) {
+    const float rank = ranks[layout.count - 1];
+    visit_cells(layout.grid_params, world_light_grid_cells, cell_size, light, r, [&](std::size_t cell) {
+        auto* const slots = layout.grid.data() + cell * world_light_grid_slots_per_cell;
+        unsigned index = 0;
+        while (index < world_light_grid_slots_per_cell && slots[index] && ranks[slots[index] - 1] >= rank)
+            ++index;
+        if (index == world_light_grid_slots_per_cell) return;
+        std::move_backward(slots + index, slots + world_light_grid_slots_per_cell - 1,
+            slots + world_light_grid_slots_per_cell);
+        slots[index] = static_cast<std::uint16_t>(layout.count);
+    });
 }
 
 struct Candidate {
@@ -335,6 +356,80 @@ void validate_world_light(const WorldLight& light) {
     checked_light(light);
 }
 
+float world_light_bulb_origin(float focus) {
+    return finite(focus) ? std::floor(focus / bulb_snap) * bulb_snap - bulb_grid_size / 2.0f : 0.0f;
+}
+
+WorldLightBulbLayout build_world_light_bulb_layout(std::span<const WorldLight> lights, float focus_x, float focus_z) {
+    WorldLightBulbLayout layout;
+    layout.grid_params = {world_light_bulb_origin(focus_x), world_light_bulb_origin(focus_z), 1.0f / bulb_cell_size, 0};
+    if (!finite(focus_x)) focus_x = 0;
+    if (!finite(focus_z)) focus_z = 0;
+
+    struct Bulb {
+        std::size_t source;
+        float distance_squared, range;
+    };
+    std::vector<Bulb> wanted;
+    for (std::size_t i = 0; i < lights.size(); ++i) {
+        const auto& light = lights[i];
+        if (!light.bulb) continue;
+        validate_world_light(light);
+        if (light.strength <= end_brightness) continue;
+        const float range = std::sqrt(light.strength / end_brightness - 1);
+        if (!meets_grid(light, range, layout.grid_params, bulb_grid_size)) continue;
+        const float dx = light.position[0] - focus_x, dz = light.position[2] - focus_z;
+        wanted.push_back({i, dx * dx + dz * dz, range});
+    }
+    if (wanted.empty()) return layout;
+    // Keep the nearest bulbs, then restore stable source order for the row numbers.
+    if (wanted.size() > world_light_max_bulbs) {
+        layout.truncated = true;
+        std::nth_element(wanted.begin(), wanted.begin() + world_light_max_bulbs, wanted.end(),
+            [](const Bulb& a, const Bulb& b) {
+                if (a.distance_squared != b.distance_squared) return a.distance_squared < b.distance_squared;
+                return a.source < b.source;
+            });
+        wanted.resize(world_light_max_bulbs);
+        std::ranges::sort(wanted, {}, &Bulb::source);
+    }
+
+    layout.grid_params[3] = static_cast<float>(world_light_bulb_cells);
+    layout.lights.reserve(wanted.size());
+    layout.rows.reserve(wanted.size() * world_light_bulb_floats);
+    struct Rank { std::size_t row; float importance; };
+    std::vector<Rank> order;
+    order.reserve(wanted.size());
+    for (const auto& bulb : wanted) {
+        const auto& light = lights[bulb.source];
+        const Vec3 rgb{light.color[0] * light.strength, light.color[1] * light.strength, light.color[2] * light.strength};
+        order.push_back({layout.lights.size(), dot(rgb, {0.2126f, 0.7152f, 0.0722f}) * bulb.range});
+        layout.lights.push_back(light);
+        layout.has_always |= light.always;
+        layout.rows.insert(layout.rows.end(), {
+            light.position[0], light.position[1], light.position[2], bulb.range,
+            rgb[0], rgb[1], rgb[2], light.glow_radius,
+            light.blink_period, light.blink_on, light.blink_phase, light.always ? 1.f : 0.f
+        });
+    }
+    // Core visits the brightest first, so crowded cells retain their 128 strongest contributions.
+    std::stable_sort(order.begin(), order.end(), [](const Rank& a, const Rank& b) { return a.importance > b.importance; });
+    constexpr unsigned cells = world_light_bulb_cells * world_light_bulb_cells;
+    layout.grid.resize(cells * world_light_bulb_slots);
+    std::vector<std::uint16_t> filled(cells);
+    for (const auto& rank : order) {
+        const auto row = rank.row;
+        visit_cells(layout.grid_params, world_light_bulb_cells, bulb_cell_size, layout.lights[row], wanted[row].range,
+            [&](std::size_t cell) {
+                const auto slot = filled[cell]++;
+                if (slot < world_light_bulb_slots)
+                    layout.grid[cell * world_light_bulb_slots + slot] = static_cast<std::uint16_t>(row + 1);
+                else if (slot == world_light_bulb_slots) ++layout.overflow_cells;
+            });
+    }
+    return layout;
+}
+
 WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, float focus_x, float focus_z) {
     WorldLightLayout layout{};
     layout.grid_params = {grid_origin(focus_x), grid_origin(focus_z), 1.0f / cell_size,
@@ -348,6 +443,7 @@ WorldLightLayout build_world_light_layout(std::span<const WorldLight> lights, fl
     wanted.reserve(lights.size());
     std::size_t far_designated = 0;
     for (std::size_t index = 0; index < lights.size(); ++index) {
+        if (lights[index].bulb) continue;
         WorldLight light = checked_light(lights[index]);
         // Reserve in input order before culling so a camera move cannot promote another lamp.
         if (light.far_lamp && ++far_designated > world_light_far_slots) {

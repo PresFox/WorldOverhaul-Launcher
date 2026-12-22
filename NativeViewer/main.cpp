@@ -12,6 +12,7 @@
 #include "scene_audio.h"
 #include "scene_recording.h"
 #include "fixture_scene.h"
+#include "fixture_network.h"
 #include "preview_effects.h"
 #include "vehicle_motion.h"
 #include "vehicle_script_status.h"
@@ -968,8 +969,32 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         std::string road_path;std::filesystem::path road_source_path;std::vector<std::string> road_lights;
         std::vector<native_viewer::PreviewRoute> motion_routes;
         std::optional<native_viewer::SceneFile> active_scene;
+        // Resolve hosts only when fixtures or the scene change. A moving head
+        // reuses the same base even in a forest of thousands of trees.
+        scene.set_fixture_hosts(content_root.empty()?root/L"WorldOverhaul":content_root,
+          [&](const native_viewer::Fixture& fixture, native_viewer::FixtureAnchor& anchor){
+            if(active_scene){
+                const auto& segments=active_scene->segments;
+                auto it=std::ranges::find(segments,fixture.building,&native_viewer::SceneSegment::id);
+                if(it!=segments.end()){
+                    anchor=native_viewer::network_anchor(*it,segments,fixture.host_station,scene);
+                    return true;
+                }
+            }
+            if(fixture.host_station)return false;
+            for(const auto* trees:{&tree_instances,&road_trees}){
+                auto tree=std::ranges::find(*trees,fixture.building,&native_viewer::TreeInstanceState::id);
+                if(tree==trees->end())continue;
+                anchor.building[12]=tree->position.x;
+                anchor.building[13]=tree->position.y;
+                anchor.building[14]=tree->position.z;
+                return true;
+            }
+            return false;
+        });
         native_viewer::SceneGrass scene_grass;
         const auto forget_network=[&](){
+            scene.fixture_hosts_changed();
             active_scene.reset();scene_grass={};scene.clear_citizens();scene.set_scene_camera(nullptr);
             road_path.clear();road_source_path.clear();
             motion_routes.clear();scene.clear_vehicle_motion();
@@ -1406,6 +1431,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 std::rethrow_exception(failure);
             }
             road_trees=std::move(next_trees);
+            scene.fixture_hosts_changed();
             road_base_instances=std::move(base_instances);road_citizen_instances=std::move(citizen_instances);
             road_user_diagnostics=std::move(data.diagnostics);
             for(const auto& diagnostic:road_user_diagnostics)fprintf(stderr,"Road preview: %s\n",diagnostic.c_str());
@@ -1703,6 +1729,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(!stdio_mode)scene.playback().play(true);
             scene_grass=std::move(mixed.grass);
             active_scene=std::move(mixed.file);
+            scene.fixture_hosts_changed();
             if(!preserve&&!active_scene->start_camera.empty()) {
                 // A map start point initializes the free view only once. A
                 // selected film shot, by contrast, is sampled on every frame.
@@ -2527,11 +2554,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     }
                     auto all=candidate;all.insert(all.end(),road_trees.begin(),road_trees.end());
                     forest->replace_instances(all);tree_instances=std::move(candidate);response.set("treeCount",Json::Integer(all.size()));
+                    scene.fixture_hosts_changed();
                     if(asset_preview_revision==road_scene_revision)++road_scene_revision;
                 }
                 else if(command=="clearTrees"){
                     if(!forest)throw std::runtime_error("Tree catalogue is not enabled; start with --trees or --tree-catalogue");
                     forest->replace_instances(road_trees);tree_instances.clear();
+                    scene.fixture_hosts_changed();
                     if(asset_preview_revision==road_scene_revision)++road_scene_revision;
                 }
                 else if(command=="loadModel"){

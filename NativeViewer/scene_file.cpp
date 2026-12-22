@@ -454,7 +454,9 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     result.vehicles.push_back(std::move(vehicle));
                 }else if(parents.back()=="buildings") {
                     if(e.name!="building")throw std::invalid_argument("Expected a building in buildings");
-                    result.buildings.push_back({id,resource(result,game,e.get("renderConfig")),e.placement(),e.number("y",0,-500,500)});
+                    auto era=e.get("era","default");
+                    if(era!="default"&&era!="old"&&era!="mid"&&era!="late")throw std::invalid_argument("Unknown building era "+era);
+                    result.buildings.push_back({id,resource(result,game,e.get("renderConfig")),e.placement(),e.number("y",0,-500,500),era});
                 }else if(e.name=="signal") {
                     const auto aspect=e.get("aspect","red");
                     if(aspect!="red"&&aspect!="green")throw std::invalid_argument("Signal aspect must be red or green");

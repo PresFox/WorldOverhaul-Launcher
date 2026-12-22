@@ -16,12 +16,12 @@ internal sealed partial class WorldLightBeamOverlay(string gameRoot)
     static readonly Color Orange = Color.FromArgb(242, 255, 158, 26);
     static readonly Pen Border = new(EditorTheme.CardBorder, 1);
     readonly Dictionary<string, SceneModel?> _models = [];
-    readonly Dictionary<(int Lamp, string Shape), Projected> _paths = [];
+    readonly Dictionary<(int Lamp, int Emitter, string Shape), Projected> _paths = [];
     sealed record Projected(Matrix4x4 Matrix, Size Size, StreamGeometry Geometry);
 
     internal void Draw(DrawingContext context, Size size, Matrix4x4 projection, Vector3 eye,
         IReadOnlyList<WorldLightBeam> beams, IReadOnlySet<int> uncolored, IReadOnlyDictionary<int, string> warnings,
-        int hoverIndex, bool hoverAim, Point? mouse, string? tooltip, Vector3? heldGrip = null)
+        WorldLightBeam? hover, bool hoverAim, Point? mouse, string? tooltip, Vector3? heldGrip = null)
     {
         if (beams.Count == 0 || size.Width <= 0 || size.Height <= 0) return;
         using var clip = context.PushClip(new Rect(size));
@@ -37,9 +37,9 @@ internal sealed partial class WorldLightBeamOverlay(string gameRoot)
                 {
                     var disc = Matrix4x4.CreateScale(beam.DiscDiameter, .05f, beam.DiscDiameter) *
                         Matrix4x4.CreateTranslation(beam.Light.X, 0, beam.Light.Z);
-                    Paint(beam.Index, "disc", disc, color, 31);
+                    Paint(beam, "disc", disc, color, 31);
                 }
-                Paint(beam.Index, "sphere", Matrix4x4.CreateScale(beam.Scale) *
+                Paint(beam, "sphere", Matrix4x4.CreateScale(beam.Scale) *
                     Matrix4x4.CreateTranslation(beam.Light), color, 153);
             }
             else
@@ -48,8 +48,8 @@ internal sealed partial class WorldLightBeamOverlay(string gameRoot)
                 var transform = Matrix4x4.CreateScale(beam.Scale) * Axes(beam, beam.Light);
                 string shape = spot ? "beam_cone" : "beam_pyramid";
                 if (DrawClipped(context, beam, shape, transform, projection, size, color)) continue;
-                Paint(beam.Index, shape, transform, color, 31);
-                Paint(beam.Index, shape + "_edges", transform, color, 191);
+                Paint(beam, shape, transform, color, 31);
+                Paint(beam, shape + "_edges", transform, color, 191);
             }
         }
 
@@ -62,25 +62,25 @@ internal sealed partial class WorldLightBeamOverlay(string gameRoot)
 
         if (mouse is { } at)
         {
-            if (!warnings.TryGetValue(hoverIndex, out var warning) && warnings.Count > 0)
+            if (!warnings.TryGetValue(hover?.Index ?? -1, out var warning) && warnings.Count > 0)
                 warning = warnings.Count == 1 ? "Another light is at its limit" : $"{warnings.Count} other lights are at their limits";
             Label(context, size, at, tooltip, warning);
         }
 
         void Grip(WorldLightBeam beam, Vector3 position, bool aim)
         {
-            bool active = hoverIndex == beam.Index && hoverAim == aim;
+            bool active = hover?.Key == beam.Key && hoverAim == aim;
             if (active && heldGrip is { } held) position = held;
             float radius = Math.Clamp(Vector3.Distance(eye, position) * .022f, .4f, 40f);
             var axes = aim ? Matrix4x4.CreateTranslation(position) : Axes(beam, position);
             var color = warnings.ContainsKey(beam.Index) ? Limit : active ? Colors.White : Orange;
-            Paint(beam.Index, aim ? "grip_aim" : "grip_tilt", Matrix4x4.CreateScale(radius) * axes, color, color.A);
+            Paint(beam, aim ? "grip_aim" : "grip_tilt", Matrix4x4.CreateScale(radius) * axes, color, color.A);
         }
 
-        void Paint(int index, string shape, Matrix4x4 transform, Color tint, byte opacity)
+        void Paint(WorldLightBeam beam, string shape, Matrix4x4 transform, Color tint, byte opacity)
         {
             var matrix = transform * projection;
-            var key = (index, shape);
+            var key = (beam.Index, beam.EmitterIndex, shape);
             if (!_paths.TryGetValue(key, out var path) || path.Matrix != matrix || path.Size != size)
             {
                 if (Load(shape == "disc" ? "sphere" : shape) is not { } model) return;
