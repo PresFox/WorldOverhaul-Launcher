@@ -24,6 +24,8 @@ The map and site stay temporary until **Save building** or **Save as…** succee
 
 In **Open building**, choose the source, then combine text search with **All types** and **All buildings**. The first list contains the building types in that source. Search also matches subtypes, internal names, selected translations and model details. The second list shows all buildings, **WorldOverhaul only** or **Without WorldOverhaul**. A small WorldOverhaul logo at the bottom right of a row marks a building with WorldOverhaul directives. This includes optional features such as lamps.
 
+Under **Workshop buildings** or **Workshop WIP**, type all or part of a numeric **Workshop ID** in the same search box. A pack's ID matches every building in that pack. The type and WorldOverhaul filters still apply.
+
 The editor builds a search index in memory on the first visit and reuses it until you close the editor. **Refresh** rebuilds the selected source and reloads previews. The per-building JSON stores the field `"worldOverhaul_only": "yes"` or `"no"` alongside the listing information. A **yes** lets the browser use the saved listing without opening the INI, including on refresh. With **no** or an older state file the index reads the definition. Opening a building for editing always reads its files. Saving updates the flag and listing.
 
 - **Save building** (**Ctrl+S**) asks for a name on first save. Later saves update the local building or writable Workshop WIP project in place.

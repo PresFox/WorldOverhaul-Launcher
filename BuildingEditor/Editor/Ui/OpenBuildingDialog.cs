@@ -119,7 +119,6 @@ internal sealed class OpenBuildingBrowser : UserControl
             Grid.SetColumn(button, i);
             sourceGrid.Children.Add(button);
         }
-        HighlightSource();
         sourceGrid.Name = "OpenSourceStrip";
         SizeChanged += (_, e) =>
         {
@@ -142,8 +141,8 @@ internal sealed class OpenBuildingBrowser : UserControl
         header.Children.Add(_languages);
         header.Children.Add(refresh);
 
-        _search = new TextBox { Name = "OpenSearch", Watermark = "Search name, type, subtype or model", MinHeight = 34, FontSize = 13 };
-        AutomationProperties.SetName(_search, "Search by name, internal name, type, subtype or model");
+        _search = new TextBox { Name = "OpenSearch", MinHeight = 34, FontSize = 13 };
+        HighlightSource();
         _search.TextChanged += (_, _) => OnSearchChanged();
         AutomationProperties.SetName(_type, "Building type");
         AutomationProperties.SetName(_worldOverhaul, "WorldOverhaul filter");
@@ -379,6 +378,11 @@ internal sealed class OpenBuildingBrowser : UserControl
 
     void HighlightSource()
     {
+        bool workshop = _source is BuildingSource.Workshop or BuildingSource.Wip;
+        _search.Watermark = workshop ? "Search Workshop ID, name, type or model" : "Search name, type, subtype or model";
+        AutomationProperties.SetName(_search, workshop
+            ? "Search by Workshop ID, name, internal name, type, subtype or model"
+            : "Search by name, internal name, type, subtype or model");
         _languages.IsVisible = _source == BuildingSource.Native && _sources.Names.Languages.Length != 0;
         foreach (var (source, button) in _sourceButtons)
         {

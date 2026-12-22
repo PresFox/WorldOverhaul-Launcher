@@ -24,6 +24,7 @@ public sealed record BuildingLocation(
     internal int? NameId { get; init; }
     internal string? LiteralName { get; init; }
     internal string[] Translations { get; init; } = [];
+    internal string[] WorkshopIds { get; init; } = [];
     internal string[] BuildingTypes { get; init; } = [];
     internal bool IsWorldOverhaul { get; init; }
     internal string Classification { get; init; } = "";
@@ -204,23 +205,7 @@ public sealed class BuildingSources
         var entries = new List<BuildingLocation>();
         if (!Directory.Exists(root)) return entries;
         foreach (string folder in Directory.EnumerateDirectories(root))
-        {
-            var config = ReadWorkshopConfig(folder);
-            double configMtime = config != null ? Mtime(Path.Combine(folder, "workshopconfig.ini"), false) : 0;
-            if (config != null && config.Objects.Count > 0)
-            {
-                string title = !string.IsNullOrEmpty(config.ItemName) ? config.ItemName : Path.GetFileName(folder);
-                foreach (string obj in config.Objects)
-                {
-                    string name = !string.IsNullOrEmpty(config.ItemName) && config.Objects.Count == 1 ? title : $"{title} / {obj}";
-                    entries.Add(FolderLocation(BuildingSource.Wip, Path.Combine(folder, obj), name, $"{Path.GetFileName(folder)} / {obj}", configMtime));
-                }
-            }
-            else
-            {
-                entries.Add(FolderLocation(BuildingSource.Wip, folder, Path.GetFileName(folder), config?.ItemName ?? "", Mtime(folder, true)));
-            }
-        }
+            AddWorkshopEntries(entries, BuildingSource.Wip, folder, ReadWorkshopConfig(folder));
         return SortByRecent(entries);
     }
 
@@ -259,7 +244,7 @@ public sealed class BuildingSources
                 if (string.IsNullOrWhiteSpace(item.Folder) || !Directory.Exists(item.Folder)) continue;
                 var config = ReadWorkshopConfig(item.Folder);
                 if (config == null || !config.IsBuilding) continue;
-                AddWorkshopEntries(entries, item.Folder, config);
+                AddWorkshopEntries(entries, BuildingSource.Workshop, item.Folder, config, item.Id);
             }
         }
         else if (_workshopContentRoot is { } root && Directory.Exists(root))
@@ -268,27 +253,35 @@ public sealed class BuildingSources
             {
                 var config = ReadWorkshopConfig(folder);
                 if (config == null || !config.IsBuilding) continue;
-                AddWorkshopEntries(entries, folder, config);
+                AddWorkshopEntries(entries, BuildingSource.Workshop, folder, config);
             }
         }
         return SortByName(entries);
     }
 
-    void AddWorkshopEntries(List<BuildingLocation> entries, string folder, WorkshopConfig config)
+    void AddWorkshopEntries(List<BuildingLocation> entries, BuildingSource source, string folder,
+        WorkshopConfig? config, ulong? steamId = null)
     {
-        double configMtime = Mtime(Path.Combine(folder, "workshopconfig.ini"), false);
-        if (config.Objects.Count > 0)
+        // The published Steam ID can differ from the working copy's $ITEM_ID.
+        // All buildings in a pack share the same search keys, including cached listings.
+        string folderName = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+        var ids = new[] { steamId?.ToString(System.Globalization.CultureInfo.InvariantCulture), config?.ItemId, folderName }
+            .OfType<string>().Where(id => id.Length > 0 && id.All(char.IsAsciiDigit)).Distinct().ToArray();
+        if (config != null && config.Objects.Count > 0)
         {
-            string title = !string.IsNullOrEmpty(config.ItemName) ? config.ItemName : Path.GetFileName(folder);
+            double configMtime = Mtime(Path.Combine(folder, "workshopconfig.ini"), false);
+            string title = !string.IsNullOrEmpty(config.ItemName) ? config.ItemName : folderName;
             foreach (string obj in config.Objects)
             {
                 string name = !string.IsNullOrEmpty(config.ItemName) && config.Objects.Count == 1 ? title : $"{title} / {obj}";
-                entries.Add(FolderLocation(BuildingSource.Workshop, Path.Combine(folder, obj), name, $"{Path.GetFileName(folder)} / {obj}", configMtime));
+                entries.Add(FolderLocation(source, Path.Combine(folder, obj), name, $"{folderName} / {obj}", configMtime)
+                    with { WorkshopIds = ids });
             }
         }
         else
         {
-            entries.Add(FolderLocation(BuildingSource.Workshop, folder, Path.GetFileName(folder), config.ItemName ?? "", Mtime(folder, true)));
+            entries.Add(FolderLocation(source, folder, folderName, config?.ItemName ?? "", Mtime(folder, true))
+                with { WorkshopIds = ids });
         }
     }
 

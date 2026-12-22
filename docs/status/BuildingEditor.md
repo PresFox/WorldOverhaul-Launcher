@@ -1,5 +1,15 @@
 # Building Editor status
 
+## Workshop ID search (2026-12-22)
+
+The Workshop buildings and Workshop WIP tabs match full or partial IDs
+from Steam, `$ITEM_ID` and numeric package folder names. Each building
+in a pack shares the package's IDs.
+
+Published Debug and verified that the installed gameDev EXE and DLL
+matched the build. The standalone editor opened and rendered its first
+C3D frame. No interactive search check, test suite or game launch.
+
 ## Installed fixture catalogue and blink timing (2026-12-22)
 
 The editor uses the schema 2 catalogue, named mounting plates and the

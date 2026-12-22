@@ -24,7 +24,8 @@ internal sealed class BuildingSearchIndex(BuildingSource source, IReadOnlyList<B
                 localized = localized.OrderBy(e => e.DisplayName, NaturalComparer.Instance)
                     .ThenBy(e => e.Name, NaturalComparer.Instance);
             _rows = localized.Select(e => new Row(e, string.Join('\n', e.InternalName, e.Name,
-                e.DisplayName, e.Classification, e.Detail, string.Join('\n', e.Translations)))).ToArray();
+                e.DisplayName, e.Classification, e.Detail, string.Join('\n', e.Translations),
+                string.Join('\n', e.WorkshopIds)))).ToArray();
             _languages = selected;
             return _rows;
         }
