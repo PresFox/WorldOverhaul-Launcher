@@ -2,7 +2,48 @@
 
 For a single picture, start with [NativeViewer stills for agents](native-viewer-stills.md). It includes a truck, a freight train and commands to capture a specific moment as a PNG.
 
+[Edit XML and refresh via MCP](#edit-xml-and-refresh-via-mcp) · [Building lamps and aiming](#aim-lights-on-a-building) · [Light attributes](#place-and-time-lights) · [Plazas](#pave-a-plaza) · [Citizen models and skins](#pick-models-and-skins-from-a-list) · [Animation sequences](#play-a-clip-or-an-ordered-sequence)
+
 [Edit a scene](#edit-a-scene-on-the-map) · [Record a live preview](#record-a-live-preview) · [Control the viewer from a script](#drive-a-scene-from-an-editor) · [Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains) · [Raise a monorail or maglev](#raise-a-monorail-or-maglev)
+
+## Edit XML and refresh via MCP
+
+If the Scene Editor already has your scene open, skip to step 2.
+
+1. **Open a working copy.** Run this in a writable shot folder to copy
+   [Night plaza](../NativeViewer/tests/night_plaza_scene.xml) and open it
+   in the map editor. Press **F5** once if you want to see changes in 3D.
+
+   ```powershell
+   $native = 'D:\projects\_WODEV\sourceCode\launcher\NativeViewer'
+   $shot = Join-Path $PWD ("night-" + (Get-Date -Format 'yyyyMMdd-HHmmssfff') + '.xml')
+   Copy-Item -LiteralPath "$native\tests\night_plaza_scene.xml" -Destination $shot -ErrorAction Stop
+   $editor = Start-Process -FilePath 'C:\Python314\pythonw.exe' -WorkingDirectory $native -PassThru `
+       -ArgumentList ('-B scene_editor.py "' + $shot + '"')
+   $shot
+   $editor.Id
+   ```
+
+2. **Edit the open XML on disk.** Check that the map has no unsaved changes.
+   In Night plaza, find the light with `id="sweep"`, set `rotate="-10"` and
+   save. This reverses the searchlight and gives it a six-second revolution.
+   Finish writing any heightmap before requesting a reload. Keep a copy of
+   the previous files if you need to undo.
+3. **Call `reload_scene` on the `scene_editor` MCP server.** Pass `{}` for one
+   editor, or `{"editor_pid": 12345}` with the actual `$editor.Id` from step 1.
+   The PID belongs to the Python map editor. The tool always reads its open file.
+4. **Read the reply.** Check `ok`, compare `file` with the XML you edited,
+   and check `previewRefreshed` before reporting a 3D update. Repeat steps 2–4.
+   [Setup, failure cases and command-line fallback](#refresh-the-open-scene-from-disk)
+
+Start with `<scene version="1">` and one `<world/>`. Each top-level section
+can appear once. Merge new items into the existing `<lights>`, `<buildings>`
+or other section. Give scene objects unique IDs across sections, using
+1–48 ASCII letters, digits, underscores, dots or hyphens. Attribute names
+are case-sensitive. Use `true` or `false` and decimal points. NativeViewer
+reports unknown attributes with the XML line number. Paths beginning with
+`media_soviet/` or `WorldOverhaul/` resolve under the game folder. Other
+relative paths resolve beside the XML.
 
 ## Edit a scene on the map
 
@@ -235,9 +276,6 @@ and a steam locomotive along two 140 m curves each. The camera starts
   (default 1,000). Its centre is X/Z zero. Ground is at engine Y = 10 m.
   Time accepts `HH:mm` or decimal hours. Seasons are `grow`, `harvest` and
   `winter`. Defaults are noon and `grow`.
-- Give each item a unique ID of up to 48 letters, digits, underscores,
-  hyphens or dots. Paths starting with `media_soviet/` or `WorldOverhaul/`
-  start at the game root. Other relative paths start beside the XML.
 - A citizen stands still unless given a different `toX` or `toZ`. The omitted
   coordinate stays unchanged. Walk once and switch to idle on arrival, or use
   `repeat="true"` to walk back and forth. Speed defaults to 5 km/h and accepts
@@ -296,8 +334,9 @@ one entry, keeping its model and skin together.
 - To cast one exact person, set `model="worker1"` or
   `model="people/actor.nmf" skin="people/actor.mtl"` directly on a citizen.
   The citizen's `skin`, `scale`, `walk` and `idle` override the selected entry.
-  Native workers use scale 0.1. A custom mesh outside the catalogue needs
-  compatible NAF files for the poses it uses. You can set `walk` and `idle`
+  `scale` accepts 0.001–100 and requires a model. Native workers use 0.1.
+  A custom mesh outside the catalogue needs compatible NAF files for
+  the poses it uses. You can set `walk` and `idle`
   on the list entry or specify the sequence below.
 
 ### Play a clip or an ordered sequence
@@ -392,6 +431,93 @@ For automation, `getState` reports the counts in `scene.trees` and
 `scene.grassPatches`. Its `roadTrees` array lists each tree's type and
 position. Grove members have IDs such as `pines:1` and `pines:2`.
 
+## Aim lights on a building
+
+**To use a building's saved lamps**, place the building once using
+`renderConfig`. NativeViewer looks for `building.ini` in the same folder and
+loads its `$WORLDLIGHT.LAMP` … `$WORLDLIGHT.LAMP_ADD` blocks. You can omit
+`<lights>` entirely. Copying those lamps into XML would light the building twice.
+The [Building Editor](building-editor.md#aim-a-beam) previews unsaved edits
+privately. Save the building and point the scene at the saved copy to share
+those changes with another agent.
+
+**To add lights for a shot**, put them in `<lights>`. This complete scene
+adds an upward-facing floodlight and a sweeping spotlight. Move or turn
+`shop` to carry the floodlight with it. The spotlight stays on the ground.
+
+```xml
+<scene version="1">
+  <world size="100" season="grow" timeOfDay="22:00"/>
+  <buildings>
+    <building id="shop" era="late" x="0" z="0" yaw="0"
+              renderConfig="media_soviet/cwc/buildings/kiosk_food_noheating/renderconfig.ini"/>
+  </buildings>
+  <lights>
+    <light id="wash" fixture="flood_facade_wide" era="late" hostId="shop"
+           x="0" y="0" z="-7" tilt="-12" horizontalAngle="70" verticalAngle="30"
+           strength="150" color="255 205 145" mode="night" group="SHOP"/>
+    <light id="sweep_head" fixture="spot_yard_searchlight" era="late"
+           x="8" z="-6" swivel="305" tilt="4" rotate="5" coneAngle="12"
+           strength="250" color="155 202 255" mode="night"/>
+  </lights>
+  <cameras start="front">
+    <camera id="front">
+      <key time="0" x="-13" y="17" z="-20" lookX="0" lookY="11.5" lookZ="-2" fov="48"/>
+    </camera>
+  </cameras>
+</scene>
+```
+
+The building's `era` selects its saved fixtures. `renderConfig` chooses the
+building model. Each XML light has its own `era`, even with `hostId`. Choose
+`old`, `mid`, `late` or `default`. If the requested fixture variant is
+unavailable, the viewer tries `default`. A saved building fixture lights
+only its first emitter. An XML light uses every emitter, including when
+attached to a host.
+
+### Match the editor controls to XML
+
+| What to change | In a saved `building.ini` lamp block | On an XML `<light>` |
+|---|---|---|
+| Model and position | `$FIXTURE flood_facade_wide` and `$POSITION 0 0 -7` | `fixture="flood_facade_wide" hostId="shop" x="0" y="0" z="-7"` |
+| Mount orientation | `$ROTATION 90 0 0` | `yaw="90" pitch="0" roll="0"` |
+| Head **Rotation** and **Tilt** | `$TURN 305 4` | `swivel="305" tilt="4"` in degrees on a swivelling head |
+| **Rotation speed** | `$ROTATE -10` | `rotate="-10"` in RPM. Omit it for a stationary head. |
+| Beam opening | `$ANGLE 12` for a spot or `$ANGLE 70 30` for a flood | `coneAngle="12"` or `horizontalAngle="70" verticalAngle="30"` |
+| Output | `$STRENGTH 150` and `$COLOR 255 205 145` | `strength="150" color="255 205 145"`. Strength is absolute even when the editor displays a percentage. |
+| Schedule and group | `$MODE NIGHT` and `$GROUP SHOP` | `mode="night" group="SHOP"`. Give each light its own aim. Group names allow [live group changes](native-viewer.md#live-lighting-commands). |
+| Extended reach and shadowing | `$FARLIGHT` and `$NO_SHADOWS` | `farLight="true" noShadows="true"`. Either flag can be used alone. Terrain still blocks light. |
+| Blink timing | `$BLINK 2 0.5 0.5` | `blinkEvery="2" blinkLitFor="0.5" blinkStart="0.5"`. All three are seconds. |
+| Bare bulb | `$FIXTURE NONE` | `fixture="NONE" strength="20" glowRadius="0.1"`. Leave out aiming, beam angles, rotation speed and far light. |
+
+For the blink example, the lamp turns on half a second into a two-second
+cycle and stays on for half a second. The equivalent phase advance is
+`blinkPhase="0.75"` (75% in the Scene Editor). Use it **instead of**
+`blinkStart`. With a nonzero delay, phase is `1 − delay / period`.
+When using the [viewer protocol](native-viewer.md#fixture-lighting) the same
+flash uses `blinkPeriod=2`, `blinkOn=0.25` and `blinkPhase=0.75`.
+
+### Find the permitted angles
+
+Look up the fixture ID in the selected game's
+`WorldOverhaul/vfx/worldlight/content/lightfixtures/lightfixtures.json`.
+In `fixtures[].era.<era>.parts[].motion`, read `axis`, `minAngle` and
+`maxAngle`. Use the emitter's `maxConeAngle` or its `maxHorizontalAngle`
+and `maxVerticalAngle` for beam width and height.
+
+| `mountType` | Aim the head |
+|---|---|
+| `fixed` | Use the mount angles only. |
+| `pan` | Set `tilt` for the pitch joint. Omit `swivel` or use zero. A nonzero swivel resets both head angles on this mount. |
+| `pan_rotate` | Set `swivel` for yaw and `tilt` for pitch. Add `rotate` for a continuous sweep. |
+
+Positive tilt points down. The current `flood_facade_wide` allows −90°
+to +90° in all four variants. To turn this floodlight sideways, use `yaw`
+on its base. A swivel joint with 360° travel wraps around. Other joints stop
+at their catalogue limits. After changing the installed catalogue or saving
+a building, [reload the scene](#refresh-the-open-scene-from-disk) to refresh
+an open 3D preview. The Building Editor refreshes its own panel separately.
+
 ## Place and time lights
 
 Open [Night plaza](../NativeViewer/tests/night_plaza_scene.xml) in the Scene
@@ -439,9 +565,9 @@ these bulbs take turns every 0.8 seconds and the spotlight turns once in 12 seco
 | `x`, `y`, `z`, `yaw`, `pitch`, `roll` | Position in metres and orientation in degrees. Y is height above the terrain. Attached lights use local coordinates and angles. |
 | `hostId`, `hostStation` | Use a building, tree, grove member such as `pines:3`, or network segment ID. Station is metres from a segment's start and defaults to its midpoint. |
 | `parentFixture`, `parentPart` | To follow a fixture instead, name an earlier light and optionally a node on its model. It inherits the parent's host. The overhead map approximates moving nodes and grove members at their parent or grove centre. NativeViewer resolves their 3D positions. |
-| `mode`, `group` | `night` by default, `always` or `off`. An optional group name works with `setWorldLightGroup`. |
+| `mode`, `group` | `night` by default, `always` or `off`. Group names use 1–63 ASCII letters, digits or underscores and are stored in uppercase. |
 | `color`, `strength`, `farLight`, `noShadows` | Space-separated sRGB bytes. Maximum strength is 50 for bare bulbs, 12,000 for fixtures and 300,000 for far lights. The installed `config/worldlight/settings.ini` and era can reduce fixture limits. The two flags use `true` or `false`. |
-| `swivel`, `tilt`, `rotate` | Head angles in degrees. Rotation is −120 to 120 RPM on `pan_rotate` fixtures, with zero for still. |
+| `swivel`, `tilt`, `rotate` | Head angles in degrees. Rotation speed is −120 to 120 RPM on `pan_rotate` fixtures, with zero for still. [Check the joints for the chosen era](#find-the-permitted-angles). |
 | `coneAngle` or `horizontalAngle` and `verticalAngle` | Full beam angles in degrees, within the selected spot or floodlight's limits. |
 | `blinkEvery`, `blinkLitFor` | Cycle of 0.05–3,600 seconds and optional positive on-time up to one cycle. Omit blink attributes for steady light. |
 | `blinkPhase` or `blinkStart` | Specify one. XML phase is a fraction from 0 to less than 1. Start is a delay from 0 to less than one cycle in seconds. Both default to zero. |
@@ -451,7 +577,18 @@ Scene lights supplement saved building lamps. An explicit `lights` array
 in a `--world-lights` file replaces the authored lights. A fixture-only
 file can accompany XML lights. There is room for 4,096 emitted lamps and
 4,096 fixture model nodes, separate from the 512 general scene items.
-Multi-head fixtures count once per head against the lamp limit.
+Multi-head XML fixtures count once per head against the lamp limit.
+Each building can supply up to 256 lamps, including at most 64 modelled
+fixtures. Only the first 16 far lamps get extended reach, up to 1 km.
+Additional far lamps use ordinary limits.
+
+If a lamp is missing, check `timeOfDay` and `mode` first. In a script that
+controls NativeViewer directly, send `getState` and inspect `worldLights`.
+`buildingFixtures` counts fixtures loaded from building definitions.
+`skippedFixtures` and `missingBindings` help identify missing assets,
+exceeded limits and unresolved attachments. Check `requested`, `published`,
+`publishedBulbs` and [`rejectedShaders`](native-viewer.md#fixture-lighting)
+before adjusting strength. The MCP reload reply reports the refresh only.
 
 ## Pave a plaza
 
@@ -524,6 +661,8 @@ The preview assumes power and occupancy. Change `timeOfDay` or send
 `LIGHT` and `LIGHT_RGB` points in `renderconfig.ini` give visible glows at
 the building's local coordinates. For illumination of nearby surfaces the
 viewer also reads `$WORLDLIGHT.LAMP` blocks from a sibling `building.ini`.
+See [Aim lights on a building](#aim-lights-on-a-building) for `era`, host
+coordinates and the matching XML settings.
 The 16,384 lamp effects available per scene include these native point
 glows and the road and footpath glows and ground pools.
 
@@ -649,8 +788,10 @@ selected route only. Adjacent lane ends must be within 25 cm and point in
 the same direction. Aim for coincident endpoints. Select the reverse track
 ID for a return trip. Road and rail routes stay separate.
 
-Speed defaults to 35 km/h. Set `offset` in metres from the route start to
-the **rear** of the vehicle. Stagger vehicles that share a starting lane.
+`speedKmh` accepts 1–600 and defaults to 35. Set `offset` in metres
+from the route start to the **rear** of the vehicle. The XML accepts
+0–50,000 m and the vehicle must fit on its route. Stagger vehicles that
+share a starting lane.
 The viewer rejects initial overlaps. Drivers brake for queues and fixed
 controls, account for vehicle length and reserve intersecting paths. Turn
 indicators use script mounts or derive them from front and rear lights.
@@ -746,7 +887,8 @@ you move freely. Scripted shots remain selectable with `setSceneCamera`.
 ```
 
 Place `cameras` alongside `world`. The first camera runs by default, or
-set `active` to a camera ID. Times are seconds from the start of playback.
+set `active` to a camera ID. Each camera accepts up to 4,096 keys.
+Times are seconds from the start of playback, from 0 to 86,400.
 The first key needs X, Y and Z. Later keys inherit omitted coordinates,
 aim and vertical field of view. Keys must have increasing times.
 
@@ -872,29 +1014,57 @@ python .\NativeViewer\render_film.py --game-root D:\projects\_WODEV\gameDev `
 
 ## Refresh the open scene from disk
 
-Open the XML in the Scene Editor. After writing external changes to the
-XML or its heightmap, call the MCP tool **`reload_scene`** with `{}`.
-It rereads the editor's current file, preserves map centre and zoom within
-the new bounds and refreshes the existing 3D window at its current camera
-position and field of view. Playback starts at frame zero and retains its
-playing or paused state. With only the map open, the map alone refreshes.
+The [Scene Editor MCP server](../NativeViewer/scene_editor_mcp.py) exposes one
+tool, **`reload_scene`**. It rereads the current XML and its heightmap. Use
+`{}` for a single editor. To target a particular window, send the Python
+editor's process ID as a number.
 
-The reply includes `ok`, `file`, `editorPid` and `previewRefreshed` on
-success. If several editors are open, choose one of the returned
-`editorPids` and call again with, for example, `{"editor_pid": 12345}`.
-The tool accepts no file path. It refuses to discard edits, interrupt a
-placement or replace a new scene that has never been saved. An unedited
-built-in example can reload from its original XML and still requires a
-new file on first save.
+```json
+{"editor_pid": 12345}
+```
 
-For an MCP client, register a local stdio server with the following
-settings. Use a Python interpreter with the `mcp` package and adjust
-the checkout path as needed.
+A successful refresh of both windows gives a reply like this one.
+
+```json
+{"ok": true, "file": "D:\\scenes\\night.xml", "editorPid": 12345, "previewRefreshed": true}
+```
+
+| Reply | What to do |
+|---|---|
+| `ok: true`, `previewRefreshed: true` | Both windows reloaded. The map keeps its centre and zoom within the new bounds. The preview keeps its camera and field of view. Playback returns to frame zero in the previous playing or paused state. |
+| `ok: true`, `previewRefreshed: false` | Only the map reloaded. Press **F5** to open 3D and check assets and rendering. Map loading alone can miss errors caught by NativeViewer. |
+| `ok: false` with `editorPids` | Match the intended map editor to a listed PID and retry with `editor_pid`. |
+| No active editor | Open the file in the [Scene Editor](#edit-xml-and-refresh-via-mcp). An editor launched before the MCP update needs a restart. A standalone viewer has no editor bridge. |
+| Unsaved edits, new scene or busy editor | Resolve the draft with its owner before changing the file. Finish the current placement, dialog or preview. Save a new scene before reloading. An untouched built-in example can reload its source XML. |
+| XML or preview error | Read `error` and correct the saved file. A failed preview restores the prior map if nobody edited the replacement. The files on disk stay as written. |
+
+A successful reload starts a fresh undo history. After an external save,
+use **`reload_scene`** first. Then press **F5** if you want to jump to a
+changed opening camera. The tool takes no file path and cannot open another
+scene, change a camera or capture a frame. For these tasks see
+[viewer commands](#drive-a-scene-from-an-editor) and [single shots](native-viewer-stills.md).
+
+### Find the server or use the command line
+
+The local `_WODEV` workspace registers `scene_editor` in `.codex/config.toml`
+and `.mcp.json`. From that workspace, `codex mcp get scene_editor --json`
+shows the configured interpreter and script. If the tool is missing in an
+already open chat, use the fallback below or start a new project session.
+
+For another checkout, merge this entry into the client's `mcpServers`
+map. Point it at a Python interpreter with the `mcp` package and the actual
+script location. Allow 135 seconds for a tool call. The bridge waits up to
+120 seconds for the editor and its preview.
 
 ```json
 {
-  "command": "python",
-  "args": ["-B", "D:/projects/_WODEV/sourceCode/launcher/NativeViewer/scene_editor_mcp.py"]
+  "mcpServers": {
+    "scene_editor": {
+      "type": "stdio",
+      "command": "C:/Python314/python.exe",
+      "args": ["-B", "D:/projects/_WODEV/sourceCode/launcher/NativeViewer/scene_editor_mcp.py"]
+    }
+  }
 }
 ```
 
@@ -908,12 +1078,12 @@ python -B NativeViewer/scene_editor_mcp.py --reload
 
 ## Drive a scene from an editor
 
-Start NativeViewer with `--stdio` and wait for its `ready` event. Use
-[protocol 1](../NativeViewer/README.md#embedding-and-commands-protocol-1)
-directly from a script or through an adapter. The viewer expects one UTF-8
-JSON object per line, with a numeric `id` and a `command`. An MCP client
-needs an adapter that translates tool calls into these commands and matches
-each response by `id`. Loading a scene starts playback paused.
+For direct control, start a separate NativeViewer with `--stdio` and wait
+for its `ready` event. The following examples use
+[protocol 1](../NativeViewer/README.md#embedding-and-commands-protocol-1).
+Send one UTF-8 JSON object per line to that process and match each response
+by its numeric `id`. These commands are separate from the `scene_editor`
+MCP tool. Loading a scene starts playback paused.
 
 **To refresh an edited landscape**, save the scene first. Level writes its
 result into the heightmap PNG. The tree brush adds individual `<tree>`

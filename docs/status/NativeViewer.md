@@ -1,5 +1,19 @@
 # NativeViewer status
 
+## Scene XML guide for agents (22 December 2026)
+
+The [scene guide](../native-viewer-scenes.md#edit-xml-and-refresh-via-mcp)
+now walks through editing a copy, choosing an editor process and interpreting
+the MCP reply. A night scene shows how saved building lamps and XML lights
+work together. The guide maps lamp tokens to XML, including the distinction
+between mount orientation, head angles and rotation speed.
+
+The Scene Editor reader loaded the new example. Its two fixtures and
+angles matched the installed gameDev catalogue. XML, JSON, PowerShell and
+local links checked. The configured MCP server advertised `reload_scene`
+with optional `editor_pid`. No open scene was refreshed and no 3D render
+or game launch was needed for this documentation change.
+
 ## Scene Editor refresh from disk (22 December 2026)
 
 The local [`reload_scene` tool](../native-viewer-scenes.md#refresh-the-open-scene-from-disk)
