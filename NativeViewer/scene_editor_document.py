@@ -134,7 +134,7 @@ class SceneDocument:
         self.world = ET.SubElement(self.root, "world", {"size": self._fmt(self.size)})
         self.heights = np.zeros((_SAMPLES, _SAMPLES), dtype=np.float32)
         self.path: Path | None = None
-        self.example_folder: Path | None = None
+        self.example_path: Path | None = None
         self.min_height = 0.0
         self.max_height = 100.0
         self.dirty = False
@@ -144,6 +144,11 @@ class SceneDocument:
         self._managed_heightmap: Path | None = None
         self._tree_id = 1
         self._segment_id = 1
+
+    @property
+    def source_path(self) -> Path | None:
+        """Examples have a reload source even though Save must ask for a new file."""
+        return self.path or self.example_path
 
     @staticmethod
     def _fmt(value: float) -> str:
@@ -245,7 +250,7 @@ class SceneDocument:
         self.min_height, self.max_height = minimum, maximum
         self.heights = heights
         self.path = path
-        self.example_folder = None
+        self.example_path = None
         self._protected_images = {source} if source is not None else set()
         self._managed_heightmap = None
         self.dirty = False
@@ -1231,7 +1236,7 @@ class SceneDocument:
 
         # Keep each definition beside its own models and materials. Never write
         # to a path taken from an imported scene (including ../ references).
-        source_folder = self.path.parent if self.path is not None else self.example_folder
+        source_folder = self.source_path.parent if self.source_path else None
         if source_folder is not None and xml_path.parent != source_folder:
             for element in root.iter():
                 for attribute in _CITIZEN_RESOURCES.get(element.tag, _RESOURCE_ATTRIBUTES):
@@ -1286,6 +1291,7 @@ class SceneDocument:
         self.root = root
         self.world = root.find("world")
         self.path = target
+        self.example_path = None
         self._managed_heightmap = heightmap
         self.min_height = min(self.min_height, float(self.heights.min()))
         self.max_height = max(self.max_height, float(self.heights.max()))

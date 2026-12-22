@@ -11,6 +11,10 @@ launcher's NativeViewer folder. It opens a new 300 m square. **Example**
 loads an editable [valley with a lake](../NativeViewer/tests/valley_scene.xml)
 as a fresh draft. **New** lets you choose another world size.
 
+**F5** previews the current draft. After another program changes the XML
+or its heightmap, use [`reload_scene`](#refresh-the-open-scene-from-disk)
+to update the map and any open 3D preview from disk.
+
 | Tool | How to use it |
 | --- | --- |
 | Trees | Use **Single** for precise placement, **Brush** for a patch of forest or **Line** for a straight row. Pick one species from the list or select several under **Mix…**. |
@@ -865,6 +869,42 @@ python .\NativeViewer\render_film.py --game-root D:\projects\_WODEV\gameDev `
 - For Workshop sounds such as `9000000046/cd71_transrapid_hum`, the viewer
   reads the event banks declared by `$ADD_CUSTOM_SOUNDS3D` in that local
   pack's `workshopconfig.ini`. Keep the bank and WAV files inside the pack.
+
+## Refresh the open scene from disk
+
+Open the XML in the Scene Editor. After writing external changes to the
+XML or its heightmap, call the MCP tool **`reload_scene`** with `{}`.
+It rereads the editor's current file, preserves map centre and zoom within
+the new bounds and refreshes the existing 3D window at its current camera
+position and field of view. Playback starts at frame zero and retains its
+playing or paused state. With only the map open, the map alone refreshes.
+
+The reply includes `ok`, `file`, `editorPid` and `previewRefreshed` on
+success. If several editors are open, choose one of the returned
+`editorPids` and call again with, for example, `{"editor_pid": 12345}`.
+The tool accepts no file path. It refuses to discard edits, interrupt a
+placement or replace a new scene that has never been saved. An unedited
+built-in example can reload from its original XML and still requires a
+new file on first save.
+
+For an MCP client, register a local stdio server with the following
+settings. Use a Python interpreter with the `mcp` package and adjust
+the checkout path as needed.
+
+```json
+{
+  "command": "python",
+  "args": ["-B", "D:/projects/_WODEV/sourceCode/launcher/NativeViewer/scene_editor_mcp.py"]
+}
+```
+
+For a one-off refresh from the launcher checkout, this command works
+without an MCP client or the Python `mcp` package. Add `--pid 12345` to
+choose an editor. The command prints the same JSON result.
+
+```powershell
+python -B NativeViewer/scene_editor_mcp.py --reload
+```
 
 ## Drive a scene from an editor
 

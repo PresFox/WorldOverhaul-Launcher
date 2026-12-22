@@ -27,6 +27,7 @@ from scene_editor_junctions import find_joins
 from scene_editor_light_tool import LightTool
 from scene_editor_plaza_tool import PlazaTool
 from scene_editor_map import Track, View, arc_points, paths, plan_line, terrain_image, visible_terrain
+from scene_editor_mcp import EditorBridge
 from scene_editor_station_map import station_targets, station_approach, beam_ends, connection_profile
 from scene_editor_station_ports import station_ports
 from scene_editor_trees import PlantingGround, TreeBrush, TreeMap, row_points
@@ -88,6 +89,21 @@ class Preview:
         finally:
             if self.temp is not draft:
                 draft.cleanup()
+
+    def reload(self, path):
+        """Refresh only an existing preview, using the original XML and its relative assets."""
+        if not self.client or self.client.process.poll() is not None:
+            self.close()
+            return False
+        send = self.client.command
+        playing = send("getState")["playback"]["playing"]
+        send("loadScene", file=str(path), preserveView=True)
+        if self.temp:
+            self.temp.cleanup()
+            self.temp = None
+        if playing:
+            send("play")
+        return True
 
     def close(self):
         if self.client:
@@ -239,6 +255,11 @@ class Editor:
         self.layout()
         self.select("tree")
         self.fit()
+        try:
+            self.bridge = EditorBridge(root, self.reload_from_disk)
+        except OSError as error:
+            self.bridge = None
+            self.message.config(text=f"Scene reload via MCP unavailable: {error}")
 
     def layout(self):
         root = self.root
@@ -1637,12 +1658,17 @@ class Editor:
         answer = messagebox.askyesnocancel("Unsaved scene", "Save changes to this scene first?", parent=self.root)
         return self.save() if answer else answer is False
 
-    def replace(self, doc):
+    def replace(self, doc, *, preserve_view=False):
         self.doc = doc
-        self.terrain = None
+        self.terrain = self.tree_map = None
         self.join_cache = None
-        self.anchor = self.stroke = None
-        self.fit()
+        self.anchor = self.stroke = self.pan_origin = None
+        self.erase_count = 0
+        if preserve_view:
+            self.view.size = doc.size
+            self.view.pan(0, 0)  # Clamp the centre if the world shrank.
+        else:
+            self.view = View(doc.size, self.canvas.winfo_width(), self.canvas.winfo_height())
         self.select(self.tool)
 
     def new(self):
@@ -1654,33 +1680,74 @@ class Editor:
     def example(self):
         self.open(Path(__file__).with_name("tests") / "valley_scene.xml")
 
+    def read_scene(self, path):
+        doc = SceneDocument(self.game)
+        doc.load(Path(path))
+        list(paths(doc))
+        list(doc.trees())
+        for junction in doc.root.findall("infrastructure/junction"):
+            junction_arms(junction)
+        examples = Path(__file__).resolve().with_name("tests")
+        if doc.path.parent == examples and doc.path.name in {
+                "valley_scene.xml", "night_plaza_scene.xml", "citizen_cast_scene.xml", "citizen_dance_scene.xml"}:
+            doc.example_path, doc.path = doc.path, None
+        return doc
+
     def open(self, path=None):
         path = path or filedialog.askopenfilename(parent=self.root, title="Open scene",
                                                   filetypes=[("Scene XML", "*.xml")])
         if not path or not self.confirm_changes():
             return
         try:
-            doc = SceneDocument(self.game)
-            doc.load(Path(path))
-            list(paths(doc))
-            list(doc.trees())
-            for junction in doc.root.findall("infrastructure/junction"):
-                junction_arms(junction)
-            examples = Path(__file__).resolve().with_name("tests")
-            night_plaza = doc.path == examples / "night_plaza_scene.xml"
-            if doc.path.parent == examples and doc.path.name in {
-                    "valley_scene.xml", "night_plaza_scene.xml", "citizen_cast_scene.xml", "citizen_dance_scene.xml"}:
-                # Examples are editable drafts. The first save always asks for a new file.
-                doc.example_folder = examples
-                doc.path = None
+            doc = self.read_scene(path)
             self.replace(doc)
-            if night_plaza:
+            if doc.example_path and doc.example_path.name == "night_plaza_scene.xml":
                 self.select("light")
                 self.message.config(text="Night plaza  ·  Click a light to edit it. F5 opens the 3D preview.")
             if getattr(self, "suggestions", None):
                 self.message.config(text="Click T+ or X+ to join existing roads and set traffic lights.")
         except (OSError, ValueError) as error:
             messagebox.showerror("Could not open scene", str(error), parent=self.root)
+
+    def reload_from_disk(self, done):
+        """MCP only reloads the open source. It cannot open a path or discard a draft."""
+        previous = self.doc
+        path = previous.source_path
+        if not path:
+            return done({"ok": False, "error": "Open or save a scene XML first."})
+        if previous.dirty:
+            return done({"ok": False, "error": "Unsaved edits. Resolve them in the editor before reloading."})
+        if (self.pending or self.root.grab_current() or self.anchor is not None or self.stroke is not None
+                or self.plaza_tool.points or self.light_tool.pressed is not None):
+            return done({"ok": False, "error": "Finish the edit, dialog or preview in progress, then try again."})
+
+        try:
+            updated = self.read_scene(path)
+        except (OSError, ValueError) as error:
+            self.message.config(text=f"Reload failed: {error}")
+            return done({"ok": False, "file": str(path), "error": str(error)})
+        centre = self.view.x, self.view.z
+
+        def finish(refreshed, error=None):
+            result = {"ok": error is None, "file": str(path), "previewRefreshed": refreshed}
+            if error is not None:
+                # The user can keep working while the native preview loads.
+                if self.doc is updated and not updated.dirty and updated.source_path == path:
+                    self.view.x, self.view.z = centre
+                    self.replace(previous, preserve_view=True)
+                result["error"] = str(error)
+            if self.doc is updated or self.doc is previous:
+                self.message.config(text=f"Reload failed: {error}" if error else f"Reloaded {path.name} from disk.")
+            done(result)
+
+        try:
+            self.replace(updated, preserve_view=True)
+        except Exception as error:
+            return finish(False, error)
+        if self.preview.client is None:
+            return finish(False)
+        self.message.config(text=f"Refreshing the 3D view from {path.name}…")
+        self.start_preview(self.preview.reload, path, finished=finish)
 
     def save(self, save_as=False):
         target = None if save_as else self.doc.path
@@ -1761,17 +1828,23 @@ class Editor:
         except (OSError, ValueError) as error:
             messagebox.showerror("Could not prepare preview", str(error), parent=self.root)
             return
-        self.preview_btn.config(text="Opening…", state="disabled")
         self.message.config(text="Preparing the 3D view. You can keep editing.")
-        self.pending = self.worker.submit(self.preview.show, draft, camera)
-        self.root.after(120, self.check_preview)
+        self.start_preview(self.preview.show, draft, camera)
 
-    def check_preview(self):
+    def start_preview(self, action, *args, finished=None):
+        self.preview_btn.config(text="Opening…", state="disabled")
+        self.pending = self.worker.submit(action, *args)
+        self.root.after(120, self.check_preview, finished)
+
+    def check_preview(self, finished=None):
         if not self.pending.done():
-            self.root.after(120, self.check_preview)
+            self.root.after(120, self.check_preview, finished)
             return
         task, self.pending = self.pending, None
         self.preview_btn.config(text="Preview in 3D", state="normal")
+        if finished is not None:
+            error = task.exception()
+            return finished(False if error else task.result(), error)
         try:
             task.result()
             self.message.config(text="Press F9 in the 3D view to record MP4 with sound at 30 FPS. F5 refreshes the preview.")
@@ -1781,6 +1854,8 @@ class Editor:
 
     def close(self):
         if self.confirm_changes():
+            if self.bridge is not None:
+                self.bridge.close()
             self.worker.submit(self.preview.close)
             self.worker.shutdown(wait=False)
             self.root.destroy()

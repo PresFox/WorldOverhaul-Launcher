@@ -1,5 +1,17 @@
 # NativeViewer status
 
+## Scene Editor refresh from disk (22 December 2026)
+
+The local [`reload_scene` tool](../native-viewer-scenes.md#refresh-the-open-scene-from-disk)
+reads the open scene and its heightmap. It keeps the map view and reuses an
+open 3D preview. F5 continues to preview the in-memory draft.
+
+A local stdio MCP call refreshed a temporary scene in Tk and the gameDev
+NativeViewer. The map changed from noon to 19:00 and the sampled ground
+rose by 4 m. The map centre, 2× zoom, viewer process, camera and 35° field
+of view stayed the same. A reload with an unsaved tree was refused.
+No game launch or test suite.
+
 ## Citizen casting and animation (22 December 2026)
 
 [Scene XML](../native-viewer-scenes.md#pick-models-and-skins-from-a-list)
