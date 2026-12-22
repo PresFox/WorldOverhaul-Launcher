@@ -127,31 +127,33 @@ public sealed class WorldLightCatalogue
         ("tinyMaxStrength", WorldLightSettings.MaximumAuthoredStrength),
     ];
 
-    private readonly Dictionary<string, WorldLightFixture> _byId;
+    private Dictionary<string, WorldLightFixture> _byId = new(StringComparer.OrdinalIgnoreCase);
     private readonly string? _settingsPath;
-    private readonly IReadOnlyList<string> _fixtureWarnings;
+    private readonly string? _fixtureFolder;
+    private (DateTime Written, long Length)? _loaded;
+    private string? _reloadWarning;
+    private IReadOnlyList<string> _fixtureWarnings = [];
 
-    private WorldLightCatalogue(bool installed, string? error, string? settingsPath,
-        List<WorldLightFixture> fixtures, List<string> warnings)
+    private WorldLightCatalogue(string? install, string? error = null)
     {
-        Installed = installed;
         Error = error;
-        _settingsPath = settingsPath;
-        Fixtures = fixtures.AsReadOnly();
-        _fixtureWarnings = warnings.AsReadOnly();
-        ReloadSettings();
-        _byId = fixtures.ToDictionary(fixture => fixture.Id, StringComparer.OrdinalIgnoreCase);
+        if (install == null) return;
+        Installed = true;
+        _settingsPath = Path.Combine(install, "config", "worldlight", "settings.ini");
+        _fixtureFolder = Path.Combine(install, "vfx", "worldlight", "content", "lightfixtures");
+        ReloadFixtures();
     }
 
     public bool Installed { get; }
-    public string? Error { get; }
+    public string? Error { get; private set; }
     public WorldLightSettings Settings { get; private set; } = new();
-    public IReadOnlyList<WorldLightFixture> Fixtures { get; }
+    public IReadOnlyList<WorldLightFixture> Fixtures { get; private set; } = [];
     public IReadOnlyList<string> Warnings { get; private set; } = [];
 
     internal void ReloadSettings()
     {
         var warnings = new List<string>();
+        if (_reloadWarning != null) warnings.Add(_reloadWarning);
         if (_settingsPath != null) Settings = LoadSettings(_settingsPath, warnings);
         warnings.AddRange(_fixtureWarnings);
         Warnings = warnings.AsReadOnly();
@@ -164,32 +166,48 @@ public sealed class WorldLightCatalogue
         string install;
         try
         {
-            if (string.IsNullOrWhiteSpace(gameRoot)) return new(false, null, null, [], []);
+            if (string.IsNullOrWhiteSpace(gameRoot)) return new(null);
             install = Path.Combine(Path.GetFullPath(gameRoot), "WorldOverhaul");
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
         {
-            return new(false, "The selected game path is invalid. " + ex.Message, null, [], []);
+            return new(null, "The selected game path is invalid. " + ex.Message);
         }
 
-        if (!File.Exists(Path.Combine(install, "bin", "wo_worldlight.dll")))
-            return new(false, null, null, [], []);
+        return new(File.Exists(Path.Combine(install, "bin", "wo_worldlight.dll")) ? install : null);
+    }
 
-        var warnings = new List<string>();
-        string settings = Path.Combine(install, "config", "worldlight", "settings.ini");
-        string folder = Path.Combine(install, "vfx", "worldlight", "content", "lightfixtures");
+    // A catalogue update can arrive while a building is open. Publish the new list
+    // and lookup together, and keep the last working snapshot during a partial write.
+    internal bool ReloadFixtures(bool force = false)
+    {
+        if (_fixtureFolder == null) return false;
         try
         {
-            var fixtures = ReadCatalogue(folder, warnings);
+            var file = new FileInfo(Path.Combine(_fixtureFolder, "lightfixtures.json"));
+            var stamp = (file.LastWriteTimeUtc, file.Length);
+            if (!force && _loaded == stamp && _reloadWarning == null) return false;
+            var warnings = new List<string>();
+            var fixtures = ReadCatalogue(file, warnings);
             if (fixtures.Count == 0) warnings.Add("lightfixtures.json contains no usable models. Only bare bulbs are available.");
             fixtures.Add(BareFixture());
-            return new(true, null, settings, fixtures, warnings);
+            _byId = fixtures.ToDictionary(fixture => fixture.Id, StringComparer.OrdinalIgnoreCase);
+            Fixtures = fixtures.AsReadOnly();
+            _fixtureWarnings = warnings.AsReadOnly();
+            _loaded = stamp;
+            Error = _reloadWarning = null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException
             or InvalidOperationException)
         {
-            return new(true, "Unable to read lightfixtures.json. " + ex.Message, settings, [], warnings);
+            string message = "Unable to read lightfixtures.json. " + ex.Message;
+            if (_loaded != null) message = "Keeping the previous fixture catalogue. " + message;
+            if (!force && message == (Error ?? _reloadWarning)) return false;
+            if (_loaded == null) Error = message;
+            else _reloadWarning = message;
         }
+        ReloadSettings();
+        return true;
     }
 
     // worldLight reserves NONE for an unmodelled point lamp. Its emitter follows the building directly.
@@ -278,9 +296,10 @@ public sealed class WorldLightCatalogue
         return false;
     }
 
-    private static List<WorldLightFixture> ReadCatalogue(string folder, List<string> warnings)
+    private static List<WorldLightFixture> ReadCatalogue(FileInfo file, List<string> warnings)
     {
-        using var stream = File.OpenRead(Path.Combine(folder, "lightfixtures.json"));
+        string folder = file.DirectoryName!;
+        using var stream = file.OpenRead();
         long length = stream.Length;
         if (length > MaximumCatalogueBytes) throw new InvalidDataException("The catalogue exceeds 16 MB.");
         var bytes = new byte[(int)length];

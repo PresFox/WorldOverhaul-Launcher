@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -103,6 +104,14 @@ internal sealed partial class WorldLightPanel
             Slider.Value = value;
             UpdateLabel();
         }
+        public void SetAngle(float value, WorldLightTurnLimit? limit)
+        {
+            IsVisible = limit.HasValue;
+            if (limit is not { } axis) return;
+            Slider.Minimum = axis.Min;
+            Set(value, axis.Max);
+            ToolTip.SetTip(this, $"{Label} · {axis.Min:0.#}° to {axis.Max:0.#}°");
+        }
     }
 
     Control BuildSettings()
@@ -145,7 +154,7 @@ internal sealed partial class WorldLightPanel
     {
         _adjustingSettings = false;
         if (Pending) Commit();
-        _settings.EndBlinkDrag();
+        _settings.EndDrag();
     }
 
     void EditSettings(int[] members, Func<int, WorldLightLamp, WorldLightLamp> change)
@@ -175,7 +184,9 @@ internal sealed partial class WorldLightPanel
         readonly WorldLightPanel _panel;
         int[] _members = [];
         readonly WorldLightSlider _hue, _saturation;
-        readonly Setting _strength, _spot, _width, _height, _rpm;
+        readonly Setting _strength, _spot, _width, _height, _tilt, _rotation, _rpm;
+        readonly Grid _aim;
+        WorldLightBeam[]? _beforeAimDrag;
         readonly Setting _every, _litFor, _start;
         readonly Grid _timing;
         Dictionary<int, WorldLightBlink?>? _beforeBlinkDrag;
@@ -231,8 +242,14 @@ internal sealed partial class WorldLightPanel
                 EditSelection((lamp, f) => f.Shape == WorldLightShape.Spot ? lamp with { Angle = new(value) } : lamp));
             _width = new(icons, "Horizontal", "Beam width", "°", 5, 179, value => ChangeFlood(value, false));
             _height = new(icons, "Vertical", "Beam height", "°", 5, 179, value => ChangeFlood(value, true));
-            _rpm = new(icons, "Rpm", "Rotation", " rpm", -120, 120, value =>
-                EditSelection((lamp, f) => f.Mount == WorldLightMount.PanRotate ? lamp with { TurnsPerMinute = value } : lamp));
+            _tilt = new(icons, "Tilt", "Tilt", "°", -90, 90, value => ChangeAim(value, tilt: true));
+            _rotation = new(icons, "Rotation", "Rotation", "°", 0, 360, value => ChangeAim(value, tilt: false));
+            foreach (var angle in new[] { _tilt, _rotation })
+                angle.Slider.TickFrequency = angle.Slider.SmallChange = .1;
+            _aim = Row("*,*", _tilt, _rotation);
+            _rpm = new(icons, "Rpm", "Rotation speed", " rpm", -120, 120, value =>
+                EditSelection((lamp, f) => f.Mount == WorldLightMount.PanRotate ? lamp with { TurnsPerMinute = value } : lamp),
+                fitCaption: true);
             _rpm.Slider.TickFrequency = _rpm.Slider.SmallChange = .5;
             ToolTip.SetTip(_rpm, "Turns per minute. Negative speeds reverse the direction. Zero holds the head still.");
             ToolTip.SetTip(_noShadows, "Only terrain blocks this light.");
@@ -255,6 +272,7 @@ internal sealed partial class WorldLightPanel
             };
             Children.Add(Row("*,*", _spot, _strength));
             Children.Add(Row("*,*", _width, _height));
+            Children.Add(_aim);
             Children.Add(Row("*,*", _rpm, panel._testRotation));
             ToolTip.SetTip(_blink, "Synchronise this light with the shared clock. Switch off to shine steadily.");
             _blink.IsCheckedChanged += (_, _) =>
@@ -307,8 +325,15 @@ internal sealed partial class WorldLightPanel
             var farLights = fixtures.Select(i => _panel.Lamp(i).FarLight).Distinct().ToArray();
             _farLight.IsChecked = farLights.Length == 1 ? farLights[0] : null;
             _beforeBlinkDrag = null;
+            _beforeAimDrag = null;
             BindBlink();
             BindStrength();
+            var variant = _panel.Fixture(members[0])!.GetVariant(_panel.Era)!;
+            var turn = WorldLightBeam.HeldTurn(variant, _panel.Lamp(members[0]));
+            _tilt.SetAngle(turn.Y, variant.Pitch);
+            _rotation.SetAngle(turn.X, variant.Yaw);
+            _aim.IsVisible = _tilt.IsVisible || _rotation.IsVisible;
+            Grid.SetColumnSpan(_tilt, _rotation.IsVisible ? 1 : 2);
             var rotating = _members.Where(i => _panel.Fixture(i)!.Mount == WorldLightMount.PanRotate).ToArray();
             _rpm.IsVisible = rotating.Length > 0;
             if (_rpm.Parent is Grid rotationRow) rotationRow.IsVisible = _rpm.IsVisible;
@@ -338,6 +363,53 @@ internal sealed partial class WorldLightPanel
             SetColour();
         }
 
+        // The active head leads, just as when dragging its beam. Use the same group
+        // even with the guides hidden, and keep each starting pose across a drag.
+        WorldLightBeam[] AimStart(int active)
+        {
+            var lamp = _panel.Lamp(active);
+            IEnumerable<int> indices = lamp.Group.Length == 0 || _panel._placementIndex != null
+                ? [active]
+                : _panel.PreviewLamps().Where(p => p.Lamp.Group == lamp.Group).Select(p => p.Index);
+            return indices.Select(i => WorldLightBeam.Create(i, _panel.Lamp(i), _panel._catalogue,
+                _panel.Era, _panel.Placed)).OfType<WorldLightBeam>().ToArray();
+        }
+
+        void ChangeAim(float degrees, bool tilt)
+        {
+            if (_panel._binding || !IsEnabled || !IsVisible || Parent == null || _members.Length == 0) return;
+            _panel.StopRotation(redraw: false);
+            int active = _members[0];
+            var start = _beforeAimDrag ?? AimStart(active);
+            if (start.FirstOrDefault(b => b.Index == active) is not { } leader) return;
+            if (_panel._adjustingSettings) _beforeAimDrag = start;
+            var requested = tilt ? new Vector2(leader.Turn.X, degrees) : new Vector2(degrees, leader.Turn.Y);
+            var turns = WorldLightBeam.Turns(start, active, requested);
+            var changes = new Dictionary<int, Vector2>();
+            foreach (var beam in start)
+            {
+                if (!turns.TryGetValue(beam.Index, out var next) || (!tilt && beam.Aim == null)) continue;
+                var original = beam.Lamp.Turn;
+                // Preserve the other axis, even if a different era limits its current pose.
+                changes[beam.Index] = tilt
+                    ? next.Turn.Y == beam.Turn.Y ? original : new(beam.Aim == null ? 0 : original.X, next.Turn.Y)
+                    : next.Turn.X == beam.Turn.X ? original : new(next.Turn.X, original.Y);
+            }
+            _panel.EditSettings(changes.Keys.ToArray(), (i, lamp) => lamp with { Turn = changes[i] });
+            UpdateRotationButton();
+        }
+
+        public void FollowBeam(IReadOnlyDictionary<int, Vector2> turns)
+        {
+            if (!IsVisible || _members.Length == 0 || _panel.Fixture(_members[0])?.GetVariant(_panel.Era) is not { } variant) return;
+            int active = _members[0];
+            var turn = turns.TryGetValue(active, out var moving) ? moving : WorldLightBeam.HeldTurn(variant, _panel.Lamp(active));
+            bool binding = _panel._binding;
+            _panel._binding = true;
+            try { _tilt.Slider.Value = turn.Y; _rotation.Slider.Value = turn.X; }
+            finally { _panel._binding = binding; }
+        }
+
         void EditBlink(Func<WorldLightBlink?, WorldLightBlink?> change, Setting? slider = null)
         {
             if (_panel._binding || !IsEnabled || !IsVisible || Parent == null) return;
@@ -352,8 +424,9 @@ internal sealed partial class WorldLightPanel
             BindBlink(_panel._adjustingSettings ? slider : null);
         }
 
-        public void EndBlinkDrag()
+        public void EndDrag()
         {
+            _beforeAimDrag = null;
             if (_beforeBlinkDrag == null) return;
             _beforeBlinkDrag = null;
             if (_panel._selected.Count > 0) BindBlink();

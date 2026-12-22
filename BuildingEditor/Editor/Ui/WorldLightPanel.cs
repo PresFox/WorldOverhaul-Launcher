@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using WorldOverhaul.BuildingEditor.Document;
 using WorldOverhaul.BuildingEditor.Viewport;
 
@@ -34,7 +35,7 @@ internal sealed partial class WorldLightPanel : Grid
     EditorSession? _session;
     BuildingDocument? _source;
     IReadOnlyList<WorldLightBlock> _blocks = [];
-    bool _binding, _committingSettings;
+    bool _binding, _committingSettings, _choosingModel;
     int? _placementIndex;
     int[]? _beforePlacement;
     public bool Pending => _placementIndex == null && _drafts.Count > 0;
@@ -150,7 +151,19 @@ internal sealed partial class WorldLightPanel : Grid
         Children.Add(scroll);
         Children.Add(footer);
         _placed.SelectionChanged += (_, _) => { if (!_binding) Bind(); };
-        DetachedFromVisualTree += (_, _) => ReleasePictures();
+        var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        refresh.Tick += (_, _) =>
+        {
+            // A gesture or picker uses one set of joints from start to finish.
+            if (!PreviewActive || !IsEffectivelyVisible || _binding || _adjustingSettings || _beams.IsDragging ||
+                _slide != null || _groundTurn != null || _placementIndex != null || _choosingModel ||
+                _nameRow.IsVisible || _group.IsDropDownOpen || _placed.IsDropDownOpen) return;
+            if (!_catalogue.ReloadFixtures()) return;
+            ReleasePictures();
+            Bind();
+        };
+        AttachedToVisualTree += (_, _) => refresh.Start();
+        DetachedFromVisualTree += (_, _) => { refresh.Stop(); ReleasePictures(); };
     }
 
     static ScrollViewer Scroll(Control child, double height) => new()
@@ -223,7 +236,7 @@ internal sealed partial class WorldLightPanel : Grid
         bool opening = !ReferenceEquals(_session, session);
         if (entering || opening)
         {
-            _catalogue.ReloadSettings();
+            if (_catalogue.ReloadFixtures(force: true)) ReleasePictures();
             _selected.Clear();
             _showBeams.IsChecked = true;
         }
@@ -336,7 +349,10 @@ internal sealed partial class WorldLightPanel : Grid
         var current = index is int i ? Fixture(i) : null;
         var picker = new WorldLightModelPicker(_catalogue, Era, current, CanUseModel(index), _icons.Picture("lamp_point_normal"));
         if (index == null) picker.Title = "Add light";
-        var fixture = await picker.ShowDialog<WorldLightFixture?>(owner);
+        WorldLightFixture? fixture;
+        _choosingModel = true;
+        try { fixture = await picker.ShowDialog<WorldLightFixture?>(owner); }
+        finally { _choosingModel = false; }
         if (fixture == null || snapshot != _source || !PreviewActive) return;
         if (index is int target) ChangeModel(target, fixture);
         else BeginNew(fixture);

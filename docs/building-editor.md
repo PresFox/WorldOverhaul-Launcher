@@ -64,13 +64,15 @@ Open a building in WorldOverhaul mode and choose **WorldLight** between **Effect
 6. Choose **Day** (noon) or **Night** (22:00), or use the **Time** slider above the viewer for another time. Night lamps follow the clock. Off leaves the housing in place. The preview assumes the building has power.
 7. **Ctrl+Z** undoes a change. **Remove light** removes the active light or the indicated members of its group. **Save building** or **Save as…** writes the building to disk. Moving or rotating a mount or changing a fixture can change its identity in existing saves.
 
-The gallery uses version 2 of the installed fixture catalogue. The mounting plate determines the contact surface. Free-standing poles stay upright and need dry ground or a level yard near ground height. All the heads on a pole are drawn. On buildings, worldLight currently lights only its first emitter.
+The gallery uses version 2 of the installed fixture catalogue. The editor rereads `lightfixtures.json` when you open a building or the WorldLight panel. While the panel is open it checks for changes every second. Finish any active drag, placement or model choice to see the new limits. If the file cannot be read, the editor warns you and keeps the last working catalogue until it can reload.
+
+The mounting plate determines the contact surface. Free-standing poles stay upright and need dry ground or a level yard near ground height. All the heads on a pole are drawn. On buildings, worldLight currently lights only its first emitter.
 
 Choose **Bulb lamp** for a point light with no housing. This writes `$FIXTURE NONE`. The glowing point still needs a surface when placing it. Strength is capped at 50 in every era. Bulbs shine through objects and terrain, and cannot be far lights. Each building can carry 256 lights in total, including at most 64 modeled fixtures. The remaining places can hold bare bulbs. Switching between a fixture and a bulb keeps the strength percentage.
 
 The editor rereads `WorldOverhaul/config/worldlight/settings.ini` when you open the panel. **Strength** is a percentage of the maximum for each fixture’s size and placement era. **Placed in** defaults to **New here**, which uses the preview era’s maximum. Select an earlier placement era to see how a light keeps its original percentage as the eras advance. Changing either era alone leaves the file untouched. Moving the strength slider sets the corresponding absolute value for the active light or each selected member of its group.
 
-**Rotation** sets `$ROTATE` on fixtures with a full swivel. The slider goes from −120 to 120 turns per minute. Zero holds the head still. Choose a nonzero speed on a placed fixture and click **Test rotation**. The head and beam guide turn together. Use **Night** to see a night-only lamp light the building. **Stop rotation** or leaving WorldLight restores the starting aim. The preview angle is never saved.
+**Rotation speed** sets `$ROTATE` on fixtures with a full swivel. The slider goes from −120 to 120 turns per minute. Zero holds the head still. Choose a nonzero speed on a placed fixture and click **Test rotation**. The head and beam guide turn together. Use **Night** to see a night-only lamp light the building. **Stop rotation** or leaving WorldLight restores the starting aim. The preview angle is never saved.
 
 **No shadows** writes `$NO_SHADOWS`. Only terrain can then block that light.
 
@@ -83,6 +85,8 @@ Check **Blink** and adjust **Every**, **Lit for** and **Start** in seconds. For 
 Blinking follows real time in the viewport. The beam guide stays visible while you aim. As with other lamps, **Night** mode needs darkness and illumination needs compatible Core shaders.
 
 ### Aim a beam
+
+Use **Tilt** to point the active head up or down and **Rotation** to swivel it. Only the axes available on that fixture appear. Hover over a slider for its limits in the preview era. Both sliders adjust `$TURN` in degrees and work with the beam guides hidden. The active lamp leads its named group just as it does when you drag a handle. The sliders follow the handles as you drag.
 
 **Show beam handles** starts on. A spotlight shows a cone, a floodlight a pyramid and a point light a ball and a ground disc. The guides use the preview era’s reach, angles and fixture joints. **Strength** shows the unobstructed reach in metres beside the percentage. On a group it shows the range of reaches. Narrowing a spot or flood beam makes it brighter at a distance while its maximum reach stays fixed. At an effective strength of 4,000 the light reaches about 115.5 m at any beam width.
 

@@ -46,6 +46,7 @@ internal sealed class WorldLightBeamTool : IViewportInputHandler
     sealed record Press(Grip Grip, Point Pointer, IReadOnlyList<WorldLightBeam> Beams, Vector3 Offset, float TiltOffset);
 
     internal IReadOnlyList<WorldLightBeam> Beams { get; private set; } = [];
+    internal bool IsDragging => _press != null || _placing;
     Vector3 Eye => _view.GameRenderer?.DisplayedEye ?? _view.Camera.Eye;
     bool Visible => _view.PickModelOnly && !_view.Wireframe && !_view.ShowUnderground &&
         !_view.ViewingRoutingGraph && _view.VisibleScene != null && Beams.Count > 0;

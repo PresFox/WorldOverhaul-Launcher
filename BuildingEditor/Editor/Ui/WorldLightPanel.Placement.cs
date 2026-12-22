@@ -462,6 +462,7 @@ internal sealed partial class WorldLightPanel
     void Aim(IReadOnlyDictionary<int, Vector2> turns, bool commit)
     {
         if (!PreviewActive || !Writable || _session == null || _source != _session.Document || _placementIndex != null) return;
+        _settings.FollowBeam(turns);
         if (!commit) { PreviewScene(turns); return; }
         if (Pending)
         {

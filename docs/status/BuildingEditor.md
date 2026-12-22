@@ -1,5 +1,20 @@
 # Building Editor status
 
+## Fixture limits and aiming sliders (2026-12-22)
+
+The editor reloads the installed fixture catalogue on opening a building
+or WorldLight. The open panel checks for updates once a second between
+gestures. A failed read keeps the last working catalogue with a warning.
+Tilt and Rotation use the active era's pitch and yaw limits. They use the
+same grouped aiming as the beam handles. Rotation speed remains separate.
+
+Published Debug and matched the installed gameDev EXE and DLL to the build.
+The published reader returned 25 choices including the bulb, no warnings
+and −90° to +90° for all four wide façade floodlight variants. Reopened
+3200_7566_Palace of Soviet at 22 h with the saved INI unchanged. C3D
+reported five of five lamps published and no missing bindings. No manual
+slider or live file replacement check, test suite or game launch.
+
 ## Beam overlays and Workshop draft validation (2026-12-22)
 
 Spot and flood guides project faces and edges directly from the beam
