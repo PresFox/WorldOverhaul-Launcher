@@ -4,26 +4,14 @@ using System.Text.Json;
 
 namespace WorldOverhaul.Injector;
 
-// Only component identifiers and Workshop numbers are cached. Preparation still requires a freshly
+// Only component identifiers are cached. Preparation still requires a freshly
 // validated feed, and the cache never contains the catalogue's report hook.
 internal sealed record SidebarCatalogue(string[] Stable, string[] Beta)
 {
-    // Older caches have names only. Their cards work without Workshop links
-    // until the next successful feed refresh.
-    public Dictionary<string, ulong>? WorkshopIds { get; init; }
-
-    internal ulong WorkshopId(string branch, string id) =>
-        WorkshopIds?.GetValueOrDefault(branch + "/" + id.ToLowerInvariant()) ?? 0;
-
     internal static SidebarCatalogue FromFeed(InjectorVersionInfo feed)
     {
         var branches = feed.Branches ?? throw new InvalidDataException("Release catalogue has no branches.");
-        var ids = new Dictionary<string, ulong>();
-        foreach (var (branch, components) in branches)
-            foreach (var (id, component) in components)
-                if (component.Published && component.WorkshopId != 0)
-                    ids.Add(branch + "/" + id.ToLowerInvariant(), component.WorkshopId);
-        return new(branches["stable"].Keys.ToArray(), branches["beta"].Keys.ToArray()) { WorkshopIds = ids };
+        return new(branches["stable"].Keys.ToArray(), branches["beta"].Keys.ToArray());
     }
 
     internal IReadOnlyCollection<string> ForBranch(string branch) => branch switch
@@ -87,8 +75,6 @@ public sealed partial class MainWindow
     private void UpdateSidebarCatalogue(InjectorVersionInfo feed)
     {
         var previousIds = SidebarComponentIds;
-        var previous = sidebarCatalogue;
-        string branch = injectorConfig.Settings.ReleaseBranch;
         var next = SidebarCatalogue.FromFeed(feed);
         sidebarCatalogue = next;
         try { next.Save(RuntimeRoot, injectorConfig.Settings.VersionUrl); }
@@ -96,8 +82,7 @@ public sealed partial class MainWindow
         {
             log.WriteException("Sidebar catalogue is available for this session but could not be cached", ex);
         }
-        if (!previousIds.SequenceEqual(next.ForBranch(branch), StringComparer.Ordinal) ||
-            previousIds.Any(id => previous?.WorkshopId(branch, id) != next.WorkshopId(branch, id)))
+        if (!previousIds.SequenceEqual(next.ForBranch(injectorConfig.Settings.ReleaseBranch), StringComparer.Ordinal))
             BuildNavigation();
     }
 }

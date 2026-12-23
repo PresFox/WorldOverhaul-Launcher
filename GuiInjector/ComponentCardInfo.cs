@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 
 namespace WorldOverhaul.Injector;
@@ -8,23 +7,21 @@ namespace WorldOverhaul.Injector;
 internal sealed record ComponentCardInfo(string Name, string Icon, string Description, Uri? Page,
     string MenuFile, string DllFile)
 {
-    private const string ItemToken = "{workshopId}";
-
-    private static Uri? PageUri(string page, ulong workshopId)
+    private static Uri? PageUri(string page)
     {
         if (page.Length == 0) return null;
-        string url = page.Replace(ItemToken, workshopId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        InjectorConfiguration.ValidateHttpsUrl(url);
-        if (workshopId == 0 && page.Contains(ItemToken, StringComparison.Ordinal)) return null;
-        return new Uri(url, UriKind.Absolute);
+        if (!Uri.TryCreate(page, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            uri.UserInfo.Length != 0 || !uri.IsWellFormedOriginalString())
+            throw new InvalidDataException("Expected an absolute HTTPS component page URL.");
+        return uri;
     }
 
     // Missing or malformed optional metadata leaves the usual component
     // label, logo and descriptor rules in effect.
     internal static ComponentCardInfo? TryRead(string root, string id, string? installedBinary,
-        ulong workshopId = 0, Action<Exception>? report = null)
+        Action<Exception>? report = null)
     {
-        try { return Read(root, id, installedBinary, workshopId); }
+        try { return Read(root, id, installedBinary); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             report?.Invoke(ex);
@@ -32,7 +29,7 @@ internal sealed record ComponentCardInfo(string Name, string Icon, string Descri
         }
     }
 
-    internal static ComponentCardInfo? Read(string root, string id, string? installedBinary, ulong workshopId = 0)
+    internal static ComponentCardInfo? Read(string root, string id, string? installedBinary)
     {
         if (!ComponentSwitches.ValidId(id) || id.ToLowerInvariant() is "core" or "infrastructure") return null;
         string path = PackagePaths.Resolve(root, $"config/{id.ToLowerInvariant()}/worldOverhaul.ini");
@@ -67,6 +64,6 @@ internal sealed record ComponentCardInfo(string Name, string Icon, string Descri
         if (dll.Length == 0 || (installedBinary != null && !dll.Equals(installedBinary, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("Card DLL does not match the installed component.");
         return new(name, Relative("icon", ".png", ".jpg", ".jpeg", ".dds"), description,
-            PageUri(Field("page"), workshopId), Relative("menuFile", ".menu"), dll);
+            PageUri(Field("page")), Relative("menuFile", ".menu"), dll);
     }
 }

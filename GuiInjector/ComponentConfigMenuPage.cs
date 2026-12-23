@@ -32,9 +32,8 @@ public sealed partial class MainWindow
         foreach (var component in inventory.Entries) installedComponents.Add(component.Id, component);
         var cards = new Dictionary<string, ComponentCardInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (string id in listedIds) {
-            ulong workshopId = sidebarCatalogue?.WorkshopId(injectorConfig.Settings.ReleaseBranch, id) ?? 0;
             var card = ComponentCardInfo.TryRead(RuntimeRoot, id, installedComponents.GetValueOrDefault(id)?.RelativeBinary,
-                workshopId, ex => log.WriteException("Ignoring invalid worldOverhaul.ini for " + id, ex));
+                ex => log.WriteException("Ignoring invalid worldOverhaul.ini for " + id, ex));
             if (card != null) cards.Add(id, card);
         }
         var snapshot = ComponentConfigMenus.Read(RuntimeRoot, cards);
@@ -79,29 +78,25 @@ public sealed partial class MainWindow
         var content = new Grid { RowDefinitions = new("*,Auto"), RowSpacing = 16 };
         var header = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 16 };
         header.Children.Add(ComponentLogo(component.Id, component.Card?.Icon));
-        var details = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        details.Children.Add(new TextBlock { Text = component.Label, FontSize = 20, FontWeight = FontWeight.SemiBold,
-            TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#252B26") });
+        var details = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Top };
+        var title = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8 };
+        title.Children.Add(new TextBlock { Text = component.Label, FontSize = 20, FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#252B26"), VerticalAlignment = VerticalAlignment.Center });
+        details.Children.Add(title);
         details.Children.Add(new TextBlock { Name = "OtherComponentStatus_" + component.Id, Text = component.Status,
             FontSize = 14, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(component.Enabled ? "#376331" : "#726351") });
-        if (component.Card is { } info) {
-            if (info.Description.Length > 0) details.Children.Add(Text(info.Description));
-            if (info.Page is { } uri) {
-                var link = new HyperlinkButton { Name = "ComponentPage_" + component.Id, NavigateUri = uri,
-                    Content = uri.Host == "steamcommunity.com" ? "Steam Workshop" : "Website",
-                    Padding = new(0, 3), HorizontalAlignment = HorizontalAlignment.Left };
-                ToolTip.SetTip(link, uri.AbsoluteUri);
-                Avalonia.Automation.AutomationProperties.SetName(link, component.Label + " on " + uri.Host);
-                details.Children.Add(link);
-            }
-        }
+        if (component.Card is { Description.Length: > 0 } info) details.Children.Add(Text(info.Description));
         if (!component.Registered)
             details.Children.Add(Text(component.Installed == null ? "Component DLL missing." : "Component is not registered.", true));
+        var toggle = ComponentActivationToggle(component, details);
+        Grid.SetColumn(toggle, 1);
+        title.Children.Add(toggle);
         Grid.SetColumn(details, 1);
         header.Children.Add(details);
         content.Children.Add(header);
 
-        var actions = new List<Button> { ComponentActivationButton(component, details) };
+        var actions = new List<Button>();
+        if (ComponentPageButton(component) is { } viewPage) actions.Add(viewPage);
         if (component.Registered && componentMenuIds.Contains(component.Id)) {
             var settings = EditorActionButton("Settings", () => Navigate(component.Route), "configurationAction");
             settings.Name = "OpenOtherComponent_" + component.Id;
@@ -112,13 +107,39 @@ public sealed partial class MainWindow
             button.MinHeight = 40;
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
         }
-        var buttons = ComponentActionGrid(actions, actions.Count);
-        Grid.SetRow(buttons, 1);
-        content.Children.Add(buttons);
+        if (actions.Count > 0) {
+            var buttons = ComponentActionGrid(actions, actions.Count);
+            Grid.SetRow(buttons, 1);
+            content.Children.Add(buttons);
+        }
         var card = ComponentSettingsRow(content);
         card.Name = "OtherComponentCard_" + component.Id;
         card.Padding = new(18);
         return card;
+    }
+
+    private Button? ComponentPageButton(SidebarComponent component)
+    {
+        if (component.Card?.Page is not { } uri) return null;
+        var button = new Button { Name = "ComponentPage_" + component.Id, Content = "View page",
+            Classes = { "editorAction", "secondaryAction" } };
+        ToolTip.SetTip(button, uri.OriginalString);
+        Avalonia.Automation.AutomationProperties.SetName(button, "View page for " + component.Label);
+        button.Click += async (_, _) => {
+            if (busy || !button.IsEnabled) return;
+            button.IsEnabled = false;
+            try {
+                if (!await Launcher.LaunchUriAsync(uri))
+                    throw new IOException("The browser could not open " + uri.OriginalString);
+            } catch (Exception ex) {
+                if (lifetime.IsCancellationRequested) return;
+                log.WriteException("Cannot open component page for " + component.Id, ex);
+                if (currentPage == OtherComponentsRoute) DisplayStatus($"Cannot open the page for {component.Label}. {ex.Message}");
+            } finally {
+                button.IsEnabled = true;
+            }
+        };
+        return button;
     }
 
     private Image ComponentLogo(string componentId, string? icon)
@@ -218,14 +239,15 @@ public sealed partial class MainWindow
         }
     }
 
-    private Button ComponentActivationButton(SidebarComponent component, StackPanel details)
+    private ToggleSwitch ComponentActivationToggle(SidebarComponent component, StackPanel details)
     {
         string runtime = RuntimeRoot, branch = injectorConfig.Settings.ReleaseBranch;
-        string action = component.Enabled ? "Disable" : "Enable";
-        var button = new Button { Name = "ComponentEnabled_" + component.Id, Content = action, IsEnabled = false,
-            Classes = { "editorAction", component.Enabled ? "secondaryAction" : "saveAction" } };
-        Avalonia.Automation.AutomationProperties.SetName(button, action + " " + component.Label);
-        if (!component.Registered) return button;
+        var toggle = new ToggleSwitch { Name = "ComponentEnabled_" + component.Id, IsChecked = component.Enabled,
+            IsEnabled = false, OnContent = null, OffContent = null, MinWidth = 0, MinHeight = 28, Padding = new(0),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
+        toggle.Resources["ToggleSwitchFillOn"] = Brush.Parse("#306849");
+        Avalonia.Automation.AutomationProperties.SetName(toggle, "Enable " + component.Label);
+        if (!component.Registered) return toggle;
         var message = new TextBlock { Name = "ComponentSwitchStatus_" + component.Id, TextWrapping = TextWrapping.Wrap,
             IsVisible = false, Foreground = Brushes.DarkRed };
         details.Children.Add(message);
@@ -238,18 +260,24 @@ public sealed partial class MainWindow
             var session = ComponentSwitches.OpenOptional(runtime, component.Id, SidebarComponentIds);
             if (session.Enabled != component.Enabled)
                 throw new IOException("The component registration changed. Reopen Other.");
-            button.IsEnabled = !busy;
-            button.Click += (_, _) => {
+            toggle.IsEnabled = !busy;
+            toggle.IsCheckedChanged += (_, _) => {
+                bool enabled = toggle.IsChecked == true;
+                if (enabled == component.Enabled) return;
                 try {
                     if (busy) throw new IOException("Wait for installation preparation to finish before changing this component.");
                     if (!string.Equals(runtime, RuntimeRoot, StringComparison.OrdinalIgnoreCase) ||
                         !string.Equals(branch, injectorConfig.Settings.ReleaseBranch, StringComparison.OrdinalIgnoreCase) ||
                         !SidebarComponentIds.Contains(component.Id, StringComparer.OrdinalIgnoreCase))
                         throw new IOException("The selected installation or branch changed. Reopen this page.");
-                    if (definitionDirty?.Invoke() == true) return;
+                    if (definitionDirty?.Invoke() == true) {
+                        toggle.IsChecked = component.Enabled;
+                        return;
+                    }
                     using (RequiredPreparation.Acquire(runtime))
-                        session.Save(!component.Enabled);
+                        session.Save(enabled);
                 } catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+                    toggle.IsChecked = component.Enabled;
                     ShowError(ex);
                     return;
                 }
@@ -260,6 +288,6 @@ public sealed partial class MainWindow
         } catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
             ShowError(ex);
         }
-        return button;
+        return toggle;
     }
 }

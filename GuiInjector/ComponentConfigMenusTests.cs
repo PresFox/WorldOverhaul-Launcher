@@ -157,6 +157,8 @@ internal static class ComponentConfigMenusTests
                 metadata.Replace("config/worldlight/lamps.menu", "C:/outside.menu"),
                 metadata.Replace("lamps.menu", "settings.ini"),
                 metadata.Replace("https://example.test", "file:///local"),
+                metadata.Replace("https://example.test/", "../"),
+                metadata.Replace("a=1", "id={workshopId}"),
                 metadata + "NAME=duplicate\n", metadata + new string('#', 65536)
             }) {
                 Write(lighting, cardPath, invalidCard);

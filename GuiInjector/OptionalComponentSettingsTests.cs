@@ -59,10 +59,10 @@ internal static class OptionalComponentSettingsTests
                 foreach (string id in new[] { "dronecam", "diagnostics", "worldlight" }) {
                     string relative = $"config/{id}/worldOverhaul.ini";
                     Write(cardsRoot, relative, File.ReadAllText(Path.Combine(distribution, relative)));
-                    var card = ComponentCardInfo.Read(cardsRoot, id, $"bin/wo_{id}.dll", 456)
+                    var card = ComponentCardInfo.Read(cardsRoot, id, $"bin/wo_{id}.dll")
                         ?? throw new Exception("Missing distribution card for " + id);
                     Check(card.Description.Length > 0 && card.Icon.StartsWith($"vfx/{id}/", StringComparison.Ordinal)
-                        && card.Page?.AbsoluteUri == "https://steamcommunity.com/sharedfiles/filedetails/?id=456",
+                        && (id == "worldlight" ? card.Page == null : card.Page is { IsAbsoluteUri: true }),
                         "Invalid distributed card for " + id);
                     Check(card.MenuFile == $"config/{id}/{id}.menu",
                         "Wrong distributed menu for " + id);
@@ -135,14 +135,15 @@ internal static class OptionalComponentSettingsTests
             string? OtherSidebarStatus() => host.GetVisualDescendants().OfType<TextBlock>()
                 .Single(text => text.Name == "NavigationStatus_other_components").Text;
             void Toggle(bool enabled) {
-                Check(Find<Button>("ComponentEnabled_dronecam").Content as string == (enabled ? "Enable" : "Disable"),
-                    "The Dronecam card offered the wrong activation action.");
-                Click("ComponentEnabled_dronecam");
+                var toggle = Find<ToggleSwitch>("ComponentEnabled_dronecam");
+                Check(toggle.IsChecked == !enabled, "The DroneCam toggle showed the wrong state.");
+                toggle.IsChecked = enabled;
+                Dispatcher.UIThread.RunJobs();
             }
             void Back() { page.GetVisualDescendants().OfType<Button>().Single(x => x.Content is "Back").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs(); }
             Click("Navigation_other_components");
             Check(OtherSidebarStatus() == "1 of 2 enabled", "Other did not count the enabled Dronecam registration.");
-            Check(Find<Button>("ComponentEnabled_dronecam").IsEnabled && Find<Button>("ComponentEnabled_diagnostics").IsEnabled,
+            Check(Find<ToggleSwitch>("ComponentEnabled_dronecam").IsEnabled && Find<ToggleSwitch>("ComponentEnabled_diagnostics").IsEnabled,
                 "The optional components require third-party DLL support.");
             Check(!Find<Border>("OtherComponentCard_dronecam").GetVisualDescendants().OfType<CheckBox>().Any(),
                 "DroneCam guidance controls were duplicated on the card.");
@@ -155,23 +156,25 @@ internal static class OptionalComponentSettingsTests
             Toggle(false);
             Check(OtherSidebarStatus() == "0 of 2 enabled", "Disabling Dronecam did not refresh the Other count.");
             Check(File.ReadAllBytes(registryPath).SequenceEqual(disabled), "UI disable was not saved immediately.");
-            Click("ComponentEnabled_diagnostics");
-            Check(OtherSidebarStatus() == "1 of 2 enabled" && Find<Button>("ComponentEnabled_diagnostics").Content is "Disable",
+            Find<ToggleSwitch>("ComponentEnabled_diagnostics").IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
+            Check(OtherSidebarStatus() == "1 of 2 enabled" && Find<ToggleSwitch>("ComponentEnabled_diagnostics").IsChecked == true,
                 "Changing Dronecam made the Diagnostics card stale.");
-            Click("ComponentEnabled_diagnostics");
+            Find<ToggleSwitch>("ComponentEnabled_diagnostics").IsChecked = false;
+            Dispatcher.UIThread.RunJobs();
             Toggle(true);
             Check(OtherSidebarStatus() == "1 of 2 enabled", "Re-enabling Dronecam did not refresh the Other count.");
             Check(File.ReadAllBytes(registryPath).SequenceEqual(original), "UI re-enable changed unrelated registry content.");
             busy.SetValue(host, true);
             try { Toggle(false); }
             finally { busy.SetValue(host, false); }
-            Check(Find<Button>("ComponentEnabled_dronecam").Content is "Disable"
+            Check(Find<ToggleSwitch>("ComponentEnabled_dronecam").IsChecked == true
                 && Find<TextBlock>("ComponentSwitchStatus_dronecam").Text?.Contains("preparation to finish") == true
                 && File.ReadAllBytes(registryPath).SequenceEqual(original), "Busy toggle did not roll back without writing.");
             File.AppendAllText(registryPath, "# external UI edit\r\n", new UTF8Encoding(false));
             external = File.ReadAllBytes(registryPath);
             Toggle(false);
-            Check(Find<Button>("ComponentEnabled_dronecam").Content is "Disable"
+            Check(Find<ToggleSwitch>("ComponentEnabled_dronecam").IsChecked == true
                 && Find<TextBlock>("ComponentSwitchStatus_dronecam").Text?.Contains("registrations changed") == true
                 && File.ReadAllBytes(registryPath).SequenceEqual(external), "UI conflict did not roll back and preserve external edits.");
             Check(!Directory.Exists(Path.Combine(runtime, "config", "dronecam")), "Dronecam UI created settings.ini or a config directory.");

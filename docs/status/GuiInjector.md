@@ -7,20 +7,20 @@ list in Other. Third-party DLLs stays last and counts enabled registrations
 outside the branch catalogue.
 
 Each card reads `config/<id>/worldOverhaul.ini` for its name, logo, description,
-link, menu and expected DLL. The cached catalogue includes the Workshop
-numbers for Stable and Beta. Enable and Disable still use `wo_packages.ini`.
+link, menu and expected DLL. The top-right switch saves to `wo_packages.ini`.
+View page opens the absolute HTTPS address in the INI on either branch.
+DroneCam and Diagnostics link to their Stable Workshop pages. WorldLight
+leaves the link blank until a page is available.
 DroneCam, Diagnostics and WorldLight each provide a Settings menu. DroneCam
 uses two numeric switches for Tutorials and Hints, both enabled by default.
 WorldLight's eight sliders cover fixture strengths, far lights
 and era reductions. Its card requires `worldlight` in the selected branch.
 
-The three card files and three menus are in the component release inputs under
-`gameDev/WorldOverhaul/config`. The Windows x64 launcher built in isolation
-at version 0.5.3 with no compiler warnings or errors. Only the managed
-launcher DLL and its symbols changed under `gameDev/WorldOverhaul/include`.
-The installed launcher opened on Home in launcher-only mode with the cached
-Beta catalogue. The updated checks were compiled and left unrun. Workshop
-sync, menu interaction and game launch remain unverified.
+The Windows x64 launcher built in isolation at version 0.5.3 with no compiler
+warnings or errors. The switch and absolute-link changes are pending deployment
+while the game is running. The installed launcher and component card files in
+`gameDev` still use the previous layout and URL placeholders. The updated
+checks were compiled and left unrun.
 
 ## Launcher update handoff (20 December 2026)
 

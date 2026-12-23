@@ -5,18 +5,18 @@
 The selected branch of `version.json` supplies the list of components. Core and Infrastructure keep their own pages. Each remaining package can supply `config/<id>/worldOverhaul.ini` with its card details. A local file alone cannot add a card.
 
 ```ini
-name="WorldLight"
-icon="vfx/worldlight/worldlight_icon.png"
-description="Light up buildings and adjust how bright lamps can shine in each era."
-page="https://steamcommunity.com/sharedfiles/filedetails/?id={workshopId}"
-menuFile="config/worldlight/worldlight.menu"
-dllFile="bin/wo_worldlight.dll"
+name="DroneCam"
+icon="vfx/dronecam/dronecam.png"
+description="Plan camera routes with waypoints and film your republic from the air."
+page="https://steamcommunity.com/sharedfiles/filedetails/?id=3852857806"
+menuFile="config/dronecam/dronecam.menu"
+dllFile="bin/wo_dronecam.dll"
 ```
 
 Use UTF-8, up to 64 KiB, one field per line. Field names ignore case. Quotes and whitespace around `=` are optional. Provide a name (up to 128 characters) and the component DLL path. The description can contain up to 1,024 characters. All file paths are relative to WorldOverhaul. Parent traversal, absolute paths and filesystem links are rejected. The launcher checks `dllFile` against the installed component. Only the registered component controls activation.
 
 - `icon` can point to a PNG, JPEG or DDS image. A missing image uses the usual logo search below.
-- `page` accepts an HTTPS website or Workshop URL. The launcher replaces `{workshopId}` with the selected branch's published item number. An empty page or an unassigned number for that placeholder hides the link. Links open only on click.
+- `page` is a complete HTTPS website or Workshop URL. **View page** opens that exact address in the browser. The URL stays the same on both branches. An empty value hides the button.
 - `menuFile` selects the exact settings descriptor. Leave it empty for a card without **Settings**. A missing file also hides **Settings**. A change to this path while editing blocks a save.
 
 The card sources are [DroneCam](distribution/config/dronecam/worldOverhaul.ini), [Diagnostics](distribution/config/diagnostics/worldOverhaul.ini) and [WorldLight](distribution/config/worldlight/worldOverhaul.ini). Keep each card and its matching `<id>.menu` in `gameDev/WorldOverhaul/config/<id>`. The component release presets collect those folders. Ship these files as package data, separately from player settings.
@@ -29,7 +29,7 @@ For an existing `[component.easy_start]` registration with `binary=bin/wo_easyst
 
 The **Components** group uses the selected branch of `version.json`. The launcher remembers the most recent catalogue for that installation and feed URL. Core and Infrastructure keep their own buttons. **Other** lists every remaining component in that branch. Its subtitle shows how many are enabled, for example **1 of 2 enabled**.
 
-Each card shows the component's logo, name and current status. **Enable** and **Disable** change only that component's `enabled` flag in `wo_packages.ini`. Changes apply at the next game launch. A missing DLL or registration disables the action and counts as disabled in the total. **Settings** appears when the launcher discovers a `.menu`, including a bundled menu. Settings remain editable with the component disabled. Back returns to **Other**.
+Each card shows the component's logo, name and current status. The switch at the top right changes only that component's `enabled` flag in `wo_packages.ini`. Changes apply at the next game launch. A missing DLL or registration disables the switch and counts as disabled in the total. **View page** and **Settings** sit at the bottom. **Settings** appears when the launcher discovers a `.menu`, including a bundled menu. Settings remain editable with the component disabled. Back returns to **Other**.
 
 The launcher looks for the logo under `vfx/<id>/` in this order, using the lowercase component ID for `<id>`. It tries `<id>.png`, `<id>_icon.png`, `logo.png` and `worldoverhaulicon.png`. If none loads, the card uses the launcher's logo.
 
