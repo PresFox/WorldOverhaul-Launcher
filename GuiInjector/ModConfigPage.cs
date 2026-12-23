@@ -97,10 +97,13 @@ internal sealed class ModConfigDocument
     private readonly Dictionary<string, string?> changes = new(StringComparer.OrdinalIgnoreCase);
     internal ModConfigDescriptor Descriptor { get; }
     private readonly Dictionary<string,string> pickerRoots;
+    private readonly bool droneCamSettings;
     internal bool IsDirty => changes.Count != 0;
-    internal ModConfigDocument(string componentConfigDirectory, ModConfigDescriptor descriptor, IReadOnlyDictionary<string,string>? pathRoots = null)
+    internal ModConfigDocument(string componentConfigDirectory, ModConfigDescriptor descriptor,
+        IReadOnlyDictionary<string,string>? pathRoots = null, bool droneCamSettings = false)
     {
         root = Path.GetFullPath(componentConfigDirectory); Descriptor = descriptor;
+        this.droneCamSettings = droneCamSettings;
         pickerRoots = new(StringComparer.OrdinalIgnoreCase) { ["config"] = root };
         if(pathRoots!=null)foreach(var pair in pathRoots)pickerRoots[pair.Key]=Path.GetFullPath(pair.Value);
         foreach(var field in descriptor.Fields.Where(f=>f.Kind is "FILE" or "FOLDER"))_ = PickerRoot(field);
@@ -110,13 +113,21 @@ internal sealed class ModConfigDocument
         original = baseline == null ? "" : encoding.GetString(baseline, preamble.Length, baseline.Length - preamble.Length);
         Validate(original);
     }
-    private static void Validate(string text)
+    // DroneCam reads the first assignment, including the entire value after '='.
+    // Only 0 disables guidance. Keep later rows intact when editing the active one.
+    private bool GuidanceKey(string key) => droneCamSettings &&
+        (key.Equals("tutorials", StringComparison.OrdinalIgnoreCase) || key.Equals("hints", StringComparison.OrdinalIgnoreCase));
+    internal bool IsGuidanceSwitch(ModConfigField field) =>
+        GuidanceKey(field.Key) && field.Kind == "TOGGLE" && field.Values is ["0", "1"];
+
+    private void Validate(string text)
     {
         if (text.Contains('\0')) throw new InvalidDataException("The settings file contains NUL characters.");
-        if (Regex.IsMatch(text, @"^\s*\[", RegexOptions.Multiline)) throw new InvalidDataException("INI sections are not supported by this configuration page.");
+        if (!droneCamSettings && Regex.IsMatch(text, @"^\s*\[", RegexOptions.Multiline)) throw new InvalidDataException("INI sections are not supported by this configuration page.");
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (Match m in Regex.Matches(text, @"^[\t ]*([^#;=\s][^=\r\n]*?)[\t ]*=", RegexOptions.Multiline))
-            if (!keys.Add(m.Groups[1].Value.Trim())) throw new InvalidDataException("Duplicate setting: " + m.Groups[1].Value.Trim());
+            if (!keys.Add(m.Groups[1].Value.Trim()) && !GuidanceKey(m.Groups[1].Value.Trim()))
+                throw new InvalidDataException("Duplicate setting: " + m.Groups[1].Value.Trim());
     }
     private static Match Entry(string text, string key)
     {
@@ -126,7 +137,12 @@ internal sealed class ModConfigDocument
         return empty.Success ? empty : Regex.Match(text, prefix + @"[\t ]*(?<value>[^\r\n]*?)(?<suffix>[\t ]+(?:[#;][^\r\n]*)?|[\t ]*)(?=\r?$)", RegexOptions.Multiline | RegexOptions.IgnoreCase);
     }
     internal string? Value(string key) => changes.TryGetValue(key, out var value) ? value : OriginalValue(key);
-    private string? OriginalValue(string key) { var m = Entry(original, key); return m.Success ? m.Groups["value"].Value : null; }
+    private string? OriginalValue(string key)
+    {
+        if (GuidanceKey(key)) return CurrentSettingsText.Read(original, key, inlineComments: false, firstOccurrenceWins: true);
+        var m = Entry(original, key);
+        return m.Success ? m.Groups["value"].Value : null;
+    }
     internal string PickerRoot(ModConfigField field)
     {
         if(!pickerRoots.TryGetValue(field.Values[0],out var directory))throw new InvalidDataException("Unknown picker root: "+field.Values[0]);
@@ -159,7 +175,12 @@ internal sealed class ModConfigDocument
     }
     internal void Unset(string key)
     {
-        _ = Descriptor.Fields.Single(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+        var field = Descriptor.Fields.Single(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+        // Removing the first key could activate a stale duplicate instead of the default.
+        if (IsGuidanceSwitch(field)) {
+            if (OriginalValue(key) == null) changes.Remove(key); else Set(key, "1");
+            return;
+        }
         if (OriginalValue(key) == null) changes.Remove(key); else changes[key] = null;
     }
     internal void Save()
@@ -172,6 +193,10 @@ internal sealed class ModConfigDocument
         string updated = original;
         string nl = original.Contains("\r\n") ? "\r\n" : "\n";
         foreach (var pair in changes) {
+            if (GuidanceKey(pair.Key)) {
+                updated = CurrentSettingsText.Set(updated, pair.Key, pair.Value, inlineComments: false, firstOccurrenceWins: true);
+                continue;
+            }
             var m = Entry(updated, pair.Key);
             if (pair.Value == null) {
                 if (m.Success) {

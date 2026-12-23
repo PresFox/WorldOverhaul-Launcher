@@ -1,0 +1,24 @@
+$HEADER "WorldLight"
+$FILE "settings.ini"
+
+$SECTION "Maximum lamp strength by fixture size"
+Tiny fixtures
+tinyMaxStrength=[SLIDER:0:12000:10]
+Small fixtures
+smallMaxStrength=[SLIDER:0:12000:10]
+Medium fixtures
+midMaxStrength=[SLIDER:0:12000:10]
+Large fixtures
+largeMaxStrength=[SLIDER:0:12000:10]
+
+$SECTION "Far lights"
+Maximum strength for far lights of any size
+farlightMaxStrength=[SLIDER:0:300000:100]
+
+$SECTION "Strength reduction by era"
+Old era reduction (%)
+oldEraLimiter=[SLIDER:0:100:1]
+Middle era reduction (%)
+midEraLimiter=[SLIDER:0:100:1]
+Late era reduction (%)
+lateEraLimiter=[SLIDER:0:100:1]

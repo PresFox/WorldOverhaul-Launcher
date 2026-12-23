@@ -64,6 +64,7 @@ internal static class InfrastructureDefinitionTests
         string[] components = ["core", "infrastructure", "test_component"];
         foreach (string component in components)
             File.WriteAllText(Path.Combine(binaries.FullName, "wo_" + component + ".dll"), "Inventory fixture");
+        File.WriteAllText(Path.Combine(binaries.FullName, "test_component.menu"), "$FILE \"settings.ini\"\nName\nname=[TEXTBOX]\n");
         File.WriteAllText(Path.Combine(runtime, ExperimentalPackages.FileName), string.Concat(components.Select(component =>
             $"[component.{component}]\nbinary=bin-exp/wo_{component}.dll\nenabled=1\n")));
         string WriteLane(string family, string source, string id, string label, string access, int day)
@@ -166,10 +167,14 @@ internal static class InfrastructureDefinitionTests
             Check(editLink.IsEffectivelyVisible && createLink.IsEffectivelyVisible, "Creator needs both content editing links");
             window.Navigate("diagnostics");
             CheckLaunchBar("Standalone Diagnostics");
-            foreach (string route in new[] { "get_help", "bugreport", "core", "settings", "workshop", "mod_config_test_component", "infrastructure" })
+            foreach (string route in new[] { "get_help", "bugreport", "core", "settings", "workshop", "other_components", "infrastructure" })
             {
                 Click("Navigation_" + route);
                 CheckLaunchBar(route);
+                if (route == "other_components") {
+                    Click("OpenOtherComponent_test_component");
+                    CheckLaunchBar("mod_config_test_component");
+                }
             }
             Check(!window.GetVisualDescendants().OfType<Grid>().Any(grid => grid.Name == "InfrastructureContentEditorsGrid"),
                 "Definition cards are still on Infrastructure settings");

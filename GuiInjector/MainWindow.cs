@@ -234,7 +234,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             operationCancellation = null; busy = false; UpdatePlay();
-            if (currentPage == ThirdPartyDlls.PageId && !closeAfterError && !pendingUpdateRestart)
+            if ((currentPage is ThirdPartyDlls.PageId or OtherComponentsRoute) && !closeAfterError && !pendingUpdateRestart)
             {
                 string? feedback = pageFeedback.IsVisible ? pageFeedback.Text : null;
                 BuildNavigation();
@@ -275,10 +275,12 @@ public sealed partial class MainWindow : Window
             if (index < 0) menu.Add(support);
             else if (support.Id is "get_help" or "bugreport") menu[index] = menu[index] with { Label = support.Label };
         }
-        var dllPage = new MenuEntry(ThirdPartyDlls.PageId, "root", ThirdPartyDlls.PageLabel);
-        int dllIndex = menu.FindIndex(x => x.Id == dllPage.Id);
-        if (dllIndex < 0) menu.Add(dllPage);
-        else menu[dllIndex] = dllPage;
+        foreach (var groupPage in new[] { new MenuEntry(OtherComponentsRoute, "root", "Other components"),
+            new MenuEntry(ThirdPartyDlls.PageId, "root", ThirdPartyDlls.PageLabel) }) {
+            int index = menu.FindIndex(x => x.Id == groupPage.Id);
+            if (index < 0) menu.Add(groupPage);
+            else menu[index] = groupPage;
+        }
     }
     private void BuildNavigation()
     {
@@ -328,10 +330,12 @@ public sealed partial class MainWindow : Window
         }
         AddButton(nav, "home", audience: LauncherMode.Player);
         var group = AddGroup("Components", "components", LauncherMode.Player);
-        foreach (var component in componentConfigRoutes.OrderBy(c => InstalledComponents.Priority(c.Id))
-            .ThenBy(c => c.Label,StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Id,StringComparer.OrdinalIgnoreCase))
-            AddButton(group,component.Route,component.Label,subtitle:component.Enabled ? "Enabled" : "Disabled",active:component.Enabled);
+        foreach (var component in componentConfigRoutes.Where(c => !c.IsOther).OrderBy(c => InstalledComponents.Priority(c.Id)))
+            AddButton(group, component.Route, component.Label, subtitle:component.Status, active:component.Enabled);
         var catalogueIds = SidebarComponentIds;
+        int otherEnabled = OtherComponents.Count(c => c.Enabled);
+        AddButton(group, OtherComponentsRoute, "Other", subtitle:catalogueIds.Count > 0
+            ? $"{otherEnabled} of {OtherComponents.Count()} enabled" : "Catalogue unavailable", active:otherEnabled > 0);
         int? enabled = catalogueIds.Count > 0 ? ThirdPartyDlls.CountEnabled(RuntimeRoot, catalogueIds) : null;
         AddButton(group, ThirdPartyDlls.PageId);
         SetDllNavigationCount(catalogueIds.Count > 0, enabled);
@@ -352,10 +356,10 @@ public sealed partial class MainWindow : Window
             && !navButtons.ContainsKey(x.Id)).Select(x => (x.Id, x.Label)).ToArray();
         PlayerGroup("Other", others);
         MarkSelection(); RefreshInfrastructureCounts();
-        if (currentPage == ThirdPartyDlls.PageId && !busy) Navigate(ThirdPartyDlls.PageId);
+        if ((currentPage is ThirdPartyDlls.PageId or OtherComponentsRoute) && !busy) Navigate(currentPage);
         else if (previouslySelected != null) {
             var selected = componentConfigRoutes.FirstOrDefault(c => c.Route == currentPage);
-            if (selected == null) Navigate("home");
+            if (selected == null) Navigate(previouslySelected.IsOther ? OtherComponentsRoute : "home");
             else if (selected.Registered != previouslySelected.Registered) Navigate(currentPage);
         } else if (currentPage.StartsWith(ComponentConfigPrefix,StringComparison.Ordinal) && !menu.Any(entry => entry.Id == currentPage)) {
             Navigate("home");
@@ -427,6 +431,7 @@ public sealed partial class MainWindow : Window
                 case "building_editor": page.Children.Add(Text("Coming soon — the building editor is not available yet.")); break;
                 case "edit_definitions": EditDefinitionsOverview(); break;
                 case "create_content": CreateContentOverview(); break;
+                case OtherComponentsRoute: OtherComponentsPage(); break;
                 case "dll_mods": DllMods(); break;
                 case "core": CoreOverview(); break;
                 case "core_phases": CoreDefinitions(true); break;
@@ -440,7 +445,6 @@ public sealed partial class MainWindow : Window
                 case "infra_traffic": TrafficSettings(); break;
                 case "infra_rail_classes": RailClassOverview(); break;
                 case "infra_tools": ToolSettings(); break;
-                case DronecamMenuRoute: ComponentConfigPage("dronecam", descriptorOnly: true); break;
                 case "settings": Settings(); break;
                 case "get_help": break;
                 case "screenshots":
@@ -451,7 +455,7 @@ public sealed partial class MainWindow : Window
                 case "bugreport": BugReport(); break;
                 case "diagnostics": Diagnostics(); break;
                 default:
-                    if (id.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal)) { ComponentConfigPage(id[ComponentConfigPrefix.Length..]); break; }
+                    if (id.StartsWith(ComponentConfigPrefix, StringComparison.Ordinal)) { ComponentConfigPage(entry); break; }
                     var assetEditor=infrastructureAssetEditors.FirstOrDefault(editor=>editor.Route==id);
                     if(assetEditor!=null){if(assetEditor.Open is {} openAsset)openAsset();else page.Children.Add(Text("Coming soon — the asset editor for "+assetEditor.Label+" is not available yet."));break;}
                     if (editorGroup != null) {

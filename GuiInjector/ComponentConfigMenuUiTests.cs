@@ -51,7 +51,7 @@ internal static class ComponentConfigMenuUiTests
                 string path = Path.Combine(runtime, relative); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 File.WriteAllText(path, text, encoding ?? new UTF8Encoding(false)); return path;
             }
-            string injector = Write("config/launcher/settings.ini", "release_branch=beta\nis_dev=1\ndll_allowed=1\nui_mode=content_editor\nlanguage=en\n");
+            string injector = Write("config/launcher/settings.ini", "release_branch=beta\nis_dev=1\ndll_allowed=1\nui_mode=content_editor\nlanguage=en\nversion_url=https://fixtures.example.test/version.json\n");
             Write("navigation.ini", "$PAGE home|root|Home|\n$PAGE workshop|root|Workshop|\n$PAGE settings|root|Settings|\n" +
                 "$PAGE screenshots|root|Screenshots|\n$PAGE diagnostics|root|Diagnostics|\n$PAGE bugreport|root|Bug report|\n$PAGE extra|root|Extra|\n");
             string registry = Write("wo_packages.ini", "[component.weather]\nbinary=bin/wo_weather.dll\nenabled=0\n[component.bad]\nbinary=bin/wo_bad.dll\nenabled=1\n[component.diagnostics]\nbinary=bin/wo_diagnostics.dll\nenabled=1\n[component.dronecam]\nbinary=bin/wo_dronecam.dll\nenabled=1\n[component.infrastructure]\nbinary=bin/wo_infrastructure.dll\nenabled=1\n[component.core]\nbinary=bin/wo_core.dll\nenabled=1\n[component.future]\nbinary=bin/wo_future.dll\nenabled=1\n[component.easy_start]\nbinary=bin/wo_easy_start.dll\nenabled=1\n");
@@ -59,6 +59,14 @@ internal static class ComponentConfigMenuUiTests
             foreach (string id in new[]{"weather", "bad", "diagnostics", "dronecam", "infrastructure", "core", "alpha", "zulu", "easy_start"})
                 File.WriteAllBytes(Path.Combine(runtime, "bin", "wo_" + id + ".dll"), DllModsTests.DescriptorImageFixture(id));
             Write("config/diagnostics/settings.ini", "agent=off\nperformance_display=off\nperformance_log=off\n");
+            const string workshopPage = "https://steamcommunity.com/sharedfiles/filedetails/?id=";
+            Write("config/diagnostics/worldOverhaul.ini", "name=\"Performance tools\"\ndescription=\"Track performance in game.\"\n"
+                + "page=\"" + workshopPage + "{workshopId}\"\nmenuFile=config/diagnostics/custom.menu\ndllFile=bin/wo_diagnostics.dll\n");
+            var diagnosticsMenu = Write("config/diagnostics/custom.menu", "");
+            using (var publishedMenu = typeof(ComponentConfigMenus).Assembly.GetManifestResourceStream("WorldOverhaul.Diagnostics.menu")!)
+            using (var copy = File.Create(diagnosticsMenu)) publishedMenu.CopyTo(copy);
+            Write("config/easy_start/worldOverhaul.ini", "name=Unlisted card\ndllFile=bin/wo_easy_start.dll\n");
+            Write("config/bad/worldOverhaul.ini", "name=Invalid card\ndllFile=bin/wo_core.dll\n");
             const string descriptor = "$HEADER \"Weather\"\n$FILE \"settings.ini\"\n$SECTION \"Starting conditions\"\nYour name\nname=[TEXTBOX]\nStarting year\nyear=[NUMBER:1900:2100]\n";
             string menu = Write("bin/weather.menu", descriptor);
             Write("bin/core.menu", descriptor);
@@ -68,7 +76,7 @@ internal static class ComponentConfigMenuUiTests
             string settings = Write("config/weather/settings.ini", original, new UTF8Encoding(true));
             byte[] registryBytes = File.ReadAllBytes(registry), originalBytes = File.ReadAllBytes(settings);
             SelfTests.SuppressRemoteFeeds = true;
-            SeedCatalogue(runtime, ["weather"], ["weather", "alpha", "bad", "future"]);
+            SelfTests.SuppressSteamRefresh = true;
             Program.BuildApp().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
             var window = new MainWindow(game, launcherOnly: true); window.Show(); Dispatcher.UIThread.RunJobs();
             int checks = 0;
@@ -88,31 +96,71 @@ internal static class ComponentConfigMenuUiTests
             void Capture(string name) { using var image = new RenderTargetBitmap(new PixelSize(1200, 900), new Vector(96, 96)); image.Render(window); image.Save(Path.Combine(output, name + ".png")); }
             string[] ComponentRoutes(Window host) => host.GetVisualDescendants().OfType<Border>().Single(x => x.Name == "NavigationGroup_components")
                 .GetVisualDescendants().OfType<Button>().Select(button => button.Name ?? "").ToArray();
-            string[] standardRoutes = ["Navigation_core", "Navigation_infrastructure", "Navigation_mod_config_dronecam", "Navigation_mod_config_diagnostics"];
-            Check(ComponentRoutes(window).SequenceEqual(standardRoutes.Concat(["Navigation_mod_config_alpha", "Navigation_mod_config_bad", "Navigation_mod_config_future", "Navigation_mod_config_weather", "Navigation_dll_mods"])),
-                "The Beta component group must end with Third-party DLLs after the selected catalogue components.");
-            Check(!window.GetVisualDescendants().OfType<Button>().Any(button => button.Name is "Navigation_mod_config_easy_start" or "Navigation_mod_config_zulu"),
-                "A local component outside the catalogue leaked into another sidebar group.");
+            string[] ListedComponents(Window host) => host.GetVisualDescendants().OfType<Border>()
+                .Where(card => card.Name?.StartsWith("OtherComponentCard_", StringComparison.Ordinal) == true)
+                .Select(card => card.Name!["OtherComponentCard_".Length..]).ToArray();
+            string[] standardRoutes = ["Navigation_core", "Navigation_infrastructure", "Navigation_other_components", "Navigation_dll_mods"];
+            void Refresh(InjectorVersionInfo feed) {
+                typeof(MainWindow).GetMethod("UpdateSidebarCatalogue", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [feed]);
+                Dispatcher.UIThread.RunJobs();
+            }
+            Click("Navigation_other_components");
+            Check(Find<TextBlock>("NavigationStatus_other_components").Text == "Catalogue unavailable" && ListedComponents(window).Length == 0,
+                "Local registrations should not be shown in Other before the first catalogue is available.");
+            var feed = CatalogueFeed(["weather"], ["weather", "alpha", "bad", "future"]);
+            var beta = feed.Branches!["beta"];
+            beta["diagnostics"] = beta["diagnostics"] with { WorkshopId = 303 };
+            Refresh(feed);
+            Check(ComponentRoutes(window).SequenceEqual(standardRoutes), "Incorrect order for the Beta Components group.");
+            Check(!window.GetVisualDescendants().OfType<Button>().Any(button => button.Name?.StartsWith("Navigation_mod_config_") == true),
+                "A component settings shortcut leaked into the sidebar.");
             void CheckRow(string route, string name, string state) {
                 var button = Find<Button>("Navigation_" + route);
                 var labels = (button.Content as StackPanel)?.Children.OfType<TextBlock>().ToArray();
                 Check(labels is { Length: 2 } && labels[0].Text == name && labels[1].Name == "NavigationStatus_" + route
                     && labels[1].Text == state, $"Expected sidebar row {name} with state {state}.");
             }
-            CheckRow("mod_config_dronecam", "Dronecam", "Enabled");
-            CheckRow("mod_config_weather", "Weather", "Disabled");
-            CheckRow("mod_config_alpha", "Alpha", "Disabled");
-            CheckRow("mod_config_future", "Future", "Disabled");
+            CheckRow("core", "Core", "Enabled");
+            CheckRow("infrastructure", "Infrastructure", "Enabled");
+            CheckRow("other_components", "Other", "3 of 6 enabled");
             CheckRow("dll_mods", "Third-party DLLs", "1 enabled");
-            Click("Navigation_mod_config_dronecam");
-            var dronecamSwitch = Find<ToggleSwitch>("ComponentEnabled_dronecam");
-            dronecamSwitch.IsChecked = false; Dispatcher.UIThread.RunJobs();
-            CheckRow("mod_config_dronecam", "Dronecam", "Disabled");
-            dronecamSwitch.IsChecked = true; Dispatcher.UIThread.RunJobs();
-            CheckRow("mod_config_dronecam", "Dronecam", "Enabled");
-            Click("Navigation_mod_config_future");
+            Click("Navigation_other_components");
+            Check(ListedComponents(window).SequenceEqual(["dronecam", "diagnostics", "alpha", "bad", "future", "weather"]),
+                "Other must list only the remaining Beta catalogue components, including missing registrations and DLLs.");
+            Check(TextContains("Performance tools") && TextContains("Track performance in game.") &&
+                !TextContains("Unlisted card") && !TextContains("Invalid card") &&
+                Find<HyperlinkButton>("ComponentPage_diagnostics").NavigateUri?.AbsoluteUri == workshopPage + "303",
+                "The card used the wrong label, description or Beta Workshop link.");
+            beta["diagnostics"] = beta["diagnostics"] with { WorkshopId = 403 };
+            Refresh(feed);
+            Check(Find<HyperlinkButton>("ComponentPage_diagnostics").NavigateUri?.AbsoluteUri == workshopPage + "403",
+                "An ID-only change left a stale Workshop link.");
+            foreach (string id in ListedComponents(window))
+                Check(Find<TextBlock>("OtherComponentStatus_" + id).Text == (id is "dronecam" or "diagnostics" or "bad" ? "Enabled" : "Disabled"),
+                    "Incorrect component state for " + id);
+            foreach (string id in ListedComponents(window)) {
+                var card = Find<Border>("OtherComponentCard_" + id);
+                Check(Find<Image>("ComponentLogo_" + id).Source != null, "Missing component logo or fallback for " + id);
+                Check(Find<Button>("ComponentEnabled_" + id).IsEnabled == (id is not ("alpha" or "future")),
+                    "Incorrect activation availability for " + id);
+                Check(card.GetVisualDescendants().OfType<Button>().Any(b => b.Content is "Settings") ==
+                    (id is "dronecam" or "diagnostics" or "bad" or "weather"), "Settings visibility does not match the menu for " + id);
+            }
+            Capture("other-components");
+            Click("ComponentEnabled_dronecam");
+            CheckRow("other_components", "Other", "2 of 6 enabled");
+            Check(Route() == "other_components" && Find<TextBlock>("OtherComponentStatus_dronecam").Text == "Disabled",
+                "The Dronecam card did not refresh after disabling it.");
+            Click("ComponentEnabled_weather");
+            CheckRow("other_components", "Other", "3 of 6 enabled");
+            Check(Find<Button>("ComponentEnabled_weather").Content is "Disable", "A custom catalogue component could not be enabled.");
+            Click("ComponentEnabled_weather");
+            Click("ComponentEnabled_dronecam");
+            CheckRow("other_components", "Other", "3 of 6 enabled");
+            Open("future");
             Check(Find<TextBlock>("ComponentConfigUnavailable") != null && !window.GetVisualDescendants().OfType<ToggleSwitch>().Any(),
                 "A missing DLL should open a read-only component page.");
+            Back(); Check(Route() == "other_components", "A missing component should return to Other.");
             Click("Navigation_workshop"); Check(Route() == "workshop", "Workshop button did not open Workshop.");
             Click("Navigation_home"); Check(Route() == "home", "Home button did not return to Home.");
             Capture("catalogue-sidebar");
@@ -132,12 +180,13 @@ internal static class ComponentConfigMenuUiTests
             Check(Find<Button>("Navigation_core") != null && Find<Button>("Navigation_infrastructure") != null, "Built-in pages lost.");
             Check(!window.GetVisualDescendants().OfType<Button>().Any(x => x.Name is "Navigation_mod_config_core" or "Navigation_mod_config_infrastructure"), "Built-in component routes were duplicated by discovered DLLs.");
             Open("alpha"); Check(Find<TextBlock>("ComponentConfigUnavailable") != null && !window.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Name == "ComponentConfigMenuError"), "Component without a descriptor should show information, not an error.");
-            Back(); Check(Route() == "home", "Informational component Back did not return to Home.");
+            Back(); Check(Route() == "other_components", "Informational component Back did not return to Other.");
             Open("diagnostics");
             Check(new[]{ "ModConfig_performance_display","ModConfig_performance_log","ModConfig_agent" }.All(name =>
                 window.GetVisualDescendants().OfType<CheckBox>().Any(box => box.Name == name && box.IsChecked == false)),
-                "Registered Diagnostics did not show all three settings from the embedded descriptor.");
-            Back(); Check(Route() == "home", "Built-in Diagnostics Back did not return to Home.");
+                "Registered Diagnostics did not show all three settings from its package menu.");
+            Back(); Check(Route() == "other_components", "Built-in Diagnostics Back did not return to Other.");
+            UiAudience.SetCurrentMode(LauncherMode.ContentCreator);
             foreach (string owner in new[] { "core", "infrastructure" }) {
                 Open(owner); _ = View(); Back();
                 Check(Route() == owner, "Nested component Back did not return to " + owner + ".");
@@ -149,7 +198,7 @@ internal static class ComponentConfigMenuUiTests
             Find<TextBox>("ModConfig_name").Text = "Bob"; Dispatcher.UIThread.RunJobs();
             Back();
             byte[] saved = [..new UTF8Encoding(true).GetPreamble(), ..Encoding.UTF8.GetBytes(original.Replace("Alice", "Bob"))];
-            Check(Route() == "home" && File.ReadAllBytes(settings).SequenceEqual(saved), "Back did not flush valid edits with preserved BOM and settings.");
+            Check(Route() == "other_components" && File.ReadAllBytes(settings).SequenceEqual(saved), "Back did not flush valid edits with preserved BOM and settings.");
             Open(); Check(Find<TextBox>("ModConfig_name").Text == "Bob", "Saved value did not reopen.");
             Find<TextBox>("ModConfig_name").Text = "Discard me ; invalid"; Dispatcher.UIThread.RunJobs(); Back();
             Confirm("Keep editing"); Check(Find<TextBox>("ModConfig_name").Text == "Discard me ; invalid", "Keep editing discarded invalid input.");
@@ -171,7 +220,8 @@ internal static class ComponentConfigMenuUiTests
             Check(!window.GetVisualDescendants().OfType<Button>().Any(b => b.Content is "Component diagnostics" or "Refresh component pages"),
                 "Component controls appeared on launcher Settings.");
             Check(!TextContains("Development mode preserves"), "Development-mode text appeared on launcher Settings.");
-            Click("Navigation_mod_config_diagnostics");
+            Click("Navigation_other_components");
+            Click("OpenOtherComponent_diagnostics");
             Check(Route() == "mod_config_diagnostics" && Find<Button>("SettingsBack") != null, "Diagnostics no longer opens from Components.");
             Back();
             Check(File.ReadAllBytes(registry).SequenceEqual(registryBytes), "UI edited component registration.");
@@ -179,17 +229,65 @@ internal static class ComponentConfigMenuUiTests
             byte[] savedOnClose = [..new UTF8Encoding(true).GetPreamble(), ..Encoding.UTF8.GetBytes(original.Replace("Alice", "Carla"))];
             Check(!window.IsVisible && File.ReadAllBytes(settings).SequenceEqual(savedOnClose), "Close did not flush valid settings.");
             File.WriteAllText(injector, File.ReadAllText(injector).Replace("release_branch=beta", "release_branch=stable").Replace("is_dev=1", "is_dev=0"));
-            var stable = new MainWindow(game, launcherOnly: true); stable.Show(); Dispatcher.UIThread.RunJobs();
-            Check(ComponentRoutes(stable).SequenceEqual(standardRoutes.Concat(["Navigation_mod_config_weather", "Navigation_dll_mods"])),
-                "Switching the selected channel to Stable did not remove the Beta-only sidebar entries.");
-            Check(stable.GetVisualDescendants().OfType<TextBlock>().Single(x => x.Name == "NavigationStatus_dll_mods").Text == "3 enabled",
-                "Stable should count the registered Easy Start, Bad and missing Future DLLs as enabled.");
-            stable.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "Navigation_mod_config_weather")
-                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Dispatcher.UIThread.RunJobs();
-            Check(stable.GetVisualDescendants().OfType<TextBox>().Single(x => x.Name == "ModConfig_name").Text == "Carla",
-                "Stable did not reopen the saved component settings after switching from Beta.");
+            window = new MainWindow(game, launcherOnly: true); window.Show(); Dispatcher.UIThread.RunJobs();
+            UiAudience.SetCurrentMode(LauncherMode.Player);
+            Check(ComponentRoutes(window).SequenceEqual(standardRoutes), "Stable should have the same four component buttons.");
+            CheckRow("other_components", "Other", "2 of 3 enabled");
+            CheckRow("dll_mods", "Third-party DLLs", "3 enabled");
+            Check(Find<Button>("Navigation_other_components").IsEffectivelyVisible, "Player cannot see Other.");
+            Click("Navigation_other_components");
+            Check(ListedComponents(window).SequenceEqual(["dronecam", "diagnostics", "weather"]), "Beta-only components leaked into Stable.");
+            Check(Find<HyperlinkButton>("ComponentPage_diagnostics").NavigateUri?.AbsoluteUri == workshopPage + "103",
+                "The offline Stable card displayed the Beta Workshop link.");
+            Click("OpenOtherComponent_weather");
+            Check(Find<TextBox>("ModConfig_name").Text == "Carla", "Stable did not reopen the saved component settings after switching from Beta.");
             Check(File.ReadAllBytes(settings).SequenceEqual(savedOnClose), "Stable branch navigation changed component settings.");
-            stable.Close();
+            var minimal = CatalogueFeed(null, null);
+            var stableComponents = minimal.Branches!["stable"];
+            stableComponents.Remove("dronecam");
+            stableComponents.Remove("diagnostics");
+            Refresh(minimal);
+            CheckRow("other_components", "Other", "0 of 0 enabled");
+            Check(Route() == "other_components" && ListedComponents(window).Length == 0 && TextContains("no other components"),
+                "Removing an open component from the catalogue should return to an empty Other list.");
+            Write("bin/dronecam.menu", "$HEADER \"Camera settings\"\n$FILE \"settings.ini\"\nRoute name\nroute=[TEXTBOX]\n");
+            var refreshed = CatalogueFeed(null, null);
+            var components = refreshed.Branches!["stable"];
+            var camera = components["dronecam"];
+            components.Remove("dronecam");
+            components.Add("droneCam", camera);
+            Refresh(refreshed);
+            CheckRow("other_components", "Other", "2 of 2 enabled");
+            Check(ListedComponents(window).SequenceEqual(["droneCam", "diagnostics"]), "The open Other list did not refresh.");
+            Click("OpenOtherComponent_droneCam");
+            Check(Route() == "mod_config_droneCam" && Find<Button>("Navigation_other_components").Classes.Contains("selected")
+                && Find<TextBox>("ModConfig_route") != null, "Dronecam settings lost their menu or sidebar selection.");
+            Back(); Check(Route() == "other_components", "Dronecam did not return to Other.");
+            File.AppendAllText(registry, "[component.worldlight]\nbinary=bin/wo_worldlight.dll\nenabled=0\n");
+            Write("bin/wo_worldlight.dll", "inert fixture");
+            string lightSettings = Write("config/worldlight/settings.ini", "oldEraLimiter=50\nfarlightMaxStrength=300000\n");
+            Write("config/worldlight/worldOverhaul.ini", "name=WorldLight\nicon=vfx/worldlight/custom.png\ndllFile=bin/wo_worldlight.dll\n"
+                + "menuFile=config/worldlight/worldlight.menu\npage=" + workshopPage + "{workshopId}\n");
+            string lightMenu = Write("config/worldlight/worldlight.menu", "");
+            using (var publishedMenu = typeof(ComponentConfigMenus).Assembly.GetManifestResourceStream("WorldOverhaul.WorldLight.menu")!)
+            using (var copy = File.Create(lightMenu)) publishedMenu.CopyTo(copy);
+            string logoPath = Write("vfx/worldlight/custom.png", "");
+            using (var logo = Avalonia.Platform.AssetLoader.Open(new Uri("avares://WorldOverhaul.Injector/assets/worldoverhaullogo.png")))
+            using (var target = File.Create(logoPath)) logo.CopyTo(target);
+            Refresh(CatalogueFeed(["worldlight"], null));
+            CheckRow("other_components", "Other", "2 of 3 enabled");
+            Check(!window.GetVisualDescendants().OfType<HyperlinkButton>().Any(link => link.Name == "ComponentPage_worldlight"),
+                "Draft WorldLight advertised an unassigned Workshop item.");
+            Check(Find<Image>("ComponentLogo_worldlight").Source is { } icon && !ReferenceEquals(icon, Find<Image>("SidebarLogo").Source)
+                && Find<Button>("ComponentEnabled_worldlight").Content is "Enable", "WorldLight did not use its installed logo and activation flag.");
+            Click("OpenOtherComponent_worldlight");
+            Check(Find<Slider>("ModConfig_farlightMaxStrength_Slider").Maximum == 300000 &&
+                Find<Slider>("ModConfig_oldEraLimiter_Slider").Value == 50, "WorldLight did not show its strength and era settings.");
+            Find<Slider>("ModConfig_oldEraLimiter_Slider").Value = 30;
+            Back();
+            Check(File.ReadAllText(lightSettings) == "oldEraLimiter=30\nfarlightMaxStrength=300000\n" &&
+                Find<Button>("ComponentEnabled_worldlight").Content is "Enable", "Editing WorldLight changed its activation or other settings.");
+            window.Close();
             string result = $"PASS: {checks} assertions covering catalogue sidebar rows and states, branch selection, launcher utilities, component settings, autosave and conflicts.";
             File.WriteAllText(Path.Combine(output, "results.txt"), result); Console.WriteLine(result); return 0;
         }

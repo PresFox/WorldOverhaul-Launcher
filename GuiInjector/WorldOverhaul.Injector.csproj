@@ -25,6 +25,8 @@
     <EmbeddedResource Include="RailConstructionPrices.json" LogicalName="RailConstructionPrices.json" />
     <EmbeddedResource Include="StructureConstructionPrices.json" LogicalName="StructureConstructionPrices.json" />
     <EmbeddedResource Include="distribution/bin-exp/diagnostics.menu" LogicalName="WorldOverhaul.Diagnostics.menu" />
+    <EmbeddedResource Include="distribution/bin-exp/dronecam.menu" LogicalName="WorldOverhaul.DroneCam.menu" />
+    <EmbeddedResource Include="distribution/bin-exp/worldlight.menu" LogicalName="WorldOverhaul.WorldLight.menu" />
     <PackageReference Include="Avalonia" Version="11.3.21" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.21" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.21" />

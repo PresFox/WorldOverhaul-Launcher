@@ -98,6 +98,75 @@ internal static class ComponentConfigMenusTests
             Check(ComponentConfigMenus.Read(diagnostics).Entries.Single().Error != null, "A broken package menu silently fell back to the embedded menu.");
             Reject(() => ComponentConfigMenus.Open(diagnostics, "diagnostics"), "Broken Diagnostics override");
 
+            string lighting = Path.Combine(parent, "embedded-worldlight", "WorldOverhaul");
+            Write(lighting, "wo_packages.ini", "[component.worldlight]\nbinary=bin/wo_worldlight.dll\nenabled=0\n");
+            Write(lighting, "bin/wo_worldlight.dll", "inert fixture");
+            const string lightDefaults = "# Keep lamp limits\r\ntinyMaxStrength=600\r\nsmallMaxStrength=4000\r\nmidMaxStrength=8000\r\nlargeMaxStrength=12000\r\n"
+                + "farlightMaxStrength=300000\r\noldEraLimiter=50\r\nmidEraLimiter=25\r\nlateEraLimiter=0\r\n";
+            string lightPath = Write(lighting, "config/worldlight/settings.ini", lightDefaults);
+            var lights = ComponentConfigMenus.Open(lighting, "worldLight");
+            Check(ComponentConfigMenus.Read(lighting).Entries.Single() == lights.Entry && lights.Entry is { Label: "WorldLight", Enabled: false },
+                "The WorldLight menu was unavailable for a disabled installation.");
+            var controls = lights.Document.Descriptor.Fields.ToArray();
+            Check(controls.Select(field => field.Key).SequenceEqual(["tinyMaxStrength", "smallMaxStrength", "midMaxStrength",
+                "largeMaxStrength", "farlightMaxStrength", "oldEraLimiter", "midEraLimiter", "lateEraLimiter"]),
+                "WorldLight controls do not match the eight shipped settings.");
+            foreach (var field in controls) {
+                decimal limit = field.Key.EndsWith("EraLimiter", StringComparison.Ordinal) ? 100 : field.Key == "farlightMaxStrength" ? 300000 : 12000;
+                Check(field.Kind == "SLIDER" && field.Minimum == 0 && field.Maximum == limit
+                    && field.Error(lights.Document.Value(field.Key)) == null, "Invalid WorldLight range or default for " + field.Key);
+            }
+            lights.Document.Set("oldEraLimiter", "65");
+            lights.Save();
+            Check(File.ReadAllText(lightPath) == lightDefaults.Replace("oldEraLimiter=50", "oldEraLimiter=65"),
+                "WorldLight save changed unrelated limits or formatting.");
+            Write(lighting, "bin/worldlight.menu", Descriptor);
+            Reject(lights.Validate, "WorldLight menu replaced during editing");
+            Check(ComponentConfigMenus.Open(lighting, "worldlight").Entry.Label == "Easy start", "WorldLight package menu did not override the bundled one.");
+
+            const string metadata = "# Optional package\nname = \"WorldLight\"\nicon=vfx/worldlight/light.png\n"
+                + "description=\"Lamp strength #1 = a brighter street\"\npage=https://example.test/lighting?a=1\n"
+                + "menuFile=\"config/worldlight/lamps.menu\"\ndllFile = \"bin/wo_worldlight.dll\"\n";
+            const string cardPath = "config/worldlight/worldOverhaul.ini";
+            var customMenu = Write(lighting, "config/worldlight/lamps.menu", Descriptor.Replace("Easy start", "Lamp settings"));
+            var beforeCard = ComponentConfigMenus.Open(lighting, "worldlight", useCard: true);
+            Write(lighting, cardPath, metadata, new UTF8Encoding(true));
+            Reject(beforeCard.Save, "A new card redirected an open sibling menu");
+            ComponentCardInfo ReadCard() => ComponentCardInfo.Read(lighting, "worldLight", "bin/wo_worldlight.dll")
+                ?? throw new Exception("Card missing.");
+            var card = ReadCard();
+            Check(card.Name == "WorldLight" && card.Description == "Lamp strength #1 = a brighter street" &&
+                card.Icon == "vfx/worldlight/light.png" && card.Page?.AbsoluteUri == "https://example.test/lighting?a=1",
+                "Component metadata lost quoted text or a website link.");
+            var cards = new Dictionary<string, ComponentCardInfo> { ["worldlight"] = card };
+            var custom = ComponentConfigMenus.Open(lighting, "worldlight", useCard: true);
+            Check(ComponentConfigMenus.Read(lighting, cards).Entries.Single() == custom.Entry &&
+                custom.Entry.DescriptorPath == customMenu && custom.Entry.Label == "Lamp settings", "Card menu did not win over sibling menu.");
+            custom.Document.Set("name", "Never write");
+            Write(lighting, cardPath, metadata.Replace("config/worldlight/lamps.menu", ""));
+            Reject(custom.Save, "Menu location removed during editing");
+            Check(!File.ReadAllText(lightPath).Contains("Never write"), "Changed card wrote settings before rejecting the save.");
+            cards["worldlight"] = ReadCard();
+            Check(ComponentConfigMenus.Read(lighting, cards).Entries.Count == 0, "Blank menuFile exposed an unrelated descriptor.");
+            Write(lighting, cardPath, metadata.Replace("lamps.menu", "missing.menu"));
+            cards["worldlight"] = ReadCard();
+            Check(ComponentConfigMenus.Read(lighting, cards).Entries.Count == 0, "Missing menuFile exposed an unrelated descriptor.");
+            foreach (var invalidCard in new[] {
+                metadata.Replace("bin/wo_worldlight.dll", "bin/wo_core.dll"),
+                metadata.Replace("vfx/worldlight", "../outside"),
+                metadata.Replace("config/worldlight/lamps.menu", "C:/outside.menu"),
+                metadata.Replace("lamps.menu", "settings.ini"),
+                metadata.Replace("https://example.test", "file:///local"),
+                metadata + "NAME=duplicate\n", metadata + new string('#', 65536)
+            }) {
+                Write(lighting, cardPath, invalidCard);
+                Reject(() => ReadCard(), "Unsafe or invalid card metadata");
+            }
+            foreach (string primary in new[] { "core", "infrastructure" }) {
+                Write(lighting, $"config/{primary}/worldOverhaul.ini", metadata);
+                Check(ComponentCardInfo.Read(lighting, primary, null) == null, "Card metadata overrode " + primary + ".");
+            }
+
             string mixed = Fixture("registered-folder");
             Write(mixed, "wo_packages.ini", Registry.Replace("bin-exp/", "bin/"));
             Write(mixed, "bin/wo_easystart.dll", "inert fixture");

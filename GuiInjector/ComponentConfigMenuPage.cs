@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 
 namespace WorldOverhaul.Injector;
@@ -6,13 +7,17 @@ namespace WorldOverhaul.Injector;
 public sealed partial class MainWindow
 {
     private const string ComponentConfigPrefix = "mod_config_";
-    private const string DronecamMenuRoute = ComponentConfigPrefix + "dronecam.menu";
-    private sealed record SidebarComponent(string Id, string Route, string Label, InstalledComponentEntry? Installed)
+    private const string OtherComponentsRoute = "other_components";
+    private sealed record SidebarComponent(string Id, string Route, string Label, InstalledComponentEntry? Installed,
+        ComponentCardInfo? Card)
     {
         internal bool Registered => Installed?.Enabled.HasValue == true;
         internal bool Enabled => Installed?.Enabled == true;
+        internal bool IsOther => Route is not ("core" or "infrastructure");
+        internal string Status => Enabled ? "Enabled" : "Disabled";
     }
     private readonly List<SidebarComponent> componentConfigRoutes = [];
+    private IEnumerable<SidebarComponent> OtherComponents => componentConfigRoutes.Where(c => c.IsOther);
     private readonly Dictionary<string, InstalledComponentEntry> installedComponents = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> componentMenuIds = new(StringComparer.OrdinalIgnoreCase);
 
@@ -24,33 +29,124 @@ public sealed partial class MainWindow
         componentMenuIds.Clear();
         var listedIds = SidebarComponentIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var inventory = InstalledComponents.Read(RuntimeRoot);
-        var snapshot = ComponentConfigMenus.Read(RuntimeRoot);
+        foreach (var component in inventory.Entries) installedComponents.Add(component.Id, component);
+        var cards = new Dictionary<string, ComponentCardInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (string id in listedIds) {
+            ulong workshopId = sidebarCatalogue?.WorkshopId(injectorConfig.Settings.ReleaseBranch, id) ?? 0;
+            var card = ComponentCardInfo.TryRead(RuntimeRoot, id, installedComponents.GetValueOrDefault(id)?.RelativeBinary,
+                workshopId, ex => log.WriteException("Ignoring invalid worldOverhaul.ini for " + id, ex));
+            if (card != null) cards.Add(id, card);
+        }
+        var snapshot = ComponentConfigMenus.Read(RuntimeRoot, cards);
         string warning = string.Join(Environment.NewLine, new[] { inventory.Warning, snapshot.Warning }.Where(w => w != null));
         if (warning.Length != 0) log.Write("Components: " + warning);
-        foreach (var component in inventory.Entries) installedComponents.Add(component.Id, component);
         foreach (string id in listedIds.Union(installedComponents.Keys, StringComparer.OrdinalIgnoreCase)) {
             installedComponents.TryGetValue(id, out var installed);
+            cards.TryGetValue(id, out var card);
             var descriptor = installed?.Enabled.HasValue == true
                 ? snapshot.Entries.FirstOrDefault(x => x.ComponentId.Equals(id, StringComparison.OrdinalIgnoreCase)) : null;
             if (descriptor != null) componentMenuIds.Add(id);
-            string label = InstalledComponents.KnownKind(id) != null ? InstalledComponents.Label(id) : descriptor?.Label ?? InstalledComponents.Label(id);
+            string label = card?.Name ?? (InstalledComponents.KnownKind(id) != null ? InstalledComponents.Label(id) : descriptor?.Label ?? InstalledComponents.Label(id));
             string route = ComponentConfigPrefix + id;
             string key = id.ToLowerInvariant();
             if (key is "core" or "infrastructure") {
                 if (descriptor != null) menu.Add(new(route, key, label));
                 route = key;
             } else {
-                menu.Add(new(route, "root", label));
-                if (key == "dronecam" && descriptor != null)
-                    menu.Add(new(DronecamMenuRoute, route, "Additional settings"));
+                menu.Add(new(route, listedIds.Contains(id) ? OtherComponentsRoute : "root", label));
             }
-            if (listedIds.Contains(id)) componentConfigRoutes.Add(new(id,route,label,installed));
+            if (listedIds.Contains(id)) componentConfigRoutes.Add(new(id,route,label,installed,card));
         }
+    }
+
+    private void OtherComponentsPage()
+    {
+        if (!OtherComponents.Any()) {
+            page.Children.Add(Text(SidebarComponentIds.Count == 0
+                ? "The component catalogue is unavailable. Try Resync from Home."
+                : "This branch has no other components."));
+            return;
+        }
+        page.Children.Add(Text("Changes apply the next time you start the game.", true));
+        var cards = OtherComponents.OrderBy(c => InstalledComponents.Priority(c.Id))
+            .ThenBy(c => c.Label, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(OtherComponentCard);
+        page.Children.Add(ComponentActionGrid(cards));
+    }
+
+    private Border OtherComponentCard(SidebarComponent component)
+    {
+        var content = new Grid { RowDefinitions = new("*,Auto"), RowSpacing = 16 };
+        var header = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 16 };
+        header.Children.Add(ComponentLogo(component.Id, component.Card?.Icon));
+        var details = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        details.Children.Add(new TextBlock { Text = component.Label, FontSize = 20, FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#252B26") });
+        details.Children.Add(new TextBlock { Name = "OtherComponentStatus_" + component.Id, Text = component.Status,
+            FontSize = 14, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(component.Enabled ? "#376331" : "#726351") });
+        if (component.Card is { } info) {
+            if (info.Description.Length > 0) details.Children.Add(Text(info.Description));
+            if (info.Page is { } uri) {
+                var link = new HyperlinkButton { Name = "ComponentPage_" + component.Id, NavigateUri = uri,
+                    Content = uri.Host == "steamcommunity.com" ? "Steam Workshop" : "Website",
+                    Padding = new(0, 3), HorizontalAlignment = HorizontalAlignment.Left };
+                ToolTip.SetTip(link, uri.AbsoluteUri);
+                Avalonia.Automation.AutomationProperties.SetName(link, component.Label + " on " + uri.Host);
+                details.Children.Add(link);
+            }
+        }
+        if (!component.Registered)
+            details.Children.Add(Text(component.Installed == null ? "Component DLL missing." : "Component is not registered.", true));
+        Grid.SetColumn(details, 1);
+        header.Children.Add(details);
+        content.Children.Add(header);
+
+        var actions = new List<Button> { ComponentActivationButton(component, details) };
+        if (component.Registered && componentMenuIds.Contains(component.Id)) {
+            var settings = EditorActionButton("Settings", () => Navigate(component.Route), "configurationAction");
+            settings.Name = "OpenOtherComponent_" + component.Id;
+            Avalonia.Automation.AutomationProperties.SetName(settings, component.Label + " settings");
+            actions.Add(settings);
+        }
+        foreach (var button in actions) {
+            button.MinHeight = 40;
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        }
+        var buttons = ComponentActionGrid(actions, actions.Count);
+        Grid.SetRow(buttons, 1);
+        content.Children.Add(buttons);
+        var card = ComponentSettingsRow(content);
+        card.Name = "OtherComponentCard_" + component.Id;
+        card.Padding = new(18);
+        return card;
+    }
+
+    private Image ComponentLogo(string componentId, string? icon)
+    {
+        var image = new Image { Name = "ComponentLogo_" + componentId, Width = 96, Height = 96,
+            Stretch = Stretch.Uniform, Source = sidebarLogo, VerticalAlignment = VerticalAlignment.Center };
+        string id = componentId.ToLowerInvariant();
+        string[] candidates = [icon ?? "", $"vfx/{id}/{id}.png", $"vfx/{id}/{id}_icon.png",
+            $"vfx/{id}/logo.png", $"vfx/{id}/worldoverhaulicon.png"];
+        foreach (string file in candidates.Distinct(StringComparer.OrdinalIgnoreCase)) {
+            if (file.Length == 0) continue;
+            try {
+                string path = PackagePaths.Resolve(RuntimeRoot, file);
+                if (!File.Exists(path)) continue;
+                var bitmap = LoadToolPreview(path);
+                infrastructureIcons.Add(bitmap);
+                image.Source = bitmap;
+                break;
+            } catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException) {
+                log.WriteException("Cannot read component logo for " + id, ex);
+            }
+        }
+        return image;
     }
 
     private void MissingComponentPage(SidebarComponent component)
     {
-        page.Children.Add(SettingsBackButton("home"));
+        page.Children.Add(SettingsBackButton(component.IsOther ? OtherComponentsRoute : "home"));
         page.Children.Add(new TextBlock { Text=component.Label, Classes={ "heading" } });
         page.Children.Add(new TextBlock { Name="ComponentConfigUnavailable", TextWrapping=TextWrapping.Wrap,
             Text=component.Installed == null ? "The component’s registered DLL is missing or the component is not installed."
@@ -71,13 +167,12 @@ public sealed partial class MainWindow
         return null;
     }
 
-    private void ComponentConfigPage(string componentId, bool descriptorOnly = false)
+    private void ComponentConfigPage(MenuEntry entry)
     {
         string runtime = RuntimeRoot, branch = injectorConfig.Settings.ReleaseBranch;
-        string route = descriptorOnly ? DronecamMenuRoute : ComponentConfigPrefix + componentId;
-        string? parent = menu.FirstOrDefault(entry => entry.Id == route)?.Parent;
-        string returnPage = descriptorOnly ? ComponentConfigPrefix + componentId
-            : parent is "core" or "infrastructure" ? parent : "home";
+        string route = entry.Id;
+        string componentId = route[ComponentConfigPrefix.Length..];
+        string returnPage = entry.Parent == "root" ? "home" : entry.Parent;
         bool hasMenu = componentMenuIds.Contains(componentId);
         installedComponents.TryGetValue(componentId, out var installed);
         if (!hasMenu && installed != null && InstalledComponents.KnownKind(componentId) == "diagnostics") {
@@ -86,27 +181,6 @@ public sealed partial class MainWindow
             return;
         }
         page.Children.Add(SettingsBackButton(returnPage));
-        if (!descriptorOnly && installed != null && componentId.Equals("dronecam", StringComparison.OrdinalIgnoreCase)) {
-            page.Children.Add(new TextBlock { Text = installed.Label, Classes = { "heading" } });
-            OptionalComponentSwitch(componentId, installed.Label);
-            var playerSettings = new StackPanel();
-            var guidanceCard = Panel(playerSettings);
-            UiAudience.SetMinimumMode(guidanceCard, LauncherMode.Player);
-            page.Children.Add(guidanceCard);
-            CurrentSettingsPage("dronecam/settings.ini", [
-                new CurrentField("", "General settings", GroupName:"DronecamGeneralSettings"),
-                new CurrentField("tutorials", "Enable tutorials", Choices:["1","0"], Accept:value => value is "1" or "0", DefaultValue:"1", InlineComments:false,
-                    Help:"Show step-by-step lessons when you first build a camera route, edit waypoints or record a film."),
-                new CurrentField("hints", "Enable hints", Choices:["1","0"], Accept:value => value is "1" or "0", DefaultValue:"1", InlineComments:false,
-                    Help:"Show short tips while you place waypoints or preview a camera route.")
-            ], target:playerSettings, showDefaults:false, allowMissing:true, firstOccurrenceWins:true);
-            if (hasMenu) {
-                var additional = EditorActionButton("Additional component settings", () => Navigate(DronecamMenuRoute), "configurationAction");
-                additional.Name = "OpenDronecamMenu";
-                page.Children.Add(additional);
-            }
-            return;
-        }
         if (!hasMenu && installed != null) {
             page.Children.Add(new TextBlock { Text = installed.Label, Classes = { "heading" } });
             page.Children.Add(new TextBlock { Name = "ComponentConfigUnavailable", TextWrapping = TextWrapping.Wrap,
@@ -115,7 +189,8 @@ public sealed partial class MainWindow
             return;
         }
         try {
-            var session = ComponentConfigMenus.Open(runtime, componentId);
+            var session = ComponentConfigMenus.Open(runtime, componentId,
+                useCard: OtherComponents.Any(c => c.Id.Equals(componentId, StringComparison.OrdinalIgnoreCase)));
             if (!session.Document.Descriptor.Items.Any(item => item.Kind == "HEADER"))
                 page.Children.Add(new TextBlock { Text = session.Entry.Label, Classes = { "heading" } });
             page.Children.Add(Text("Changes save automatically and apply on the next game launch.", true));
@@ -143,35 +218,48 @@ public sealed partial class MainWindow
         }
     }
 
-    private void OptionalComponentSwitch(string componentId, string label)
+    private Button ComponentActivationButton(SidebarComponent component, StackPanel details)
     {
-        string runtime=RuntimeRoot,branch=injectorConfig.Settings.ReleaseBranch;
-        var message=new TextBlock {Name="ComponentSwitchStatus",Text="Changes apply on the next game launch.",TextWrapping=TextWrapping.Wrap};
-        var toggle=new ToggleSwitch {Name="ComponentEnabled_"+componentId,OnContent="Enabled",OffContent="Disabled",IsEnabled=false};
-        Avalonia.Automation.AutomationProperties.SetName(toggle,"Enable "+label);
-        page.Children.Add(Panel(toggle));page.Children.Add(message);
-        try {
-            var session=ComponentSwitches.OpenOptional(runtime,componentId);
-            toggle.IsChecked=session.Enabled;toggle.IsEnabled=!busy;
-            bool reverting=false;
-            toggle.IsCheckedChanged+=(_,_)=>{
-                if(reverting)return;
-                try {
-                    if(busy)throw new IOException("Wait for installation preparation to finish before changing this component.");
-                    if(!string.Equals(runtime,RuntimeRoot,StringComparison.OrdinalIgnoreCase)||!string.Equals(branch,injectorConfig.Settings.ReleaseBranch,StringComparison.OrdinalIgnoreCase))
-                        throw new IOException("The selected installation or branch changed. Reopen this page.");
-                    using var lease=RequiredPreparation.Acquire(runtime);
-                    session.Save(toggle.IsChecked==true);
-                    BuildNavigation();
-                    message.Text=label+(session.Enabled?" enabled":" disabled")+" for the next game launch.";
-                    message.Foreground=Brushes.DarkGreen;
-                } catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
-                    reverting=true;toggle.IsChecked=session.Enabled;reverting=false;
-                    message.Text=ex.Message;message.Foreground=Brushes.DarkRed;log.WriteException("Component switch not saved",ex);
-                }
-            };
-        } catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
-            message.Text=ex.Message;message.Foreground=Brushes.DarkRed;log.WriteException("Component switch unavailable",ex);
+        string runtime = RuntimeRoot, branch = injectorConfig.Settings.ReleaseBranch;
+        string action = component.Enabled ? "Disable" : "Enable";
+        var button = new Button { Name = "ComponentEnabled_" + component.Id, Content = action, IsEnabled = false,
+            Classes = { "editorAction", component.Enabled ? "secondaryAction" : "saveAction" } };
+        Avalonia.Automation.AutomationProperties.SetName(button, action + " " + component.Label);
+        if (!component.Registered) return button;
+        var message = new TextBlock { Name = "ComponentSwitchStatus_" + component.Id, TextWrapping = TextWrapping.Wrap,
+            IsVisible = false, Foreground = Brushes.DarkRed };
+        details.Children.Add(message);
+        void ShowError(Exception error) {
+            message.Text = error.Message;
+            message.IsVisible = true;
+            log.WriteException("Cannot change component activation for " + component.Id, error);
         }
+        try {
+            var session = ComponentSwitches.OpenOptional(runtime, component.Id, SidebarComponentIds);
+            if (session.Enabled != component.Enabled)
+                throw new IOException("The component registration changed. Reopen Other.");
+            button.IsEnabled = !busy;
+            button.Click += (_, _) => {
+                try {
+                    if (busy) throw new IOException("Wait for installation preparation to finish before changing this component.");
+                    if (!string.Equals(runtime, RuntimeRoot, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(branch, injectorConfig.Settings.ReleaseBranch, StringComparison.OrdinalIgnoreCase) ||
+                        !SidebarComponentIds.Contains(component.Id, StringComparer.OrdinalIgnoreCase))
+                        throw new IOException("The selected installation or branch changed. Reopen this page.");
+                    if (definitionDirty?.Invoke() == true) return;
+                    using (RequiredPreparation.Acquire(runtime))
+                        session.Save(!component.Enabled);
+                } catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+                    ShowError(ex);
+                    return;
+                }
+                // Every card holds a snapshot of the same registry. Refresh all of them after a write.
+                BuildNavigation();
+                SetStatus(component.Label + (session.Enabled ? " enabled" : " disabled") + " for the next game launch.");
+            };
+        } catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+            ShowError(ex);
+        }
+        return button;
     }
 }

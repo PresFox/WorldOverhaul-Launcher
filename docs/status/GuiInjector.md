@@ -1,3 +1,27 @@
+## Component navigation (23 December 2026)
+
+Core and Infrastructure keep individual sidebar buttons. Other lists every
+remaining component from the selected branch of `version.json`. Its subtitle
+counts enabled components with a registered DLL present against the full
+list in Other. Third-party DLLs stays last and counts enabled registrations
+outside the branch catalogue.
+
+Each card reads `config/<id>/worldOverhaul.ini` for its name, logo, description,
+link, menu and expected DLL. The cached catalogue includes the Workshop
+numbers for Stable and Beta. Enable and Disable still use `wo_packages.ini`.
+DroneCam, Diagnostics and WorldLight each provide a Settings menu. DroneCam
+uses two numeric switches for Tutorials and Hints, both enabled by default.
+WorldLight's eight sliders cover fixture strengths, far lights
+and era reductions. Its card requires `worldlight` in the selected branch.
+
+The three card files and three menus are in the component release inputs under
+`gameDev/WorldOverhaul/config`. The Windows x64 launcher built in isolation
+at version 0.5.3 with no compiler warnings or errors. Only the managed
+launcher DLL and its symbols changed under `gameDev/WorldOverhaul/include`.
+The installed launcher opened on Home in launcher-only mode with the cached
+Beta catalogue. The updated checks were compiled and left unrun. Workshop
+sync, menu interaction and game launch remain unverified.
+
 ## Launcher update handoff (20 December 2026)
 
 Only the standalone updater reads and validates the launcher Workshop

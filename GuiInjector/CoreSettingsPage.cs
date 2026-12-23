@@ -209,19 +209,19 @@ public sealed partial class MainWindow
         return grid;
     }
 
-    private static Grid ComponentActionGrid(IEnumerable<Button> buttons,int columns=2)
+    private static Grid ComponentActionGrid(IEnumerable<Control> items,int columns=2)
     {
         var grid=new Grid {ColumnSpacing=12,RowSpacing=12};
         for(int column=0;column<columns;column++)
             grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         int index=0;
-        foreach(var button in buttons){
+        foreach(var item in items){
             if(index%columns==0)grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            button.HorizontalAlignment=HorizontalAlignment.Stretch;
-            button.VerticalAlignment=VerticalAlignment.Stretch;
-            Grid.SetColumn(button,index%columns);
-            Grid.SetRow(button,index/columns);
-            grid.Children.Add(button);
+            item.HorizontalAlignment=HorizontalAlignment.Stretch;
+            item.VerticalAlignment=VerticalAlignment.Stretch;
+            Grid.SetColumn(item,index%columns);
+            Grid.SetRow(item,index/columns);
+            grid.Children.Add(item);
             index++;
         }
         return grid;

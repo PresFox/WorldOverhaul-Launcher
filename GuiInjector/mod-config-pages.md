@@ -1,12 +1,37 @@
-# Third-party configuration pages
+# Component cards and configuration pages
 
-On Stable and Beta, the launcher reads `<component-id>.menu` beside the DLL registered in `wo_packages.ini`. Both `WorldOverhaul/bin` and `WorldOverhaul/bin-exp` support these files.
+## Workshop cards in Other
+
+The selected branch of `version.json` supplies the list of components. Core and Infrastructure keep their own pages. Each remaining package can supply `config/<id>/worldOverhaul.ini` with its card details. A local file alone cannot add a card.
+
+```ini
+name="WorldLight"
+icon="vfx/worldlight/worldlight_icon.png"
+description="Light up buildings and adjust how bright lamps can shine in each era."
+page="https://steamcommunity.com/sharedfiles/filedetails/?id={workshopId}"
+menuFile="config/worldlight/worldlight.menu"
+dllFile="bin/wo_worldlight.dll"
+```
+
+Use UTF-8, up to 64 KiB, one field per line. Field names ignore case. Quotes and whitespace around `=` are optional. Provide a name (up to 128 characters) and the component DLL path. The description can contain up to 1,024 characters. All file paths are relative to WorldOverhaul. Parent traversal, absolute paths and filesystem links are rejected. The launcher checks `dllFile` against the installed component. Only the registered component controls activation.
+
+- `icon` can point to a PNG, JPEG or DDS image. A missing image uses the usual logo search below.
+- `page` accepts an HTTPS website or Workshop URL. The launcher replaces `{workshopId}` with the selected branch's published item number. An empty page or an unassigned number for that placeholder hides the link. Links open only on click.
+- `menuFile` selects the exact settings descriptor. Leave it empty for a card without **Settings**. A missing file also hides **Settings**. A change to this path while editing blocks a save.
+
+The card sources are [DroneCam](distribution/config/dronecam/worldOverhaul.ini), [Diagnostics](distribution/config/diagnostics/worldOverhaul.ini) and [WorldLight](distribution/config/worldlight/worldOverhaul.ini). Keep each card and its matching `<id>.menu` in `gameDev/WorldOverhaul/config/<id>`. The component release presets collect those folders. Ship these files as package data, separately from player settings.
+
+If the card file is missing or invalid, the launcher uses the component's usual name and menu discovery. On Stable and Beta, it looks for `<component-id>.menu` beside the DLL registered in `wo_packages.ini`. Both `WorldOverhaul/bin` and `WorldOverhaul/bin-exp` support these files.
 
 ## Launcher connection
 
 For an existing `[component.easy_start]` registration with `binary=bin/wo_easystart.dll`, install `bin/easy_start.menu`. A registration pointing to `bin-exp/wo_easystart.dll` uses `bin-exp/easy_start.menu`. The filename uses the **registered component ID**. The host resolves `$FILE "settings.ini"` to `WorldOverhaul/config/easy_start/settings.ini`.
 
-The **Components** group in the left menu lists the component IDs in the selected branch of `version.json`. The launcher remembers the most recent catalogue for that installation and feed URL. Each component button shows **Enabled** when its registered DLL is present and enabled. A disabled registration, missing registration or missing binary shows **Disabled**. The button opens the installed component's settings or explains what is missing.
+The **Components** group uses the selected branch of `version.json`. The launcher remembers the most recent catalogue for that installation and feed URL. Core and Infrastructure keep their own buttons. **Other** lists every remaining component in that branch. Its subtitle shows how many are enabled, for example **1 of 2 enabled**.
+
+Each card shows the component's logo, name and current status. **Enable** and **Disable** change only that component's `enabled` flag in `wo_packages.ini`. Changes apply at the next game launch. A missing DLL or registration disables the action and counts as disabled in the total. **Settings** appears when the launcher discovers a `.menu`, including a bundled menu. Settings remain editable with the component disabled. Back returns to **Other**.
+
+The launcher looks for the logo under `vfx/<id>/` in this order, using the lowercase component ID for `<id>`. It tries `<id>.png`, `<id>_icon.png`, `logo.png` and `worldoverhaulicon.png`. If none loads, the card uses the launcher's logo.
 
 The last button in the group, **Third-party DLLs**, lists the components registered in `wo_packages.ini` whose IDs are absent from the selected branch. Its subtitle counts registrations with `enabled=1`, including a registered DLL that has gone missing. Browsing is available to everyone. Importing or switching a DLL requires third-party DLL support in Settings.
 
@@ -14,7 +39,7 @@ When a DLL exists in both folders, its registered path determines the active cop
 
 The launcher discovers menus when it builds navigation. After adding or removing a `.menu` file, restart the launcher to see the change under **Components**. A broken descriptor reports its error on that component's page. Opening a component page leaves configuration and registrations untouched.
 
-Valid edits save automatically after a short pause. Each write revalidates the selected installation, branch, component mapping, descriptor and target path. Back returns to the owning component or Home. Back, other navigation and window close first flush pending edits. If saving fails, the launcher keeps the edits and offers a choice to keep editing or discard the unsaved changes when leaving. Named picker roots are `config` (this component's configuration directory), `mod` (WorldOverhaul), and `game` (the selected game installation).
+Valid edits save automatically after a short pause. Each write revalidates the selected installation, branch, component mapping, descriptor and target path. Back from a nested settings page returns to its owning component. Back, other navigation and window close first flush pending edits. If saving fails, the launcher keeps the edits and offers a choice to keep editing or discard the unsaved changes when leaving. Named picker roots are `config` (this component's configuration directory), `mod` (WorldOverhaul), and `game` (the selected game installation).
 
 Example `bin-exp/easy_start.menu`:
 
@@ -27,9 +52,11 @@ Select your start date
 startDate=[CHOICE:1920:1930:1940]
 ```
 
-Use keys and choices supported by the component. The launcher embeds `distribution/bin-exp/diagnostics.menu` as its default descriptor for registered Diagnostics. A `diagnostics.menu` beside the registered DLL takes precedence. If the descriptor changes or the package adds or removes its override while the page is open, reopen the page before saving. Both sources write settings under `WorldOverhaul/config/diagnostics/`. Other components supply their own menus. The launcher never loads a component DLL to display its page.
+Use keys and choices supported by the component. For packages without card metadata, a menu beside the registered DLL takes precedence over the embedded [dronecam.menu](distribution/bin-exp/dronecam.menu), [diagnostics.menu](distribution/bin-exp/diagnostics.menu) and [worldlight.menu](distribution/bin-exp/worldlight.menu). If the descriptor changes or the package adds or removes its override while the page is open, reopen the page before saving. Each menu edits the registered component's own configuration directory. The launcher never loads a component DLL to display its page.
 
-The droneCam page offers an activation switch for its Loader registration and two independent player settings. **Enable tutorials** and **Enable hints** write `1` or `0` to `WorldOverhaul/config/dronecam/settings.ini`. Both default to enabled. When a package supplies a `dronecam.menu`, **Additional component settings** opens that menu.
+WorldLight's sliders set the maximum lamp strength for tiny, small, medium and large fixtures (0–12,000), the far light maximum (0–300,000) and each era's reduction (0–100%). A reduction of 25% leaves 75% of the maximum strength. These reductions also affect far lights.
+
+Open **Other → DroneCam → Settings** to change **Tutorials** and **Hints** independently. The menu saves `1` for enabled and `0` for disabled in `WorldOverhaul/config/dronecam/settings.ini`. DroneCam uses the first occurrence of each key and defaults missing or invalid values to enabled. Its two switches follow those rules. Resetting an existing value writes `1` on the active row and preserves later duplicates. Opening the page leaves the file untouched.
 
 Host usage starts with `ModConfigDescriptor.Parse(text, descriptorFilename)`, then `ModConfigDocument(componentConfigDirectory, descriptor)` and `ModConfigPageView(document)`. The host supplies the assigned component config directory and owns navigation and discard handling. Flush the view's autosave before leaving and dispose it when leaving. Create a fresh document to reload after an external edit. Show open and parse errors on the affected page.
 

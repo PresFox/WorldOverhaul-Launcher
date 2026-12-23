@@ -23,9 +23,9 @@ internal sealed class ComponentConfigMenuSession
 internal static class ComponentConfigMenus
 {
     internal const int MaximumDescriptorBytes = 256 * 1024;
-    private const string DiagnosticsDescriptor = "WorldOverhaul.Diagnostics.menu";
 
-    internal static ComponentConfigMenuSnapshot Read(string runtimeRoot)
+    internal static ComponentConfigMenuSnapshot Read(string runtimeRoot,
+        IReadOnlyDictionary<string, ComponentCardInfo>? cards = null)
     {
         try
         {
@@ -35,11 +35,13 @@ internal static class ComponentConfigMenus
             var entries = new List<ComponentConfigMenuEntry>();
             foreach (var component in Registrations(root).OrderBy(x => x.LoadOrder).ThenBy(x => x.Id, StringComparer.OrdinalIgnoreCase))
             {
-                string descriptorPath = RelativeDescriptor(component);
+                var card = cards?.GetValueOrDefault(component.Id);
+                string descriptorPath = card?.MenuFile ?? RelativeDescriptor(component);
+                if (descriptorPath.Length == 0) continue;
                 try
                 {
                     descriptorPath = Configuration.Within(root, descriptorPath);
-                    var source = ReadDescriptor(descriptorPath, component.Id);
+                    var source = ReadDescriptor(descriptorPath, card == null ? component.Id : null);
                     if (source is null) continue;
                     RequireBinary(root, component);
                     descriptorPath = source.Value.Name;
@@ -62,15 +64,19 @@ internal static class ComponentConfigMenus
         }
     }
 
-    internal static ComponentConfigMenuSession Open(string runtimeRoot, string componentId)
+    internal static ComponentConfigMenuSession Open(string runtimeRoot, string componentId, bool useCard = false)
     {
         if (!ComponentSwitches.ValidId(componentId)) throw new InvalidDataException("Invalid component ID: " + componentId);
         string root = Path.GetFullPath(runtimeRoot);
         var component = Find(root, componentId);
         RequireBinary(root, component);
-        string relative = RelativeDescriptor(component);
+        string? CardMenu() => useCard ? ComponentCardInfo.TryRead(root, component.Id, component.Binary)?.MenuFile : null;
+        string? selectedMenu = CardMenu();
+        string relative = selectedMenu ?? RelativeDescriptor(component);
+        if (relative.Length == 0) throw new InvalidDataException("This component has no settings menu.");
         string path = Configuration.Within(root, relative);
-        var source = ReadDescriptor(path, component.Id) ?? throw new FileNotFoundException("Component menu missing: " + path, path);
+        string? fallback = selectedMenu == null ? component.Id : null;
+        var source = ReadDescriptor(path, fallback) ?? throw new FileNotFoundException("Component menu missing: " + path, path);
         var descriptor = Parse(source.Bytes, source.Name);
         string configRoot = Configuration.Within(root, "config/" + component.Id);
         Configuration.Within(root, "config/" + component.Id + "/" + descriptor.File);
@@ -78,7 +84,8 @@ internal static class ComponentConfigMenus
         {
             ["mod"] = root,
             ["game"] = Directory.GetParent(root)?.FullName ?? throw new InvalidDataException("The runtime directory has no game directory.")
-        });
+        }, droneCamSettings: component.Id.Equals("dronecam", StringComparison.OrdinalIgnoreCase) &&
+            descriptor.File.Equals("settings.ini", StringComparison.OrdinalIgnoreCase));
         void Validate()
         {
             // Unrelated component registrations may legitimately change while
@@ -86,7 +93,9 @@ internal static class ComponentConfigMenus
             if (Find(root, component.Id) != component)
                 throw new IOException("This component registration changed. Reopen its settings page before saving.");
             RequireBinary(root, component);
-            var current = ReadDescriptor(Configuration.Within(root, relative), component.Id);
+            if (CardMenu() != selectedMenu)
+                throw new IOException("This component's menu location changed. Reopen Other before saving.");
+            var current = ReadDescriptor(Configuration.Within(root, relative), fallback);
             if (current is null || current.Value.Name != source.Name || !current.Value.Bytes.SequenceEqual(source.Bytes))
                 throw new IOException("This component menu changed. Reopen its settings page before saving.");
             Configuration.Within(root, "config/" + component.Id + "/" + descriptor.File);
@@ -118,7 +127,7 @@ internal static class ComponentConfigMenus
         using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: true);
         return reader.ReadToEnd();
     }
-    private static (string Name, byte[] Bytes)? ReadDescriptor(string path, string componentId)
+    private static (string Name, byte[] Bytes)? ReadDescriptor(string path, string? componentId)
     {
         try
         {
@@ -127,10 +136,16 @@ internal static class ComponentConfigMenus
         }
         catch (FileNotFoundException) { }
         catch (DirectoryNotFoundException) { }
-        if (!componentId.Equals("diagnostics", StringComparison.OrdinalIgnoreCase)) return null;
-        using var resource = typeof(ComponentConfigMenus).Assembly.GetManifestResourceStream(DiagnosticsDescriptor)
-            ?? throw new InvalidDataException("The launcher is missing its embedded Diagnostics menu.");
-        return (DiagnosticsDescriptor, ReadBytes(resource, DiagnosticsDescriptor));
+        string? descriptor = componentId?.ToLowerInvariant() switch {
+            "diagnostics" => "WorldOverhaul.Diagnostics.menu",
+            "dronecam" => "WorldOverhaul.DroneCam.menu",
+            "worldlight" => "WorldOverhaul.WorldLight.menu",
+            _ => null
+        };
+        if (descriptor == null) return null;
+        using var resource = typeof(ComponentConfigMenus).Assembly.GetManifestResourceStream(descriptor)
+            ?? throw new InvalidDataException($"The launcher is missing its embedded {componentId} menu.");
+        return (descriptor, ReadBytes(resource, descriptor));
     }
 
     private static byte[] ReadBytes(Stream stream, string path)

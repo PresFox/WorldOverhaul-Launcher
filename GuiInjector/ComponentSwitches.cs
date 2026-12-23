@@ -65,9 +65,10 @@ internal static class ComponentSwitches
 
     // Optional bundled components use the same Loader flag as third-party DLLs,
     // but must not require third-party DLL support or weaken its protected-ID gate.
-    internal static OptionalComponentSwitch OpenOptional(string root,string id)
+    internal static OptionalComponentSwitch OpenOptional(string root, string id, IReadOnlyCollection<string> catalogue)
     {
-        if (!id.Equals("dronecam",StringComparison.OrdinalIgnoreCase))
+        if (!ValidId(id) || id.ToLowerInvariant() is "core" or "infrastructure" ||
+            !catalogue.Contains(id, StringComparer.OrdinalIgnoreCase))
             throw new InvalidDataException("This component cannot be switched here.");
         return new OptionalComponentSwitch(root,id);
     }
@@ -97,8 +98,7 @@ internal static class ComponentSwitches
         }
         private ExperimentalPackageEntry Registration(string text)
         {
-            ExperimentalPackages.Validate(text);
-            var component=ExperimentalPackages.Parse(text).SingleOrDefault(x=>x.Id.Equals(id,StringComparison.OrdinalIgnoreCase))
+            var component=ExperimentalPackages.Validate(text).SingleOrDefault(x=>x.Id.Equals(id,StringComparison.OrdinalIgnoreCase))
                 ??throw new InvalidDataException("This component is no longer registered. Refresh the component pages.");
             if(!File.Exists(Configuration.Within(root,component.Binary)))
                 throw new IOException("The registered component DLL is missing: "+component.Binary);

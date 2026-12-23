@@ -1,0 +1,8 @@
+$HEADER "DroneCam"
+$FILE "settings.ini"
+
+$SECTION "Tutorials and hints"
+Show step-by-step tutorials for planning routes and filming
+tutorials=[TOGGLE:0:1]
+Show short hints next to the pointer while using DroneCam
+hints=[TOGGLE:0:1]

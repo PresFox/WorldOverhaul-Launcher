@@ -116,8 +116,15 @@ internal sealed class ModConfigPageView : UserControl
                 row.Children.Add(control); break;
             }
             case "TOGGLE": {
-                // Three-state checkbox deliberately distinguishes absent/invalid from the off value.
-                var control = new CheckBox { Name = "ModConfig_" + f.Key, IsThreeState = true, IsChecked = valid ? value == f.Values[1] : null, Content = $"{f.Values[0]} / {f.Values[1]}" };
+                bool guidance = Document.IsGuidanceSwitch(f);
+                var control = new CheckBox { Name = "ModConfig_" + f.Key, IsThreeState = !guidance,
+                    IsChecked = guidance ? value != "0" : valid ? value == f.Values[1] : null,
+                    Content = guidance ? "Enabled" : $"{f.Values[0]} / {f.Values[1]}" };
+                if (guidance) {
+                    Avalonia.Automation.AutomationProperties.SetName(control, f.Label);
+                    explanation.IsVisible = value != null && !valid;
+                    explanation.Text = "DroneCam treats this unsupported value as enabled. Changing it saves 1 or 0.";
+                }
                 control.IsCheckedChanged += (_,_) => {
                     if (control.IsChecked is bool selected) Change(f.Values[selected ? 1 : 0]);
                     else RejectEdit("Choose on or off.");
