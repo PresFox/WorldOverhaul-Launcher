@@ -1,8 +1,10 @@
 #include "vehicle_motion_script.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <iomanip>
 #include <numbers>
@@ -75,15 +77,66 @@ std::string name_string(std::istream& row) {
     return value;
 }
 
-float number(std::istream& row) {
-    auto text = operand(row);
-    std::replace(text.begin(), text.end(), ',', '.');
-    if (text.starts_with('+')) text.erase(0, 1);
+float finite_number(std::string_view text) {
     float value{};
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(value))
         throw std::runtime_error("invalid numeric operand");
     return value;
+}
+
+float number(std::istream& row) {
+    auto text = operand(row);
+    std::replace(text.begin(), text.end(), ',', '.');
+    if (text.starts_with('+')) text.erase(0, 1);
+    return finite_number(text);
+}
+
+VehicleMotionParticle moving_particle(std::istream& row, bool joint) {
+    VehicleMotionParticle source;
+    source.core_moving = true;
+    source.joint = joint;
+    bool has_speed = false;
+    // Core separates key=value words from operands before reading the latter.
+    // Its numbers are stricter than the game's legacy movement coordinates.
+    std::array<std::string, 6> words;
+    std::size_t count = 0;
+    for (std::string word; row >> word;) {
+        const auto split = word.find('=');
+        if (split == std::string::npos) {
+            if (count == words.size()) throw std::runtime_error("too many particle operands");
+            words[count++] = std::move(word);
+            continue;
+        }
+        auto key = word.substr(0, split);
+        upper_ascii(key);
+        const auto value = std::string_view(word).substr(split + 1);
+        if (key == "SPEED") {
+            const auto dash = value.find('-');
+            if (has_speed || dash == std::string_view::npos)
+                throw std::runtime_error("expected a single speed=min-max option");
+            source.min_kmh = finite_number(value.substr(0, dash));
+            source.max_kmh = finite_number(value.substr(dash + 1));
+            if (source.min_kmh < 0 || source.max_kmh < source.min_kmh)
+                throw std::runtime_error("invalid particle speed interval");
+            has_speed = true;
+        } else if (key == "PER") {
+            if (source.per_m != 0) throw std::runtime_error("duplicate per= option");
+            source.per_m = finite_number(value);
+            if (source.per_m < .1f || source.per_m > 1000)
+                throw std::runtime_error("particle spacing must be 0.1 to 1000 metres");
+        } else {
+            throw std::runtime_error("unsupported particle option " + key);
+        }
+    }
+    if (count < 4) throw std::runtime_error("expected effect x y z [alpha [size]]");
+    source.effect = std::move(words[0]);
+    source.x = finite_number(words[1]);
+    source.y = finite_number(words[2]);
+    source.z = finite_number(words[3]);
+    if (count > 4) source.alpha = finite_number(words[4]);
+    if (count > 5) source.size = finite_number(words[5]);
+    return source;
 }
 
 VehicleMotionParticle read_particle(std::istream& row,bool joint) {
@@ -139,6 +192,76 @@ fs::path regular_asset(const fs::path& root, const fs::path& relative) {
     const auto canonical = fs::canonical(path, error);
     if (error || !safe_relative(canonical.lexically_relative(canonical_root))) return {};
     return fs::is_regular_file(canonical, error) && !error ? path : fs::path{};
+}
+
+std::string workshop_id(std::string_view digits) {
+    std::uint64_t id{};
+    const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), id);
+    if (digits.size() > 20 || error != std::errc{} || end != digits.data() + digits.size() || id == 0)
+        throw std::runtime_error("expected a nonzero Workshop item ID");
+    return std::to_string(id);
+}
+
+VehicleParticleFolder particle_folder(std::istream& row, const fs::path& package, const fs::path& media) {
+    const auto relative = package.lexically_relative(media);
+    if (!safe_relative(relative)) throw std::runtime_error("expected a Workshop definition");
+    auto part = relative.begin();
+    const auto mount = *part;
+    ++part;
+    auto name = mount.string();
+    upper_ascii(name);
+    if ((name != "WORKSHOP_WIP" && name != "WORKSHOP_SUBSCRIBED") || part == relative.end())
+        throw std::runtime_error("expected a Workshop definition");
+    const auto owner = workshop_id(part->string());
+    const auto own_folder = relative.lexically_relative(mount).generic_string();
+    std::string raw, extra, word;
+    if (!(row >> raw) || row >> extra) throw std::runtime_error("expected one particle folder");
+    for (std::size_t at = 0; at < raw.size();) {
+        if (raw[at] != '%') {
+            word.push_back(raw[at] == '\\' ? '/' : raw[at]);
+            ++at;
+            continue;
+        }
+        const auto end = raw.find('%', at + 1);
+        if (end == std::string::npos) throw std::runtime_error("unclosed Workshop root variable");
+        auto variable = raw.substr(at + 1, end - at - 1);
+        upper_ascii(variable);
+        if (variable == "WS_ROOT") word += owner;
+        else if (variable == "ITEM_ROOT") word += own_folder;
+        else throw std::runtime_error("unknown Workshop root variable");
+        if (word.size() > max_script_bytes) throw std::runtime_error("oversized particle folder");
+        at = end + 1;
+    }
+    const auto slash = word.find('/');
+    if (slash == std::string::npos || slash + 1 == word.size() || word[slash + 1] == '/' ||
+        word.find_first_of(":*?\"<>|") != std::string::npos ||
+        std::ranges::any_of(word, [](unsigned char ch) { return ch <= 32 || ch >= 127; }))
+        throw std::runtime_error("expected item ID and a relative particle folder");
+    const auto id = workshop_id(std::string_view(word).substr(0, slash));
+    fs::path folder;
+    for (const auto& segment : fs::path(word.substr(slash + 1))) {
+        if (segment == "." || segment == "..") throw std::runtime_error("invalid particle folder segment");
+        if (!segment.empty()) folder /= segment;
+    }
+    if (folder.empty() || folder.generic_string().size() > 150)
+        throw std::runtime_error("invalid particle folder length");
+
+    // A package can itself be mounted by a directory junction. Keep its effects
+    // inside that physical package, but return the logical path used by C3D.
+    auto item = media / mount / id;
+    if (id != owner) {
+        item = media / "workshop_wip" / id;
+        if (!fs::is_directory(item)) item = media / "workshop_subscribed" / id;
+    }
+    bool found = false;
+    for (const auto* file : {"particlesystems.ini", "particleeffects.ini"}) {
+        if (!fs::exists(item / folder / file)) continue;
+        if (regular_asset(item, folder / file).empty())
+            throw std::runtime_error("invalid or escaped Workshop particle file in " + word);
+        found = true;
+    }
+    if (!found) throw std::runtime_error("missing Workshop particle definitions in " + word);
+    return {item / folder, id + "_"};
 }
 
 std::pair<fs::path, fs::path> mesh_location(
@@ -252,7 +375,13 @@ VehicleMotionScript read_vehicle_motion_script(const fs::path& vehicle_script, c
         unsigned line_number = 0;
         for (std::string line; std::getline(input, line);) {
             ++line_number;
-            strip_comment(line);
+            // A Core directive consumes the entire physical line, including
+            // any trailing words. Only stock tokens accept inline comments.
+            auto first = line.find_first_not_of(" \t");
+            if (first == std::string::npos) continue;
+            auto prefix = line.substr(first, 6);
+            upper_ascii(prefix);
+            if (prefix != "$CORE.") strip_comment(line);
             std::istringstream row(std::move(line));
             std::string token;
             if (!(row >> token)) continue;
@@ -293,10 +422,17 @@ VehicleMotionScript read_vehicle_motion_script(const fs::path& vehicle_script, c
                     const auto value = number(row);
                     if (value < 0) throw std::runtime_error("negative movement speed");
                     result.speed_kmh = value;
-                } else if (token == "$PARTICLE_MOVEMENT" || token == "$PARTICLE_MOVEMENT_JOINT") {
+                } else if (token == "$CORE.ADD_PARTICLE_EFFECTS") {
+                    if (result.particle_folders.size() >= max_definition_references)
+                        throw std::runtime_error("too many particle folders for the preview");
+                    result.particle_folders.push_back(particle_folder(row, package, media));
+                } else if (token == "$PARTICLE_MOVEMENT" || token == "$PARTICLE_MOVEMENT_JOINT" ||
+                           token == "$CORE.MOVING_PARTICLE" || token == "$CORE.MOVING_PARTICLE_JOINT") {
                     if (result.particles.size() >= max_particles)
                         throw std::runtime_error("too many movement emitters for the preview");
-                    result.particles.push_back(read_particle(row,token=="$PARTICLE_MOVEMENT_JOINT"));
+                    const bool joint = token.ends_with("_JOINT");
+                    result.particles.push_back(token.starts_with("$CORE.") ?
+                        moving_particle(row, joint) : read_particle(row, joint));
                 } else if (token == "$LIGHT_BLINKER" || token == "$LIGHT_BLINKER_TRAILER") {
                     parse_light_point(row, token, blinkers);
                 } else if (token == "$LIGHT_FORWARD") {

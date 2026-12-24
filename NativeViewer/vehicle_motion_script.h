@@ -3,6 +3,7 @@
 #include "vehicle_cargo.h"
 
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -14,9 +15,20 @@ enum class VehicleMotionKind { Unsupported, Road, RailLocomotive, RailWagon, Oth
 
 struct VehicleMotionParticle {
     std::string effect;
-    // Authored local coordinates. Flip X when the body is loaded mirrored.
+    // Authored local coordinates. Only stock movement lines mirror X.
     float x{}, y{}, z{};
     bool joint{};
+    // Core's MOVING trigger adds a speed gate to the authored inclusive range.
+    bool core_moving{};
+    float alpha{1}, size{1};
+    float min_kmh{}, max_kmh{std::numeric_limits<float>::max()};
+    float per_m{}; // Zero uses the effect's own spawn clock.
+};
+
+struct VehicleParticleFolder {
+    std::filesystem::path path;
+    std::string prefix; // "<Workshop item id>_" for this folder, including shared packs.
+    bool operator==(const VehicleParticleFolder&) const = default;
 };
 
 struct VehicleMotionBlinker {
@@ -61,6 +73,7 @@ struct VehicleMotionScript {
     bool steam{};
     std::filesystem::path mesh_path, material_path;
     std::optional<float> speed_kmh;
+    std::vector<VehicleParticleFolder> particle_folders;
     std::vector<VehicleMotionParticle> particles;
     // The game's turn indicator renderer requires a forward light.
     bool has_forward_lights{};

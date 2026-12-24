@@ -837,6 +837,12 @@ trailers follow those bodies. Each vehicle supports up to 16 emitters.
 - `particles="false"` skips the vehicle's emitters. `animation="false"`
   skips the movement clip. Neither setting stops wheels or bogies from
   following the route.
+- With particles on, the vehicle's `script.ini` supplies both stock exhaust
+  and [Workshop movement effects](native-viewer-playback.md#workshop-vehicle-exhaust).
+  Check the **actual** speed in `traffic[].speedKmh` at the shot time. For a jet
+  trail, allow room to accelerate and aim the camera at the rear outlet.
+  At 30 km/h an effect lasting 106 ms covers only 0.88 m. At 180 km/h
+  the same trail covers 5.3 m.
 
 ## Assemble trains
 

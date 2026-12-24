@@ -19,6 +19,11 @@ void require_preview_engine(const EngineHost& host) {
 
 void PreviewEffects::attach(EngineHost& host, MeshLoader loader) {
     particle_pool_=std::make_unique<NativePreviewParticles>(host);
+    if(!particle_folders_.empty()){
+        require_preview_engine(host);
+        std::vector<std::string> warnings;
+        particle_pool_->load_folders(particle_folders_,warnings);
+    }
     attach_channel(host,std::move(loader),*particle_pool_);
     for(auto& actor:vehicles_)actor->attach_channel(host,loader_,*particle_pool_);
 }
@@ -55,9 +60,14 @@ ModelBounds PreviewEffects::load(PreviewClip clip) {
 void PreviewEffects::move_animation(SceneVector position, SceneVector rotation, double source_frame) {
     if (animation_) animation_->set_motion(position, rotation, source_frame);
 }
-void PreviewEffects::particles(std::vector<PreviewEmitter> emitters) {
+void PreviewEffects::particle_folders(std::vector<VehicleParticleFolder> folders,std::vector<std::string>& warnings) {
+    require_preview_engine(*host_);
+    particle_pool_->load_folders(folders,warnings);
+    particle_folders_=std::move(folders);
+}
+void PreviewEffects::particles(std::vector<PreviewEmitter> emitters,std::vector<std::string>* warnings) {
     if(!emitters.empty())require_preview_engine(*host_);
-    particles_->set_emitters(emitters,!particle_pool_);
+    particles_->set_emitters(emitters,!particle_pool_,warnings);
     emitters_=std::move(emitters);
 }
 void PreviewEffects::sound(PreviewSound value) {
@@ -84,6 +94,7 @@ void PreviewEffects::clear() noexcept {
     audio_.clear();
     sound_={};
     if(particle_pool_)particle_pool_->clear();
+    particle_folders_.clear();
     emitters_.clear();
     animation_.reset();
     clip_={};
@@ -128,5 +139,9 @@ void PreviewEffects::draw_model(void* shader, const PreviewTime& time) const {
 }
 void PreviewEffects::draw_particles() const {
     if(particle_pool_)particle_pool_->draw();
+}
+void PreviewEffects::draw_heat_particles(void* camera, const ParticleDepth& depth) const {
+    if(particle_pool_ && camera && depth.texture && depth.width && depth.height)
+        particle_pool_->draw(true, camera, depth);
 }
 }

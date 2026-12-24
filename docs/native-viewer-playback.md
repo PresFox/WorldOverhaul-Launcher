@@ -232,9 +232,41 @@ array removes them. Positions are world metres. Flat ground is at Y = 10.
 `duration` ends emission that many seconds from frame zero. Omit it or use
 zero for continuous emission. Existing particles live out their own lifetime.
 C3D loads the selected installation's particle library and renders type 0
-billboards in unsorted batches. The simulation runs at 60 ticks per second.
+billboards in unsorted batches. Ordinary previews run at 60 ticks per second.
 Backward and long seeks rebuild at most the last ten seconds. Native random
 variations can differ between passes.
+
+### Workshop vehicle exhaust
+
+XML vehicle routes and `setVehicleMotion` read movement emitters directly
+from the vehicle script. For example, the Aérotrain I80 HV uses these rows.
+
+```ini
+$CORE.ADD_PARTICLE_EFFECTS %ITEM_ROOT%/fx
+$CORE.MOVING_PARTICLE aerotrain_i80.flame_mouth 0 2.82 -15.25 0.95 1 speed=2-48
+$CORE.MOVING_PARTICLE aerotrain_i80.flame_tail 0 2.82 -15.25 1 1 speed=12-500 per=0.48
+$CORE.MOVING_PARTICLE aerotrain_i80.jet_heat 0 2.82 -15.25 0.24 1 speed=12-500 per=0.8
+```
+
+- `%ITEM_ROOT%` is the vehicle folder. `%WS_ROOT%` is its Workshop item.
+  A shared pack can use `12345/common/steam`. The viewer reads
+  `particlesystems.ini` and `particleeffects.ini` from the declared folders,
+  qualifies names by Workshop ID and loads them with the stock library from
+  a private copy. Textures must be local DDS or PNG filenames.
+- The operands are the effect name, local X Y Z, optional alpha and optional
+  size. Both multipliers default to 1. Core coordinates use the signed body
+  axes directly. Use `$CORE.MOVING_PARTICLE_JOINT` for a trailer outlet.
+- Movement requires more than 1 km/h. The optional `speed=` range is inclusive
+  in km/h. Without `per=`, C3D checks the effect's spawn interval.
+  With `per=`, C3D emits by metres travelled, even with `$SPAWNFREQ 0`.
+  Distance trails use finer steps aligned with film frames to resolve short
+  fades. Type 0 systems with `TAG 2 0 0` use the native heat distortion pass
+  when the selected graphics settings provide depth and heat effects.
+- Inspect `particleFolders`, `particles` and `jointParticles` with
+  `getVehicleScript`. A bound emitter can be outside its speed range.
+  Check `traffic[].diagnostics` for missing files or unsupported options.
+  This preview covers movement loops with `speed=` and `per=`. Other Core
+  trigger states and bone attachment options are outside its scope.
 
 ## Sound
 

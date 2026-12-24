@@ -1,5 +1,24 @@
 # NativeViewer status
 
+## Workshop vehicle exhaust (24 December 2026)
+
+NativeViewer loads the particle folders declared by vehicles in the scene
+into a private C3D library alongside stock effects. Core movement loops
+support signed body and joint offsets, alpha, size, speed ranges and
+distance spacing. Heat uses C3D's depth-based distortion pass. Distance
+trails sample the current pose in steps of at most 1/480 s to resolve short
+fades at high speed. Ordinary previews retain the 60 Hz clock.
+
+The RelWithDebInfo viewer and vehicle script tests built. Parser and library
+fixtures and the stock gameDev script checks passed. In matched 1080p
+NativeViewer frames with the Aérotrain I80 HV, the 1 km/h pair was identical.
+The original front angle hid most of the 30 km/h effect. Rear views showed
+the flame at 30 and 180 km/h, and heat alone changed 10,138 pixels at 180.
+The stock 060DA frames with smoke on and off each matched their pre-change
+PNG byte for byte. The viewer-only install in gameDev matched the tested
+binary. The installed viewer showed the flame meeting the outlet at
+417.6 km/h on frame 180. No Workshop edits or in-game verification.
+
 ## Local buildings in the Scene Editor (22 December 2026)
 
 The building chooser lists valid `media_soviet/buildingeditor/userbuildings`

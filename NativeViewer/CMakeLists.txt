@@ -92,7 +92,7 @@ target_sources(WorldOverhaulNativeViewer PRIVATE scene_file.cpp scene_heightmap.
 target_sources(WorldOverhaulNativeViewer PRIVATE scene_recording.cpp recording_sink.cpp)
 target_link_libraries(WorldOverhaulNativeViewer PRIVATE xmllite mfuuid comdlg32)
 target_sources(WorldOverhaulNativeViewer PRIVATE preview_effects.cpp native_preview_animation.cpp
-  native_preview_particles.cpp native_preview_audio.cpp preview_sound_profile.cpp
+  native_preview_particles.cpp preview_particle_library.cpp native_preview_audio.cpp preview_sound_profile.cpp
   vehicle_motion.cpp vehicle_motion_script.cpp vehicle_cargo.cpp vehicle_trainset.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE capture_metadata.cpp capture_light.cpp capture_weather.cpp capture_material.cpp sheet_detail_facts.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE comparison_identity.cpp comparison_light.cpp comparison_material.cpp)
@@ -178,7 +178,9 @@ if(BUILD_TESTING)
   add_test(NAME native_viewer_time COMMAND native_viewer_time_tests)
   add_executable(native_viewer_playback_tests tests/preview_clock_test.cpp)
   add_executable(native_viewer_motion_path_tests tests/vehicle_motion_path_test.cpp)
-  add_executable(native_viewer_motion_script_tests tests/vehicle_motion_script_test.cpp vehicle_motion_script.cpp vehicle_cargo.cpp)
+  add_executable(native_viewer_motion_script_tests tests/vehicle_motion_script_test.cpp vehicle_motion_script.cpp
+    vehicle_cargo.cpp preview_particle_library.cpp)
+  target_compile_definitions(native_viewer_motion_script_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
   add_executable(native_viewer_motion_cargo_tests tests/vehicle_cargo_test.cpp vehicle_cargo.cpp)
   add_executable(native_viewer_motion_trainset_tests tests/vehicle_trainset_test.cpp vehicle_trainset.cpp)
   foreach(part IN ITEMS path script cargo trainset)

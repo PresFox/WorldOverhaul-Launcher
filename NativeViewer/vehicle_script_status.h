@@ -83,6 +83,15 @@ inline Json particles(const VehicleMotionScript& script, bool joint) {
         entry.set("effect", text(source.effect));
         entry.set("position", coordinates(source.x, source.y, source.z));
         entry.set("joint", Json::Bool(source.joint));
+        if (source.core_moving) {
+            entry.set("trigger", Json::String("MOVING"));
+            entry.set("alpha", Json::Number(source.alpha));
+            entry.set("size", Json::Number(source.size));
+            entry.set("minKmh", Json::Number(source.min_kmh));
+            entry.set("maxKmh", source.max_kmh == std::numeric_limits<float>::max()
+                ? Json::Null() : Json::Number(source.max_kmh));
+            entry.set("perM", Json::Number(source.per_m));
+        }
         particles.push(std::move(entry));
     }
     return particles;
@@ -134,6 +143,14 @@ inline void append_vehicle_script_status(updater::Json& item, const VehicleMotio
     train_offsets.set("backwardAxisDistance", detail::optional_number(script.train.backward_axis_distance));
     item.set("trainOffsets", std::move(train_offsets));
 
+    auto folders = Json::Array();
+    for (const auto& source : script.particle_folders) {
+        auto entry = Json::Object();
+        entry.set("path", detail::path(source.path));
+        entry.set("prefix", Json::String(source.prefix));
+        folders.push(std::move(entry));
+    }
+    item.set("particleFolders", std::move(folders));
     item.set("particles", detail::particles(script, false));
 
     auto animations = Json::Object();

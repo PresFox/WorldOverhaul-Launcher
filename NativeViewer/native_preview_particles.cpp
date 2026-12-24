@@ -1,6 +1,8 @@
 #include "native_preview_particles.h"
 #include "engine_host.h"
 #include "native_timer.h"
+#include "native_particle_heat.h"
+#include "preview_particle_library.h"
 
 #include <algorithm>
 #include <array>
@@ -11,14 +13,17 @@
 
 namespace native_viewer {
 namespace {
-constexpr int ticks_per_second = 60;
-constexpr std::int64_t replay_limit = 10 * ticks_per_second;
-constexpr double tick_seconds = 1.0 / ticks_per_second;
+constexpr int regular_rate = 60;
+// C3D's first Refresh activates a newborn at age zero. Distance trails need
+// short steps to resolve millisecond fades before a fast vehicle moves away.
+constexpr int trail_rate = 480;
 constexpr double time_tolerance = 1e-9;
 constexpr std::size_t max_emitters = 16;
 using Method = void(*)(void*);
 using Constructor = void*(*)(void*);
 using Spawn = void(*)(void*, const SceneVector*, const SceneVector*, bool, float, float, bool, float);
+using SpawnDistance = void(*)(void*, float*, float, float, SceneVector*, SceneVector*, int,
+                              float, float, float, SceneVector*);
 using Refresh = void(*)(void*, void*, void*);
 using Render = void(*)(void*, int, int, int, int, void*, void*, void*);
 
@@ -31,11 +36,11 @@ bool valid_position(SceneVector position) {
 struct NativePreviewParticles::Impl {
     struct Emitter {
         void* effect;
-        SceneVector position;
-        float duration;
+        PreviewEmitter source;
         double period;
-        PreviewEmitter::PositionAt position_at;
         double next_spawn{};
+        std::optional<SceneVector> previous_body;
+        float carry{};
     };
 
     // Object sizes are from the x64 1.2.0.9 call sites and layouts.
@@ -44,13 +49,15 @@ struct NativePreviewParticles::Impl {
     alignas(16) std::array<std::byte, 0x30> timer{};
     Method destroy_billboard{}, destruct_billboard{}, clear_library{}, destruct_library{}, stop_particles{};
     Spawn spawn{};
+    SpawnDistance spawn_distance{};
     Refresh refresh{};
     Render render{};
     void (*set_shader)(void*, void*, const char*){};
     Method fog_only{};
     void* shader{};
-    bool billboard_constructed{}, library_constructed{};
+    bool billboard_constructed{}, library_constructed{}, custom{};
     std::vector<Emitter> emitters;
+    int rate{regular_rate};
     std::int64_t timeline_tick{};
     std::int64_t simulated_ticks{};
 
@@ -65,13 +72,16 @@ struct NativePreviewParticles::Impl {
         }
     }
 
-    void initialize(EngineHost& host) {
+    void initialize(EngineHost& host, PreviewParticleLibrary files = {}) {
+        custom = files.custom;
         destroy_billboard = host.resolve<Method>("?Destroy@C3D_BILLBOARD@@QEAAXXZ");
         destruct_billboard = host.resolve<Method>("??1C3D_BILLBOARD@@QEAA@XZ");
         clear_library = host.resolve<Method>("?ClearLibrary@C3D_PARTICLEFFECT_LIBRARY@@QEAAXXZ");
         destruct_library = host.resolve<Method>("??1C3D_PARTICLEFFECT_LIBRARY@@QEAA@XZ");
         stop_particles = host.resolve<Method>("?StopAllActualParticles@C3D_PARTICLEFFECT_LIBRARY@@QEAAXXZ");
         spawn = host.resolve<Spawn>("?SpawnParticles@C3D_PARTICLEFFECT@@QEAAXVC3DVECTOR3@@0_NMM1M@Z");
+        spawn_distance = host.resolve<SpawnDistance>(
+            "?SpawnParticlesDistance@C3D_PARTICLEFFECT@@QEAAXPEAMMMVC3DVECTOR3@@1HMMM1@Z");
         refresh = host.resolve<Refresh>("?Refresh@C3D_PARTICLEFFECT_LIBRARY@@QEAAXPEAVC3D_TIMER@@PEAVC3D_CAMERA@@@Z");
         render = host.resolve<Render>("?Render@C3D_PARTICLEFFECT_LIBRARY@@QEAAXW4_C3D_PARTICLESYSTEM_TYPE@@HHHPEAVC3DMATRIX@@11@Z");
         set_shader = host.resolve<decltype(set_shader)>("?RenderingSetShaderPair@C3D_MIDDLEPOINT@@QEAAXPEAVC3DAPI_SHADERS@@PEBD@Z");
@@ -89,11 +99,10 @@ struct NativePreviewParticles::Impl {
         init_billboard(billboard.data(), host.middlepoint());
         host.resolve<Constructor>("??0C3D_PARTICLEFFECT_LIBRARY@@QEAA@XZ")(library.data());
         library_constructed = true;
-        char systems[] = "particleeffect/particlesystems.ini";
-        char effects[] = "particleeffect/particleeffects.ini";
         // A null sorter selects C3D's own unsorted billboard batches. Emission
         // and refresh both run on the viewer render thread.
-        const int result = init_library(library.data(), host.middlepoint(), billboard.data(), systems, effects,
+        const int result = init_library(library.data(), host.middlepoint(), billboard.data(),
+                                        files.systems.data(), files.effects.data(),
                                         nullptr, nullptr, nullptr, 750.f, 15000.f, false, false);
         if (result != 0)
             throw std::runtime_error("C3D could not load native particle definitions, code " + std::to_string(result));
@@ -101,33 +110,69 @@ struct NativePreviewParticles::Impl {
         // Use a private native timer for substeps so the other scene layers
         // continue to see the shared frame interval.
         host.resolve<Constructor>("??0C3D_TIMER@@QEAA@XZ")(timer.data());
-        set_native_interval(host, timer.data(), tick_seconds);
+        set_native_interval(host, timer.data(), 1.0 / rate);
     }
 
     void reset(std::int64_t start_tick = 0) noexcept {
         stop_particles(library.data());
         timeline_tick = start_tick;
         simulated_ticks = 0;
-        const double start_time = start_tick * tick_seconds;
-        for (auto& emitter : emitters)
+        const double start_time = double(start_tick) / rate;
+        for (auto& emitter : emitters) {
+            emitter.previous_body.reset();
+            emitter.carry = 0;
             emitter.next_spawn = std::ceil((start_time - time_tolerance) / emitter.period) * emitter.period;
+        }
+    }
+
+    void trail(Emitter& emitter, const PreviewEmitter::Sample& sample) {
+        const auto previous = std::exchange(emitter.previous_body, sample.body);
+        if (!previous || !sample.active) return;
+        const SceneVector step{sample.body.x - previous->x, sample.body.y - previous->y, sample.body.z - previous->z};
+        const float distance = std::hypot(step.x, step.y, step.z);
+        if (!(distance <= 100.f)) { emitter.carry = 0; return; }
+        if (distance <= .0001f) return;
+        // SpawnParticlesDistance distributes births along the entire unspent
+        // segment. The length argument excludes the carry already in the accumulator.
+        const float back = (distance + emitter.carry) / distance;
+        alignas(16) SceneVector end = sample.outlet;
+        alignas(16) SceneVector start{end.x-step.x*back, end.y-step.y*back, end.z-step.z*back};
+        alignas(16) SceneVector up{0, 1, 0};
+        const auto& source = emitter.source;
+        spawn_distance(emitter.effect, &emitter.carry, distance, source.per_m, &end, &start,
+                       64, source.size, source.alpha, 1.f, &up);
+        emitter.carry = std::clamp(emitter.carry, 0.f, source.per_m);
     }
 
     void tick(void* camera) {
-        const double start_time = timeline_tick * tick_seconds;
-        const double end_time = (timeline_tick + 1) * tick_seconds;
+        const double start_time = double(timeline_tick) / rate;
+        const double end_time = double(timeline_tick + 1) / rate;
         for (auto& emitter : emitters) {
-            const auto position = emitter.position_at
-                ? emitter.position_at(emitter.position, start_time)
-                : std::optional{emitter.position};
-            const bool emitting = position && valid_position(*position);
+            const auto& source = emitter.source;
+            // Core evaluates the body after movement. At 116 m/s even one
+            // 60 Hz tick of lag detaches the exhaust by nearly two metres.
+            if (source.per_m > 0 && !emitter.previous_body)
+                emitter.previous_body = source.position_at(source.position, start_time).body;
+            auto sample = source.position_at ? source.position_at(source.position, source.core_moving ? end_time : start_time)
+                : PreviewEmitter::Sample{source.position, source.position, true};
+            sample.active &= valid_position(sample.outlet);
+            if (source.per_m > 0) {
+                trail(emitter, sample);
+                continue;
+            }
             // MSVC x64 passes the native by-value 12-byte vectors as pointers
             // to aligned caller-owned copies.
-            alignas(16) const SceneVector origin = position.value_or(SceneVector{});
-            alignas(16) const SceneVector up{0, 1, 0};
+            const auto emit = [&](bool check_frequency) {
+                alignas(16) SceneVector origin = sample.outlet, up{0, 1, 0};
+                spawn(emitter.effect, &origin, &up, check_frequency, source.size, source.alpha, false, 1.f);
+            };
+            if (source.core_moving) {
+                if (sample.active) emit(true);
+                continue;
+            }
             while (emitter.next_spawn < end_time - time_tolerance &&
-                   (emitter.duration == 0 || static_cast<float>(emitter.next_spawn) < emitter.duration)) {
-                if (emitting) spawn(emitter.effect, &origin, &up, false, 1.f, 1.f, false, 1.f);
+                   (source.duration == 0 || static_cast<float>(emitter.next_spawn) < source.duration)) {
+                if (sample.active) emit(false);
                 emitter.next_spawn += emitter.period;
             }
         }
@@ -140,7 +185,17 @@ struct NativePreviewParticles::Impl {
 NativePreviewParticles::NativePreviewParticles(EngineHost& host) : host_(host) {}
 NativePreviewParticles::~NativePreviewParticles() = default;
 
-void NativePreviewParticles::set_emitters(const std::vector<PreviewEmitter>& emitters, bool append) {
+void NativePreviewParticles::load_folders(const std::vector<VehicleParticleFolder>& folders,
+                                         std::vector<std::string>& warnings) {
+    auto files = compose_preview_particles(host_.private_directory(), folders, warnings);
+    if (!files.custom) return;
+    auto candidate = std::make_unique<Impl>();
+    candidate->initialize(host_, std::move(files));
+    impl_ = std::move(candidate);
+}
+
+void NativePreviewParticles::set_emitters(std::vector<PreviewEmitter>& emitters, bool append,
+                                         std::vector<std::string>* warnings) {
     if (emitters.size() > max_emitters)
         throw std::invalid_argument("Particle preview supports up to 16 emitters");
     if (emitters.empty()) {
@@ -166,16 +221,26 @@ void NativePreviewParticles::set_emitters(const std::vector<PreviewEmitter>& emi
     auto& native = impl_ ? *impl_ : *candidate;
     std::vector<Impl::Emitter> replacement;
     replacement.reserve(emitters.size());
-    for (const auto& emitter : emitters) {
+    std::erase_if(emitters, [&](const PreviewEmitter& emitter) {
+        void* entry = nullptr;
+        if (native.custom) for (const auto& prefix : emitter.prefixes) {
+            auto name = prefix + emitter.effect;
+            if (name.size() <= 66 && (entry = get_effect(native.library.data(), name.data()))) break;
+        }
         auto name = emitter.effect;
-        auto* entry = get_effect(native.library.data(), name.data());
-        if (!entry)
-            throw std::invalid_argument("Unknown native particle effect: " + name);
+        if (!entry) entry = get_effect(native.library.data(), name.data());
+        const auto refuse = [&](std::string reason) {
+            if (!warnings) throw std::invalid_argument(reason);
+            warnings->push_back(std::move(reason));
+            return true;
+        };
+        if (!entry) return refuse("Unknown native particle effect: " + name);
         const float period_ms = frequency(entry);
-        if (!std::isfinite(period_ms) || period_ms < 1.f)
-            throw std::runtime_error("Invalid C3D particle spawn interval: " + name);
-        replacement.push_back({entry, emitter.position, emitter.duration, double(period_ms) * .001, emitter.position_at});
-    }
+        if (!std::isfinite(period_ms) || period_ms < (emitter.core_moving ? 0.f : 1.f))
+            return refuse("Invalid C3D particle spawn interval: " + name);
+        replacement.push_back({entry, emitter, emitter.core_moving ? 1.0 / regular_rate : double(period_ms) * .001});
+        return false;
+    });
     if (append) {
         native.emitters.insert(native.emitters.end(), std::make_move_iterator(replacement.begin()),
                               std::make_move_iterator(replacement.end()));
@@ -188,6 +253,7 @@ void NativePreviewParticles::set_emitters(const std::vector<PreviewEmitter>& emi
 
 void NativePreviewParticles::clear() noexcept {
     if (!impl_) return;
+    if (impl_->custom) { impl_.reset(); return; }
     impl_->emitters.clear();
     impl_->reset();
 }
@@ -195,8 +261,18 @@ void NativePreviewParticles::clear() noexcept {
 void NativePreviewParticles::update(const PreviewTime& time, void* native_camera) {
     if (!impl_ || impl_->emitters.empty() || !time.controlled || !native_camera) return;
     auto& native = *impl_;
-    const std::int64_t target = time.frame * ticks_per_second / time.fps;
-    if (time.restart || target < native.timeline_tick || target - native.timeline_tick > replay_limit)
+    const bool trails = std::ranges::any_of(native.emitters, [](const auto& e){ return e.source.per_m > 0; });
+    // End the last substep at the exact displayed frame, including 24/25 fps
+    // films. Ordinary particle previews retain the existing 60 Hz clock.
+    const int rate = trails ? ((trail_rate + time.fps - 1) / time.fps) * time.fps : regular_rate;
+    const std::int64_t target = time.frame * rate / time.fps;
+    const std::int64_t replay_limit = 10 * rate;
+    const bool retime = rate != native.rate;
+    if (retime) {
+        native.rate = rate;
+        set_native_interval(host_, native.timer.data(), 1.0 / rate);
+    }
+    if (retime || time.restart || target < native.timeline_tick || target - native.timeline_tick > replay_limit)
         native.reset(std::max<std::int64_t>(0, target - replay_limit));
     while (native.timeline_tick < target)
         native.tick(native_camera);
@@ -206,12 +282,17 @@ std::int64_t NativePreviewParticles::simulated_ticks() const noexcept {
     return impl_ ? impl_->simulated_ticks : 0;
 }
 
-void NativePreviewParticles::draw() const {
+void NativePreviewParticles::draw(bool heat, void* camera, const ParticleDepth& depth) const {
     if (simulated_ticks() == 0) return;
+    if (heat && (!camera || !depth.texture || !depth.width || !depth.height)) return;
     auto& native = *impl_;
     auto* middlepoint = host_.middlepoint();
-    native.set_shader(middlepoint, native.shader, "Look");
+    native.set_shader(middlepoint, native.shader, heat ? "LookHeat" : "Look");
     native.fog_only(middlepoint);
-    native.render(native.library.data(), 0, -1, -1, -1, nullptr, nullptr, nullptr);
+    if (heat) bind_particle_depth(host_, native.shader, camera, depth);
+    // The three tags are alternatives. 100 is the game's unused sentinel.
+    // Wildcards would paint the heat atlas as an opaque coloured billboard.
+    native.render(native.library.data(), 0, heat ? 2 : 0, 100, 100, nullptr, nullptr, nullptr);
+    if (!heat) native.render(native.library.data(), 0, 1, 100, 100, nullptr, nullptr, nullptr);
 }
 }

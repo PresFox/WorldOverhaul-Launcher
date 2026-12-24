@@ -1,4 +1,5 @@
 #include "vehicle_motion_script.h"
+#include "preview_particle_library.h"
 
 #include <chrono>
 #include <cmath>
@@ -10,6 +11,7 @@
 namespace fs = std::filesystem;
 using native_viewer::read_vehicle_motion_script;
 using native_viewer::VehicleMotionKind;
+using native_viewer::VehicleParticleFolder;
 
 namespace {
 void require(bool condition, const char* message) {
@@ -21,6 +23,105 @@ void write(const fs::path& file, const std::string& contents) {
     std::ofstream output(file, std::ios::binary);
     output << contents;
     require(static_cast<bool>(output), "cannot write fixture");
+}
+
+void particle_library(const fs::path& media) {
+    const auto pack = media/"workshop_wip/42";
+    const auto scratch = media.parent_path()/"scratch";
+    fs::create_directories(scratch);
+    write(media/"particleeffect/particlesystems.ini", "IDENT smoke\n$END\n");
+    write(media/"particleeffect/particleeffects.ini", "$PARTICLEEFFECT train $ENDPARTICLEEFFECT\n$END\n");
+    write(pack/"fx/card.dds", "");
+    write(pack/"fx/particlesystems.ini",
+        "# example\n$PARTICLESYSTEM ==== IDENT card TYPE 0 TEXTURE card.dds 4 1 MAXNUMPARTICLES 64 "
+        "SRCCOLOR ffffffff DSTCOLOR 00ffffff SRCSIZE 1 DSTSIZE .5 SRCFRAME 0 DSTFRAME 3 "
+        "LIFETIME 106 ROTATIONSPEED 0 INTERPOLATIONMODE 0 COLORINTERPOLATIONMODE 1 "
+        "FLIPMODE 0 RANDROTATION 0 RANDROTATIONFACTOR 1 GRAVITY 0 0 0 DEACCELERATEFACTOR 0 "
+        "LIGHTEMITTING 1 SMOOTHLENGTH .03 DEPTHOFFSET 0 FADEINTIME 3 COLORFADEINTIME 0 "
+        "SIZEFADEINTIME 0 DISABLESORTING 0 DISABLEOPTIMIZER 1 TAG 0 0 0 $ENDPARTICLESYSTEM\n$END");
+    std::string recipe = "$PARTICLEEFFECT wake $SPAWNFREQ 0 $EFFECTPART $PARTICLESYSTEM card "
+                         "$PARTICLESYSTEM smoke $SPAWNPARTICLES 1 $EMITTER ";
+    for (int j=0; j<30; ++j) recipe+="field 0 ";
+    recipe+="$ENDPARTICLEEFFECT\n$END";
+    write(pack/"effects/particleeffects.ini",recipe);
+    write(pack/"invalid/particleeffects.ini", "$PARTICLEEFFECT bad $EFFECTPART $EMITTER short 0 $END");
+    struct RestoreDirectory {
+        fs::path previous{fs::current_path()};
+        ~RestoreDirectory() { fs::current_path(previous); }
+    } restore;
+    fs::current_path(media.parent_path());
+    std::vector<std::string> warnings;
+    const auto library=native_viewer::compose_preview_particles(scratch,
+        {{pack/"effects","42_"},{pack/"invalid","42_"},{pack/"fx","42_"}},warnings);
+    require(library.custom && warnings.size()==1,"a short emitter is isolated from other folders");
+    const auto read=[](const fs::path& file) {
+        std::ifstream input(file);
+        return std::string(std::istreambuf_iterator<char>(input),{});
+    };
+    const auto systems=read(media/library.systems), effects=read(media/library.effects);
+    require(systems.find("IDENT 42_card TYPE 0 TEXTURE workshop_wip/42/fx/card.dds")!=std::string::npos &&
+        effects.find("$PARTICLEEFFECT 42_wake $SPAWNFREQ 0 $EFFECTPART $PARTICLESYSTEM 42_card $PARTICLESYSTEM smoke")!=std::string::npos &&
+        effects.find("bad")==std::string::npos && effects.find("$PARTICLEEFFECT train")!=std::string::npos &&
+        effects.find("$END\n")==effects.size()-5 && read(pack/"effects/particleeffects.ini")==recipe,
+        "the private library qualifies local references, retains stock systems and preserves source files");
+}
+
+void workshop_particles(const fs::path& media) {
+    const auto item = media / "workshop_wip/9000000047";
+    const auto vehicle = item / "aerotrain_i80_hv";
+    const auto shared = media / "workshop_subscribed/12345/common/steam";
+    write(vehicle / "main.nmf", "");
+    write(vehicle / "material.mtl", "");
+    write(vehicle / "fx/particlesystems.ini", "");
+    write(vehicle / "fx/particleeffects.ini", "");
+    write(item / "vapour/particlesystems.ini", "");
+    write(shared / "particleeffects.ini", "");
+    write(vehicle / "script.ini",
+        "$TYPE VEHICLETYPE_RAIL_LOCOMOTIVE\n"
+        "$CORE.ADD_PARTICLE_EFFECTS %ITEM_ROOT%/fx\n"
+        "$CORE.MOVING_PARTICLE aerotrain_i80.flame_mouth 0 2.82 -15.25 0.95 1 speed=2-48\n"
+        "$CORE.MOVING_PARTICLE aerotrain_i80.flame_tail 0 2.82 -15.25 1 1 speed=12-500 per=0.48\n"
+        "$CORE.MOVING_PARTICLE aerotrain_i80.jet_heat 0 2.82 -15.25 0.24 1 speed=12-500 per=0.8\n"
+        "$core.add_particle_effects %ws_root%\\vapour\n"
+        "$CORE.ADD_PARTICLE_EFFECTS 12345/common//steam/\n"
+        "$core.moving_particle_joint Steam 0 0 0 PER=.1 SPEED=0-65\n"
+        "$CORE.MOVING_PARTICLE soot 0 0 0 .4 2.5\n"
+        "$PARTICLE_MOVEMENT train_medium 0 1 0\n");
+    const auto jet = read_vehicle_motion_script(vehicle / "script.ini", media);
+    require(jet.diagnostics.empty() && jet.particle_folders == std::vector<VehicleParticleFolder>{
+        {vehicle / "fx", "9000000047_"}, {item / "vapour", "9000000047_"}, {shared, "12345_"}},
+        "Workshop roots and shared effects resolve in line order with each item's namespace");
+    require(jet.particles.size() == 6, "all stock and Core emitters coexist");
+    const auto& mouth = jet.particles[0];
+    require(mouth.core_moving && !mouth.joint && mouth.effect == "aerotrain_i80.flame_mouth" &&
+        mouth.y == 2.82f && mouth.z == -15.25f && mouth.alpha == .95f && mouth.size == 1 &&
+        mouth.min_kmh == 2 && mouth.max_kmh == 48 && mouth.per_m == 0, "time-based nozzle");
+    require(jet.particles[1].per_m == .48f && jet.particles[2].per_m == .8f &&
+        jet.particles[2].alpha == .24f && jet.particles[2].min_kmh == 12 && jet.particles[2].max_kmh == 500,
+        "separate tail and heat spacing, opacity and speed gates");
+    require(jet.particles[3].joint && jet.particles[3].effect == "Steam" && jet.particles[3].alpha == 1 &&
+        jet.particles[3].size == 1 && jet.particles[3].per_m == .1f && jet.particles[4].size == 2.5f &&
+        !jet.particles[5].core_moving, "Core joint defaults, optional size and stock movement remain distinct");
+
+    write(vehicle / "script.ini",
+        "$TYPE VEHICLETYPE_RAIL_LOCOMOTIVE\n"
+        "$CORE.ADD_PARTICLE_EFFECTS %ITEM_ROOT%/../vapour\n"
+        "$CORE.ADD_PARTICLE_EFFECTS %BAD%/fx\n"
+        "$CORE.ADD_PARTICLE_EFFECTS %ITEM_ROOT%/fx extra\n"
+        "$CORE.ADD_PARTICLE_EFFECTS %ITEM_ROOT%/missing\n"
+        "$CORE.MOVING_PARTICLE invalid 0 0 0 speed=10-2\n"
+        "$CORE.MOVING_PARTICLE invalid 0 0 0 speed=2-10 speed=3-5\n"
+        "$CORE.MOVING_PARTICLE invalid 0 0 0 per=.09\n"
+        "$CORE.MOVING_PARTICLE invalid 0 0 0 per=1001\n"
+        "$CORE.MOVING_PARTICLE invalid 0 0 0 per=1 per=2\n"
+        "$CORE.MOVING_PARTICLE invalid 0 0 0 +.5\n"
+        "$CORE.MOVING_PARTICLE invalid 0 0 0 nan\n"
+        "$CORE.MOVING_PARTICLE invalid 0 0 0 1 1 extra\n"
+        "$CORE.MOVING_PARTICLE train_medium 1 0 0 per=1000\n");
+    const auto invalid = read_vehicle_motion_script(vehicle / "script.ini", media);
+    require(invalid.particle_folders.empty() && invalid.particles.size() == 1 &&
+        invalid.particles[0].per_m == 1000 && invalid.diagnostics.size() == 12,
+        "unsafe paths and malformed Core lines are diagnosed individually without dropping the vehicle");
 }
 
 void installed_fixtures(const fs::path& media) {
@@ -107,6 +208,8 @@ int main(int argc, char** argv) {
 
     try {
         const auto media = temp / "media_soviet";
+        particle_library(media);
+        workshop_particles(media);
         const auto stock = media / "dlc3/vehicles/steam";
         write(stock / "main.nmf", "");
         write(stock / "material.mtl", "");

@@ -1848,18 +1848,26 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
     s.fn<Void>("?VolumeFogCheckPoint@C3D_POSTEFFECT@@QEAAXXZ")(s.post);
     s.fn<Void>("?SmoothParticlesCheckPoint@C3D_POSTEFFECT@@QEAAXXZ")(s.post);
     if(!lens_before_fog)lens_checkpoint(s.post);
-    if(draw_particles&&!s.underground_enabled&&(!footpath_icon||include_photo_lights)){
+    const auto particle_depth=[&](){
         ParticleDepth depth{};
-        if(s.fn<bool(*)(void*)>("?GetSmoothParticlesEnabled@C3D_POSTEFFECT@@QEAA_NXZ")(s.post) &&
-           s.fn<bool(*)(void*)>("?IsDepthMapRendered@C3D_POSTEFFECT@@QEAA_NXZ")(s.post)){
+        if(s.fn<bool(*)(void*)>("?IsDepthMapRendered@C3D_POSTEFFECT@@QEAA_NXZ")(s.post)){
             depth.texture=s.fn<void*(*)(void*)>("?GetDepthTexture@C3D_POSTEFFECT@@QEAAPEAVC3DAPI_TEXTURE@@XZ")(s.post);
             depth.width=s.width;
             depth.height=s.height;
         }
-        draw_particles(depth);
-        if(!footpath_icon)s.effects.draw_particles();
+        return depth;
+    };
+    if(draw_particles&&!s.underground_enabled&&(!footpath_icon||include_photo_lights)){
+        const bool smooth=s.fn<bool(*)(void*)>("?GetSmoothParticlesEnabled@C3D_POSTEFFECT@@QEAA_NXZ")(s.post);
+        draw_particles(smooth?particle_depth():ParticleDepth{});
     }
+    const bool preview_particles=draw_particles&&!s.underground_enabled&&!footpath_icon&&s.effects.has_particles();
+    if(preview_particles)s.effects.draw_particles();
+    // The checkpoint switches to the distortion target and resolves depth
+    // even when smooth particles are disabled. EndNormal consumes that target.
     s.fn<Void>("?HeatParticlesCheckPoint@C3D_POSTEFFECT@@QEAAXXZ")(s.post);
+    if(preview_particles&&s.fn<bool(*)(void*)>("?GetHeatParticlesEnabled@C3D_POSTEFFECT@@QEAA_NXZ")(s.post))
+        s.effects.draw_heat_particles(s.camera,particle_depth());
     s.fn<void(*)(void*,bool)>("?EndNormal@C3D_POSTEFFECT@@QEAAX_N@Z")(s.post,false);
     if(capture_multiplier!=1.f)
         s.rendered_capture_bloom=render_capture_bloom(*s.host,s.post,capture_multiplier);

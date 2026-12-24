@@ -33,7 +33,8 @@ public:
         return animation_?animation_->bone_matrix(bone,time):std::nullopt;
     }
     void move_animation(SceneVector position, SceneVector rotation, double source_frame);
-    void particles(std::vector<PreviewEmitter> emitters);
+    void particle_folders(std::vector<VehicleParticleFolder> folders, std::vector<std::string>& warnings);
+    void particles(std::vector<PreviewEmitter> emitters, std::vector<std::string>* warnings = nullptr);
     void sound(PreviewSound value);
     void move_sound(SceneVector position, SceneVector velocity, float pitch, float gain, bool moving);
     void pause() noexcept;
@@ -41,7 +42,9 @@ public:
     updater::Json status(const PreviewTime& time) const;
     void update(const PreviewTime& time, CameraState camera, void* native_camera);
     void draw_model(void* shader, const PreviewTime& time) const;
+    bool has_particles() const { return particle_pool_ && particle_pool_->simulated_ticks() > 0; }
     void draw_particles() const;
+    void draw_heat_particles(void* camera, const ParticleDepth& depth) const;
 private:
     void attach_channel(EngineHost& host, MeshLoader loader, NativePreviewParticles& pool);
     std::vector<std::unique_ptr<PreviewEffects>> vehicles_;
@@ -50,6 +53,7 @@ private:
     PreviewClip clip_;
     PreviewSound sound_;
     std::vector<PreviewEmitter> emitters_;
+    std::vector<VehicleParticleFolder> particle_folders_;
     std::unique_ptr<NativePreviewAnimation> animation_;
     std::unique_ptr<NativePreviewParticles> particle_pool_;
     NativePreviewParticles* particles_{};

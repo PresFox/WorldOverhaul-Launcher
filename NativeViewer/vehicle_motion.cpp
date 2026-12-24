@@ -517,6 +517,21 @@ void VehicleMotion::add_cargo(const std::filesystem::path& media) {
 
 void VehicleMotion::bind(PreviewEffects& effects) {
     effects.clear();
+    // C3D resolves systems when it opens the effects file. Collect the whole
+    // scene before binding any actor so later vehicles never invalidate earlier ones.
+    std::vector<VehicleParticleFolder> folders;
+    const auto collect=[&](const VehicleMotion& actor){
+        if(!actor.particles_)return;
+        for(const auto& body:actor.bodies_){
+            if(!body.definition||body.definition->particles.empty())continue;
+            for(const auto& folder:body.definition->particle_folders)
+                if(std::ranges::find(folders,folder)==folders.end())folders.push_back(folder);
+        }
+    };
+    collect(*this);
+    for(const auto& actor:others_)collect(*actor);
+    if(!folders.empty())try { effects.particle_folders(std::move(folders),diagnostics_); }
+    catch(const std::exception& e){diagnostics_.push_back(e.what());}
     bind_actor(effects);
     for(auto& actor:others_)actor->bind_actor(effects.add_vehicle());
 }
@@ -546,17 +561,27 @@ void VehicleMotion::bind_actor(PreviewEffects& effects) {
                 break;
             }
             const MotionPlacement placement=bodies_[i+(source.joint?1:0)];
-            PreviewEmitter emitter{source.effect,{-source.x,source.y,source.z},0};
-            emitter.position_at=[path=path_,settings=settings_,placement,flow=flow_,index=user_index_](Vec local,double t)
-                    ->std::optional<Vec>{
+            // Stock offsets are mirrored with the mesh. Core stores node-local
+            // coordinates directly, including the lateral sign.
+            PreviewEmitter emitter{source.effect,{source.core_moving?source.x:-source.x,source.y,source.z},0};
+            emitter.alpha=source.alpha;
+            emitter.size=source.size;
+            emitter.per_m=source.per_m;
+            emitter.core_moving=source.core_moving;
+            for(const auto& folder:def->particle_folders)emitter.prefixes.push_back(folder.prefix);
+            emitter.position_at=[path=path_,settings=settings_,placement,flow=flow_,index=user_index_,
+                    parent=MotionPlacement(bodies_[i]),joint_trail=source.joint&&source.per_m>0,
+                    core=source.core_moving,lo=source.min_kmh,hi=source.max_kmh](Vec local,double t){
                 const auto pose=body_pose(path.get(),settings,placement,t,flow.get(),index);
-                if(pose.speed_kmh<=0)return std::nullopt;
-                return place(frame(pose),local);
+                const float speed=float(pose.speed_kmh);
+                const bool active=core?(speed>1.f&&speed>=lo&&speed<=hi):speed>0;
+                const auto body=joint_trail?body_pose(path.get(),settings,parent,t,flow.get(),index).position:pose.position;
+                return PreviewEmitter::Sample{place(frame(pose),local),body,active};
             };
             emitters.push_back(std::move(emitter));
         }
     }
-    try { if(!emitters.empty())effects.particles(std::move(emitters)); }
+    try { if(!emitters.empty())effects.particles(std::move(emitters),&diagnostics_); }
     catch(const std::exception& e){diagnostics_.push_back(e.what());}
 }
 

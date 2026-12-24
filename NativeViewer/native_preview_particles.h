@@ -2,6 +2,7 @@
 
 #include "preview_clock.h"
 #include "terrain_scene.h"
+#include "vehicle_motion_script.h"
 #include <functional>
 #include <memory>
 #include <optional>
@@ -12,12 +13,17 @@ namespace native_viewer {
 class EngineHost;
 
 struct PreviewEmitter {
-    using PositionAt = std::function<std::optional<SceneVector>(SceneVector local, double seconds)>;
+    // The outlet can turn around the body. Core measures travel at the body
+    // origin and applies that displacement to the current outlet.
+    struct Sample { SceneVector outlet, body; bool active; };
+    using PositionAt = std::function<Sample(SceneVector local, double seconds)>;
     std::string effect;
     SceneVector position;
     float duration{}; // Seconds from preview time zero. Zero emits continuously.
-    // Sampled at each simulation substep. Return no position to skip new spawns.
     PositionAt position_at{};
+    float alpha{1}, size{1}, per_m{};
+    bool core_moving{};
+    std::vector<std::string> prefixes;
 };
 
 // Standalone preview of the installed C3D library's billboard effects.
@@ -28,10 +34,12 @@ public:
 
     // Load the C3D library once per scene. Each vehicle appends its own set
     // during binding and keeps a separate spawn schedule per emitter.
-    void set_emitters(const std::vector<PreviewEmitter>& emitters, bool append = false);
+    void load_folders(const std::vector<VehicleParticleFolder>& folders, std::vector<std::string>& warnings);
+    void set_emitters(std::vector<PreviewEmitter>& emitters, bool append = false,
+                      std::vector<std::string>* warnings = nullptr);
     void clear() noexcept;
     void update(const PreviewTime& time, void* native_camera);
-    void draw() const;
+    void draw(bool heat = false, void* camera = nullptr, const ParticleDepth& depth = {}) const;
     std::int64_t simulated_ticks() const noexcept;
 
 private:
