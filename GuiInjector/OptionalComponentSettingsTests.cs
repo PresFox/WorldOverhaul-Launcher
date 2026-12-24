@@ -62,7 +62,7 @@ internal static class OptionalComponentSettingsTests
                     var card = ComponentCardInfo.Read(cardsRoot, id, $"bin/wo_{id}.dll")
                         ?? throw new Exception("Missing distribution card for " + id);
                     Check(card.Description.Length > 0 && card.Icon.StartsWith($"vfx/{id}/", StringComparison.Ordinal)
-                        && (id == "worldlight" ? card.Page == null : card.Page is { IsAbsoluteUri: true }),
+                        && card.Page is { IsAbsoluteUri: true },
                         "Invalid distributed card for " + id);
                     Check(card.MenuFile == $"config/{id}/{id}.menu",
                         "Wrong distributed menu for " + id);

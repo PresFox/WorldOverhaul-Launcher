@@ -1,4 +1,4 @@
-## Component navigation (23 December 2026)
+## Component navigation (24 December 2026)
 
 Core and Infrastructure keep individual sidebar buttons. Other lists every
 remaining component from the selected branch of `version.json`. Its subtitle
@@ -9,18 +9,22 @@ outside the branch catalogue.
 Each card reads `config/<id>/worldOverhaul.ini` for its name, logo, description,
 link, menu and expected DLL. The top-right switch saves to `wo_packages.ini`.
 View page opens the absolute HTTPS address in the INI on either branch.
-DroneCam and Diagnostics link to their Stable Workshop pages. WorldLight
-leaves the link blank until a page is available.
+The shared DroneCam, Diagnostics and WorldLight cards link to their Stable
+Workshop pages. The cached Stable and Beta catalogues in `gameDev` list
+DroneCam and Diagnostics in Other. Neither lists WorldLight yet.
+
 DroneCam, Diagnostics and WorldLight each provide a Settings menu. DroneCam
 uses two numeric switches for Tutorials and Hints, both enabled by default.
 WorldLight's eight sliders cover fixture strengths, far lights
 and era reductions. Its card requires `worldlight` in the selected branch.
 
-The Windows x64 launcher built in isolation at version 0.5.3 with no compiler
-warnings or errors. The switch and absolute-link changes are pending deployment
-while the game is running. The installed launcher and component card files in
-`gameDev` still use the previous layout and URL placeholders. The updated
-checks were compiled and left unrun.
+The isolated Windows x64 Release build of 0.5.3 completed without compiler
+warnings or errors. The installed launcher DLL, PDB and three card INIs in
+`gameDev/WorldOverhaul` matched the staged SHA-256 hashes. The launcher
+opened to Home and responded in `--launcher-only` mode while the existing
+game kept running. No Workshop preparation or game launch took place.
+The automated checks compiled but were not run. The switches and browser
+links were not exercised in the installed launcher.
 
 ## Launcher update handoff (20 December 2026)
 
