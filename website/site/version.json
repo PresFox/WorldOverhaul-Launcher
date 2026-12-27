@@ -2,8 +2,8 @@
   "schemaVersion": 5,
   "launcherPackage": {
     "workshopId": "3854896036",
-    "version": "0.5.3",
-    "manifestSha256": "0bc694967209bb05f3ec00b5d0aedf694a961cfb28232dd41332e37d51c69d6e"
+    "version": "0.5.4",
+    "manifestSha256": "99cea41c34a21de1f99fa19a0bbab08f7166435d779907ed5a58f358d1711a24"
   },
   "backupBackendUrl": "",
   "branches": {
@@ -11,54 +11,66 @@
       "components": {
         "core": {
           "workshopId": "3853949012",
-          "version": "0.8.2",
+          "version": "0.9.0",
           "published": true,
           "dlls": [
             {
               "path": "WorldOverhaulLoader.dll",
-              "version": "0.8.2.0",
-              "sha256": "732d19fb9a8970ffc0c23ea56025575e1d908bd97a48c9c159f8f11c42d66ae8"
+              "version": "0.9.0.0",
+              "sha256": "523c54927aff840cc646585769f7382d576fff483d5a60c15bbef601e607903e"
             },
             {
               "path": "bin/wo_core.dll",
-              "version": "0.8.2.0",
-              "sha256": "7a542fbfb74e99314154c02616dcb8d0475504f2b0ae65ae17032b574f0fcf5e"
+              "version": "0.9.0.0",
+              "sha256": "e5390688ea1add153e0405b8019ece190b4f21c95bf8a48168296e071ac11c46"
             }
           ]
         },
         "infrastructure": {
           "workshopId": "3853949639",
-          "version": "0.8.2",
+          "version": "0.9.0",
           "published": true,
           "dlls": [
             {
               "path": "bin/wo_infrastructure.dll",
-              "version": "0.8.2.0",
-              "sha256": "a65d8988e449797cdb592b153421f8a1f5454394e0bd8abc764a97500c0c73cf"
+              "version": "0.9.0.0",
+              "sha256": "5545d195f5d9f8cbd41eaa222b90a87a24c858de6f683e77a78259dd18a801fc"
             }
           ]
         },
         "diagnostics": {
           "workshopId": "3852858584",
-          "version": "0.8.1",
+          "version": "0.9.0",
           "published": true,
           "dlls": [
             {
               "path": "bin/wo_diagnostics.dll",
-              "version": "0.8.1.0",
-              "sha256": "3892708591fe990fd1a296cca3f8efddfcda38f14b49facc5f4e7fd6d36d740e"
+              "version": "0.9.0.0",
+              "sha256": "0fb07d38259c47b3be3d6164d42474d693704d7e90a129569f6f6be0e6ccab73"
             }
           ]
         },
         "dronecam": {
           "workshopId": "3852857806",
-          "version": "0.5.2",
+          "version": "0.9.0",
           "published": true,
           "dlls": [
             {
               "path": "bin/wo_dronecam.dll",
-              "version": "0.5.2.0",
-              "sha256": "cbe9070484a7036548e4f48e081e26071560a6534f57518b7bf74fbf1183c596"
+              "version": "0.9.0.0",
+              "sha256": "e214fb68723a6951e756249ebc32716de20a8e1cba66259788d06e4d91dcedac"
+            }
+          ]
+        },
+        "worldlight": {
+          "workshopId": "3861823524",
+          "version": "0.9.0",
+          "published": true,
+          "dlls": [
+            {
+              "path": "bin/wo_worldlight.dll",
+              "version": "0.9.0.0",
+              "sha256": "bbb04dfe8fd1256f2003a38c6c0c341a9a653ebd1998f9eaa7df7170293edd48"
             }
           ]
         }
@@ -68,54 +80,66 @@
       "components": {
         "core": {
           "workshopId": "3853949283",
-          "version": "0.8.3",
+          "version": "0.9.0",
           "published": true,
           "dlls": [
             {
               "path": "WorldOverhaulLoader.dll",
-              "version": "0.8.3.0",
-              "sha256": "709ce2171e674d2395490dfbe679e5c93334a7261edf23a5a0d84b90256a961d"
+              "version": "0.9.0.0",
+              "sha256": "523c54927aff840cc646585769f7382d576fff483d5a60c15bbef601e607903e"
             },
             {
               "path": "bin/wo_core.dll",
-              "version": "0.8.3.0",
-              "sha256": "d9af60faa83f71564022156e31ee7c2d7b79ea8a0b3347f6c76d9b92ddc39c48"
+              "version": "0.9.0.0",
+              "sha256": "e5390688ea1add153e0405b8019ece190b4f21c95bf8a48168296e071ac11c46"
             }
           ]
         },
         "infrastructure": {
           "workshopId": "3853949847",
-          "version": "0.8.3",
+          "version": "0.9.0",
           "published": true,
           "dlls": [
             {
               "path": "bin/wo_infrastructure.dll",
-              "version": "0.8.3.0",
-              "sha256": "8fe10bceb08ffb21787bb0629005507fa55a53f832dc3f08909cfb2ecd503a47"
+              "version": "0.9.0.0",
+              "sha256": "5545d195f5d9f8cbd41eaa222b90a87a24c858de6f683e77a78259dd18a801fc"
             }
           ]
         },
         "diagnostics": {
           "workshopId": "3852859063",
-          "version": "0.8.1",
+          "version": "0.9.0",
           "published": true,
           "dlls": [
             {
               "path": "bin/wo_diagnostics.dll",
-              "version": "0.8.1.0",
-              "sha256": "d4159b7968fd5530251766e9392023a2e7367605e3cd8ac4bb3e983cbd38f99c"
+              "version": "0.9.0.0",
+              "sha256": "0fb07d38259c47b3be3d6164d42474d693704d7e90a129569f6f6be0e6ccab73"
             }
           ]
         },
         "dronecam": {
           "workshopId": "3852858174",
-          "version": "0.5.1",
+          "version": "0.9.0",
           "published": true,
           "dlls": [
             {
               "path": "bin/wo_dronecam.dll",
-              "version": "0.5.1.0",
-              "sha256": "8d73ca60b44cd9e65d5c22346069c31f2eabeb9f32903f33c07ece8c60a22875"
+              "version": "0.9.0.0",
+              "sha256": "e214fb68723a6951e756249ebc32716de20a8e1cba66259788d06e4d91dcedac"
+            }
+          ]
+        },
+        "worldlight": {
+          "workshopId": "3861823773",
+          "version": "0.9.0",
+          "published": true,
+          "dlls": [
+            {
+              "path": "bin/wo_worldlight.dll",
+              "version": "0.9.0.0",
+              "sha256": "bbb04dfe8fd1256f2003a38c6c0c341a9a653ebd1998f9eaa7df7170293edd48"
             }
           ]
         }
@@ -136,6 +160,14 @@
     },
     {
       "id": "3799259914",
+      "type": "content"
+    },
+    {
+      "id": "3862186111",
+      "type": "content"
+    },
+    {
+      "id": "3862186268",
       "type": "content"
     }
   ],
