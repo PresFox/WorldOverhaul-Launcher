@@ -1,10 +1,15 @@
 #include "flow_simulation.h"
 #include "flow/water_points.h"
+#include "terrain_preset.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace native_viewer {
@@ -20,6 +25,47 @@ void check_ground(const std::vector<float>& ground) {
 float cell_width(float size) {
     if (!(size >= 64 && size <= 4000)) throw std::invalid_argument("Invalid water scene size");
     return size / Cells;
+}
+
+// WOFLOW01 is a square cut from the native 20 km, 2048-point map. These
+// records are already in simulation order (-Z first), unlike the terrain PNG.
+struct InitialCell {
+    float depth, east, south, culvert;
+    std::uint32_t flags;
+    float source;
+    static constexpr std::uint32_t sea = 1, pipe = 2;
+};
+static_assert(sizeof(InitialCell) == 24 && std::endian::native == std::endian::little);
+
+std::vector<InitialCell> load_initial(const std::filesystem::path& path, float size) {
+    if (path.empty()) return {};
+    if (size != 2500) throw std::invalid_argument("WOFLOW01 requires a 2500 m scene");
+    std::ifstream file(path, std::ios::binary);
+    if (!file) throw std::invalid_argument("Cannot open initial flowing water file");
+    char magic[8];
+    std::uint32_t cells;
+    if (!file.read(magic, sizeof magic) || std::string_view(magic, sizeof magic) != "WOFLOW01" ||
+        !file.read(reinterpret_cast<char*>(&cells), sizeof cells) || cells != Cells)
+        throw std::invalid_argument("Expected a WOFLOW01 header and 256 cells per side");
+    std::vector<InitialCell> records(CellCount);
+    if (!file.read(reinterpret_cast<char*>(records.data()), CellCount * sizeof(InitialCell)) ||
+        file.peek() != std::char_traits<char>::eof() || file.bad())
+        throw std::invalid_argument("Expected exactly 65536 WOFLOW01 records");
+    // Depth and signed face flow come from the native centimetre / centi-m²
+    // 16-bit streams. Only the bed, an absolute height, has the viewer offset.
+    for (CellIndex i = 0; i < CellCount; ++i) {
+        const auto& r = records[i];
+        if (!(r.depth >= 0 && r.depth <= 655.35f && r.east >= -327.68f && r.east <= 327.67f &&
+              r.south >= -327.68f && r.south <= 327.67f && r.source >= 0 && r.source <= 100000.f &&
+              !(r.flags & ~(InitialCell::sea | InitialCell::pipe)) &&
+              ((r.flags & InitialCell::pipe) ? std::abs(r.culvert - preview_ground_elevation) <= 5000.f : r.culvert == 0)))
+            throw std::invalid_argument("Invalid WOFLOW01 record at cell " + std::to_string(i));
+    }
+    return records;
+}
+
+bool perimeter(CellIndex cell) {
+    return Column(cell) == 0 || Row(cell) == 0 || Column(cell) == Cells - 1 || Row(cell) == Cells - 1;
 }
 
 std::vector<CellIndex> spring_cells(const FlowSpring& spring, float width) {
@@ -47,16 +93,25 @@ struct FlowSimulation::Impl {
     FlowSettings settings;
     std::optional<float> sea;
     std::vector<float> ground;
+    const std::vector<InitialCell> initial;
+    std::vector<float> initial_bed;
     Flow flow;
     std::vector<FlowPixel> picture;
     std::size_t wet{};
     std::uint64_t step{};
 
     Impl(const FlowSettings& options, float size, std::optional<float> seaLevel, std::vector<float> heights)
-        : settings(options), sea(seaLevel), ground(std::move(heights)), flow(cell_width(size)) {
+        : settings(options), sea(seaLevel), ground(std::move(heights)),
+          initial(load_initial(settings.initial, size)), flow(cell_width(size)) {
         check_ground(ground);
         if ((sea && !std::isfinite(*sea)) || !(settings.speed > 0) || !(settings.warmup >= 0))
             throw std::invalid_argument("Invalid water level, speed or warmup");
+        if (!initial.empty()) {
+            initial_bed = ground;
+            for (CellIndex c = 0; c < CellCount; ++c)
+                if (initial[c].flags & InitialCell::pipe)
+                    initial_bed[c] = std::min(initial_bed[c], initial[c].culvert);
+        }
         reset();
         wet = DrawPicture(flow, picture);
     }
@@ -64,8 +119,7 @@ struct FlowSimulation::Impl {
     // Every cell under the native water plane is already sea. In a scene
     // without that plane even land below engine height zero may be dry.
     bool outside(CellIndex cell) const {
-        return Column(cell) == 0 || Row(cell) == 0 || Column(cell) == Cells - 1 || Row(cell) == Cells - 1 ||
-               (sea && ground[cell] < *sea);
+        return perimeter(cell) || (sea && ground[cell] < *sea);
     }
 
     void own(const std::vector<CellIndex>& cells) {
@@ -73,14 +127,47 @@ struct FlowSimulation::Impl {
         if (!cells.empty()) flow.SetOwner(cells.data(), cells.size(), Outside, sea.value_or(-1.0e6f));
     }
 
+    void restore(std::uint32_t& id) {
+        // As in miningOverhaul Water::Inside::Fill, install culverts before
+        // water, so depth is measured from the passage under the embankment.
+        Owner edge = FirstRiverEdge;
+        for (CellIndex cell = 0; cell < CellCount; ++cell)
+            if (initial[cell].flags & InitialCell::pipe) flow.SetCulvert(cell, initial[cell].culvert);
+        for (CellIndex cell = 0; cell < CellCount; ++cell) {
+            const auto& r = initial[cell];
+            if (r.flags & InitialCell::sea) {
+                flow.SetOwner(&cell, 1, Outside, sea.value_or(preview_ground_elevation));
+            } else if (perimeter(cell)) {
+                if (r.depth > 0) flow.SetOwner(&cell, 1, edge++, double(initial_bed[cell]) + r.depth);
+                else flow.SetOwner(&cell, 1, DryEdge, -1.0e6f);
+            }
+        }
+        for (CellIndex cell = 0; cell < CellCount; ++cell) {
+            const auto& r = initial[cell];
+            if (r.depth > 0 || r.east != 0 || r.south != 0) {
+                // A rewind after an edit uses the original waterline on the
+                // current bed. Unchanged cells retain the exact stored depth.
+                const float depth = r.depth > 0 && flow.Bed(cell) != initial_bed[cell] ?
+                    std::max(0.f, initial_bed[cell] + r.depth - flow.Bed(cell)) : r.depth;
+                flow.SetWater(cell, depth, r.east, r.south);
+            }
+            if (r.source > 0) flow.SetSource(++id, {cell}, r.source);
+        }
+        flow.WakeAll();
+    }
+
     void reset() {
         step = 0;
         flow.Reset(ground.data());
-        std::vector<CellIndex> boundary;
-        for (CellIndex cell = 0; cell < CellCount; ++cell)
-            if (outside(cell)) boundary.push_back(cell);
-        own(boundary);
         std::uint32_t id = 0;
+        if (!initial.empty()) {
+            restore(id);
+        } else {
+            std::vector<CellIndex> boundary;
+            for (CellIndex cell = 0; cell < CellCount; ++cell)
+                if (outside(cell)) boundary.push_back(cell);
+            own(boundary);
+        }
         for (const auto& spring : settings.springs)
             flow.SetSource(++id, spring_cells(spring, flow.CellMetres), spring.flow);
     }
@@ -94,6 +181,9 @@ struct FlowSimulation::Impl {
             if (ground[cell] == heights[cell]) continue;
             ground[cell] = heights[cell];
             flow.Dug(cell);
+            // Imported sea and edge levels come from the map, independent
+            // of terrain height. Dug already applied those fixed levels.
+            if (!initial.empty()) continue;
             if (outside(cell)) {
                 if (flow.OwnerOf(cell) == Nobody) submerged.push_back(cell);
             } else if (flow.OwnerOf(cell) == Outside) {

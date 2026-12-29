@@ -61,7 +61,7 @@ float Flow::Bed(const CellIndex cell) const {
 }
 
 float Flow::Depth(const CellIndex cell) const {
-    if (owners_[cell] != Nobody) return std::max(0.0f, levels_[owners_[cell]] - Bed(cell));
+    if (owners_[cell] != Nobody) return FixedDepth(cell);
     const Tile* const tile = tiles_[TileOf(cell)].get();
     return tile ? tile->depth[InTile(Column(cell), Row(cell))] : 0.0f;
 }
@@ -88,7 +88,7 @@ Tile& Flow::Need(const int index) {
     for (int i = 0; i < TileArea; ++i) {
         const CellIndex cell = At(left + i % TileCells, top + i / TileCells);
         tile.bed[i] = Bed(cell);
-        tile.depth[i] = owners_[cell] == Nobody ? 0.0f : std::max(0.0f, levels_[owners_[cell]] - tile.bed[i]);
+        tile.depth[i] = owners_[cell] == Nobody ? 0.0f : FixedDepth(cell);
         tile.seen[i] = tile.depth[i];
     }
     tile.quiet = QuietLooks;
@@ -117,7 +117,7 @@ void Flow::WakeAll() {
 
 // ---- What the map and the player give ----
 
-double Flow::SetOwner(const CellIndex* const cells, const std::size_t count, const Owner owner, const float level) {
+double Flow::SetOwner(const CellIndex* const cells, const std::size_t count, const Owner owner, const double level) {
     levels_[owner] = level;
     double had = 0.0;
     for (std::size_t n = 0; n < count; ++n) {
@@ -130,7 +130,7 @@ double Flow::SetOwner(const CellIndex* const cells, const std::size_t count, con
         owners_[cell] = owner;
         if (Tile* const tile = tiles_[index].get()) {
             const int i = InTile(Column(cell), Row(cell));
-            tile->depth[i] = tile->seen[i] = std::max(0.0f, level - tile->bed[i]);
+            tile->depth[i] = tile->seen[i] = FixedDepth(cell);
         }
         changed_[index] = 1;
     }
@@ -189,7 +189,7 @@ void Flow::Dug(const CellIndex cell) {
         const int i = InTile(Column(cell), Row(cell));
         const float bed = Bed(cell);
         const float surface = tile->bed[i] + tile->depth[i];
-        if (owners_[cell] != Nobody) tile->depth[i] = std::max(0.0f, levels_[owners_[cell]] - bed);
+        if (owners_[cell] != Nobody) tile->depth[i] = FixedDepth(cell);
         else if (tile->depth[i] > WetDepth) tile->depth[i] = std::max(0.0f, surface - bed);
         tile->bed[i] = bed;
     }
@@ -198,14 +198,18 @@ void Flow::Dug(const CellIndex cell) {
 }
 
 void Flow::SetSource(const std::uint32_t id, const std::vector<CellIndex>& cells, const float flow) {
-    const auto found = std::find_if(sources_.begin(), sources_.end(), [id](const Source& source) { return source.id == id; });
+    // Imported sources may cover thousands of individual grid points.
+    // Maintain id order so each new one need not search all earlier ones.
+    const auto found = std::lower_bound(sources_.begin(), sources_.end(), id,
+        [](const Source& source, std::uint32_t value) { return source.id < value; });
+    const bool present = found != sources_.end() && found->id == id;
     if (flow <= 0.0f || cells.empty()) {
-        if (found == sources_.end()) return;
+        if (!present) return;
         for (const CellIndex cell : found->cells) WakeAround(cell);
         sources_.erase(found);
         return;
     }
-    Source& source = found != sources_.end() ? *found : sources_.emplace_back();
+    Source& source = present ? *found : *sources_.emplace(found);
     source = {id, flow * StepSeconds / (CellArea * static_cast<float>(cells.size())), cells};
     for (const CellIndex cell : cells) {
         Need(TileOf(cell));

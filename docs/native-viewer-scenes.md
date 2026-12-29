@@ -274,6 +274,7 @@ follows the shape of the ground, so a hollow can fill before it spills.
 ```
 
 - Add one `flowingWater` section alongside `world` with 1–128 springs.
+  An [imported map window](#import-a-river-from-a-game-map) can have zero extra springs.
   Leave it out to skip the simulation. The optional `world` attribute
   `waterLevel` still sets the sea. Water drains into the sea and off the
   edges of the scene. Place springs above sea level.
@@ -297,10 +298,12 @@ freezes the ripples. In a live view the last surface stays visible while
 the calculation catches up. Stepping, seeking and recording wait for the
 requested sample. `getState.flowingWater` reports `ready`, `wetCells`
 (excluding the sea), `cellMetres` and `simulatedSeconds` for the latest
-rendered sample. It is null for a scene without springs.
+rendered sample. `imported` tells you whether a map supplied the initial
+water. `springs` counts only the springs in XML. Without a `flowingWater`
+section the whole status is null.
 One seek can calculate up to 500,000 steps. A step takes 0.05 simulated
 seconds per metre of cell width. Seeking backwards starts from dry ground
-and repeats the warmup on the current terrain.
+or the imported water, then repeats the warmup on the current terrain.
 
 In the standalone viewer, `digTerrain` also works on a scene with springs.
 It lowers the ground under a viewport pixel and keeps the existing water.
@@ -308,6 +311,43 @@ It lowers the ground under a viewport pixel and keeps the existing water.
 survive resizing and disappear on reload. For permanent terrain changes,
 use the Scene Editor brush and save the scene. The next **F5** starts a
 fresh simulation on that terrain.
+
+## Import a river from a game map
+
+Use [import_water_scene.py](../NativeViewer/import_water_scene.py) on
+Windows with Python, NumPy and Pillow. Supply the original game map
+through `--game-root` and the matching miningOverhaul `.wochange` file.
+The importer verifies the original and reconstructed ground files in
+memory. It writes only to a new folder outside the game.
+
+From `sourceCode/launcher`, this example uses the Polish map from DLC 4.
+Choose an output folder that does not yet exist.
+
+```powershell
+python .\NativeViewer\import_water_scene.py --game-root ..\..\gameDev --change ..\components\miningOverhaul\vfx\maps\dlc4-terrains-poland.wochange --output "$HOME\Documents\PolandRiver"
+```
+
+Open `river.xml` in the Scene Editor and press **F5**. The first frame
+already has water. Use **Water → Springs** to adjust speed and warmup,
+or click the map to add extra springs. The map's own springs stay fixed.
+Keep `river.heightmap.png` and `river.water` beside the XML. **Save As**
+in another folder keeps a reference to the original water file.
+
+By default the importer finds a square with the most moving inland water.
+For a specific location append `--origin 180 464`. These are column X
+and row Z of the first cell, each from 0 to 1792. The original 2048 × 2048
+grid begins at (−10000, −10000) m and increases towards +X and +Z.
+Each step is 9.765625 m. For the Polish map, `--origin 1092 321` selects
+a section with culverts.
+
+The generated `<flowingWater initial="river.water"/>` works at a world
+size of 2500 m. The 256 × 256 cells retain their depths, east and south
+flows, sea mask, culvert beds and source rates. Wet river cells at the
+cut edges hold their individual starting levels. Dry cut edges drain.
+The heightmap is a 16-bit representation of the changed ground. High
+windows shift down together to fit the editor's height range. The XML
+comment records the shift. The importer leaves out trees, ground paint,
+buildings, roads and bridges. The `overhead` camera shows the whole square.
 
 ## Play a scene
 

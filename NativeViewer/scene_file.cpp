@@ -550,7 +550,9 @@ void resolve(SceneFile& scene) {
     // The world may follow flowingWater in the file.
     if(scene.flowing_water) {
         const auto& springs=scene.flowing_water->springs;
-        if(springs.empty())throw std::invalid_argument("flowingWater needs at least one spring");
+        if(!scene.flowing_water->initial.empty()) {
+            if(scene.size!=2500)throw std::invalid_argument("Imported water needs a 2500 m world");
+        }else if(springs.empty())throw std::invalid_argument("flowingWater needs at least one spring or an initial file");
         for(const auto& spring:springs)
             if(std::max(std::abs(spring.x),std::abs(spring.z))+spring.radius>scene.size*.5f)
                 throw std::invalid_argument("Keep each spring and its entire radius inside the world");
@@ -698,6 +700,14 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     result.hour=parse_time_of_day(e.get("timeOfDay","12"));
                 }else if(e.name=="flowingWater") {
                     auto& water=result.flowing_water.emplace();
+                    if(e.attributes.contains("initial")) {
+                        const auto value=e.get("initial");
+                        if(value.find_first_not_of(" \t\r\n")==value.npos)
+                            throw std::invalid_argument("Expected an initial water file");
+                        water.initial=resource(result,game,value);
+                        if(!water.initial.has_filename()||water.initial.filename()=="..")
+                            throw std::invalid_argument("Expected an initial water file");
+                    }
                     water.speed=e.number("speed",1,.1f,60);
                     water.warmup=e.number("warmup",0,0,3600);
                 }else if(e.name=="cameras") {

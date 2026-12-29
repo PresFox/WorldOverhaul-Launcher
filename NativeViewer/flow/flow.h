@@ -18,11 +18,14 @@
 
 namespace world_overhaul::water {
 
-using Owner = std::uint8_t;
+// A 256-square crop can cross a river anywhere on its four sides. Hold each
+// wet perimeter cell at its own imported surface, even on a sloping reach.
+using Owner = std::uint16_t;
 constexpr Owner Nobody = 0;
 constexpr Owner Outside = 1;
-constexpr Owner FirstLake = 2;
-constexpr int MostOwners = 256;
+constexpr Owner DryEdge = 2;
+constexpr Owner FirstRiverEdge = 3;
+constexpr int MostOwners = FirstRiverEdge + 4 * (Cells - 1);
 
 constexpr int StepsPerLook = 16;              // how often the tiles are looked over: which work, which sleep
 
@@ -55,7 +58,7 @@ public:
 
     // ---- What the map and the player give ----
     // These cells get an owner, whose water stands at this level. Answers the water that nobody had there, m3.
-    double SetOwner(const CellIndex* cells, std::size_t count, Owner owner, float level);
+    double SetOwner(const CellIndex* cells, std::size_t count, Owner owner, double level);
     void SetLevel(Owner owner, float level, const std::vector<int>& tiles);   // the lake stands at a new height; tiles: where it has cells
     void Free(CellIndex cell, float depth);                    // back to nobody, with this much water
     void SetWall(CellIndex cell, float top);                   // a dam or a closed gate stands here
@@ -77,7 +80,7 @@ public:
     float Ground(const CellIndex cell) const { return ground_[cell]; }
     float Bed(CellIndex cell) const;                           // the ground, or the wall on it, or the culvert under it
     Owner OwnerOf(const CellIndex cell) const { return owners_[cell]; }
-    float LevelOf(const Owner owner) const { return levels_[owner]; }
+    double LevelOf(const Owner owner) const { return levels_[owner]; }
     float Depth(CellIndex cell) const;
     float FlowEast(CellIndex cell) const;
     float FlowSouth(CellIndex cell) const;
@@ -114,7 +117,13 @@ private:
     std::vector<int> working_;
     std::vector<Source> sources_;
     std::vector<std::uint8_t> changed_;
-    std::array<float, MostOwners> levels_{};
+    // Keep bed + imported depth exact. Rounding the sum to float can move
+    // a perimeter cell across the 5 cm visibility threshold at frame zero.
+    std::array<double, MostOwners> levels_{};
+    float FixedDepth(CellIndex cell) const {
+        const double depth = levels_[owners_[cell]] - Bed(cell);
+        return depth > 0 ? static_cast<float>(depth) : 0.f;
+    }
     std::unique_ptr<Helpers> helpers_;
     int stepsSinceLook_ = 0;
 };

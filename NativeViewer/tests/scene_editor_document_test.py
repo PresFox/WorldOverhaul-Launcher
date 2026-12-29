@@ -96,6 +96,43 @@ class SceneDocumentTests(unittest.TestCase):
         self.assertTrue(doc.redo())
         self.assertIsNone(doc.root.find("flowingWater"))
 
+    def test_initial_water_stays_linked_across_export_save_as_and_undo(self):
+        source = self.root / "source"
+        source.mkdir()
+        water = source / "map.water"
+        water.write_bytes(b"untouched")
+        scene = source / "map.xml"
+        scene.write_text('<scene><world size="2500"/><flowingWater initial="map.water"/></scene>', encoding="utf-8")
+        doc = SceneDocument(self.game)
+        doc.load(scene)
+        doc.set_spring((0, 0), 30, 2, 1, 0)
+        doc.remove(doc.springs()[0], checkpoint=True)
+        self.assertEqual(doc.root.find("flowingWater").attrib, {"initial": "map.water"})
+        draft = self.root / "draft" / "preview.xml"
+        doc.export(draft)
+        self.assertEqual(Path(ET.parse(draft).find("flowingWater").get("initial")), water)
+        self.assertEqual(doc.root.find("flowingWater").get("initial"), "map.water")
+        copy = self.root / "copy" / "out.xml"
+        doc.save(copy)
+        self.assertTrue(doc.undo())
+        self.assertEqual(len(doc.springs()), 1)
+        self.assertEqual(Path(doc.root.find("flowingWater").get("initial")), water)
+        self.assertTrue(doc.redo())
+        doc.save(copy)
+        doc.load(copy)
+        self.assertFalse(doc.springs())
+        self.assertEqual(Path(doc.root.find("flowingWater").get("initial")), water)
+        self.assertEqual(water.read_bytes(), b"untouched")
+        self.assertFalse((copy.parent / "map.water").exists())
+
+    def test_initial_water_requires_a_path_and_a_matching_world(self):
+        doc = SceneDocument(self.game)
+        scene = self.root / "import.xml"
+        for size, name in ((2500, ""), (2500, "C:bad.water"), (1024, "map.water")):
+            scene.write_text(f'<scene><world size="{size}"/><flowingWater initial="{name}"/></scene>', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                doc.load(scene)
+
     def test_invalid_springs_do_not_replace_scene_or_change_history(self):
         doc = SceneDocument(self.game, 100)
         source = self.root / "invalid.xml"

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <vector>
 
 namespace native_viewer {
@@ -12,5 +13,6 @@ struct FlowSpring {
 struct FlowSettings {
     float speed{1},warmup{};
     std::vector<FlowSpring> springs;
+    std::filesystem::path initial; // WOFLOW01 water at rest for a native map window
 };
 }

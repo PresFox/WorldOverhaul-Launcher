@@ -280,6 +280,7 @@ updater::Json FlowingWater::status()const{
     const auto& s=*impl_;
     auto result=Json::Object();
     result.set("springs",Json::Integer(s.settings.springs.size()));
+    result.set("imported",Json::Bool(!s.settings.initial.empty()));
     result.set("speed",Json::Number(s.settings.speed));
     result.set("warmup",Json::Number(s.settings.warmup));
     result.set("cellMetres",Json::Number(s.size/flow_cells));

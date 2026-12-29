@@ -589,7 +589,7 @@ class Editor:
             mode.pack(side="left", fill="x", expand=True, padx=1)
             if springs:
                 self.spring_tab = mode
-                self.spring_tab.config(text=f"Springs ({len(self.doc.springs())})")
+                self.update_spring_count()
         if self.spring_mode:
             self.spring_options()
             return
@@ -624,8 +624,14 @@ class Editor:
         self.select("water")
         self.message.config(text="Water updated. Ctrl+Z to undo." if changed else "Water level unchanged.")
 
+    def update_spring_count(self):
+        self.imported_water = self.doc.root.find("flowingWater[@initial]") is not None
+        prefix = "+" if self.imported_water else ""
+        self.spring_tab.config(text=f"Springs ({prefix}{len(self.doc.springs())})")
+
     def spring_options(self):
-        self.hint.config(text="Click the map to add a spring or a blue dot to edit it. F5 previews the flow.")
+        self.hint.config(text="Map springs are fixed. Click to add or edit extra springs." if self.imported_water
+                         else "Click the map to add a spring or a blue dot to edit it. F5 previews the flow.")
         section = self.doc.root.find("flowingWater")
         settings = section.attrib if section is not None else {}
         self.spring_fields = {}
@@ -647,6 +653,13 @@ class Editor:
         self.spring_apply.pack(side="left", fill="x", expand=True)
         self.spring_remove = button(row, "Remove", self.remove_spring, state="disabled")
         self.spring_remove.pack(side="right", padx=(6, 0))
+        self.reset_spring_selection()
+
+    def reset_spring_selection(self):
+        self.spring_index = None
+        self.spring_apply.config(text="Apply timing" if self.imported_water else "Apply changes",
+                                 state="normal" if self.imported_water else "disabled")
+        self.spring_remove.config(state="disabled")
 
     def draw_springs(self):
         editing = self.tool == "water" and self.spring_mode
@@ -667,7 +680,7 @@ class Editor:
         self.spring_index = self.doc.springs().index(spring)
         for key in ("flow", "radius"):
             self.spring_fields[key].set(spring.get(key, "0"))
-        self.spring_apply.config(state="normal")
+        self.spring_apply.config(text="Apply changes", state="normal")
         self.spring_remove.config(state="normal")
         self.draw()
         self.message.config(text="Edit this spring and apply changes. Click elsewhere to add another.")
@@ -677,10 +690,12 @@ class Editor:
         try:
             fields = {k: var.get().strip().replace(",", ".") for k, var in self.spring_fields.items()}
             if self.doc.set_spring(point, index=index, **fields):
-                springs = self.doc.springs()
-                self.spring_tab.config(text=f"Springs ({len(springs)})")
-                self.select_spring(springs[index if index is not None else -1])
-                self.message.config(text="Spring updated. F5 restarts the water preview.")
+                if point is None and index is None:
+                    self.draw()
+                else:
+                    self.update_spring_count()
+                    self.select_spring(self.doc.springs()[index if index is not None else -1])
+                self.message.config(text="Water updated. F5 restarts the preview.")
         except ValueError as exc:
             self.message.config(text=str(exc))
 
@@ -1430,9 +1445,7 @@ class Editor:
 
     def cancel(self, event=None):
         if self.spring_index is not None:
-            self.spring_index = None
-            self.spring_apply.config(state="disabled")
-            self.spring_remove.config(state="disabled")
+            self.reset_spring_selection()
         self.light_tool.cancel()
         self.plaza_tool.cancel()
         if self.erase_count:

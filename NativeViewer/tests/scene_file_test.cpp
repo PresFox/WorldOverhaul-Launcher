@@ -65,6 +65,13 @@ int main() {
         };
         const auto plain=parse(xml(source));
         assert(!plain.water_level&&plain.flowing_water&&plain.flowing_water->speed==1&&plain.flowing_water->warmup==0);
+        const auto window=parse("<scene><flowingWater initial='river.water'/><world size='2500'/></scene>");
+        assert(window.flowing_water->initial==path.parent_path()/"river.water"&&window.flowing_water->springs.empty());
+        const auto added=parse("<scene><world size='2500'/><flowingWater initial='river.water'>"+source+"</flowingWater></scene>");
+        assert(added.flowing_water->springs.size()==1);
+        reject(xml(source,"initial='river.water'"));
+        reject("<scene><world size='2500'/><flowingWater initial=''/></scene>");
+        reject("<scene><world size='2500'/><flowingWater initial='   '/></scene>");
         for(auto invalid:{"speed='0.099'","speed='61'","speed='inf'","warmup='-1'","warmup='3601'","warmup='1s'","typo='1'"})
             reject(xml(source,invalid));
         for(auto invalid:{"","<river/>","<spring z='0' flow='1'/>","<spring x='0' flow='1'/>","<spring x='0' z='0'/>",

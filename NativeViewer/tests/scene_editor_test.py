@@ -277,6 +277,27 @@ class SceneEditorTest(unittest.TestCase):
         app.spring_remove.invoke()
         self.assertIsNone(app.doc.root.find("flowingWater"))
 
+    def test_imported_water_adjust_timing_without_editing_sources(self):
+        app = self.app
+        path = Path(self.temp.name) / "imported.xml"
+        path.with_suffix(".water").write_bytes(b"unchanged")
+        path.write_text('<scene><world size="2500"/><flowingWater initial="imported.water"/></scene>',
+                        encoding="utf-8")
+        app.open(path)
+        app.view = View(2500, 900, 650)
+        app.select_water_mode(True)
+        self.assertIn("fixed", app.hint["text"])
+        app.spring_fields["speed"].set("6")
+        app.spring_apply.invoke()
+        self.assertEqual(app.doc.root.find("flowingWater").attrib, dict(initial="imported.water", speed="6"))
+        self.assertFalse(app.doc.springs())
+        app.press(self.point(5, 6))
+        self.assertEqual(len(app.doc.springs()), 1)
+        app.spring_remove.invoke()
+        self.assertFalse(app.doc.springs())
+        self.assertEqual(app.doc.root.find("flowingWater").attrib, dict(initial="imported.water", speed="6"))
+        self.assertEqual(path.with_suffix(".water").read_bytes(), b"unchanged")
+
     def test_paired_rail_wheel_clamps_inner_track_and_continues(self):
         app = self.app
         app.select("railway")

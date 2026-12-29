@@ -122,7 +122,8 @@ std::size_t DrawTile(const Flow& flow, const int tile, std::vector<native_viewer
             }
             const float surface = window.Surface(column, row);
             out.depth = std::min(surface - flow.Ground(cell), DeepestShown);
-            if (flow.OwnerOf(cell) != Nobody) continue;
+            // A cut through a river fixes its edge level, not its current.
+            if (flow.OwnerOf(cell) == Outside || flow.OwnerOf(cell) == DryEdge) continue;
             ++wet;
             const float west = left + column > 0 ? flow.FlowEast(cell - 1) : 0.0f;
             const float north = top + row > 0 ? flow.FlowSouth(cell - Cells) : 0.0f;

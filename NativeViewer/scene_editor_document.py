@@ -21,10 +21,11 @@ from scene_editor_plazas import validate_plazas
 
 _SAMPLES = 513
 _RESOURCE_ATTRIBUTES = {"definition", "renderConfig", "script"}
-_CITIZEN_RESOURCES = {
+_RESOURCES_BY_TAG = {
     "model": ("file", "skin", "walk", "idle"),
     "citizen": ("model", "skin", "walk", "idle", "animation"),
     "animation": ("file",),
+    "flowingWater": ("initial",),
 }
 _HEIGHT_LIMIT = 500.0
 _ITEM_LIMIT = 512
@@ -79,12 +80,20 @@ def _ranged_number(element: ET.Element, key: str, low: float, high: float, defau
 
 
 def _validate_flowing_water(section: ET.Element, size: float) -> None:
-    if set(section.attrib) - {"speed", "warmup"}:
-        raise ValueError("Only speed and warmup are allowed on flowingWater.")
+    if set(section.attrib) - {"speed", "warmup", "initial"}:
+        raise ValueError("Only speed, warmup and initial are allowed on flowingWater.")
+    initial = section.get("initial")
+    if initial is not None:
+        file = PureWindowsPath(initial)
+        if not initial.strip() or file.name in {"", ".."} or (file.anchor and not file.is_absolute()):
+            raise ValueError("Choose a valid initial water file.")
+        if size != 2500:
+            raise ValueError("Imported water needs a 2500 m world.")
     _ranged_number(section, "speed", .1, 60, 1)
     _ranged_number(section, "warmup", 0, 3600)
-    if not 1 <= len(section.findall("spring")) <= 128:
-        raise ValueError("Flowing water needs between 1 and 128 springs.")
+    count = len(section.findall("spring"))
+    if count > 128 or (not count and initial is None):
+        raise ValueError("Supply up to 128 springs, with at least one unless water is imported.")
     for source in section:
         if source.tag is ET.Comment:
             continue
@@ -397,12 +406,16 @@ class SceneDocument:
         """Add a spring or edit one in place, including the shared playback settings."""
         original = self.root.find("flowingWater")
         draft = copy.deepcopy(original) if original is not None else ET.Element("flowingWater")
-        if index is None:
-            spring = ET.SubElement(draft, "spring", x=self._fmt(point[0]), z=self._fmt(point[1]))
-        else:
-            spring = draft.findall("spring")[index]
-        for item, name, value, default in ((spring, "flow", flow, None), (spring, "radius", radius, 0),
-                                            (draft, "speed", speed, 1), (draft, "warmup", warmup, 0)):
+        # An imported map can run on its own. Changing the clock must not add
+        # an XML spring or change the sources embedded in the binary file.
+        fields = [(draft, "speed", speed, 1), (draft, "warmup", warmup, 0)]
+        if point is not None or index is not None:
+            if index is None:
+                spring = ET.SubElement(draft, "spring", x=self._fmt(point[0]), z=self._fmt(point[1]))
+            else:
+                spring = draft.findall("spring")[index]
+            fields.extend(((spring, "flow", flow, None), (spring, "radius", radius, 0)))
+        for item, name, value, default in fields:
             number = _number(value, name)
             current = item.get(name, default)
             if current is None or float(current) != number:
@@ -1173,7 +1186,7 @@ class SceneDocument:
         # A broad brush can erase thousands of siblings in one stroke.
         for parent in set(parents.values()):
             parent[:] = [child for child in parent if child not in targets]
-            if parent.tag == "flowingWater" and parent.find("spring") is None:
+            if parent.tag == "flowingWater" and not parent.get("initial") and parent.find("spring") is None:
                 self.root.remove(parent)
         self._edited()
 
@@ -1295,7 +1308,7 @@ class SceneDocument:
         source_folder = self.source_path.parent if self.source_path else None
         if source_folder is not None and xml_path.parent != source_folder:
             for element in root.iter():
-                for attribute in _CITIZEN_RESOURCES.get(element.tag, _RESOURCE_ATTRIBUTES):
+                for attribute in _RESOURCES_BY_TAG.get(element.tag, _RESOURCE_ATTRIBUTES):
                     value = element.get(attribute)
                     if not value or not _local_resource(value):
                         continue
@@ -1344,6 +1357,14 @@ class SceneDocument:
         root = copy.deepcopy(self.root)
         managed = self._managed_heightmap
         heightmap = self._write(root, self.heights, self.min_height, self.max_height, target, managed)
+        # Save As can rebase the read-only water reference. An undo must
+        # still find the same file from the document's new directory.
+        water = root.find("flowingWater")
+        if water is not None and water.get("initial"):
+            for snapshot, *_ in self._undo + self._redo:
+                previous = snapshot.find("flowingWater")
+                if previous is not None and previous.get("initial"):
+                    previous.set("initial", water.get("initial"))
         self.root = root
         self.world = root.find("world")
         self.path = target

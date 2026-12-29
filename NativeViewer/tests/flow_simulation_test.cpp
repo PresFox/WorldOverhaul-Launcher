@@ -2,8 +2,11 @@
 #include "flow/flow.h"
 #include "flow/water_points.h"
 
+#include <chrono>
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -88,6 +91,90 @@ void uniform_channel() {
     }
 }
 
+void imported_window() {
+    struct File {
+        std::filesystem::path path = std::filesystem::temp_directory_path() /
+            ("viewer-water-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".flow");
+        ~File() {
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+        }
+    } file;
+    struct Record { float depth, east, south, bed; std::uint32_t flags; float source; };
+    static_assert(sizeof(Record) == 24);
+    std::vector<Record> cells(cell_count);
+    std::vector<float> ground(cell_count, 15);
+    cells[centre] = {2, -4, 6, 0, 0, 0};
+    cells[centre + 10] = {2, 0, 0, 11, 2, 0}; // under a culvert, surface at 13
+    cells[centre + 30].source = 25;
+    cells[centre + 50].flags = 1;
+    ground[centre + 50] = ground[centre + 60] = 8; // sea and a dry pit at the same height
+    // More than 256 independent imported edge levels, including neighbouring
+    // river crossings. Ground under the sea plane need not be open sea.
+    for (int i = 0; i < flow_cells; ++i) {
+        cells[i].depth = 1.f + i / 128.f;
+        cells[cell_count - flow_cells + i].depth = 3.f + i / 128.f;
+    }
+    // Packed 5 cm is slightly below .05f, even at the edge of a map.
+    cells[3].depth = cells[centre + 3].depth = 5 * .01f;
+    const auto write = [&](const char* magic = "WOFLOW01", std::uint32_t side = flow_cells, int extra = 0) {
+        std::ofstream out(file.path, std::ios::binary);
+        out.write(magic, 8);
+        out.write(reinterpret_cast<const char*>(&side), sizeof side);
+        out.write(reinterpret_cast<const char*>(cells.data()), cell_count * sizeof(Record) + std::min(extra, 0));
+        if (extra > 0) out.put('x');
+        require(bool(out), "failed to write test water");
+    };
+    FlowSettings settings;
+    settings.initial = file.path;
+    write();
+    FlowSimulation river(settings, 2500, 10.f, ground);
+    const auto first = river.pixels();
+    require(first[3].depth < 0 && first[centre + 3].depth < 0, "edge rounded above the wet threshold");
+    require(first[centre].depth == 2 && first[centre].vx == -1 && first[centre].vz == 1.5f,
+            "signed face flows or row order lost");
+    require(first[centre + 10].depth == -2, "water beneath a culvert was drawn over it");
+    require(first[centre + 50].depth == 2 && first[centre + 60].depth == -100, "sea mask lost");
+    const auto rejected = [&](float size = 2500) {
+        try { FlowSimulation bad(settings, size, 10.f, ground); }
+        catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+    require(rejected(2499), "invalid initial map extent accepted");
+    write("WOFAIL01");
+    require(rejected(), "invalid initial map magic accepted");
+    write("WOFLOW01", 1024);
+    require(rejected(), "invalid initial map dimensions accepted");
+    for (int offset : {-1, 1}) {
+        write("WOFLOW01", flow_cells, offset);
+        require(rejected(), "short or oversized initial map accepted");
+    }
+    for (Record invalid : {Record{0, 0, 0, 0, 4, 0}, Record{1, 0, 0, 1, 0, 0},
+                           Record{0, 0, 0, 0, 0, -1}, Record{-1, 0, 0, 0, 0, 0},
+                           Record{0, std::numeric_limits<float>::quiet_NaN(), 0, 0, 0, 0}}) {
+        cells[centre] = invalid;
+        write();
+        require(rejected(), "invalid initial record accepted");
+    }
+    // The original file is now corrupt. No further read should be needed.
+    river.advance(flow_step_seconds(2500));
+    require(std::abs(river.pixels()[centre + 30].depth - .128f) < .00001f, "exact per-cell spring flow lost");
+    river.advance(10);
+    require(river.pixels()[17].depth == first[17].depth &&
+            river.pixels()[cell_count - 1].depth == first[cell_count - 1].depth,
+            "river boundary coalesced with sea or another crossing");
+    river.advance(0);
+    require(river.pixels()[centre].vx == first[centre].vx && river.pixels()[centre + 30].depth == -100,
+            "rewind failed to restore cached state");
+    ground[centre] -= 1;
+    ground[17] -= 1;
+    river.set_ground(ground);
+    river.advance(5);
+    river.advance(0);
+    require(river.pixels()[centre].depth == 3 && river.pixels()[17].depth == first[17].depth + 1,
+            "rewind after a terrain edit lost the original surface");
+}
+
 void playback() {
     std::vector<float> ground(cell_count, 10);
     for (int i = 0; i < cell_count; ++i) ground[i] += .04f * (i % flow_cells);
@@ -125,6 +212,7 @@ int main() {
         spring_and_shore();
         sea_and_edge();
         uniform_channel();
+        imported_window();
         playback();
         std::cout << "Flow simulation tests passed\n";
         return 0;
