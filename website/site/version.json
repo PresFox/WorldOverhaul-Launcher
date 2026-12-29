@@ -2,8 +2,8 @@
   "schemaVersion": 5,
   "launcherPackage": {
     "workshopId": "3854896036",
-    "version": "0.5.4",
-    "manifestSha256": "99cea41c34a21de1f99fa19a0bbab08f7166435d779907ed5a58f358d1711a24"
+    "version": "0.5.5",
+    "manifestSha256": "34441816b4204fb7b583f2bbd73bf7735808cea0b64f8a9376f211a23e6b7403"
   },
   "backupBackendUrl": "",
   "branches": {
