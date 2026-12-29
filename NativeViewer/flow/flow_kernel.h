@@ -11,7 +11,9 @@ constexpr int Stride = Side + 8;         // of the rows below: one neighbour on 
 struct Constants {
     float gravityStep;                   // g * dt / cell
     float frictionStep;                  // g * dt * n * n
-    float ownPart, sidePart;             // of the old flow of a face and of its two neighbours in the line
+    float swingStep;                     // dt / the time in which a swinging flow is braked
+    float meanStep;                      // dt / the time over which the mean flow is taken
+    float sidePart;                      // of the flows before and after a face in the line, that mixes into its own
     float outflowSpeed;                  // no face may take more than a quarter of the water of a cell in one step
     float waveDepth;                     // deeper water pushes no harder than this, so that the step stays stable
     float leastDepth;                    // thinner water does not flow
@@ -26,9 +28,9 @@ struct FlowInput {
     alignas(32) float oldZ[(Side + 2) * Side];         // rows -1..16, so row r is at r + 1
 };
 
-// The new flow through the east and the south face of every cell, in m2/s.
+// The new flow through the east and the south face of every cell, in m2/s. meanX and meanZ: the mean flow of the last while, which goes on with it.
 struct Kernel {
-    void (*flows)(const FlowInput& in, const Constants& constants, float* flowX, float* flowZ);
+    void (*flows)(const FlowInput& in, const Constants& constants, float* flowX, float* flowZ, float* meanX, float* meanZ);
     // The depth after the step. westX: the flow through the west face of the first column, one per row. northZ: the same for the first row.
     void (*depths)(const float* flowX, const float* flowZ, const float* westX, const float* northZ, float depthStep, float* depth);
 };

@@ -21,8 +21,12 @@ depth, springs, culverts and sea mask. Each wet perimeter point retains
 its own level. The Scene Editor keeps the water file linked and allows
 extra springs. Import covers terrain height and water only.
 
-The solver, kernels and shore rules in `NativeViewer/flow` come from
-miningOverhaul `4d7898c`. The effect follows `b25cf00`, including the
+The solver and kernels in `NativeViewer/flow` follow miningOverhaul
+`1402e4d`. They scale deep-water friction and mixing with the pressure
+limit and damp oscillations around an hourly mean per face. Restored
+currents seed that mean. The change threshold is 1 mm on an active tile
+and 5 mm on a sleeping tile. Shore rules come from `4d7898c`.
+The effect follows `b25cf00`, including the
 lit patches of foam, rotated second sample and reduced moonlight tint.
 The viewer uses 256 × 256 cells, a step of 0.05 seconds per metre
 of cell width, a separate terrain texel
@@ -38,12 +42,20 @@ In the steep valley view the number of pixels with all three RGB channels
 at least 250 fell from 124,330 to 8,513. Wet counts stayed at 5,160 and
 5,618 respectively. The river and sea still share the same water colour.
 
-RelWithDebInfo built. The flow, scene XML and heightmap CTests, nine
-Python map tests and 140 Python Scene Editor tests passed. All 39 map
-changes at miningOverhaul `4f5dd05` passed the ground file checks and
-exported scenes that the editor document loader reopened.
+RelWithDebInfo built. The flow CTest covers shallow and deep Manning
+channels, bend friction, mean flow, map restoration and rewind. All 39
+map changes at miningOverhaul `1402e4d` passed the ground file checks and
+exported scenes that the editor document loader reopened. Reimport
+older windows to pick up the revised map data.
 
-Standalone C3D checked five windows on gameDev, including a US coast
+At Warsaw (Poland, origin 1248, 908), the CPU simulation started at
+18.14 m depth. After three simulated hours the centre was 0.132 m
+above sea level and flowing at 0.51 m/s. The previous solver gave
+0.12 m/s with the same starting data. This measures a 2.5 km window
+with fixed edge levels. The installed viewer showed 6,125 wet cells
+at frame zero and again on rewind, and 6,129 after 299.8 seconds.
+
+Earlier checks with `4f5dd05` covered five windows on gameDev, including a US coast
 and Polish culverts. Frame zero and rewind matched the stored inland
 wet counts in each. The Polish river at cell (180, 464) began with
 23,997 wet cells and had 23,996 after 299.8 simulated seconds. The
@@ -53,8 +65,9 @@ and adding and removing a spring.
 
 The gameDev standalone C3D run also checked moving ripples,
 replay, a dry control, digging and reset, sea level and resize. In the
-512 m example the river reached 2,487 wet cells at 100 simulated seconds
-and 5,618 at 500. The recorded fill had 270 frames at 1280 × 720, 30 fps.
+512 m example the updated solver reached 2,552 wet cells at 100 simulated
+seconds and 5,580 at 500. The earlier recorded fill had 270 frames at
+1280 × 720, 30 fps.
 The installed EXE matched the tested build and rendered the example at
 1600 × 900. The installed Building Editor border brush check passed.
 No game launch or in-game comparison.

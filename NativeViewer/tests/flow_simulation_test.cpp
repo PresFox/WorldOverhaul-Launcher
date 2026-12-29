@@ -69,11 +69,10 @@ void sea_and_edge() {
             "spring on edge did not drain");
 }
 
-void uniform_channel() {
+void uniform_channel(float depth, float slope) {
     using namespace world_overhaul::water;
     // At Manning's speed gravity balances bed friction. The middle of a
     // long uniform channel should retain that speed until an end wave arrives.
-    constexpr float depth = 3, slope = .001f;
     const float speed = std::pow(depth, 2.f / 3.f) * std::sqrt(slope) / .035f;
     for (float width : {.25f, 2.f, 15.625f}) {
         std::vector<float> ground(CellCount);
@@ -89,6 +88,38 @@ void uniform_channel() {
                 std::abs(picture[centre].depth - depth) < .001f &&
                 std::abs(picture[centre].vz) < .001f, "uniform channel diverged from Manning's speed");
     }
+}
+
+void bend_and_mean_flow() {
+    using namespace world_overhaul::water;
+    constexpr float depth = 18.f;
+    constexpr int col = 133, row = 133;
+    const auto cell = At(col, row);
+    const auto local = InTile(col, row);
+    std::vector<float> ground(CellCount, -depth);
+    Flow flow(2500.f / Cells);
+    flow.Reset(ground.data());
+    for (int z = row - 3; z <= row + 3; ++z)
+        for (int x = col - 3; x <= col + 3; ++x)
+            flow.SetWater(At(x, z), depth, 0, 0);
+    flow.SetWater(cell, depth, -12, 6);
+    flow.WakeAll();
+    const auto& tile = *flow.TileAt(TileOf(cell));
+    require(tile.meanX[local] == -12 && tile.meanZ[local] == 6, "restored current must seed the mean");
+    // Both neighbouring flows are zero. Above 12 m mixing and friction
+    // weaken in the same proportion as the pressure term.
+    const auto first = [&](float q) {
+        const float part = 12.f / depth;
+        const float friction = 9.81f * flow.StepSeconds * .035f * .035f * std::abs(q) * part;
+        return q * (1 - .02f * part) / (1 + friction / std::pow(depth, 7.f / 3.f));
+    };
+    flow.Step();
+    const auto x = flow.FlowEast(cell), z = flow.FlowSouth(cell);
+    require(std::abs(x - first(-12)) < .00001f && std::abs(z - first(6)) < .00001f, "deep bend braking");
+    flow.Step();
+    require(std::abs(tile.meanX[local] - (-12 + (x + 12) * flow.StepSeconds / 3600)) < 1.e-6f &&
+            std::abs(tile.meanZ[local] - (6 + (z - 6) * flow.StepSeconds / 3600)) < 1.e-6f,
+            "mean current must follow the previous flow on both axes");
 }
 
 void imported_window() {
@@ -211,7 +242,9 @@ int main() {
     try {
         spring_and_shore();
         sea_and_edge();
-        uniform_channel();
+        uniform_channel(3, .001f);
+        uniform_channel(18, .0001f);
+        bend_and_mean_flow();
         imported_window();
         playback();
         std::cout << "Flow simulation tests passed\n";

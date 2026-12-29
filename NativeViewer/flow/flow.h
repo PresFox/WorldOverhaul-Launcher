@@ -1,4 +1,4 @@
-// The solver, flow_kernel.* and helpers.h come from miningOverhaul 4d7898c.
+// The solver, flow_kernel.* and helpers.h come from miningOverhaul 1402e4d.
 // The viewer keeps each scene's grid spacing, time step and kernel constants in its own Flow.
 //
 // It keeps tiles only where there is water, and works only on tiles in which something changes and the ones beside them. A river that runs as it
@@ -34,6 +34,8 @@ struct Tile {
     float depth[TileArea];
     float flowX[TileArea];                    // m2/s through the east face
     float flowZ[TileArea];                    // through the south face
+    float meanX[TileArea];                    // the mean of flowX over the last while
+    float meanZ[TileArea];
     float seen[TileArea];                     // the depth when it last counted as changed
     int quiet = 0;                            // looks since then
     bool working = false;

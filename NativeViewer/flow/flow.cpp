@@ -19,11 +19,17 @@ using kernel::Stride;
 constexpr float Gravity = 9.81f;
 constexpr float Roughness = 0.035f;           // Manning, a natural bed
 // How much of a flow stays its own; the rest is the mean of the flows before and after it, which keeps the surface calm. The mixing brakes a river that
-// runs slanting over the net: with 0.8 the lower river of Poland lost 35 cm in 5 km, with 0.92 half of that, and its surface is as calm.
-constexpr float OwnPart = 0.92f;
+// runs slanting over the net or round a bend: with 0.92 the water in Warsaw stood 45 cm above the sea, 13 km away, with 0.98 15 cm. Its surface is
+// calmer than before.
+constexpr float OwnPart = 0.98f;
+// With so little mixing the water in long pools would swing to and fro for days. This brake takes hold of what differs from the mean flow of the last
+// while, so it calms a swing and leaves a steady river alone.
+constexpr float SwingSeconds = 3000.0f;
+constexpr float MeanSeconds = 3600.0f;
 constexpr float WaveDepth = 12.0f;            // sqrt(9.81 * 12) * 0.5 s is 0.55 of a cell
 constexpr float WetDepth = 0.005f;
 constexpr float ChangeDepth = 0.001f;         // a millimetre
+constexpr float WakeDepth = 0.005f;           // a tile that sleeps already wakes for no less, or sleeping tiles wake each other with ripples for ever
 
 const kernel::Kernel& TheKernel() {
     static const kernel::Kernel& chosen = IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) ? kernel::Avx2 : kernel::Sse2;
@@ -36,7 +42,8 @@ Flow::Flow(const float cellMetres)
     : CellMetres(cellMetres), CellArea(cellMetres * cellMetres), StepSeconds(0.05f * cellMetres),
       QuietLooks(static_cast<int>(std::ceil(1024.0f / (StepsPerLook * StepSeconds)))),
       Rule{Gravity * StepSeconds / CellMetres, Gravity * StepSeconds * Roughness * Roughness,
-           OwnPart, (1.0f - OwnPart) / 2.0f, CellMetres / (4.0f * StepSeconds),
+           StepSeconds / SwingSeconds, StepSeconds / MeanSeconds,
+           (1.0f - OwnPart) / 2.0f, CellMetres / (4.0f * StepSeconds),
            WaveDepth, WetDepth, StepSeconds / CellMetres},
       tiles_(TileCount), owners_(CellCount, Nobody), ownedCells_(TileCount, 0), changed_(TileCount, 0) {}
 Flow::~Flow() = default;
@@ -84,6 +91,8 @@ Tile& Flow::Need(const int index) {
     Tile& tile = *tiles_[index];
     std::memset(tile.flowX, 0, sizeof tile.flowX);
     std::memset(tile.flowZ, 0, sizeof tile.flowZ);
+    std::memset(tile.meanX, 0, sizeof tile.meanX);
+    std::memset(tile.meanZ, 0, sizeof tile.meanZ);
     const int left = index % Tiles * TileCells, top = index / Tiles * TileCells;
     for (int i = 0; i < TileArea; ++i) {
         const CellIndex cell = At(left + i % TileCells, top + i / TileCells);
@@ -222,8 +231,8 @@ void Flow::SetWater(const CellIndex cell, const float depth, const float flowX, 
     Tile& tile = Need(index);
     const int i = InTile(Column(cell), Row(cell));
     if (owners_[cell] == Nobody) tile.depth[i] = tile.seen[i] = depth;
-    tile.flowX[i] = flowX;
-    tile.flowZ[i] = flowZ;
+    tile.flowX[i] = tile.meanX[i] = flowX;
+    tile.flowZ[i] = tile.meanZ[i] = flowZ;
     tile.wet = true;
     changed_[index] = 1;
 }
@@ -255,7 +264,7 @@ void Flow::Flows(const int index) {
         in.bed[Side * Stride + column] = south ? south->bed[column] : Rock;
         in.depth[Side * Stride + column] = south ? south->depth[column] : 0.0f;
     }
-    TheKernel().flows(in, Rule, tile.flowX, tile.flowZ);
+    TheKernel().flows(in, Rule, tile.flowX, tile.flowZ, tile.meanX, tile.meanZ);
     if (!Owned(index)) return;
     // Nothing flows between two cells of the outside or of a lake: their height is given.
     const int left = index % Tiles * TileCells, top = index / Tiles * TileCells;
@@ -320,7 +329,7 @@ void Flow::Look() {
             deepest = std::max(deepest, tile.depth[i]);
         }
         tile.wet = deepest > WetDepth;
-        if (change > ChangeDepth) {
+        if (change > (tile.quiet < QuietLooks ? ChangeDepth : WakeDepth)) {
             std::memcpy(tile.seen, tile.depth, sizeof tile.seen);
             tile.quiet = 0;
             changed_[index] = 1;
