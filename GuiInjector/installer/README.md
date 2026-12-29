@@ -4,7 +4,7 @@ The Windows installer and Linux helper use the same x64 MSI. Release Studio can 
 
 ## Build
 
-For a complete release, build the shared launcher package in Release Studio and choose **Build an installer**. Studio copies the verified `Release/launcher/payload` tree into the release job's private `installer/payload` folder, adds the bundled updater and the selected prebuilt x64 Loader, and writes the installer baseline. **Open installer input** in the release review shows the exact input to this script. The MSI builder reads only the supplied payload and its bundled Steam artwork.
+For a complete release, build the shared launcher package in Release Studio and choose **Build an installer**. Studio copies the verified `Release/launcher/payload` tree into the release job's private `installer/payload` folder, adds the bundled updater and the selected prebuilt x64 Loader, and writes the installer baseline. **Open installer input** shows this folder. The MSI builder supplies its own [launcher defaults](../distribution/config/launcher/settings.ini) and Steam artwork.
 
 For a standalone build on Windows, use the .NET 8 SDK, CMake, Visual Studio 2022 C++ tools and Windows SDK. The first command publishes the launcher, updater and Loader without the CMake preset's asset trees. The second packages the files supplied in that directory with WiX 6.0.2 and generates a Linux helper bound to the MSI.
 
@@ -25,7 +25,7 @@ The default output is `artifacts/Installer/packages`. `-BuildRoot`, `-ToolsRoot`
 | `WorldOverhaulLoader.dll` | Prebuilt x64 Loader, installed at the root beside the launcher |
 | `launcher-baseline.json` | Installer baseline with schema 1 and the three-part MSI version |
 | `navigation.ini`, `README.txt` | Launcher navigation and player instructions |
-| `config/launcher/` | Required `settings.ini` and any nested launcher defaults in the release |
+| `config/launcher/` | Repository `settings.ini` and any other launcher defaults in the release |
 | `vfx/launcher/`, `tutorials/launcher/` | All launcher assets and lessons present in the release, retaining their subfolders |
 | `include/` | Windows x64 launcher DLL and its deps/runtimeconfig, hosted building editor, SharpGLTF, native viewer, both validators, NativeSupport license and bundled .NET/Avalonia dependencies |
 | `steam-artwork/` | Five installer-supplied PNGs for Steam library integration |
@@ -107,7 +107,7 @@ msiexec /i WorldOverhaul-0.1.0-win-x64.msi GAMEEXE="D:\SteamLibrary\steamapps\co
 
 One registered installation per Windows installation/Wine prefix. A newer MSI upgrades the existing registered path. Relocation requires uninstall first. Downgrades are rejected. The same version offers uninstall; use a newer version to update. Existing manually copied installations can be adopted: declared payload binaries are replaced, unknown files remain untouched. Only files tracked by MSI components are subsequently removed. Ordinary upgrades preserve existing player data.
 
-The payload must include authored `config/launcher/settings.ini` and root `navigation.ini` defaults. Both are embedded in the MSI and retain those paths under WorldOverhaul. Release builds take both files from the authored distribution directory.
+The MSI always takes `config/launcher/settings.ini` from `GuiInjector/distribution/config/launcher/settings.ini`, ignoring any input copy. Keep installation identity, Discord name and optional settings blank. Omit `is_dev`. The launcher generates its own identity on first use. Supply root `navigation.ini` in the input payload.
 
 - Ordinary installs seed files under `config/launcher/` only where missing. Their file-keyed components are permanent and never overwritten, so existing settings survive adoption, upgrades and uninstall/reinstall. Only `settings.ini` waits for migration when legacy `injector.ini` or `config/gui_injector` preferences exist. Clean releases install fresh defaults.
 - The MSI owns the supplied VFX and tutorial files and removes them on uninstall.

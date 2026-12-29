@@ -37,7 +37,18 @@ foreach ($entry in Get-ChildItem -LiteralPath $Payload -Recurse -Force) {
 $files = @(Get-ChildItem -LiteralPath $Payload -Recurse -File -Force |
     Where-Object { $_.Name -ine 'buildingGraph.dll' } | Sort-Object FullName)
 $topLevelPrograms = @('worldOverhaul.exe', 'worldoverhaul_updater.exe', 'WorldOverhaulLoader.dll')
-$launcherFiles = $topLevelPrograms + @('launcher-baseline.json', 'navigation.ini', 'config/launcher/settings.ini', 'README.txt')
+$launcherFiles = $topLevelPrograms + @('launcher-baseline.json', 'navigation.ini', 'README.txt')
+# A dependency can replace the entire config/launcher folder in the input.
+# Never stage a developer's settings, even briefly, in the Windows or Linux installer.
+$settingsRelative = 'config/launcher/settings.ini'
+$defaultsPath = Join-Path $launcherRoot "GuiInjector/distribution/$settingsRelative"
+$defaultsFile = Get-Item -LiteralPath $defaultsPath
+if ($defaultsFile.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Launcher defaults must be a regular file.' }
+$settingsBytes = [IO.File]::ReadAllBytes($defaultsFile.FullName)
+$settingsText = [Text.UTF8Encoding]::new($false, $true).GetString($settingsBytes).TrimStart([char]0xFEFF)
+if (!$settingsText.Trim() -or $settingsText -match '(?im)^[ \t]*(?:is_dev[ \t]*=|(?:injector_guid|discord_username|launch_debug|dll_allowed)[ \t]*=[ \t]*\S)') {
+    throw 'Restore the blank launcher defaults in GuiInjector/distribution/config/launcher/settings.ini before packaging.'
+}
 $launcherLibrariesAndTools = @(
     'include/WorldOverhaul.Injector.dll',
     'include/WorldOverhaul.BuildingEditor.dll',
@@ -84,9 +95,13 @@ if ((& $wix --version) -notmatch '^6\.0\.2') { throw 'This script requires WiX 6
 if ($LASTEXITCODE -ne 0) { throw 'WiX UI extension restore failed.' }
 # Snapshot the input. Signing only modifies this private copy, never the supplied payload.
 $stage = Join-Path $build 'payload'
-New-Item -ItemType Directory -Path $stage -Force | Out-Null
+$settingsTarget = Join-Path $stage $settingsRelative
+New-Item -ItemType Directory -Path (Split-Path $settingsTarget -Parent) -Force | Out-Null
+[IO.File]::WriteAllBytes($settingsTarget, $settingsBytes)
 foreach ($file in $files) {
-    $target = Join-Path $stage $file.FullName.Substring($Payload.Length+1)
+    $relative = $file.FullName.Substring($Payload.Length+1).Replace('\','/')
+    if ($relative -eq $settingsRelative) { continue }
+    $target = Join-Path $stage $relative
     New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
     if ($file.FullName -eq (Join-Path $Payload 'WorldOverhaulLoader.dll')) {
         [IO.File]::WriteAllBytes($target, $loaderBytes)
@@ -155,7 +170,7 @@ foreach ($file in Get-ChildItem -LiteralPath $stage -File -Recurse -Force | Sort
     $keep = if ($relative.StartsWith('config/launcher/', [StringComparison]::OrdinalIgnoreCase)) {
         if ($CleanRelease) { ' Permanent="yes"' } else { ' Permanent="yes" NeverOverwrite="yes"' }
     } else { '' }
-    if ($relative -eq 'config/launcher/settings.ini' -and !$CleanRelease) {
+    if ($relative -eq $settingsRelative -and !$CleanRelease) {
         # Defer first-run conversion to the launcher when old preferences exist.
         # Otherwise an installed default would mask the user's legacy settings.
         $keep += ' Condition="NOT LEGACYLAUNCHERSETTINGS"'

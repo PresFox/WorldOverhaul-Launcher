@@ -1,3 +1,20 @@
+## Installer settings for new installations (29 December 2026)
+
+The Windows and Linux installers share one MSI. Its builder now places the
+[repository defaults](../../GuiInjector/distribution/config/launcher/settings.ini)
+in `config/launcher/settings.ini` and ignores the input copy. The MSI table
+check compares that file with the repository. Ordinary upgrades retain the
+existing settings and migration rules.
+
+The published 0.5.4 installer contained the development copy. Its embedded
+file matched `gameDev` byte for byte. The reported Wine session skipped all
+five component packages and failed the Core check before writing
+`wo_packages.ini`. For an affected fresh installation, close the launcher,
+replace just the launcher settings with the linked defaults and reopen it.
+
+Checked the script syntax and the template's 16 blank keys and eight
+populated defaults. No installer build, installation or publication ran.
+
 ## Component navigation (24 December 2026)
 
 Core and Infrastructure keep individual sidebar buttons. Other lists every

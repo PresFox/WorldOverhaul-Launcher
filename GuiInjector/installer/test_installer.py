@@ -92,6 +92,8 @@ required_include={'worldoverhaul.injector.dll','worldoverhaul.injector.deps.json
                   'sharpgltf.core.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll',
                   'system.private.corelib.dll','avalonia.dll'}
 staged={p.relative_to(payload).as_posix().casefold() for p in payload.rglob('*') if p.is_file()}
+settings_path='config/launcher/settings.ini'
+staged.add(settings_path)  # Supplied by the builder even when absent from the input.
 assets={path for path in staged if path.startswith(('config/launcher/', 'vfx/launcher/', 'tutorials/launcher/'))}
 unexpected={path for path in staged-assets if path not in installer_files and not path.startswith('include/')}
 assert not unexpected, 'Unexpected files in installer payload: '+repr(sorted(unexpected))
@@ -133,6 +135,16 @@ def infrastructure_graph(path):
 assert not any(map(infrastructure_graph, files)), 'Only Infrastructure may install buildingGraph.dll'
 expected={path for path in staged if not infrastructure_graph(path)} | artwork_paths
 assert files.keys()==expected, f'MSI file paths differ: missing={sorted(expected-files.keys())}, extra={sorted(files.keys()-expected)}'
+# Check the actual MSI against the repository, independently of the input and its inventory.
+defaults=pathlib.Path(__file__).resolve().parents[1]/'distribution'/settings_path
+file_hash=(w.DWORD*5)()  # MSIFILEHASHINFO contains its size and four unsigned words.
+file_hash[0]=c.sizeof(file_hash)
+msi.MsiGetFileHashW.argtypes=[w.LPCWSTR,w.DWORD,c.POINTER(w.DWORD)]
+ok(msi.MsiGetFileHashW(str(defaults),0,file_hash))
+settings_id=files[settings_path][0]
+stored=rows("SELECT `HashPart1`, `HashPart2`, `HashPart3`, `HashPart4` FROM `MsiFileHash` WHERE `File_` = '"+settings_id+"'")
+assert len(stored)==1 and [int(part) & 0xffffffff for part in stored[0]]==file_hash[1:], \
+    'MSI launcher settings must match the blank repository defaults'
 loader_id,loader_component,loader_version=files['worldoverhaulloader.dll']
 attrs,key,directory,condition=rows("SELECT `Attributes`, `KeyPath`, `Directory_`, `Condition` FROM `Component` WHERE `Component` = '"+loader_component+"'")[0]
 assert key==loader_id and directory=='INSTALLFOLDER' and not condition, 'The root Loader must be installed as its own file component'
