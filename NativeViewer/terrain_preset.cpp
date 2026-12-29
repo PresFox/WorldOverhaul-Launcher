@@ -114,9 +114,8 @@ void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,co
         const float world_z=origin_z+static_cast<float>(z)*extent/static_cast<float>(depth);
         const std::size_t index=static_cast<std::size_t>(z)*width+x;
         const float saved=restore ? edits->samples_[index] : -1.f;
-        const float normalized=heightmap?
+        const float normalized=saved>=0.f ? saved : heightmap?
             std::clamp((heightmap->offset(world_x,world_z)-heightmap->min_height())/scale,0.f,1.f):
-            saved>=0.f ? saved :
             (terrain_preset_height(preset,world_x,world_z,bridge_asset,rail_bridge)-base)/scale;
         if(!std::isfinite(normalized)||normalized<0||normalized>1)
             throw std::runtime_error("Terrain preset exceeds the native heightmap range");
@@ -152,8 +151,12 @@ void apply_terrain_preset(EngineHost& host,void* terrain,TerrainPreset preset,co
 
 bool lower_building_terrain(EngineHost& host,void* terrain,TerrainPreset preset,BuildingTerrainEdits& edits,
                             float world_x,float world_z,float radius,float depth) {
-    if(!terrain||!is_building_terrain(preset))throw std::invalid_argument("Digging requires a building terrain");
-    const float extent=terrain_preset_extent(preset), scale=terrain_preset_scale(preset);
+    if(!terrain||(!is_building_terrain(preset)&&preset!=TerrainPreset::Scene))
+        throw std::invalid_argument("Digging requires a building site or an XML water scene");
+    NativeVector2 size{};
+    host.resolve<void(*)(void*,NativeVector2*)>("?GetTerrainSize@C3D_TERRAIN@@QEAA?AVC3DVECTOR2@@XZ")(terrain,&size);
+    const float extent=size.x;
+    const float scale=host.resolve<float(*)(void*)>("?GetTerrainHeight@C3D_TERRAIN@@QEAAMXZ")(terrain);
     if(!std::isfinite(world_x)||!std::isfinite(world_z)||!(radius>0.f&&radius<=extent)||
        !(depth>0.f&&depth<=scale))throw std::invalid_argument("Invalid terrain brush dimensions or position");
 
@@ -222,7 +225,7 @@ bool lower_building_terrain(EngineHost& host,void* terrain,TerrainPreset preset,
         const float height=read(texture,x,z);
         if(height==before[static_cast<std::size_t>(z-top)*patch_width+x-left])continue;
         edits.samples_[static_cast<std::size_t>(z)*columns+x]=height;
-        if(height*scale+terrain_preset_base(preset)<0.f)edits.below_water_=true;
+        if(is_building_terrain(preset)&&height*scale+terrain_preset_base(preset)<0.f)edits.below_water_=true;
         changed=true;
     }
     close(terrain);

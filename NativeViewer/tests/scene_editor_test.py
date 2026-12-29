@@ -237,6 +237,46 @@ class SceneEditorTest(unittest.TestCase):
         app.apply_water(remove=True)
         self.assertIsNone(app.doc.world.get("waterLevel"))
 
+    def test_place_edit_refresh_and_remove_springs(self):
+        app = self.app
+        app.select_water_mode(True)
+        p = self.point(-30, 40)
+        app.spring_fields["flow"].set("7,5")
+        app.spring_fields["speed"].set("12")
+        app.spring_fields["warmup"].set("30")
+        app.hover(p)
+        app.press(p)
+        app.press(self.point(75, 12))
+        app.press(p)
+        self.assertEqual(len(app.doc.springs()), 2)
+        self.assertEqual(app.spring_index, 0)
+        app.spring_fields["flow"].set("23")
+        app.spring_apply.invoke()
+        self.assertEqual([s.get("flow") for s in app.doc.springs()], ["23", "7.5"])
+        self.assertEqual(app.doc.root.find("flowingWater").attrib, dict(speed="12", warmup="30"))
+        app.spring_remove.invoke()
+        self.assertEqual(len(app.doc.springs()), 1)
+        app.history()
+        self.assertEqual(len(app.doc.springs()), 2)
+        app.select("erase")
+        app.press(self.point(75, 12))
+        self.assertEqual([s.get("flow") for s in app.doc.springs()], ["23"])
+        app.select("water")
+        app.press(p)
+        path = Path(self.temp.name) / "springs.xml"
+        app.doc.save(path)
+        path.write_text(path.read_text(encoding="utf-8").replace('flow="23"', 'flow="45"')
+                        .replace('speed="12"', 'speed="4"'), encoding="utf-8")
+        result = []
+        app.reload_from_disk(result.append)
+        self.assertTrue(result[0]["ok"])
+        self.assertIsNone(app.spring_index)
+        app.press(p)
+        self.assertEqual(app.spring_fields["flow"].get(), "45")
+        self.assertEqual(app.spring_fields["speed"].get(), "4")
+        app.spring_remove.invoke()
+        self.assertIsNone(app.doc.root.find("flowingWater"))
+
     def test_paired_rail_wheel_clamps_inner_track_and_continues(self):
         app = self.app
         app.select("railway")

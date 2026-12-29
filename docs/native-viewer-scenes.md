@@ -4,7 +4,7 @@ For a single picture, start with [NativeViewer stills for agents](native-viewer-
 
 [Edit XML and refresh via MCP](#edit-xml-and-refresh-via-mcp) · [Building lamps and aiming](#aim-lights-on-a-building) · [Light attributes](#place-and-time-lights) · [Plazas](#pave-a-plaza) · [Citizen models and skins](#pick-models-and-skins-from-a-list) · [Animation sequences](#play-a-clip-or-an-ordered-sequence)
 
-[Edit a scene](#edit-a-scene-on-the-map) · [Record a live preview](#record-a-live-preview) · [Control the viewer from a script](#drive-a-scene-from-an-editor) · [Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains) · [Raise a monorail or maglev](#raise-a-monorail-or-maglev)
+[Edit a scene](#edit-a-scene-on-the-map) · [Flowing water](#add-flowing-water) · [Record a live preview](#record-a-live-preview) · [Control the viewer from a script](#drive-a-scene-from-an-editor) · [Render a two-train film with sound](#render-a-film) · [Direct the camera](#direct-the-camera) · [Assemble trains](#assemble-trains) · [Raise a monorail or maglev](#raise-a-monorail-or-maglev)
 
 ## Edit XML and refresh via MCP
 
@@ -68,7 +68,8 @@ always refuses to discard edits.
 | Trees | Use **Single** for precise placement, **Brush** for a patch of forest or **Line** for a straight row. Pick one species from the list or select several under **Mix…**. |
 | Raise and Lower | Adjust the radius and height per pass. Click or drag over the ground. Hold Shift to reverse the brush. |
 | Level | Place the centre dot at the height you want. Click to flatten the circle, or drag to keep that first height along the stroke. The bottom bar shows the centre height before you click and the locked height as you drag. Roll the wheel to size the brush. **Ctrl + wheel** zooms. **Ctrl+Z** undoes the stroke. |
-| Water | Enter the water level in metres and press **Apply level**. Use **0** for the scene datum. **Remove water** switches the water plane off. |
+| Water → Sea level | Enter the water level in metres and press **Apply level**. Use **0** for the scene datum. **Remove level** switches the water plane off. |
+| Water → Springs | Set flow in m³/s and radius in metres, then click the map to add a spring. Click a blue dot to edit it and choose **Apply changes** or **Remove**. [Speed and warmup](#add-flowing-water) apply to all springs. Press **F5** to preview from the start. |
 | [Lights](#place-and-time-lights) | Click **Edit light…** to pick a fixture and its settings. Click the map to place, click a light to edit, drag to move or Shift-click to copy. **Night** and **Day** set the scene time. Press **F5** for the 3D view. |
 | [Plaza](#pave-a-plaza) | Choose a surface by its thumbnail. Use **Area** for a rectangle, **Line** for a strip, **Brush** for a freehand shape or **Paint** to change an existing surface. |
 | Road, Rail and Path | Choose a definition, click the start, then roll the wheel to bend by 5° per step. Click to build. Keep clicking to extend. Shift aligns a free endpoint to 45° steps. Right-click or Esc ends the run. |
@@ -232,11 +233,11 @@ Black maps to `minHeight` (default 0) and white to `maxHeight` (default 100).
 Both and the optional water plane are metres relative to the usual ground
 at engine Y = 10. Values run from −500 to 500. The range must span at least
 1 mm. In this example the terrain runs from Y = 8 to 26 m and water is at
-Y = 10.35 m. Omit `waterLevel` for dry ground.
+Y = 10.35 m. Omit `waterLevel` to leave out the flat water plane.
 
 Roads, footpaths, ground rails and their routes follow the terrain. Buildings use
 the height at their origin. Individual trees plant exactly where placed.
-Scattered trees and grass avoid submerged ground. Raised rail chains measure
+Scattered trees and grass avoid ground below the water plane. Raised rail chains measure
 all beam heights from terrain at the first piece's midpoint. Supports
 extend down to local ground. A buried support produces an error. Check
 steep grades, clearances and building foundations in 3D.
@@ -244,6 +245,69 @@ steep grades, clearances and building foundations in 3D.
 For automation, `getTerrainHeight` takes `x` and `z` in metres and returns
 the engine elevation `y`. `getState.scene` reports the map path, dimensions,
 and elevation range when the scene uses a PNG.
+
+## Add flowing water
+
+Open [the river example](../NativeViewer/examples/flowing_water.xml) in the Scene Editor
+and press **F5**. Its 138 m³/s spring feeds a bend through a wooded valley.
+To watch the dry riverbed fill, select **Water → Springs**, click the blue
+dot near the top, set warmup to **0** and speed to **50**, then click
+**Apply changes** and press **F5**. Keep the adjacent PNG with the XML.
+
+Save this as `spring.xml` and [play the scene](#play-a-scene). Water spreads
+out from the middle of a flat field. For a river, add a [heightmap](#import-terrain-in-xml)
+with a downhill channel and move the spring to its upper end. The water
+follows the shape of the ground, so a hollow can fill before it spills.
+
+```xml
+<scene version="1">
+  <world size="256" timeOfDay="14:30"/>
+  <flowingWater speed="2" warmup="5">
+    <spring x="0" z="0" flow="20" radius="3"/>
+  </flowingWater>
+  <cameras start="bank">
+    <camera id="bank">
+      <key time="0" x="0" y="25" z="-30" lookX="0" lookY="10" lookZ="0"/>
+    </camera>
+  </cameras>
+</scene>
+```
+
+- Add one `flowingWater` section alongside `world` with 1–128 springs.
+  Leave it out to skip the simulation. The optional `world` attribute
+  `waterLevel` still sets the sea. Water drains into the sea and off the
+  edges of the scene. Place springs above sea level.
+- Each spring requires `x` and `z` in metres from the scene centre and
+  `flow` in cubic metres per simulated second, greater than 0 and at most
+  100,000. Springs have no ID. Keep the whole `radius` inside the scene.
+  Its value in metres spreads the total flow over a circle. Omit it or
+  use 0 for the nearest interior cell.
+- `warmup` runs the water for 0–3,600 simulated seconds before the first
+  frame (default 0). `speed` sets the number of simulated seconds per
+  playback second, from 0.1 to 60 (default 1). In this example the first
+  frame shows five seconds of flow, and five seconds of playback bring
+  the water to 15 seconds.
+- The simulation uses 256 × 256 cells. Each cell spans 1 m in this example
+  and 4 m in a 1,024 m scene. Make channels several cells wide. Small
+  scenes need more calculation steps per second, so start with a short
+  warmup and a low speed when checking the layout.
+
+The viewer takes four water samples per playback second. Pausing also
+freezes the ripples. In a live view the last surface stays visible while
+the calculation catches up. Stepping, seeking and recording wait for the
+requested sample. `getState.flowingWater` reports `ready`, `wetCells`
+(excluding the sea), `cellMetres` and `simulatedSeconds` for the latest
+rendered sample. It is null for a scene without springs.
+One seek can calculate up to 500,000 steps. A step takes 0.05 simulated
+seconds per metre of cell width. Seeking backwards starts from dry ground
+and repeats the warmup on the current terrain.
+
+In the standalone viewer, `digTerrain` also works on a scene with springs.
+It lowers the ground under a viewport pixel and keeps the existing water.
+`resetTerrainEdits` restores the loaded terrain. These temporary edits
+survive resizing and disappear on reload. For permanent terrain changes,
+use the Scene Editor brush and save the scene. The next **F5** starts a
+fresh simulation on that terrain.
 
 ## Play a scene
 

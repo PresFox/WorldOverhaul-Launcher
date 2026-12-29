@@ -1,4 +1,6 @@
 #include "terrain_scene.h"
+#include "flowing_water.h"
+#include "scene_heightmap.h"
 #include "capture_bloom.h"
 #include "capture_light.h"
 #include "capture_metadata.h"
@@ -107,6 +109,7 @@ struct TerrainScene::Impl {
     NativeShadow shadows;
     float draw_distance{};
     NativeWater native_water;
+    std::shared_ptr<FlowingWater> flow;
     NativeOceanHaze ocean_haze;
     WaterState water_state;
     std::map<TerrainPreset,BuildingTerrainEdits> terrain_edits;
@@ -116,12 +119,23 @@ struct TerrainScene::Impl {
     using GroundQuery=float(*)(void*,const Vec3*);
     GroundQuery ground_query{};
     float scene_ground(float x,float z) {
-        if(!heightmap || !terrain_initialized || !ground_query)return preview_ground_elevation;
+        if((!heightmap&&!edits_for(TerrainPreset::Scene)) || !terrain_initialized || !ground_query)return preview_ground_elevation;
         // Keep the collision query inside the native map even for the outer
         // edge of a road whose centreline reaches the scene boundary.
         const float edge=scene_size*.5f-.001f;
         const Vec3 point{std::clamp(x,-edge,edge),0,std::clamp(z,-edge,edge)};
         return ground_query(terrain,&point);
+    }
+    std::vector<float> water_ground(){
+        std::vector<float> ground(flow_cells*flow_cells);
+        const float spacing=scene_size/flow_cells;
+        for(int z=0;z<flow_cells;++z)for(int x=0;x<flow_cells;++x)
+            ground[z*flow_cells+x]=scene_ground((x-flow_cells/2)*spacing,(z-flow_cells/2)*spacing);
+        return ground;
+    }
+    void attach_flow(FlowingWater& water){
+        water.attach(*host,terrain,{texture("waterriver/normalmap.dds"),texture("waterriver/detailbump.dds"),
+            texture("waterriver/foamtile.dds")});
     }
     BridgeAssetTerrain bridge_asset_site;
     std::optional<RailBridgeTerrain> rail_bridge_site;
@@ -1238,6 +1252,7 @@ void TerrainScene::initialize(EngineHost& host){
     s.fn<PostFlag>("?SetSSAOHighQuality@C3D_POSTEFFECT@@QEAAX_N@Z")(s.post,ambient_occlusion && graphics.ssao == 2);
     s.update_camera();
     s.shadows.initialize(host,graphics.shadow_detail);
+    if(s.flow&&s.preset==TerrainPreset::Scene)s.attach_flow(*s.flow);
     if(!s.model_file.empty()){
         auto prior=std::move(s.gear);
         load_model(s.model_file,s.material_file,s.model_profile);
@@ -1283,6 +1298,31 @@ void TerrainScene::set_preview_fog(bool enabled,float length,float width) {
 PreviewFogState TerrainScene::preview_fog()const noexcept{return impl_->preview_fog;}
 TerrainPreset TerrainScene::terrain_preset()const noexcept{return impl_->preset;}
 WaterState TerrainScene::water()const noexcept{return impl_->water_state;}
+std::function<void()> TerrainScene::prepare_flowing_water(const std::optional<FlowSettings>& settings) {
+    auto& s=*impl_;
+    std::shared_ptr<FlowingWater> prepared;
+    if(settings){
+        if(s.preset!=TerrainPreset::Scene||!s.terrain_initialized)
+            throw std::invalid_argument("Flowing water needs a loaded XML scene");
+        prepared=std::make_shared<FlowingWater>(*settings,s.scene_size,
+            s.water_state.enabled?std::optional(s.water_state.level):std::nullopt,s.water_ground());
+        s.attach_flow(*prepared);
+    }
+    return [this,prepared=std::move(prepared)]{impl_->flow=prepared;};
+}
+void TerrainScene::clear_flowing_water(){
+    impl_->flow.reset();
+    impl_->terrain_edits.erase(TerrainPreset::Scene);
+}
+void TerrainScene::swap_scene_edits(BuildingTerrainEdits& saved){
+    std::swap(impl_->terrain_edits[TerrainPreset::Scene],saved);
+}
+void TerrainScene::validate_flowing_water_seek(const PreviewTime& time)const{
+    if(impl_->flow)impl_->flow->validate_seek(time);
+}
+updater::Json TerrainScene::flowing_water_status()const{
+    return impl_->flow?impl_->flow->status():updater::Json::Null();
+}
 void TerrainScene::set_water(const WaterState& state) {
     if(!std::isfinite(state.level)||state.level< -1000.f||state.level>1000.f)
         throw std::invalid_argument("Water level must be finite and within -1000..1000 metres");
@@ -1405,9 +1445,11 @@ std::optional<BuildingTerrainHit> TerrainScene::pick_building_terrain(SceneVecto
 }
 bool TerrainScene::dig_terrain(float screen_x,float screen_y,float radius,float depth) {
     auto& s=*impl_;
-    if(!is_building_terrain(s.preset))return false;
-    const float extent=terrain_preset_extent(s.preset);
-    if(!(radius>0&&radius<=extent)||!(depth>0&&depth<=terrain_preset_scale(s.preset)))
+    const bool river=s.preset==TerrainPreset::Scene&&s.flow;
+    if(!is_building_terrain(s.preset)&&!river)return false;
+    const float extent=terrain_extent();
+    const float scale=river&&s.heightmap?s.heightmap->max_height()-s.heightmap->min_height():terrain_preset_scale(s.preset);
+    if(!(radius>0&&radius<=extent)||!(depth>0&&depth<=scale))
         throw std::invalid_argument("Invalid terrain brush radius or depth");
     RayClipRange clip;
     const Vec3 direction=view_ray(screen_x,screen_y,&clip);
@@ -1419,7 +1461,8 @@ bool TerrainScene::dig_terrain(float screen_x,float screen_y,float radius,float 
     const Vec3 center{std::clamp(hit->x,-half,half),hit->y,std::clamp(hit->z,-half,half)};
     auto& edits=s.terrain_edits[s.preset];
     if(!lower_building_terrain(*s.host,s.terrain,s.preset,edits,center.x,center.z,radius,depth))return false;
-    s.update_edited_appearance(s.preset,center,radius);
+    if(river)s.flow->set_ground(s.water_ground());
+    else s.update_edited_appearance(s.preset,center,radius);
     return true;
 }
 bool TerrainScene::reset_terrain_edits() {
@@ -1427,15 +1470,18 @@ bool TerrainScene::reset_terrain_edits() {
     if(!s.edits_for(s.preset))return false;
     auto previous=s.terrain_edits.extract(s.preset);
     if(s.host&&s.terrain_initialized) {
+        const auto restore=[&]{
+            apply_terrain_preset(*s.host,s.terrain,s.preset,s.edits_for(s.preset),s.bridge_asset_site,
+                s.rail_bridge_site,s.scene_size,s.heightmap.get());
+            if(s.preset==TerrainPreset::Scene){
+                if(s.flow)s.flow->set_ground(s.water_ground());
+            }else s.update_edited_appearance(s.preset,{},terrain_preset_extent(s.preset));
+        };
         try {
-            apply_terrain_preset(*s.host,s.terrain,s.preset);
-            s.update_edited_appearance(s.preset,{},terrain_preset_extent(s.preset));
+            restore();
         }catch(...) {
             s.terrain_edits.insert(std::move(previous));
-            try {
-                apply_terrain_preset(*s.host,s.terrain,s.preset,s.edits_for(s.preset));
-                s.update_edited_appearance(s.preset,{},terrain_preset_extent(s.preset));
-            }catch(...){}
+            try {restore();}catch(...){}
             throw;
         }
     }else s.building_mask_pixels.erase(s.preset);
@@ -1839,6 +1885,8 @@ void TerrainScene::render(float,const std::function<void()>& draw_content,
         if(is_building_terrain(s.preset)&&s.environment.sky)
             s.ocean_haze.draw(*s.host,s.position,s.lighting,s.water_state.level,terrain_preset_extent(s.preset)*.5f,building_ocean_extent*.5f);
     }
+    if(s.flow&&s.preset==TerrainPreset::Scene&&s.environment.terrain&&!s.underground_enabled&&!footpath_icon)
+        s.flow->draw(s.preview_time,s.playback.recording(),s.node,s.transitioning());
     s.fn<void(*)(void*,bool)>("?AmbientOcclusionCheckPoint@C3D_POSTEFFECT@@QEAAX_N@Z")(s.post,false);
     // The world renderer samples the sky for flares before low-altitude fog
     // and lamp glows. Above the native cloud threshold the fog runs first.
@@ -2447,6 +2495,7 @@ void TerrainScene::shutdown() noexcept {
     s.effects.detach();
     for(auto& actor:s.citizens)actor.clips.clear();
     s.host->world_lights().detach_terrain();
+    if(s.flow)s.flow->detach();
     s.ocean_haze.shutdown();
     s.guide_depth.Reset();
     s.guide_context.Reset();

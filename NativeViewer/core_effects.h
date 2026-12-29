@@ -12,6 +12,9 @@ namespace native_viewer {
 // A malformed or repeated declaration cannot identify a compatible shader.
 std::optional<unsigned> world_light_shader_contract(std::string_view text);
 
+// Compile a bundled effect only into this viewer's private terrain directory.
+std::string stage_flow_effect(const std::filesystem::path& directory, std::string_view source);
+
 class CoreEffects {
 public:
     void initialize(const std::filesystem::path& game_root,

@@ -45,6 +45,39 @@ int main() {
     };
     const auto relief=parse("<scene><world heightmap='hills.png' minHeight='-15' maxHeight='70' waterLevel='-10'/></scene>");
     assert(relief.heightmap==path.parent_path()/"hills.png"&&relief.min_height==-15&&relief.max_height==70&&relief.water_level==-10);
+    assert(!relief.flowing_water);
+    {
+        const auto river=parse(R"(<scene>
+            <flowingWater speed="4.5" warmup="120">
+                <spring x="-28" z="7" flow="3.5" radius="4"/>
+                <spring x="15" z="0" flow="20"/>
+            </flowingWater>
+            <world size="64" heightmap="valley.png" waterLevel="0"/>
+            <cameras><camera id="bank"><key time="0" x="0" y="25" z="-10" lookX="0" lookY="10" lookZ="0"/></camera></cameras>
+        </scene>)");
+        assert(river.water_level==0&&river.flowing_water&&river.flowing_water->speed==4.5f&&river.flowing_water->warmup==120);
+        const auto& springs=river.flowing_water->springs;
+        assert(springs.size()==2&&springs[0].x==-28&&springs[0].z==7&&springs[0].flow==3.5f&&springs[0].radius==4);
+        assert(springs[1].radius==0);
+        const std::string source="<spring x='0' z='0' flow='1'/>";
+        const auto xml=[](const std::string& items,const std::string& settings="") {
+            return "<scene><flowingWater "+settings+">"+items+"</flowingWater><world size='64'/></scene>";
+        };
+        const auto plain=parse(xml(source));
+        assert(!plain.water_level&&plain.flowing_water&&plain.flowing_water->speed==1&&plain.flowing_water->warmup==0);
+        for(auto invalid:{"speed='0.099'","speed='61'","speed='inf'","warmup='-1'","warmup='3601'","warmup='1s'","typo='1'"})
+            reject(xml(source,invalid));
+        for(auto invalid:{"","<river/>","<spring z='0' flow='1'/>","<spring x='0' flow='1'/>","<spring x='0' z='0'/>",
+            "<spring x='0' z='0' flow='0'/>","<spring x='0' z='0' flow='100001'/>","<spring x='0' z='0' flow='nan'/>",
+            "<spring x='32.1' z='0' flow='1'/>","<spring x='0' z='-30' radius='2.01' flow='1'/>",
+            "<spring x='0' z='0' flow='1' radius='-1'/>","<spring x='0' z='0' flow='1' typo='1'/>"})
+            reject(xml(invalid));
+        std::string many;
+        for(int i=0;i<128;++i)many+=source;
+        assert(parse(xml(many,"speed='60' warmup='3600'")).flowing_water->springs.size()==128);
+        reject(xml(many+source));
+        reject("<scene><world/><flowingWater>"+source+"</flowingWater><flowingWater>"+source+"</flowingWater></scene>");
+    }
     reject("<scene><world heightmap='hills.png' minHeight='10' maxHeight='10'/></scene>");
     reject("<scene><world maxHeight='50'/></scene>");
     reject("<scene><world heightmap='hills.png' maxHeight='nan'/></scene>");

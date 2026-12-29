@@ -547,6 +547,14 @@ void resolve(SceneFile& scene) {
             throw std::invalid_argument(id+" lies outside the world. Check the centre, length and world size.");
     };
     for(const auto& b:scene.buildings)in_world(b.id,b.at.x,b.at.z);
+    // The world may follow flowingWater in the file.
+    if(scene.flowing_water) {
+        const auto& springs=scene.flowing_water->springs;
+        if(springs.empty())throw std::invalid_argument("flowingWater needs at least one spring");
+        for(const auto& spring:springs)
+            if(std::max(std::abs(spring.x),std::abs(spring.z))+spring.radius>scene.size*.5f)
+                throw std::invalid_argument("Keep each spring and its entire radius inside the world");
+    }
     // Let the renderer clip the edges. Only the centre or the brush path has to be in the world.
     for(const auto& plaza:scene.plazas) {
         if(plaza.length>0)in_world(plaza.id,plaza.at.x,plaza.at.z);
@@ -688,6 +696,10 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     else if(season=="harvest")result.season=SceneSeason::Harvest;
                     else if(season!="grow")throw std::invalid_argument("Season must be grow, harvest or winter");
                     result.hour=parse_time_of_day(e.get("timeOfDay","12"));
+                }else if(e.name=="flowingWater") {
+                    auto& water=result.flowing_water.emplace();
+                    water.speed=e.number("speed",1,.1f,60);
+                    water.warmup=e.number("warmup",0,0,3600);
                 }else if(e.name=="cameras") {
                     result.default_camera=e.get("active","");
                     result.start_camera=e.get("start","");
@@ -697,6 +709,18 @@ SceneFile read_scene_file(const fs::path& file,const fs::path& game) {
                     throw std::invalid_argument("Unknown scene section "+e.name);
             }else if(parents.size()==2&&parents.back()=="citizenModels") {
                 citizen_models.begin(e);
+            }else if(parents.size()==2&&parents.back()=="flowingWater") {
+                if(e.name!="spring")throw std::invalid_argument("Expected spring in flowingWater");
+                auto& springs=result.flowing_water->springs;
+                if(springs.size()>=128)throw std::invalid_argument("A scene supports up to 128 springs");
+                if(!e.attributes.contains("x")||!e.attributes.contains("z")||!e.attributes.contains("flow"))
+                    throw std::invalid_argument("A spring needs x, z and flow");
+                auto& spring=springs.emplace_back();
+                spring.x=e.number("x",0,-2000,2000);
+                spring.z=e.number("z",0,-2000,2000);
+                spring.flow=e.number("flow",0,0,100000);
+                if(spring.flow<=0)throw std::invalid_argument("Spring flow must be positive");
+                spring.radius=e.number("radius",0,0,2000);
             }else if(parents.size()==2&&parents.back()!="world") {
                 auto id=e.get("id");
                 if(id.size()>48||id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=std::string::npos||

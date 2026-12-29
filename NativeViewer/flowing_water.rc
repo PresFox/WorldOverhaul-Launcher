@@ -1,0 +1,2 @@
+// Keep the component effect with the standalone renderer, including on stock installations.
+FLOWING_WATER RCDATA "flow/flowing_water.ini"

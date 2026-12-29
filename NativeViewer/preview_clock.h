@@ -20,6 +20,7 @@ public:
     using Clock=std::chrono::steady_clock;
     using Point=Clock::time_point;
     const PreviewTime& state() const { return time_; }
+    bool recording() const noexcept { return recording_; }
     void reset() { *this=PreviewClock{}; }
     // Keep the live sound engine running, but give each recorded picture
     // exactly one motion tick, even when the encoder misses a deadline.

@@ -1,5 +1,37 @@
 # NativeViewer status
 
+## Flowing water (29 December 2026)
+
+[Scene guide](../native-viewer-scenes.md#add-flowing-water) ·
+[Example](../../NativeViewer/examples/flowing_water.xml) ·
+[Native check](../../NativeViewer/tests/flowing_water_smoke.py)
+
+The Scene Editor places springs under Water → Springs. XML scenes opt in
+with `flowingWater`. The viewer samples the loaded terrain, simulates on
+a worker, blends two water textures at four samples per playback second
+and draws after the optional sea. The playback clock drives the ripples,
+simulation and recording. A native dig updates the wet cells in place.
+Reloading XML restarts from the saved terrain.
+
+The solver, kernels, shore and foam rules and effect in `NativeViewer/flow`
+come from miningOverhaul `4d7898c`. The viewer uses 256 × 256 cells, a
+step of 0.05 seconds per metre of cell width, a separate terrain texel
+offset and the selected sea elevation. The effect ships inside the EXE
+and compiles in the private viewer cache. No component checkout is needed.
+Map change files, dams, locks, terrain material changes, grass masking
+and WorldLight glints on this surface remain outside this integration.
+Very shallow sea areas can expose ground between waves. Steep channels
+can turn almost entirely white with foam.
+
+RelWithDebInfo built. Five focused CTests and 137 Python Scene Editor
+tests passed. The gameDev standalone C3D run checked moving ripples,
+replay, a dry control, digging and reset, sea level and resize. In the
+512 m example the river reached 2,487 wet cells at 100 simulated seconds
+and 5,618 at 500. The recorded fill had 270 frames at 1280 × 720, 30 fps.
+The installed EXE matched the tested build and rendered the example at
+1600 × 900. The installed Building Editor border brush check passed.
+No game launch or in-game comparison.
+
 ## Workshop vehicle exhaust (24 December 2026)
 
 NativeViewer loads the particle folders declared by vehicles in the scene

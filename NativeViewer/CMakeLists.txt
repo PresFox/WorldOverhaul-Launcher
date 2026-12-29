@@ -89,7 +89,10 @@ add_executable(WorldOverhaulNativeViewer WIN32 main.cpp frame_stream.cpp footpat
 target_sources(WorldOverhaulNativeViewer PRIVATE ${ENHANCED_VISUALS_SOURCES} terrain_border.cpp road_comparison.cpp surface_sheet_capture.cpp surface_sheet_model.cpp surface_sheet_image.cpp surface_sheet_texture.cpp capture_png.cpp)
 target_sources(WorldOverhaulNativeViewer PRIVATE scene_file.cpp scene_heightmap.cpp scene_building.cpp scene_crossing.cpp
   scene_crossing_surface.cpp scene_routes.cpp mixed_scene.cpp scene_vegetation.cpp scene_audio.cpp traffic_flow.cpp scene_citizen.cpp)
-target_sources(WorldOverhaulNativeViewer PRIVATE scene_recording.cpp recording_sink.cpp)
+set(FLOW_SOURCES flow_simulation.cpp flow/flow.cpp flow/flow_kernel_avx2.cpp flow/flow_kernel_sse2.cpp flow/water_points.cpp)
+set_source_files_properties(flow/flow_kernel_avx2.cpp PROPERTIES COMPILE_OPTIONS /arch:AVX2)
+target_sources(WorldOverhaulNativeViewer PRIVATE scene_recording.cpp recording_sink.cpp
+  flowing_water.cpp flowing_water.rc ${FLOW_SOURCES})
 target_link_libraries(WorldOverhaulNativeViewer PRIVATE xmllite mfuuid comdlg32)
 target_sources(WorldOverhaulNativeViewer PRIVATE preview_effects.cpp native_preview_animation.cpp
   native_preview_particles.cpp preview_particle_library.cpp native_preview_audio.cpp preview_sound_profile.cpp
@@ -101,7 +104,7 @@ target_sources(WorldOverhaulNativeViewer PRIVATE core_effects.cpp
   world_light_layout.cpp world_light_source.cpp world_light_depth.cpp world_light_trees.cpp
   world_light_height.cpp world_light_renderer.cpp fixture_scene.cpp fixture_transform.cpp
   fixture_catalogue.cpp fixture_definition.cpp lamp_details.cpp scene_lights.cpp scene_plazas.cpp)
-target_include_directories(WorldOverhaulNativeViewer PRIVATE ${TREE_CATALOGUE_ROOT} ../InjectorUpdater/src ${ROAD_PREVIEW_ROOT})
+target_include_directories(WorldOverhaulNativeViewer PRIVATE . ${TREE_CATALOGUE_ROOT} ../InjectorUpdater/src ${ROAD_PREVIEW_ROOT})
 set_target_properties(WorldOverhaulNativeViewer PROPERTIES
   OUTPUT_NAME "WorldOverhaul.NativeViewer"
   CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES
@@ -113,6 +116,13 @@ target_link_libraries(WorldOverhaulNativeViewer PRIVATE user32 shell32 ole32 gdi
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(native_viewer_flow_tests tests/flow_simulation_test.cpp ${FLOW_SOURCES})
+  target_include_directories(native_viewer_flow_tests PRIVATE .)
+  target_compile_features(native_viewer_flow_tests PRIVATE cxx_std_20)
+  target_compile_definitions(native_viewer_flow_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(native_viewer_flow_tests PRIVATE /UNDEBUG /utf-8)
+  set_target_properties(native_viewer_flow_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  add_test(NAME native_viewer_flow COMMAND native_viewer_flow_tests)
   foreach(part IN ITEMS scene_file scene_heightmap scene_audio scene_building scene_crossing scene_crossing_surface scene_routes scene_vegetation traffic_flow)
     set(target native_viewer_${part}_tests)
     add_executable(${target} tests/${part}_test.cpp ${part}.cpp)

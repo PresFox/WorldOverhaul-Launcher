@@ -1,5 +1,6 @@
 #pragma once
 #include "fixture_definition.h"
+#include "flow_settings.h"
 #include "terrain_scene.h"
 #include "scene_citizen.h"
 #include "scene_camera.h"
@@ -101,6 +102,7 @@ struct SceneFile {
     std::filesystem::path heightmap;
     float min_height{},max_height{100}; // Metres relative to the flat scene's ground.
     std::optional<float> water_level;
+    std::optional<FlowSettings> flowing_water;
     SceneSeason season{SceneSeason::Grow};
     std::vector<SceneSegment> segments;
     std::vector<SceneBuilding> buildings;

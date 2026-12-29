@@ -69,6 +69,52 @@ class SceneDocumentTests(unittest.TestCase):
         self.assertEqual(doc.world.get("waterLevel"), "0")
         self.assertEqual(doc.heights[0, 2], .5)
 
+    def test_springs_roundtrip_separately_from_sea_and_undo_last_removal(self):
+        source = self.root / "springs.xml"
+        source.write_text('<scene><world size="100" waterLevel="-2"/>'
+                          '<flowingWater><!-- source --><spring x="2" z="-10" flow="4e1"/></flowingWater>'
+                          '</scene>', encoding="utf-8")
+        doc = SceneDocument(self.game)
+        doc.load(source)
+        self.assertFalse(doc.set_spring(None, 40, 0, 1, 0, index=0))
+        self.assertFalse(doc.dirty)
+        doc.set_spring((40, -1), 15, 10, 4, 600)
+        doc.set_spring(None, 12, 3, 5, 600, index=0)
+        for action, path in ((doc.export, self.root / "preview.xml"), (doc.save, source)):
+            action(path)
+            self.assertIn("<!-- source -->", path.read_text(encoding="utf-8"))
+            loaded = SceneDocument(self.game)
+            loaded.load(path)
+            self.assertEqual(loaded.root.find("flowingWater").attrib, {"speed": "5", "warmup": "600"})
+            self.assertEqual([s.attrib for s in loaded.springs()],
+                             [dict(x="2", z="-10", flow="12", radius="3"), dict(x="40", z="-1", flow="15", radius="10")])
+        doc.remove_many(doc.springs(), checkpoint=True)
+        self.assertIsNone(doc.root.find("flowingWater"))
+        self.assertEqual(doc.world.get("waterLevel"), "-2")
+        self.assertTrue(doc.undo())
+        self.assertEqual(len(doc.springs()), 2)
+        self.assertTrue(doc.redo())
+        self.assertIsNone(doc.root.find("flowingWater"))
+
+    def test_invalid_springs_do_not_replace_scene_or_change_history(self):
+        doc = SceneDocument(self.game, 100)
+        source = self.root / "invalid.xml"
+        valid = '<spring x="0" z="0" flow="20"/>'
+        for attrs, child in (('speed="inf"', valid), ('speed="0"', valid), ('warmup="3601"', valid),
+                             ('', ''), ('', valid*129), ('', '<spring z="0" flow="3"/>'),
+                             ('', '<spring x="-45" z="0" flow="1" radius="6"/>'),
+                             ('', '<spring x="0" z="0" flow="nan"/>'), ('', '<spring x="0" z="0" flow="0"/>')):
+            source.write_text(f'<scene><world size="100"/><flowingWater {attrs}>{child}</flowingWater></scene>',
+                              encoding="utf-8")
+            with self.assertRaises(ValueError):
+                doc.load(source)
+        with self.assertRaises(ValueError):
+            doc.set_spring((48, 0), 10, 3, 1, 0)
+        self.assertIsNone(doc.path)
+        self.assertFalse(doc.undo_available)
+        self.assertFalse(doc.dirty)
+        self.assertIsNone(doc.root.find("flowingWater"))
+
     def test_level_uses_interpolated_centre_and_only_sweeps_inside_the_radius(self):
         doc = SceneDocument(self.game, 512)
         rr, cc = np.ogrid[:513, :513]

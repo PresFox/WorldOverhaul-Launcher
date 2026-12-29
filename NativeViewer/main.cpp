@@ -999,6 +999,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         bool xml_lights_loaded=false;
         const auto leave_xml_scene=[&](){
             active_scene.reset();scene_grass={};scene.clear_citizens();scene.set_scene_camera(nullptr);
+            scene.clear_flowing_water();
             if(xml_lights_loaded){
                 scene.replace_world_lights(startup_lights);
                 xml_lights_loaded=false;
@@ -1714,14 +1715,20 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             const auto previous_map=scene.scene_heightmap();
             native_viewer::MixedScene mixed;
             std::function<void()> publish_lights;
+            std::function<void()> publish_water;
             const auto prior=scene.terrain_preset();
             const auto extent=scene.terrain_extent();
             const auto water=scene.water();
             const auto bridge_site=scene.rail_bridge_terrain();
             const auto runtime=content_root.empty()?root/"WorldOverhaul":content_root;
-            switch_terrain(native_viewer::TerrainPreset::Scene,file.size,heightmap);
+            // Brush edits belong to the previous in-memory scene. Only release them
+            // once the new scene and all its assets have loaded successfully.
+            native_viewer::BuildingTerrainEdits prior_edits;
+            scene.swap_scene_edits(prior_edits);
             try {
+                switch_terrain(native_viewer::TerrainPreset::Scene,file.size,heightmap);
                 if(file.water_level)scene.set_water({true,native_viewer::preview_ground_elevation+*file.water_level});
+                publish_water=scene.prepare_flowing_water(file.flowing_water);
                 mixed=native_viewer::prepare_mixed_scene(std::move(file),root,content_root,scene);
                 // Do this after selecting the new heightmap, but before replacing
                 // the old scene. A missing lamp model must not wipe a good take.
@@ -1731,6 +1738,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 scene.set_citizens(mixed.file.citizens,root/"media_soviet",runtime,mixed.file.season);
                 load_road({},L"default",mixed.file.size,preserve,{},false,false,"auto",false,6.f,{}, {},nullptr,false,&mixed);
             }catch(...){
+                scene.swap_scene_edits(prior_edits);
                 switch_terrain(prior,extent,previous_map);
                 scene.set_rail_bridge_terrain(bridge_site);
                 scene.set_water(water);
@@ -1743,9 +1751,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             if(forest)forest->set_season(selected_season);
             scene.set_time_of_day(mixed.file.hour);
             scene.playback().configure(stdio_mode?scene.playback().state().fps:120);
-            if(!stdio_mode)scene.playback().play(true);
+            // Fixed-frame CLI captures must wait for the spring warmup as well.
+            if(!stdio_mode)scene.playback().play(!(frame_limit&&mixed.file.flowing_water));
             scene_grass=std::move(mixed.grass);
             active_scene=std::move(mixed.file);
+            publish_water();
             if(publish_lights)publish_lights();
             xml_lights_loaded=!active_scene->lights.empty()&&!startup_lights.replace_authored;
             scene.fixture_hosts_changed();
@@ -2123,6 +2133,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                 else if(command=="setPlaybackClock"||command=="play"||command=="pause"||
                         command=="seek"||command=="step"||command=="resetPlaybackClock"){
                     auto& clock=scene.playback();
+                    const auto previous=clock;
                     if(command=="setPlaybackClock")
                         clock.configure(request.at("fps").as_int64(),request.find("frame")?request.at("frame").as_int64():0);
                     else if(command=="play")clock.play(!request.find("realtime")||request.at("realtime").as_bool());
@@ -2130,6 +2141,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     else if(command=="seek")clock.seek(request.at("frame").as_int64());
                     else if(command=="step")clock.step(request.find("frames")?request.at("frames").as_int64():1);
                     else {clock.reset();scene.clear_vehicle_motion();scene.effects().clear();scene.clear_running_gear();}
+                    if(command=="seek"||command=="setPlaybackClock"||command=="step"){
+                        try{scene.validate_flowing_water_seek(clock.state());}
+                        catch(...){clock=previous;throw;}
+                    }
                     if(!clock.state().playing||!clock.state().realtime)scene.effects().pause();
                     scene.sync_vehicle_motion();
                     response.set("playback",playback_state(clock.state()));
@@ -2266,6 +2281,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     response.set("effects",scene.effects().status(scene.playback().state()));
                     response.set("runningGear",scene.running_gear_status());
                     response.set("worldLights",scene.world_light_status());
+                    response.set("flowingWater",scene.flowing_water_status());
                     response.set("roadSurfacePreview",surface_preview_active()?surface_preview_layout:Json::Null());
                     response.set("roadSceneRevision",Json::Integer(road_scene_revision));
                     response.set("inputSuspended",Json::Bool(input_suspended));
@@ -2806,8 +2822,15 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
                     response.set("changed",Json::Bool(scene.reset_terrain_edits()));
                 }
                 else if(command=="setWater"){
-                    auto water=scene.water();if(auto v=request.find("enabled"))water.enabled=v->as_bool();
-                    if(request.find("level"))water.level=number(request,"level");scene.set_water(water);
+                    const auto prior=scene.water();
+                    auto water=prior;if(auto v=request.find("enabled"))water.enabled=v->as_bool();
+                    if(request.find("level"))water.level=number(request,"level");
+                    scene.set_water(water);
+                    if(active_scene&&active_scene->flowing_water&&scene.terrain_preset()==native_viewer::TerrainPreset::Scene&&
+                       (water.enabled!=prior.enabled||water.level!=prior.level)){
+                        try{scene.prepare_flowing_water(active_scene->flowing_water)();}
+                        catch(...){scene.set_water(prior);throw;}
+                    }
                 }
                 else if(command=="setUnderground")scene.set_underground(request.at("enabled").as_bool());
                 else if(command=="setDaylight")scene.set_daylight(number(request,"value"));
@@ -3022,6 +3045,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
             for(auto name:{"setSceneCamera","startSceneAudio","finishSceneAudio","startRecording","stopRecording","setAudioZoom"})capabilities.push(Json::String(name));
             capabilities.push(Json::String("setFrameStream"));
             capabilities.push(Json::String("digTerrain"));
+            capabilities.push(Json::String("flowingWater"));
             capabilities.push(Json::String("pickBuildingTerrain"));
             capabilities.push(Json::String("getBuildingSite"));
             capabilities.push(Json::String("getTerrainHeight"));

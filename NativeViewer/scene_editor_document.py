@@ -65,7 +65,7 @@ def _local_resource(value: str) -> bool:
     return first not in {"worldoverhaul", "media_soviet"}
 
 
-def _train_number(element: ET.Element, key: str, low: int, high: int, default=0) -> float:
+def _ranged_number(element: ET.Element, key: str, low: float, high: float, default=0) -> float:
     if key not in element.attrib:
         return default
     text = element.get(key)
@@ -78,6 +78,27 @@ def _train_number(element: ET.Element, key: str, low: int, high: int, default=0)
     return value
 
 
+def _validate_flowing_water(section: ET.Element, size: float) -> None:
+    if set(section.attrib) - {"speed", "warmup"}:
+        raise ValueError("Only speed and warmup are allowed on flowingWater.")
+    _ranged_number(section, "speed", .1, 60, 1)
+    _ranged_number(section, "warmup", 0, 3600)
+    if not 1 <= len(section.findall("spring")) <= 128:
+        raise ValueError("Flowing water needs between 1 and 128 springs.")
+    for source in section:
+        if source.tag is ET.Comment:
+            continue
+        if (source.tag != "spring" or any(child.tag is not ET.Comment for child in source)
+                or not {"x", "z", "flow"} <= set(source.attrib) <= {"x", "z", "flow", "radius"}):
+            raise ValueError("Each spring needs x, z, flow and an optional radius.")
+        if _ranged_number(source, "flow", 0, 100000) <= 0:
+            raise ValueError("Spring flow must be greater than zero.")
+        radius = _ranged_number(source, "radius", 0, size / 2)
+        for axis in ("x", "z"):
+            if abs(_ranged_number(source, axis, -size / 2, size / 2)) + radius > size / 2:
+                raise ValueError("The entire spring must fit inside the map.")
+
+
 def _validate_train_car(car: ET.Element, inherited_cargo: str | None = None) -> None:
     script = car.get("script", "")
     path = PureWindowsPath(script)
@@ -87,7 +108,7 @@ def _validate_train_car(car: ET.Element, inherited_cargo: str | None = None) -> 
     cargo = car.get("cargo")
     if cargo is not None and not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", cargo):
         raise ValueError(f"Invalid {car.tag} cargo resource name.")
-    if _train_number(car, "fill", 0, 1) > 0 and not (cargo or inherited_cargo):
+    if _ranged_number(car, "fill", 0, 1) > 0 and not (cargo or inherited_cargo):
         raise ValueError(f"Choose cargo for a nonzero {car.tag} fill.")
 
 
@@ -101,7 +122,7 @@ def _validate_train(train: ET.Element, railways: set[str]) -> None:
     _validate_train_car(train)
     for key, low, high in (("speedKmh", 1, 600), ("offset", 0, 50000), ("gap", 0, 25),
                            ("acceleration", 0, 1000), ("braking", 0, 1000), ("volume", 0, 1)):
-        _train_number(train, key, low, high)
+        _ranged_number(train, key, low, high)
     total = 0
     for wagon in train:
         if wagon.tag is ET.Comment:
@@ -109,7 +130,7 @@ def _validate_train(train: ET.Element, railways: set[str]) -> None:
         if wagon.tag != "wagon":
             raise ValueError("A train may only contain wagons.")
         _validate_train_car(wagon, train.get("cargo"))
-        count = _train_number(wagon, "count", 1, 31, 1)
+        count = _ranged_number(wagon, "count", 1, 31, 1)
         if count != int(count):
             raise ValueError("Wagon count must be a whole number.")
         total += int(count)
@@ -216,6 +237,11 @@ class SceneDocument:
             raise ValueError("World size must be between 64 and 4000 metres") from error
         validate_lights(root, self.game, size, root.findall("lights/light"))
         validate_plazas(root, size, root.findall("plazas/plaza"))
+        water = root.findall("flowingWater")
+        if len(water) > 1:
+            raise ValueError("Only one flowingWater section is allowed.")
+        if water:
+            _validate_flowing_water(water[0], size)
         if len(root.findall("citizens/citizen")) > 1024:
             raise ValueError("A scene supports up to 1,024 citizens.")
         minimum = self._xml_number(world, "minHeight", 0.0)
@@ -361,6 +387,34 @@ class SceneDocument:
             if low_land is not None and low_land.any():
                 self.heights[low_land] = level + .5
                 self.max_height = max(self.max_height, level + .5)
+        self._edited()
+        return True
+
+    def springs(self) -> list[ET.Element]:
+        return self.root.findall("flowingWater/spring")
+
+    def set_spring(self, point, flow, radius, speed, warmup, *, index=None) -> bool:
+        """Add a spring or edit one in place, including the shared playback settings."""
+        original = self.root.find("flowingWater")
+        draft = copy.deepcopy(original) if original is not None else ET.Element("flowingWater")
+        if index is None:
+            spring = ET.SubElement(draft, "spring", x=self._fmt(point[0]), z=self._fmt(point[1]))
+        else:
+            spring = draft.findall("spring")[index]
+        for item, name, value, default in ((spring, "flow", flow, None), (spring, "radius", radius, 0),
+                                            (draft, "speed", speed, 1), (draft, "warmup", warmup, 0)):
+            number = _number(value, name)
+            current = item.get(name, default)
+            if current is None or float(current) != number:
+                item.set(name, self._fmt(number))
+        _validate_flowing_water(draft, self.size)
+        if original is not None and ET.tostring(draft) == ET.tostring(original):
+            return False
+        self.checkpoint()
+        if original is None:
+            self.root.append(draft)
+        else:
+            self.root[list(self.root).index(original)] = draft
         self._edited()
         return True
 
@@ -1119,6 +1173,8 @@ class SceneDocument:
         # A broad brush can erase thousands of siblings in one stroke.
         for parent in set(parents.values()):
             parent[:] = [child for child in parent if child not in targets]
+            if parent.tag == "flowingWater" and parent.find("spring") is None:
+                self.root.remove(parent)
         self._edited()
 
     def segments(self):

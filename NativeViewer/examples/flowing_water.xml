@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scene version="1">
+  <world size="512" heightmap="flowing_water.png" minHeight="0" maxHeight="64"
+         season="grow" timeOfDay="15:20"/>
+  <!-- The spring feeds the head of the valley at +Z. Set warmup to 0 and
+       speed to 50 to watch the dry channel fill towards the -Z edge. -->
+  <flowingWater speed="1" warmup="500">
+    <spring x="-30" z="210" flow="138" radius="12"/>
+  </flowingWater>
+  <vegetation>
+    <grove id="ridge" type="pine1" x="-142" z="99" radius="97" count="308" seed="41"/>
+    <grove id="spur" type="pine3" x="-90" z="33" radius="62" count="107" seed="59"/>
+    <grove id="headland" type="pine2" x="143" z="151" radius="98" count="264" seed="26"/>
+    <grove id="east" type="pine4" x="117" z="27" radius="48" count="86" seed="53"/>
+    <grove id="source" type="strom" x="32" z="183" radius="32" count="32" seed="58"/>
+    <grove id="north" type="pine2" x="-89" z="199" radius="32" count="42" seed="97"/>
+    <grove id="west" type="strom" x="-115" z="-56" radius="56" count="76" seed="93"/>
+    <grove id="bend" type="strom" x="-12" z="38" radius="21" count="12" seed="23"/>
+    <grove id="point" type="kriak" x="1" z="30" radius="11" count="8" seed="84"/>
+    <grove id="knoll" type="pine3" x="72" z="-70" radius="42" count="47" seed="62"/>
+    <grove id="bank" type="kriak2" x="12" z="-66" radius="12" count="11" seed="64"/>
+    <grove id="meadow" type="strom" x="34" z="-113" radius="33" count="14" seed="33"/>
+    <grove id="grove" type="pine4" x="-104" z="-156" radius="40" count="38" seed="83"/>
+    <tree id="poplar" type="topol" x="58" z="-15"/>
+    <tree id="sapling" type="strom" x="47" z="-22"/>
+    <tree id="left_bank" type="strom" x="-61" z="-55"/>
+    <grass id="shore" x="18" z="-79" radius="21" density="0.8" seed="27"/>
+  </vegetation>
+  <cameras start="valley">
+    <camera id="valley">
+      <key time="0" x="-42" y="86" z="-149" lookX="-2" lookY="16" lookZ="-26" fov="36"/>
+    </camera>
+    <camera id="rapids">
+      <key time="0" x="-37" y="27" z="-78" lookX="-8" lookY="16" lookZ="-36" fov="29"/>
+    </camera>
+    <camera id="overhead">
+      <key time="0" x="0" y="575" z="-1" lookX="0" lookY="16" lookZ="0" fov="52"/>
+    </camera>
+  </cameras>
+</scene>

@@ -227,6 +227,8 @@ class Editor:
         self.tree_density = tk.IntVar(value=200)
         self.tree_brush = self.row_ground = None
         self.erase_mode = "Single item"
+        self.spring_mode = False
+        self.spring_index = None
         self.tree_map = None
         self.erase_count = 0
         self.row_offset = 0.
@@ -448,7 +450,8 @@ class Editor:
             if tool == "railway":
                 self.build_beam_panel()
             self.choose_asset(self.asset_index[tool])
-        if tool in ("camera", "light", "plaza") or previous in ("railway", "camera", "light", "plaza") and tool != "railway":
+        overlays = ("camera", "light", "plaza", "water")
+        if tool in overlays or (tool != "railway" and (previous == "railway" or previous in overlays)):
             self.draw()
 
     def select_erase_mode(self, mode):
@@ -571,7 +574,25 @@ class Editor:
         window.grab_set()
         window.focus_set()
 
+    def select_water_mode(self, springs):
+        self.spring_mode = springs
+        self.select("water")
+
     def water_options(self):
+        modes = tk.Frame(self.options, bg=PAPER)
+        modes.pack(fill="x", pady=(0, 5))
+        for springs, text in ((False, "Sea level"), (True, "Springs")):
+            active = self.spring_mode == springs
+            mode = button(modes, text, lambda s=springs: self.select_water_mode(s),
+                          TOOLS["water"][1] if active else "#e4ece8", "white" if active else INK)
+            mode.config(pady=3)
+            mode.pack(side="left", fill="x", expand=True, padx=1)
+            if springs:
+                self.spring_tab = mode
+                self.spring_tab.config(text=f"Springs ({len(self.doc.springs())})")
+        if self.spring_mode:
+            self.spring_options()
+            return
         level = self.doc.world.get("waterLevel")
         status = "Off" if level is None else f"{level} m"
         label(self.options, f"Current water level   ·   {status}", bold=True).pack(fill="x")
@@ -589,7 +610,7 @@ class Editor:
         row = tk.Frame(self.options, bg=PAPER)
         row.pack(fill="x", pady=6)
         button(row, "Apply level", self.apply_water, TOOLS["water"][1], "white").pack(side="left", expand=True, fill="x")
-        button(row, "Remove water", lambda: self.apply_water(remove=True),
+        button(row, "Remove level", lambda: self.apply_water(remove=True),
                state="disabled" if level is None else "normal").pack(side="right", padx=(6, 0))
 
     def apply_water(self, remove=False):
@@ -602,6 +623,71 @@ class Editor:
         self.terrain = None
         self.select("water")
         self.message.config(text="Water updated. Ctrl+Z to undo." if changed else "Water level unchanged.")
+
+    def spring_options(self):
+        self.hint.config(text="Click the map to add a spring or a blue dot to edit it. F5 previews the flow.")
+        section = self.doc.root.find("flowingWater")
+        settings = section.attrib if section is not None else {}
+        self.spring_fields = {}
+        for key, title, initial, low, high, step in (
+                ("flow", "Flow (m³/s)", "20", .01, 100000, 1),
+                ("radius", "Radius (m)", "3", 0, self.doc.size / 2, .5),
+                ("speed", "All springs · speed (×)", settings.get("speed", "1"), .1, 60, .1),
+                ("warmup", "All springs · warmup (s)", settings.get("warmup", "0"), 0, 3600, 10)):
+            row = tk.Frame(self.options, bg=PAPER)
+            row.pack(fill="x", pady=1)
+            label(row, title).pack(side="left")
+            var = self.spring_fields[key] = tk.StringVar(value=initial)
+            box = ttk.Spinbox(row, textvariable=var, from_=low, to=high, increment=step, width=10, font=(FONT, 10))
+            box.pack(side="right")
+            box.bind("<Return>", lambda _: self.spring_apply.invoke())
+        row = tk.Frame(self.options, bg=PAPER)
+        row.pack(fill="x", pady=(5, 0))
+        self.spring_apply = button(row, "Apply changes", self.set_spring, TOOLS["water"][1], "white", state="disabled")
+        self.spring_apply.pack(side="left", fill="x", expand=True)
+        self.spring_remove = button(row, "Remove", self.remove_spring, state="disabled")
+        self.spring_remove.pack(side="right", padx=(6, 0))
+
+    def draw_springs(self):
+        editing = self.tool == "water" and self.spring_mode
+        for index, spring in enumerate(self.doc.springs()):
+            u, v = self.view.screen(float(spring.get("x")), float(spring.get("z")))
+            radius = float(spring.get("radius", 0)) * self.view.scale
+            if editing and radius > 7:
+                self.canvas.create_oval(u-radius, v-radius, u+radius, v+radius, outline="#144c6b", dash=(4, 3))
+            selected = editing and index == self.spring_index
+            marker = self.canvas.create_oval(u-6, v-6, u+6, v+6, fill="#08739e",
+                                             outline="#ffdc72" if selected else "white", width=3 if selected else 2)
+            self.items[marker] = spring
+            if editing:
+                self.canvas.create_text(u, v-9, text=f"{spring.get('flow')} m³/s", anchor="s",
+                                        fill="#0c3649", font=(FONT, 9, "bold"))
+
+    def select_spring(self, spring):
+        self.spring_index = self.doc.springs().index(spring)
+        for key in ("flow", "radius"):
+            self.spring_fields[key].set(spring.get(key, "0"))
+        self.spring_apply.config(state="normal")
+        self.spring_remove.config(state="normal")
+        self.draw()
+        self.message.config(text="Edit this spring and apply changes. Click elsewhere to add another.")
+
+    def set_spring(self, point=None):
+        index = self.spring_index if point is None else None
+        try:
+            fields = {k: var.get().strip().replace(",", ".") for k, var in self.spring_fields.items()}
+            if self.doc.set_spring(point, index=index, **fields):
+                springs = self.doc.springs()
+                self.spring_tab.config(text=f"Springs ({len(springs)})")
+                self.select_spring(springs[index if index is not None else -1])
+                self.message.config(text="Spring updated. F5 restarts the water preview.")
+        except ValueError as exc:
+            self.message.config(text=str(exc))
+
+    def remove_spring(self):
+        self.doc.remove(self.doc.springs()[self.spring_index], checkpoint=True)
+        self.select("water")
+        self.message.config(text="Spring removed. Ctrl+Z to undo.")
 
     def upgrade_options(self):
         row = tk.Frame(self.options, bg=PAPER)
@@ -1039,6 +1125,7 @@ class Editor:
         self.refresh_tree_layer()
         self.draw_context()
         self.light_tool.draw()
+        self.draw_springs()
         if opening := opening_view(self.doc):
             draw_camera(c, view, *opening[:2], selected=self.tool == "camera")
         # Scale bar stays readable at any zoom.
@@ -1259,6 +1346,19 @@ class Editor:
                 self.position.config(text=f"{target.building}    {detail}")
                 return
         if self.tool == "water":
+            if self.spring_mode:
+                target = self.hit(event)
+                if target is not None and target.tag == "spring":
+                    c.configure(cursor="hand2")
+                else:
+                    try:
+                        radius = float(self.spring_fields["radius"].get().replace(",", "."))
+                    except ValueError:
+                        return
+                    if 0 <= radius <= self.doc.size / 2:
+                        r = max(6, radius * view.scale)
+                        color = "#146b91" if max(abs(x), abs(z)) + radius <= self.doc.size/2 else "#ac4942"
+                        c.create_oval(u-r, v-r, u+r, v+r, outline=color, width=2, tags="cursor")
             return
         r = 6
         if self.tool == "camera" and self.anchor:
@@ -1329,6 +1429,10 @@ class Editor:
                       width=1, tags="cursor")
 
     def cancel(self, event=None):
+        if self.spring_index is not None:
+            self.spring_index = None
+            self.spring_apply.config(state="disabled")
+            self.spring_remove.config(state="disabled")
         self.light_tool.cancel()
         self.plaza_tool.cancel()
         if self.erase_count:
@@ -1416,8 +1520,6 @@ class Editor:
 
     def press(self, event):
         self.canvas.focus_set()
-        if self.tool == "water":
-            return
         if self.tool == "upgrade":
             self.apply_upgrade(event)
             return
@@ -1430,6 +1532,14 @@ class Editor:
         if not self.inside(point):
             return
         tool = self.tool
+        if tool == "water":
+            if self.spring_mode:
+                target = self.hit(event)
+                if target is not None and target.tag == "spring":
+                    self.select_spring(target)
+                else:
+                    self.set_spring(point)
+            return
         if tool == "light":
             self.light_tool.press(event, point)
             return
@@ -1693,9 +1803,10 @@ class Editor:
         list(doc.trees())
         for junction in doc.root.findall("infrastructure/junction"):
             junction_arms(junction)
-        examples = Path(__file__).resolve().with_name("tests")
-        if doc.path.parent == examples and doc.path.name in {
-                "valley_scene.xml", "night_plaza_scene.xml", "citizen_cast_scene.xml", "citizen_dance_scene.xml"}:
+        viewer = Path(__file__).resolve().parent
+        test_scenes = {"valley_scene.xml", "night_plaza_scene.xml", "citizen_cast_scene.xml", "citizen_dance_scene.xml"}
+        if (doc.path == viewer / "examples" / "flowing_water.xml"
+                or (doc.path.parent == viewer / "tests" and doc.path.name in test_scenes)):
             doc.example_path, doc.path = doc.path, None
         return doc
 
@@ -1710,6 +1821,9 @@ class Editor:
             if doc.example_path and doc.example_path.name == "night_plaza_scene.xml":
                 self.select("light")
                 self.message.config(text="Night plaza  ·  Click a light to edit it. F5 opens the 3D preview.")
+            if doc.example_path and doc.example_path.name == "flowing_water.xml":
+                self.select_water_mode(True)
+                self.message.config(text="Flowing water  ·  Click a spring to edit it. F5 opens the 3D preview.")
             if getattr(self, "suggestions", None):
                 self.message.config(text="Click T+ or X+ to join existing roads and set traffic lights.")
         except (OSError, ValueError) as error:

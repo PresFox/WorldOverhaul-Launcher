@@ -122,13 +122,15 @@ bool current_core_road(std::string_view staged, std::string_view installed) {
     return false;
 }
 
-bool compile_unlit_road(const fs::path& source, const fs::path& destination) {
-    const auto bytes = read_file(source);
+bool compile_effect(std::string_view bytes, const fs::path& destination) {
     if (bytes.empty()) return false;
     Microsoft::WRL::ComPtr<ID3DBlob> effect;
+    Microsoft::WRL::ComPtr<ID3DBlob> errors;
     if (FAILED(D3DCompile(bytes.data(), bytes.size(), nullptr, nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
-                          nullptr, "fx_5_0", 0, 0, effect.GetAddressOf(), nullptr)) || !effect)
+                          nullptr, "fx_5_0", 0, 0, effect.GetAddressOf(), &errors)) || !effect) {
+        if (errors) std::cerr << static_cast<const char*>(errors->GetBufferPointer()) << '\n';
         return false;
+    }
 
     auto binary = destination;
     binary += L"x";
@@ -145,6 +147,18 @@ bool compile_unlit_road(const fs::path& source, const fs::path& destination) {
 }
 
 } // namespace
+
+std::string stage_flow_effect(const fs::path& directory, std::string_view source) {
+    const auto file = directory / "flowing_water.ini";
+    auto name = c3d_name(fs::current_path() / "media_soviet/shaders_d3d11", file);
+    // The directory is private to this process. A resize or scene reload uses
+    // the same embedded source and can reuse the atomically published effect.
+    auto binary = file;
+    binary += L"x";
+    if (name.empty() || (!fs::is_regular_file(binary) && !compile_effect(source, file)))
+        throw std::runtime_error("Cannot prepare the miningOverhaul flowing water effect");
+    return name;
+}
 
 std::optional<unsigned> world_light_shader_contract(std::string_view text) {
     // Core guide 4.6. Only the road has WO_WORLD_LIGHT 1. The contract
@@ -239,7 +253,7 @@ std::string CoreEffects::fallback(std::string_view game_name) const {
     if (game_name != road_name) return std::string(game_name);
     if (!unlit_road_) {
         auto name = c3d_name(shader_directory_, private_road_);
-        if (!name.empty() && compile_unlit_road(installed_road_, private_road_)) unlit_road_ = std::move(name);
+        if (!name.empty() && compile_effect(read_file(installed_road_), private_road_)) unlit_road_ = std::move(name);
         else unlit_road_ = stock_road_name;
     }
     return *unlit_road_;

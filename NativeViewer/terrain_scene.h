@@ -3,6 +3,7 @@
 #include "preview_clock.h"
 #include "world_light_layout.h"
 #include "terrain_preset.h"
+#include "flow_settings.h"
 #include "fog_policy.h"
 #include <cstdint>
 #include <memory>
@@ -198,6 +199,11 @@ public:
     bool reset_terrain_edits();
     WaterState water() const noexcept;
     void set_water(const WaterState& state);
+    std::function<void()> prepare_flowing_water(const std::optional<FlowSettings>& settings);
+    void clear_flowing_water();
+    void swap_scene_edits(BuildingTerrainEdits& saved);
+    void validate_flowing_water_seek(const PreviewTime& time) const;
+    updater::Json flowing_water_status() const;
     void load_model(const std::string& model, const std::string& material,
                     ModelShaderProfile profile = ModelShaderProfile::Generic);
     // Single capture session. The caller owns the one-submaterial C3D material
