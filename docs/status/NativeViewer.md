@@ -13,15 +13,22 @@ and draws after the optional sea. The playback clock drives the ripples,
 simulation and recording. A native dig updates the wet cells in place.
 Reloading XML restarts from the saved terrain.
 
-The solver, kernels, shore and foam rules and effect in `NativeViewer/flow`
-come from miningOverhaul `4d7898c`. The viewer uses 256 × 256 cells, a
+The solver, kernels and shore rules in `NativeViewer/flow` come from
+miningOverhaul `4d7898c`. The effect follows `b25cf00`, including the
+lit patches of foam, rotated second sample and reduced moonlight tint.
+The viewer uses 256 × 256 cells, a
 step of 0.05 seconds per metre of cell width, a separate terrain texel
 offset and the selected sea elevation. The effect ships inside the EXE
 and compiles in the private viewer cache. No component checkout is needed.
 Map change files, dams, locks, terrain material changes, grass masking
 and WorldLight glints on this surface remain outside this integration.
-Very shallow sea areas can expose ground between waves. Steep channels
-can turn almost entirely white with foam.
+Very shallow sea areas can expose ground between waves.
+
+Matched 1280 × 720 captures of the steep and calm valleys checked the
+effect from above, from the bank and at night in the standalone viewer.
+In the steep valley view the number of pixels with all three RGB channels
+at least 250 fell from 124,330 to 8,513. Wet counts stayed at 5,160 and
+5,618 respectively. The river and sea still share the same water colour.
 
 RelWithDebInfo built. Five focused CTests and 137 Python Scene Editor
 tests passed. The gameDev standalone C3D run checked moving ripples,
