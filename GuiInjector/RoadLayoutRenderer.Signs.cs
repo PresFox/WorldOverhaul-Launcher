@@ -53,12 +53,13 @@ internal sealed partial class RoadLayoutRenderer
         return renderer.StructureIcon(draft,RoadLayoutDraft.StructureSigns(text,draft.Family));
     }
 
-    // Tunnels and ramps have authored artwork. Always start from the clean
-    // image, including after an import, so changing access removes old signs.
+    // A ramp's authored image is the complete icon. Preserve it byte for byte,
+    // including the original framing, when previewing or saving.
     private (byte[] Base,byte[] Icon) StructureIcon(DefinitionDraft draft,RoadIconSigns signs)
     {
-        string runtime=Directory.GetParent(draft.Root)!.Parent!.FullName;
         byte[] bare=draft.LoadBare();
+        if(draft.IsRoadRamp)return (bare,bare);
+        string runtime=Directory.GetParent(draft.Root)!.Parent!.FullName;
         if(draft.Family=="road_tunnels"&&draft.BareIcon==null&&
            !File.Exists(Configuration.Within(draft.AssetFolder,draft.BasicIconName))&&HasOldTunnelSign(bare)) {
             string clean=Path.Combine(Directory.GetParent(runtime)!.FullName,"media_soviet","editor","tool_road_tunel.png");

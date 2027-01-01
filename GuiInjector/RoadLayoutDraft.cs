@@ -296,12 +296,12 @@ internal sealed partial class RoadLayoutDraft
     // Include unknown extension lines between a phase header and its last
     // recognized member, but never swallow trailing identity/layout directives.
     private static readonly Regex PhaseBlock=ConstructionResourceEdits.Phases;
-    internal RoadIconSigns IconSigns=>Footpath?default:RoadIconSigns.Select(Lanes,Draft.Family,EffectivePedestrianCrossings);
+    internal RoadIconSigns IconSigns=>Footpath||Draft.IsRoadRamp?default:RoadIconSigns.Select(Lanes,Draft.Family,EffectivePedestrianCrossings);
 
-    // Ramps use the basic editor. Read their access rules without loading a
-    // bridge catalogue or treating the ramp as a resizable bridge.
+    // Of the structures with authored artwork, only tunnels take signs.
     internal static RoadIconSigns StructureSigns(string text,string family)
     {
+        if(family!="road_tunnels")return default;
         var lanes=LaneBlock.Matches(text).Select(m=>ReadAccess(m.Groups[1].Value,
             RoadText.Tokens(RepeatedBlock.Replace(m.Value,"")))).ToArray();
         return RoadIconSigns.Select(lanes,family,false);

@@ -9,10 +9,16 @@ or a pedestrian ban and stays empty for crossing-only access.
 
 The right slot shows wired, unwired or paired trams, a trolleybus bolt,
 or a combined sign when trams and trolleybuses share the route. Only
-tram-exclusive layouts get a red tram border. Bridges and ramps disallow
-crossings. Tunnels and ramps keep their clean artwork in `icon_basic.png`
-so a later save removes obsolete signs. The editor recognises the three
-shipped tunnel images with baked-in signs by their exact file hashes.
+tram-exclusive layouts get a red tram border. Bridges disallow crossings.
+Tunnels keep their clean artwork in `icon_basic.png` so a later save
+removes obsolete signs. The editor recognises the three shipped tunnel
+images with baked-in signs by their exact file hashes.
+
+Ground and elevated roads marked `$IS_RAMP` keep their authored icons
+without signs or a bridge stamp. The four elevated ramp icons in gameDev
+were restored from their original PNGs. The installed editor preview and
+export matched the original bytes for all six ramps, including both
+ground ramps. No other bridge file changed during the restoration.
 
 The published and installed gameDev launcher passed the offline sign,
 spacing and stamp checks. Preview and export bytes matched for 27 roads,

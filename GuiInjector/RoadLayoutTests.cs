@@ -412,6 +412,22 @@ internal static partial class RoadLayoutTests
         using var renderer=new RoadLayoutRenderer();
         Check(renderer.Icon(layout).SequenceEqual(artwork["icon.png"]),"bridge editor and exported icon disagree on stamp order");
         Console.WriteLine("PASS: bridge icon overlays remain visible above an opaque stamp in the editor and export.");
+        foreach(string family in new[]{"roads","road_bridges"}) {
+            var ramp=Draft(runtime,family,tram);
+            ramp.Text+="$IS_RAMP\n";
+            var rampLayout=new RoadLayoutDraft(ramp,layout.Catalogue);
+            byte[] original=ramp.LoadBare();
+            Check(rampLayout.IconSigns==default&&renderer.Icon(rampLayout).SequenceEqual(original),
+                family+" ramp preview changed the original icon");
+            File.WriteAllBytes(Path.Combine(ramp.AssetFolder,ramp.BasicIconName),original);
+            File.WriteAllBytes(Path.Combine(ramp.AssetFolder,"icon.png"),artwork["icon.png"]);
+            Check(RoadLayoutRenderer.RenderStructure(ramp,ramp.Text).Icon.SequenceEqual(original)&&
+                RoadLayoutRenderer.ExportTopPreviews(ramp,ramp.Text,true,stamp)["icon.png"].SequenceEqual(original),
+                family+" ramp export must restore the clean icon without a stamp or signs");
+            ramp.Text=ramp.Text.Replace("$IS_RAMP","# $IS_RAMP");
+            Check(!ramp.UsesRoadIconBase&&rampLayout.IconSigns!=default,"commented ramp flag suppressed ordinary signs");
+        }
+        Console.WriteLine("PASS: ground and elevated ramps preserve authored icons without overlays.");
     }
 
     private static void RunUnwiredTrams(string folder)

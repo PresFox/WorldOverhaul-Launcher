@@ -216,7 +216,8 @@ internal sealed class DefinitionDraft
     internal IEnumerable<string> OtherDefinitions()=>Directory.Exists(Path.GetDirectoryName(Source.Path))?Directory.EnumerateFiles(Path.GetDirectoryName(Source.Path)!,"*.ini")
         .Where(p=>!Path.GetFullPath(p).Equals(Path.GetFullPath(Source.Path),StringComparison.OrdinalIgnoreCase)&&InfrastructureDefinitions.Directives(File.ReadAllText(p)).Any(d=>d.Key=="$INTERNAL_NAME")):[];
     internal string BasicIconName=>"icon_basic.png";
-    internal bool UsesRoadIconBase=>Family=="road_tunnels"||Family=="road_bridges"&&Get("IS_RAMP")!=null;
+    internal bool IsRoadRamp=>(Family is "roads" or "road_bridges")&&Get("IS_RAMP")!=null;
+    internal bool UsesRoadIconBase=>Family=="road_tunnels"||IsRoadRamp;
     internal byte[] PrepareBareIcon() => DefinitionIcon.Prepare(LoadBare(),
         keepFrame: RailDefinitionKind.IsElevatedGuideway(Family,Get("RAIL_CLASS")));
     internal byte[] LoadBare() {
