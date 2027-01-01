@@ -4,11 +4,13 @@ public sealed partial class MainWindow
     private bool installationReady;
     private void UpdatePlay() { play.IsEnabled = installationReady && !busy && !monitoringGame; resync.IsEnabled = !busy && !monitoringGame; if(releaseBranchChoice != null)releaseBranchChoice.IsEnabled = !busy && !monitoringGame; }
     private void InvalidatePreparation() { installationReady = false; UpdatePlay(); }
-    private Task SyncWorkshopRules() => SelfTests.SuppressRemoteFeeds ? Task.CompletedTask : RunOperation(PrepareInstallation);
+    // Resync and Check and repair explicitly reapply the selected packages.
+    private Task SyncWorkshopRules() => SelfTests.SuppressRemoteFeeds ? Task.CompletedTask :
+        RunOperation(() => PrepareInstallation(overwriteCopyOnly:false,repair:true));
     private Task PrepareInstallation() => PrepareInstallation(overwriteCopyOnly: false);
-    private Task PrepareInstallation(bool overwriteCopyOnly, string? selectedBranch = null, bool refreshWorkshop = false) =>
-        WithPreparationInputLocked(() => log.RunAsync("preparation",() => PrepareInstallationCore(overwriteCopyOnly, selectedBranch, refreshWorkshop)));
-    private async Task PrepareInstallationCore(bool overwriteCopyOnly, string? selectedBranch, bool refreshWorkshop)
+    private Task PrepareInstallation(bool overwriteCopyOnly, string? selectedBranch = null, bool refreshWorkshop = false, bool repair = false) =>
+        WithPreparationInputLocked(() => log.RunAsync("preparation",() => PrepareInstallationCore(overwriteCopyOnly, selectedBranch, refreshWorkshop,repair)));
+    private async Task PrepareInstallationCore(bool overwriteCopyOnly, string? selectedBranch, bool refreshWorkshop, bool repair)
     {
         InvalidatePreparation();
         launcherPromptShown = false;
@@ -53,7 +55,7 @@ public sealed partial class MainWindow
             }
         }
         // Check the whole selected catalogue before initiating any Steam subscription.
-        if (branchFeed != null) BranchReleases.PreparationComponents(config.Settings,branchFeed);
+        var selected = branchFeed == null ? null : BranchReleases.PreparationComponents(config.Settings,branchFeed);
         // Verify/update the launcher before preparing component subscriptions or manifests.
         if (!SelfTests.SuppressRemoteFeeds && !config.Settings.IsDev && InjectorUpdate.Requirement(branchFeed) is { } launcherRequirement)
         {
@@ -71,10 +73,13 @@ public sealed partial class MainWindow
         if (branchFeed != null) log.Run("configuration.save-branch-rules",() => config.SaveBranchRules(branchFeed));
         string snapshot = config.SavedText;
         var settings = config.Settings;
+        var installed = settings.IsDev || selected == null ? null : await Task.Run(() =>
+            new ComponentInstallRecord(RuntimeRoot,selected,force:repair || overwriteCopyOnly),token);
         log.Write($"Preparation configuration: path={config.FilePath}; requiredItems={settings.RequiredWorkshopIds.Count}; subscriptionTimeoutSeconds={settings.SteamTimeoutSeconds}; downloadTimeoutSeconds={settings.SteamDownloadTimeoutSeconds}");
         SetStatus("Checking required subscriptions and downloads with Steam…");
         var result = await log.RunAsync("steam.prepare",() => SteamInventory.QueryIsolated(gameRoot,token,
-            settings.SteamTimeoutSeconds + settings.SteamDownloadTimeoutSeconds + 10,prepare: true,report: SetStatus));
+            settings.SteamTimeoutSeconds + settings.SteamDownloadTimeoutSeconds + 10,prepare: true,report: SetStatus,
+            currentComponents:installed?.Current));
         inventory = result; workshopRefreshed = true;
         await log.RunAsync("workshop.cache",() => Task.Run(() => WorkshopCatalogue.Cache(RuntimeRoot,result)));
         void CheckConfiguration()
@@ -85,15 +90,25 @@ public sealed partial class MainWindow
         CheckConfiguration();
         await Task.Run(() =>
         {
-            var packages = log.Run("packages.validate-manifests",() => RequiredPreparation.Packages(settings,result));
-            var installer = log.Run("packages.inspect-installation",() => ComponentInstaller.Inspect(RuntimeRoot,packages,settings.BranchDlls));
-            if (packages.Count > 0) GameLaunch.EnsureNotRunning(gameRoot);
-            if (overwriteCopyOnly && !settings.IsDev) SetStatus("Force refresh: restoring Workshop definitions, including locally edited copy-only files…");
-            log.Run("packages.apply-and-verify",() => installer.Apply(SetStatus,token,overwriteCopyOnly));
-            if (overwriteCopyOnly && !settings.IsDev) SetStatus("Manifest refresh completed and files verified. Checking installation readiness…");
+            var packages = log.Run("packages.validate-manifests",() => RequiredPreparation.Packages(settings,result,installed?.Current));
+            var installer = log.Run("packages.inspect-installation",() => installed != null
+                ? installed.Inspect(packages,settings.BranchDlls,token)
+                : packages.Count == 0 ? null : ComponentInstaller.Inspect(RuntimeRoot,packages,settings.BranchDlls));
+            log.Write($"Components: {installed?.Retained.Count() ?? 0} already installed, {installer?.PlannedComponents.Count ?? 0} to apply.");
+            if (installer != null)
+            {
+                GameLaunch.EnsureNotRunning(gameRoot);
+                if (overwriteCopyOnly) SetStatus("Force refresh: restoring Workshop definitions, including locally edited copy-only files…");
+                CheckConfiguration();
+                token.ThrowIfCancellationRequested();
+                installed?.BeforeChanges();
+                log.Run("packages.apply-and-verify",() => installer.Apply(SetStatus,token,overwriteCopyOnly));
+                if (overwriteCopyOnly) SetStatus("Manifest refresh completed and files verified. Checking installation readiness…");
+            }
             BranchReleases.VerifyInstalled(RuntimeRoot,settings);
             CheckConfiguration();
             token.ThrowIfCancellationRequested();
+            installed?.Complete(installer);
             log.Run("workshop.sync-policy",() => RequiredPreparation.SyncRequiredContent(RuntimeRoot,settings));
             GameLaunch.EnsureNotRunning(gameRoot);
             log.Run("loader.prepare-policy",() => RequiredRuntime.PreparePolicy(RuntimeRoot));
@@ -149,7 +164,7 @@ internal static class RequiredPreparation
         try { return File.Open(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None); }
         catch (IOException ex) { throw new IOException("Cannot acquire preparation lock. Another injector may be preparing this installation.",ex); }
     }
-    internal static List<ComponentPackage> Packages(InjectorSettings settings,SteamResult result)
+    internal static List<ComponentPackage> Packages(InjectorSettings settings,SteamResult result,IReadOnlySet<ulong>? currentComponents = null)
     {
         if (result.AppId != SteamInventory.AppId) throw new IOException("Unexpected Steam application.");
         var packages = new List<ComponentPackage>();
@@ -171,6 +186,7 @@ internal static class RequiredPreparation
             else
             {
                 if (!settings.ComponentVersions.TryGetValue(id,out var version)) throw new IOException($"Required component {id} has no expected version.");
+                if (currentComponents?.Contains(id) == true) continue;
                 var package=new ComponentPackage(item.Folder,ComponentManifest.Read(item.Folder,id,version));
                 BranchReleases.VerifyPackage(package,settings.BranchDlls);
                 packages.Add(package);

@@ -260,7 +260,8 @@ internal static class Program
                         return SteamInventory.EnsureRequired(root,prepare:true,launcherWorkshopId:id,refreshLauncher:args.Contains("--refresh-launcher"));
                     }
                     if (args.Contains("--steam-retire-branch")) return SteamInventory.EnsureRequired(root,retire:true);
-                    if (args.Contains("--steam-prepare")) return SteamInventory.EnsureRequired(root,prepare:true);
+                    if (args.Contains("--steam-prepare")) return SteamInventory.EnsureRequired(root,prepare:true,
+                        currentComponents:Argument(args,"--current-components")?.Split(',').Select(BranchReleases.Id).ToHashSet());
                     if (args.Contains("--steam-ensure-required")) return SteamInventory.EnsureRequired(root);
                     return SteamInventory.Query(root);
                 });

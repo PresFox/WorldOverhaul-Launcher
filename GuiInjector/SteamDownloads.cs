@@ -108,7 +108,8 @@ internal static partial class SteamInventory
         }
     }
 
-    private static void DownloadRequired(nint library,nint ugc,InjectorSettings settings,ulong injectorId,Action pump,Func<ulong,uint> state,Func<ulong,string> folder,Action<string> report,DownloadCall progress,bool refreshLauncher)
+    private static void DownloadRequired(nint library,nint ugc,InjectorSettings settings,ulong injectorId,Action pump,Func<ulong,uint> state,Func<ulong,string> folder,Action<string> report,DownloadCall progress,bool refreshLauncher,
+        IReadOnlySet<ulong>? currentComponents)
     {
         if (settings.RequiredWorkshopIds.Count == 0 && injectorId == 0) return;
         using var callback = new DownloadCallback(library);
@@ -119,7 +120,9 @@ internal static partial class SteamInventory
             pump(); uint flags = state(id);
             bool needsDownload = !Current(flags);
             SessionLog.Current?.Write($"Workshop {id}: initialState={DescribeState(flags)}; type={settings.RequiredWorkshopMods[id]}; expectedVersion={settings.ComponentVersions.GetValueOrDefault(id,"n/a")}; needsDownload={needsDownload}");
-            if (!needsDownload && settings.RequiredWorkshopMods[id] == RequiredWorkshopType.Component)
+            // Steam state still drives downloads even when the runtime already has this release.
+            if (!needsDownload && settings.RequiredWorkshopMods[id] == RequiredWorkshopType.Component &&
+                currentComponents?.Contains(id) != true)
             {
                 if (!settings.ComponentVersions.TryGetValue(id,out string? expected)) throw new IOException($"Component {id} has no expected version. Refresh Workshop rules or configure its version.");
                 try { string installed=folder(id); BranchReleases.VerifyPackage(new(installed,ComponentManifest.Read(installed,id,expected)),settings.BranchDlls); }

@@ -12,37 +12,51 @@ internal sealed class ComponentInstaller
     private readonly Dictionary<InstallFile,ComponentSettings> comparedDefaults = [];
     private readonly List<string> directories = [], removals = [], resets = [];
     private readonly HashSet<string> directoryRemovals = new(StringComparer.OrdinalIgnoreCase);
+    internal Dictionary<ulong,InstalledComponent> PlannedComponents { get; } = [];
     private ComponentInstaller(string root) { this.root = root; }
 
-    public static ComponentInstaller Inspect(string runtimeRoot,IEnumerable<ComponentPackage> packages,IEnumerable<BranchDll>? branchDlls = null)
+    public static ComponentInstaller Inspect(string runtimeRoot,IEnumerable<ComponentPackage> packages,IEnumerable<BranchDll>? branchDlls = null,
+        IEnumerable<InstalledComponent>? retained = null, bool inspectOnly = false)
     {
         var plan = new ComponentInstaller(Path.GetFullPath(runtimeRoot));
+        var kept = retained?.ToArray() ?? [];
+        var keptFiles = kept.SelectMany(c=>c.Files).ToArray();
+        var keptDirectories = kept.SelectMany(c=>c.Directories).ToArray();
+        var keptRemovals = kept.SelectMany(c=>c.Removals).ToArray();
         var destinations = new List<(ComponentPackage Owner, ManifestOperation Action)>();
+        var removalTargets = new List<(ComponentPackage Owner, ManifestOperation Action)>();
         foreach (var package in packages)
-        foreach (var op in package.Manifest.Operations)
+        {
+            var manifest = package.Manifest;
+            var component = new InstalledComponent(manifest.WorkshopId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                manifest.Version,[],[],[]);
+            if (!plan.PlannedComponents.TryAdd(manifest.WorkshopId,component))
+                throw new InvalidDataException("Duplicate component package: " + manifest.WorkshopId);
+            foreach (var op in manifest.Operations) InspectOperation(package,component,op);
+        }
+        void InspectOperation(ComponentPackage package,InstalledComponent component,ManifestOperation op)
         {
             // Older manifests could supply or retire the root registry as a single file.
             // The launcher now owns it. Their other operations still apply normally.
             if (op.Files == null && op.Operation is not ("create-dir" or "remove-dir" or "compare") &&
                 op.Destination.Equals(ExperimentalPackages.FileName,StringComparison.OrdinalIgnoreCase))
-                continue;
+                return;
             bool directory = op.Files != null || op.Operation == "create-dir";
-            foreach (var (owner,previous) in destinations)
+            bool removing = op.Operation is "remove" or "remove-dir";
+            if (keptRemovals.Any(p=>PackagePaths.Overlaps(p,op.Destination)) ||
+                (removing && keptFiles.Concat(keptDirectories).Any(p=>PackagePaths.Overlaps(p,op.Destination))))
+                throw new InvalidDataException("Conflicting installed component operation at " + op.Destination);
+            // Only removals claim a whole tree. Check writes against other writes
+            // after expanding their file lists, including across packages.
+            foreach (var (owner,previous) in removing ? destinations : removalTargets)
             {
                 if (!PackagePaths.Overlaps(previous.Destination,op.Destination)) continue;
                 bool same = previous.Destination.Equals(op.Destination,StringComparison.OrdinalIgnoreCase);
                 bool child = op.Destination.StartsWith(previous.Destination + "/",StringComparison.OrdinalIgnoreCase);
                 // Only an earlier operation in this package may prepare a replacement.
-                if (ReferenceEquals(owner,package) && op.Operation is not ("remove" or "remove-dir"))
+                if (!removing && ReferenceEquals(owner,package))
                 {
-                    if (previous.Operation == "create-dir" && (child || (same && op.Files != null))) continue;
-                    // A settings file can sit beside other files in a listed directory.
-                    // Expanded file destinations must still be disjoint, in either order.
-                    if ((op.Operation == "compare" || previous.Operation == "compare") &&
-                        ((same && op.Files != null && previous.Files != null) ||
-                         (child && previous.Files != null && op.Source != null) ||
-                         (!child && !same && op.Files != null && previous.Source != null))) continue;
-                    if (op.Operation == "compare" && previous.Operation is ("remove" or "remove-dir"))
+                    if (op.Operation == "compare")
                         throw new InvalidDataException("Cannot reset and compare the same settings: " + op.Destination);
                     if ((previous.Operation == "remove-dir" && (child || (same && directory))) ||
                         (previous.Operation == "remove" && same && op.Operation != "create-dir"))
@@ -55,34 +69,37 @@ internal sealed class ComponentInstaller
             }
             destinations.Add((package,op));
             string destination = plan.TargetPath(op.Destination,directory,planning:true);
-            if (op.Operation is "remove" or "remove-dir")
+            if (removing)
             {
+                component.Removals.Add(op.Destination);
+                removalTargets.Add((package,op));
                 if (op.Operation == "remove-dir") plan.directoryRemovals.Add(op.Destination);
                 plan.removals.Add(op.Destination);
-                plan.CheckRemoval(destination,op.Operation == "remove-dir");
-                continue;
+                if (!inspectOnly) plan.CheckRemoval(destination,op.Operation == "remove-dir");
+                return;
             }
             if (directory)
             {
                 if (!plan.IsResetFile(op.Destination) && File.Exists(destination)) throw new IOException("Expected a directory: " + destination);
                 plan.directories.Add(op.Destination);
-                if (op.Files == null) continue;
+                component.Directories.Add(op.Destination);
+                if (op.Files == null) return;
                 var sourceDirectory = PackagePaths.Resolve(package.Folder,op.Source!);
                 if (!Directory.Exists(sourceDirectory)) throw new IOException("Missing package directory: " + op.Source);
                 foreach (var file in op.Files)
-                    plan.AddFile(op.Operation,PackagePaths.Resolve(sourceDirectory,file.Path),op.Destination + "/" + file.Path,file.Sha256);
+                    plan.AddFile(component,op.Operation,PackagePaths.Resolve(sourceDirectory,file.Path),op.Destination + "/" + file.Path,file.Sha256);
             }
-            else plan.AddFile(op.Operation,PackagePaths.Resolve(package.Folder,op.Source!),op.Destination,op.Sha256!);
+            else plan.AddFile(component,op.Operation,PackagePaths.Resolve(package.Folder,op.Source!),op.Destination,op.Sha256!);
         }
         if(branchDlls != null) {
             var dllPaths=branchDlls.Select(d=>d.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             for(int i=0;i<plan.files.Count;i++)if(dllPaths.Contains(plan.files[i].Destination))plan.files[i]=plan.files[i] with { Operation="update" };
         }
         // A file cannot also be another file's parent, including inside one directory operation.
-        if (plan.files.Count > 10000) throw new InvalidDataException("Preparation exceeds 10,000 files.");
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (plan.files.Count + keptFiles.Length > 10000) throw new InvalidDataException("Preparation exceeds 10,000 files.");
+        var paths = new HashSet<string>(keptFiles,StringComparer.OrdinalIgnoreCase);
         foreach (var file in plan.files) if (!paths.Add(file.Destination)) throw new InvalidDataException("Duplicate manifest destination.");
-        foreach (var path in paths.Concat(plan.directories))
+        foreach (var path in paths.Concat(plan.directories).Concat(keptDirectories))
         {
             string parent = path;
             while (parent.LastIndexOf('/') is int slash && slash >= 0)
@@ -91,7 +108,7 @@ internal sealed class ComponentInstaller
                 if (paths.Contains(parent)) throw new InvalidDataException("A manifest file is another file's parent.");
             }
         }
-        if (plan.directories.Any(paths.Contains)) throw new InvalidDataException("A manifest file is also a directory.");
+        if (plan.directories.Concat(keptDirectories).Any(paths.Contains)) throw new InvalidDataException("A manifest file is also a directory.");
         return plan;
     }
     private string TargetPath(string relative,bool directory = false,bool planning = false)
@@ -111,7 +128,7 @@ internal sealed class ComponentInstaller
         }
         return target;
     }
-    private void AddFile(string operation,string source,string destination,string hash)
+    private void AddFile(InstalledComponent component,string operation,string source,string destination,string hash)
     {
         string target = TargetPath(destination,planning:true);
         if (operation == "compare" && (destination.EndsWith(".dll",StringComparison.OrdinalIgnoreCase) ||
@@ -120,6 +137,7 @@ internal sealed class ComponentInstaller
         if (!File.Exists(source)) throw new IOException("Missing package file: " + source);
         if (!IsResetFile(destination) && Directory.Exists(target)) throw new IOException("Expected a file: " + target);
         files.Add(new(operation,source,destination,hash));
+        component.Files.Add(destination);
     }
     private static string Hash(string path) { using var stream = File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read); return Convert.ToHexString(SHA256.HashData(stream)); }
     private static ComponentSettings VerifiedDefaults(InstallFile file, byte[] bytes)
@@ -235,11 +253,22 @@ internal sealed class ComponentInstaller
         finally { if (Directory.Exists(staging)) Directory.Delete(staging,true); }
     }
     private bool IsResetFile(string path) => resets.Any(r => path.Equals(r,StringComparison.OrdinalIgnoreCase)||path.StartsWith(r + "/",StringComparison.OrdinalIgnoreCase));
-    public void Verify(bool verifyCopyOnly = false)
+    internal bool MatchesInstallation(CancellationToken token)
+    {
+        try { Verify(adopting:true,token:token); return true; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException)
+        {
+            SessionLog.Current?.Write("Existing component needs installation: " + ex.Message);
+            return false;
+        }
+    }
+
+    public void Verify(bool verifyCopyOnly = false, bool adopting = false, CancellationToken token = default)
     {
         foreach (var directory in directories) if (!Directory.Exists(TargetPath(directory,true))) throw new IOException("Missing installed directory: " + directory);
         foreach (var file in files)
         {
+            token.ThrowIfCancellationRequested();
             string target = TargetPath(file.Destination);
             if (file.Operation == "compare")
             {
@@ -249,7 +278,9 @@ internal sealed class ComponentInstaller
                     throw new IOException("Installed settings do not match the supported keys: " + file.Destination);
                 continue;
             }
-            if (!File.Exists(target) || ((file.Operation == "update" || verifyCopyOnly || IsResetFile(file.Destination)) && Hash(target) != file.Sha256)) throw new IOException("Installed component file is not ready: " + file.Destination);
+            // A previously installed copy-only file can have legitimate player edits,
+            // including under a tree reset by the original installation.
+            if (!File.Exists(target) || ((file.Operation == "update" || verifyCopyOnly || (!adopting && IsResetFile(file.Destination))) && Hash(target) != file.Sha256)) throw new IOException("Installed component file is not ready: " + file.Destination);
         }
         foreach (var removal in removals)
         {

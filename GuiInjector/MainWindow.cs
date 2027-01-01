@@ -134,7 +134,7 @@ public sealed partial class MainWindow : Window
             // remains available when the user chooses to prepare the installation.
             if(launcherOnly){SetStatus("Launcher-only mode. Editors are available; use Resync to prepare the game.");return;}
             if (!SelfTests.SuppressRemoteFeeds) await PromptForBugReportUsernameAsync();
-            await SyncWorkshopRules();
+            if (!SelfTests.SuppressRemoteFeeds) await RunOperation(PrepareInstallation);
             // Startup only: failed preparation, declined updates and later Resync
             // never trigger an unexpected automatic launch.
             if (!SelfTests.SuppressRemoteFeeds && injectorConfig.Settings.AutoStart && installationReady

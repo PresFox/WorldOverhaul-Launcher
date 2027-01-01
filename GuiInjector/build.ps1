@@ -114,6 +114,9 @@ foreach ($name in $authoredFiles) {
 $marker = [ordered]@{schemaVersion=1;version=$Version} | ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $publishRoot 'launcher-baseline.json'), $marker + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
 # Test fixtures are never publication content.
+if (Test-Path -LiteralPath (Join-Path $publishRoot 'include/installed.json')) {
+    throw 'The launcher build contains a local component installation record.'
+}
 $testWork = [IO.Path]::GetFullPath((Join-Path $publishRoot 'include/test-work'))
 if (!$testWork.StartsWith($publishRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe test cleanup path.' }
 if (Test-Path -LiteralPath $testWork) { Remove-Item -LiteralPath $testWork -Recurse -Force }

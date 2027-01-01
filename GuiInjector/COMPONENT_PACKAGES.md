@@ -65,12 +65,44 @@ Component packages cannot remove the receipt's parent directories.
 - `create-dir` creates a directory and its missing parents. Copies also create
   their own parent directories.
 
-**Component operations run on every preparation.** A `remove-dir` followed by
+**Shared directories.** The launcher expands each directory's `files` list
+before checking writes for conflicts. `copy-only`, `update` and `compare` can
+share the same directory or nested directories in either order, even across
+packages. For example, `copy-only config/infrastructure` can run alongside
+`update config/infrastructure/panels/roads.ini` if the directory list omits
+`panels/roads.ini`. Each file can have only one destination rule, ignoring
+case. A file cannot also serve as a directory or as a parent of another path.
+
+**Directory resets.** A `remove-dir` followed by
 `create-dir` or child copies in the same package clears the old tree before
 installing the replacements. That also discards local edits under the reset
 path, including files normally preserved by `copy-only`. Use a launcher
 `migrate.json` for a one-time reset. Keep all other packages out of the
 reset tree. Conflicting package destinations fail before installation.
+
+### When a component installs
+
+The launcher creates `WorldOverhaul/include/installed.json` locally. Keep this
+file out of Workshop and installer payloads. Each component entry records its
+Workshop ID, package version and the file, directory and removal paths needed
+to detect conflicts with other packages. Cached paths never supply operations.
+
+On startup and branch changes, the launcher checks Steam subscriptions and
+downloads as usual. If the component name, Workshop ID and version match the
+record, the launcher skips that package's manifest and payload. The installed
+DLL checks and `bin` scan still run. **Bump the package version for every
+manifest or payload change**, even when the DLL is unchanged.
+
+If the record is missing or malformed, the launcher verifies the installation
+against each selected manifest once. It accepts edited `copy-only` files,
+checks `compare` keys, and checks hashes for `update` files and registered DLLs.
+It records matching packages without executing their commands. Missing or
+outdated packages run their full manifests, including any directory resets.
+The required versions in `settings.ini` alone cannot establish installation.
+
+Before replacing a package, the launcher removes its old entry atomically.
+It records success after installation and installed DLL verification. A failed
+update is retried on the next launch. Development mode skips this record.
 
 ### Comparing component settings
 
@@ -96,20 +128,17 @@ survive the merge. Blank lines and comments from the defaults are skipped
 when merging. Declare each key once per section in the defaults. Duplicate
 declarations stop preparation.
 
-Within one package, a `compare` operation can share a directory with an
-explicit file list. Omit the compared files from the other list. The launcher
-rejects duplicate file destinations and any reset that would delete the
-settings before comparison. Older launchers reject unknown operations, so
+Omit compared files from other lists. The launcher rejects any reset that
+would delete the settings before comparison. Older launchers reject unknown operations, so
 upgrade the launcher before distributing component manifests with `compare`.
 
 ### Refresh and verification
 
-Settings **Force refresh definitions** reruns preparation with a one-shot override:
-existing `copy-only` files are restored to their declared package hashes as well.
-This replaces local edits; unlisted files remain. Update/remove operations still
-run, the selected game must be closed for component copying, and Play remains
-disabled until verification. Automatic and normal preparation always preserve
-existing `copy-only` files; the override is not stored in configuration.
+**Resync** and **Check and repair installation** reapply all selected manifests.
+**Reset definitions to defaults** also restores existing `copy-only` files to
+their package hashes for this run. All three actions repeat explicit removals
+and directory resets. The game must be closed for copying and Play remains
+disabled until verification.
 
 All source files are staged and hashed first; individual replacements are atomic.
 A failure can leave some operations completed. Play stays disabled; rerunning the
@@ -230,8 +259,8 @@ Its policy configuration (config/workshopmanager/workshop_manager.ini) is
 maintained by injector preparation, and the component
 recipe excludes config/workshopmanager. The retired bin/workshopManager.dll path
 stays reserved so a manifest cannot replace/remove a stale copy. Empty config/buildings, loose config-root INIs, Lua/resources/terrain
-and vfx/resources are excluded. Keep directory operations disjoint from individually
-managed root files; overlapping operations are rejected.
+and vfx/resources are excluded. The legacy Python recipe tool requires separate
+destination trees even though the launcher accepts shared directories.
 
 release/infrastructure.vdf uploads only release/component/infrastructure for App
 784150, infrastructure item 3799262663 (also in releaser.ini and manifest).

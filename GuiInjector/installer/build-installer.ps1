@@ -70,6 +70,7 @@ $required = $launcherFiles + $launcherLibrariesAndTools + @(
 foreach ($name in $required) { if (!(Test-Path -LiteralPath (Join-Path $Payload $name) -PathType Leaf)) { throw "Incomplete payload: $name" } }
 foreach ($file in $files) {
     $relative = $file.FullName.Substring($Payload.Length+1).Replace('\','/')
+    if ($relative -eq 'include/installed.json') { throw 'Component installation records belong to the local game and cannot be packaged.' }
     # Only the launcher's own asset trees belong in the MSI. Models can contain .bin data.
     $asset = $relative -match '^(config|vfx|tutorials)/launcher/'
     if (($relative -notin $launcherFiles -and !$relative.StartsWith('include/', [StringComparison]::OrdinalIgnoreCase) -and !$asset) -or

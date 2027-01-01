@@ -1,3 +1,24 @@
+## Component installation records and shared folders (1 January 2027)
+
+The launcher records verified component versions, Workshop IDs and destination
+paths in `include/installed.json`. Normal startup skips current manifests and
+payloads while checking Steam state, installed DLLs and the package registry.
+With no usable record, it verifies the existing installation once and adopts
+matching components without replaying their operations. Resync and Reset still
+apply every selected manifest. Directory lists can share folders when their
+expanded files are distinct. Removals retain their tree conflict checks.
+
+The RelWithDebInfo launcher built on main. The published apphost and the
+installed gameDev apphost both passed 14 offline branch test groups using
+temporary files and mock Steam and HTTP. Checks covered adoption, selective
+updates, missing manifests on a repeat launch, interrupted updates, downgrade,
+conflicting destinations, reset and branch retirement. The MSI input guard
+rejected a fixture containing a local record before packaging.
+
+Only the managed launcher DLL and PDB changed in gameDev. DLL SHA-256
+`5E9435E82D08E6644D01A23499D30F4B92760DE685EDDAA1EA09CC2DD20C48F1`.
+Development mode skips the record. No live Steam update or game run.
+
 ## Road, bridge and tunnel signs (1 January 2027)
 
 Generated road and bridge icons follow Infrastructure's one-way rule.

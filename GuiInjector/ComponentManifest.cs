@@ -93,6 +93,9 @@ internal static class PackagePaths
     internal static void Destination(string relative,bool directory = false)
     {
         UpdateDestination(relative,directory);
+        if (Overlaps(relative,ComponentInstallRecord.RelativePath) &&
+            !(directory && ComponentInstallRecord.RelativePath.StartsWith(relative + "/",StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("The launcher owns the component installation record: " + relative);
         if (Overlaps(relative,ExperimentalPackages.FileName))
             throw new InvalidDataException("The launcher owns the root package registry: " + relative);
     }

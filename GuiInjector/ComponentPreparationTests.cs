@@ -17,6 +17,8 @@ internal static class ComponentPreparationTests
     {
         root = Path.Combine(root,"preparation");
         CompareSettings(Path.Combine(root,"compare"));
+        SharedDirectories(Path.Combine(root,"shared"));
+        ComponentInstallRecordTests.Run(Path.Combine(root,"receipts"));
         string package = Path.Combine(root,"package"), runtime = Path.Combine(root,"runtime");
         void Write(string folder,string path,string value) => Configuration.SaveAtomic(Configuration.Within(folder,path),value);
         static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -90,8 +92,11 @@ internal static class ComponentPreparationTests
         Reject(() => ComponentInstaller.Inspect(runtime,packages.Concat(packages)));
         foreach (string destination in new[]{"../escape","C:/escape","config/../escape","bin/CON.dll","bin/x:ads"})
             Reject(() => ComponentInstaller.Inspect(runtime,[new(package,new(42,"2.0",[new("update",destination,"payload/core.dll",Hash("release 2"),null)]))]));
-        foreach(string protectedPath in new[]{".migrated","launcher-baseline.json","worldoverhaul_updater.exe","state/gui_injector/injector-update-receipt.json","wo_packages.ini","WO_PACKAGES.INI/nested"})
+        foreach(string protectedPath in new[]{".migrated","launcher-baseline.json","worldoverhaul_updater.exe","state/gui_injector/injector-update-receipt.json","wo_packages.ini","WO_PACKAGES.INI/nested",
+            "include/installed.json","INCLUDE/INSTALLED.JSON/child","include"})
             Reject(()=>PackagePaths.Destination(protectedPath));
+        PackagePaths.Destination("include",directory:true);
+        PackagePaths.Destination("include/buildingGraph.dll");
         Write(package,"manifest.json",JsonSerializer.Serialize(new { schemaVersion = 1, workshopId = "42", version = "2.0", operations = new object[] {
             new { operation="remove-dir", destination="cache/old" },
             new { operation="remove-dir", destination="cache/rebuild" },
@@ -210,6 +215,45 @@ internal static class ComponentPreparationTests
         Reject(() => DownloadCompletion.Wait(42,() => true,() => {},() => 9,() => true,() => false,() => {},() => {}));
         Console.WriteLine("PASS: download request rejection, failed callback, callback-before-install, installed-without-callback timeout, and one request per attempt (fake Steam).");
         Console.WriteLine("PASS: manifest version/ID, copy-only preservation and new defaults, hashed updates, explicit removal, conflicts, paths, corruption, locks, cancellation, interrupted retry, content without manifest and disabled whitelist gate.");
+    }
+
+    private static void SharedDirectories(string root)
+    {
+        string package = Path.Combine(root,"package"), runtime = Path.Combine(root,"runtime");
+        const string folder = "config/infrastructure";
+        const string road = folder + "/panels/roads.ini";
+        static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        void Write(string path,string value) => Configuration.SaveAtomic(Configuration.Within(runtime,path),value);
+        ComponentPackage Package(ulong id,params ManifestOperation[] ops) => new(package,new(id,"2.0",[..ops]));
+        Configuration.SaveAtomic(Configuration.Within(package,"defaults/custom.ini"),"default");
+        Configuration.SaveAtomic(Configuration.Within(package,"defaults/panels/roads.ini"),"new");
+        Configuration.SaveAtomic(Configuration.Within(package,"defaults/settings.ini"),"enabled=1\nhints=1\n");
+        var keep = new ManifestOperation("copy-only",folder,"defaults",null,[new("custom.ini",Hash("default"))]);
+        var update = new ManifestOperation("update",road,"defaults/panels/roads.ini",Hash("new"),null);
+        var compare = new ManifestOperation("compare",folder+"/settings.ini","defaults/settings.ini",Hash("enabled=1\nhints=1\n"),null);
+        var sameFolder = new ManifestOperation("update",folder,"defaults",null,[new("panels/roads.ini",Hash("new"))]);
+        var nestedFolder = new ManifestOperation("update",folder+"/panels","defaults/panels",null,[new("roads.ini",Hash("new"))]);
+        foreach (var managed in new[]{update,sameFolder,nestedFolder})
+        foreach (bool reverse in new[]{false,true})
+        {
+            Write(folder+"/custom.ini","edited");
+            Write(road,"old");
+            Write(folder+"/settings.ini","enabled=0\n");
+            var manifest = reverse ? Package(42,compare,managed,keep) : Package(42,keep,managed,compare);
+            ComponentInstaller.Inspect(runtime,[manifest]).Apply(_=>{},CancellationToken.None);
+            Check(File.ReadAllText(Path.Combine(runtime,folder,"custom.ini"))=="edited" &&
+                File.ReadAllText(Path.Combine(runtime,road))=="new" &&
+                File.ReadAllLines(Path.Combine(runtime,folder,"settings.ini")).SequenceEqual(new[]{"enabled=0","hints=1"}),
+                "Sharing a directory changed a file's copy or merge policy.");
+        }
+        string empty = Path.Combine(root,"empty");
+        ComponentInstaller.Inspect(empty,[Package(42,keep),Package(43,update,compare)]);
+        Reject(()=>ComponentInstaller.Inspect(empty,[Package(42,sameFolder),Package(43,update with { Destination=road.ToUpperInvariant() })]));
+        Reject(()=>ComponentInstaller.Inspect(empty,[Package(42,keep,update with { Destination=folder+"/custom.ini/child" })]));
+        Reject(()=>ComponentInstaller.Inspect(empty,[Package(42,keep,update with { Destination=folder })]));
+        var reset = new ManifestOperation("remove-dir",folder,null,null,null);
+        Reject(()=>ComponentInstaller.Inspect(empty,[Package(42,update,reset)]));
+        Reject(()=>ComponentInstaller.Inspect(empty,[Package(42,reset,keep),Package(43,update)]));
     }
 
     private static void CompareSettings(string root)
