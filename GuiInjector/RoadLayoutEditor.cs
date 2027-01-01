@@ -30,7 +30,8 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
     private readonly Func<string,string,Task<string?>> browse;
     private readonly bool externalPreview;
     private bool ShowCrossingColumn=>Model.ShowPedestrianCrossings;
-    private string LaneColumns=>ShowCrossingColumn?"28,116,112,156,108,76,70,*,124":"28,116,112,156,108,76,*,124";
+    private string LaneColumns=>ShowCrossingColumn?"28,164,112,156,108,76,70,*,124":"28,164,112,156,108,76,*,124";
+    internal const string ElectricTramLabel="Electrified tram lane",TramLabel="Tram lane";
     private const string PedestrianCrossingTip="Vehicles stop for crossing citizens. Applies to the whole road; changing one lane changes all lanes.";
     private const int PreviewWidth=320,PreviewHeight=360;
     private readonly Image preview=new(){Name="RoadPreview",Height=PreviewHeight,Stretch=Stretch.Fill};
@@ -127,7 +128,7 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
     }
     private void RefreshLaneVisibility()
     {
-        foreach(var (lane,row) in laneCards)row.IsVisible=lane.Special=="tram"?shownLaneKinds["Trams"]:lane.Special=="trolley"?shownLaneKinds["Trolley"]:lane.Divider?shownLaneKinds["Divider"]:
+        foreach(var (lane,row) in laneCards)row.IsVisible=lane.IsTram?shownLaneKinds["Trams"]:lane.Special=="trolley"?shownLaneKinds["Trolley"]:lane.Divider?shownLaneKinds["Divider"]:
             (lane.Pedestrians&&shownLaneKinds["Pedestrians"])||(lane.VehicleLane&&shownLaneKinds["Vehicles"])||(!lane.Pedestrians&&!lane.VehicleLane&&shownLaneKinds["Vehicles"]);
     }
     internal void ViewEra(string era){Model.Catalogue.ViewEra(era);Build();Render();}
@@ -160,7 +161,7 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
                     if(Model.PropUnavailableReason(lane,kind)==null&&Model.ReadLaneProp(lane,kind) is {} prop)
                         name=Model.PropFor(kind,prop.CatalogueId)?.Name??(kind==LanePropKind.Barrier?"Custom barrier":"Custom furniture");
                     break;
-                case "pole" when lane.Special is "tram" or "trolley":
+                case "pole" when lane.HasOverhead:
                     name=Model.PoleFor(lane)?.Name??(lane.Pole.Length>0||lane.Extra.SelectMany(RoadText.Tokens).Any(token=>token.Key=="POLE_MODEL")?"Custom pole":null);
                     break;
             }
@@ -538,6 +539,15 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
         if(profiles.Length>1){string selected=outside?Model.OutsideMarkingId:Model.LaneMarkingId;var profile=Choice(profiles.Select(m=>m.Name).ToArray(),Math.Max(0,Array.FindIndex(profiles,m=>m.Id==selected)),i=>{if(outside)Model.OutsideMarkingId=profiles[i].Id;else Model.LaneMarkingId=profiles[i].Id;},name+"Profile");group.Children.Add(Field("Marking profile",profile));}
         return group;
     }
+    private void SelectTransitType(RoadLane lane,string type)
+    {
+        // Changing the power supply of an existing track must not turn a
+        // tram-only lane back into a standard-width road vehicle lane.
+        bool keepAccess=lane.Vehicles||lane.IsTram&&type is ("tram" or RoadLane.UnwiredTram);
+        if(!keepAccess)Model.SetVehicles(lane,true);
+        lane.ExtensionLaneToken=null;
+        lane.SetSpecial(type);
+    }
     private async Task ChoosePole(RoadLane lane,string type,bool selectType=false)
     {
         if(TopLevel.GetTopLevel(this) is not Window owner||!BeginPicker())return;
@@ -547,15 +557,8 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
             if(await dialog.ShowDialog<RoadPoleChoice?>(owner) is {} choice)
                 Change(()=>{
                     RequirePickerLane(lane,openingText);
-                    if(selectType) {
-                        if(lane.Special!=type)Model.ValidateBridgeLaneWidth(Model.TotalWidth-lane.Width+4.6);
-                        lane.ExtensionLaneToken=null;
-                        Model.ClearLaneBarrier(lane);
-                        // The type is committed only after the model/placement picker accepts.
-                        // Keep an existing tram-only lane when changing its pole model.
-                        if(lane.Special!=type)Model.SetVehicles(lane,true);
-                    }
-                    lane.SetSpecial(type);Model.SelectPole(lane,choice.Id);lane.PolePosition=choice.Position;lane.PoleStartSpacingMeters=choice.StartSpacingMeters;lane.PoleSpacingMeters=choice.SpacingMeters;lane.PoleRotation=choice.Position=="RIGHT"?180:0;
+                    if(selectType)SelectTransitType(lane,type);else lane.SetSpecial(type);
+                    Model.SelectPole(lane,choice.Id);lane.PolePosition=choice.Position;lane.PoleStartSpacingMeters=choice.StartSpacingMeters;lane.PoleSpacingMeters=choice.SpacingMeters;lane.PoleRotation=choice.Position=="RIGHT"?180:0;
                 },true);
             else {Build();Render();}
         }catch(Exception ex){warning.Text=ex.Message;}finally{EndPicker();}
@@ -680,17 +683,23 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
         StackPanel? actions=null;
         Grid? second=null;
         if(!Model.Footpath) {
-            second=new Grid{ColumnDefinitions=new("76,Auto,*,Auto"),ColumnSpacing=6};second.ColumnDefinitions[1].MinWidth=132;
+            second=new Grid{ColumnDefinitions=new("76,*,Auto"),ColumnSpacing=6};
             if(lane.VehicleLane) {
                 var direction=Buttons(externalPreview?["→","←"]:["↑","↓"],Array.IndexOf(new[]{"A_TO_B","B_TO_A"},lane.Direction),i=>lane.Direction=new[]{"A_TO_B","B_TO_A"}[i],"LaneDirection"+index,tips:externalPreview?["Forward (A to B) · right in the initial preview","Reverse (B to A) · left in the initial preview"]:["Forward — matches the preview arrow","Reverse — matches the preview arrow"]);foreach(var arrow in direction.Children.OfType<ToggleButton>()){arrow.FontSize=18;arrow.Padding=new(7,0);}AutomationProperties.SetName(direction,"Lane direction");second.Children.Add(direction);
-                var support=Buttons(["Tram","Trolley"],Array.IndexOf(new[]{"tram","trolley"},lane.Special),i=>{if(i<0)lane.SetSpecial("none");else _=ChoosePole(lane,new[]{"tram","trolley"}[i]);},"LaneSpecial"+index,true,["Tram rails — click again to remove","Trolley wires — click again to remove"]);AutomationProperties.SetName(support,"Tram or trolley support");Grid.SetColumn(support,1);second.Children.Add(support);
-                if(lane.Special=="tram"){var only=Buttons(["Trams only"],lane.TramsOnly?0:-1,i=>lane.SetTramsOnly(i==0),"LaneTramsOnly"+index,true,[Model.Bridge?"Allow only trams":"Allow only trams; road vehicles may still cross this lane"]);only.HorizontalAlignment=HorizontalAlignment.Left;Grid.SetColumn(only,2);second.Children.Add(only);}
-            } else if(!lane.Pedestrians&&!Model.Bridge){var junctions=Toggle("Junctions can cross this divider",lane.Junctions,v=>lane.Junctions=v,"DividerJunctions"+index);Grid.SetColumnSpan(junctions,3);second.Children.Add(junctions);}
-            actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=4};Grid.SetColumn(actions,3);second.Children.Add(actions);
+                string[] options=["tram","trolley",RoadLane.UnwiredTram];
+                var support=Buttons([ElectricTramLabel,"Trolley",TramLabel],Array.IndexOf(options,lane.Special),i=>{
+                    if(i<0)lane.SetSpecial("none");
+                    else if(options[i]==RoadLane.UnwiredTram)SelectTransitType(lane,options[i]);
+                    else _=ChoosePole(lane,options[i],selectType:true);
+                },"LaneSpecial"+index,true,[ElectricTramLabel,"Trolleybus wires",TramLabel]);
+                AutomationProperties.SetName(support,"Tram or trolley support");settings.Children.Add(support);
+                if(lane.IsTram){var only=Buttons(["Trams only"],lane.TramsOnly?0:-1,i=>lane.SetTramsOnly(i==0),"LaneTramsOnly"+index,true,[Model.Bridge?"Allow only trams":"Allow only trams; road vehicles may still cross this lane"]);only.HorizontalAlignment=HorizontalAlignment.Left;Grid.SetColumn(only,1);second.Children.Add(only);}
+            } else if(!lane.Pedestrians&&!Model.Bridge){var junctions=Toggle("Junctions can cross this divider",lane.Junctions,v=>lane.Junctions=v,"DividerJunctions"+index);Grid.SetColumnSpan(junctions,2);second.Children.Add(junctions);}
+            actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=4};Grid.SetColumn(actions,2);second.Children.Add(actions);
             actions.Children.Add(Button("Duplicate",()=>Change(()=>{Model.DuplicateLane(index);selected=index+1;},true),"Copy this lane beside it","saveAction"));
             var remove=Button("Remove",()=>Change(()=>{Model.RemoveLane(index);selected=Math.Min(selected,Model.Lanes.Count-1);},true),"Remove this lane","dangerAction");remove.Name="RemoveLane"+index;remove.IsEnabled=Model.Lanes.Count>1;actions.Children.Add(remove);if(second.Children.Count>0)settings.Children.Add(second);
         }
-        if(!Model.Footpath&&lane.Special is "tram" or "trolley") {
+        if(!Model.Footpath&&lane.HasOverhead) {
             var current=Model.PoleFor(lane);
             var poleButton=Button((current?.Name??"Choose pole model")+" · "+DefinitionDraft.Label(lane.PolePosition),()=>_=ChoosePole(lane,lane.Special));
             poleButton.Name="LanePole"+index;settings.Children.Add(poleButton);
@@ -721,9 +730,9 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
         number.Name="LaneNumber"+index;number.Padding=new(0);number.Background=Brushes.Transparent;number.BorderThickness=new(0);
         number.HorizontalContentAlignment=HorizontalAlignment.Center;Cell(number,0,"Number");
 
-        string[] types=["General","Tram","Trolley","Divider"];
-        int type=lane.Special=="tram"?1:lane.Special=="trolley"?2:divider?3:0;
-        if(lane.ExtensionLaneToken is {} extension){types=[..types,"Current: "+DefinitionDraft.Label(extension.TrimStart('$'))];type=4;}
+        string[] types=["General",ElectricTramLabel,"Trolley","Divider",TramLabel];
+        int type=lane.Special switch {"tram"=>1,"trolley"=>2,RoadLane.UnwiredTram=>4,_=>divider?3:0};
+        if(lane.ExtensionLaneToken is {} extension){type=types.Length;types=[..types,"Current: "+DefinitionDraft.Label(extension.TrimStart('$'))];}
         var typeChoice=new ComboBox{Name="LaneType"+index,ItemsSource=types,SelectedIndex=type,FontSize=12,MinHeight=30,Padding=new(7,4),HorizontalAlignment=HorizontalAlignment.Stretch,Background=Brush.Parse("#FFFCF5"),BorderBrush=Brush.Parse("#AAA18C")};
         typeChoice.SelectionChanged+=(_,_)=>{
             if(rendering||typeChoice.SelectedIndex<0||typeChoice.SelectedIndex==type)return;
@@ -733,6 +742,7 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
                 typeChoice.SelectedIndex=type;
                 _ = ChoosePole(lane,next==1?"tram":"trolley",selectType:true);return;
             }
+            if(next==4){Change(()=>SelectTransitType(lane,RoadLane.UnwiredTram),true);return;}
             if(next>3)return;
             Change(()=>{
                 RoadLayoutDraft.ValidateLaneWidth(lane.Width,next==3);
@@ -751,19 +761,16 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
         AutomationProperties.SetName(typeChoice,$"Lane {index+1}: Type");
 
         {
-            var vehicles=AccessToggle("Vehicles","Road vehicles",lane.Vehicles,value=>{
-                // Removing cars from a tram lane must retain its tracks and selected poles.
-                if(!value&&lane.Special=="tram"){RoadLayoutDraft.ValidateLaneWidth(lane.Width,false);lane.Vehicles=false;}
-                else Model.SetVehicles(lane,value);
-            },"LaneVehicles"+index);
+            var vehicles=AccessToggle("Vehicles","Road vehicles",lane.Vehicles,value=>Model.SetVehicles(lane,value),"LaneVehicles"+index);
             vehicles.IsEnabled=!divider&&lane.Special!="trolley";
             ToolTip.SetTip(vehicles,divider?"Traffic can not use dividers as lane":lane.Special=="trolley"?"Trolley lanes require vehicle access":"Allow road vehicles; sets and locks the width at 4.6 m");
             var pedestrians=AccessToggle("Pedestrians","Pedestrians",lane.Pedestrians,value=>Model.SetPedestrians(lane,value),"LanePedestrians"+index);
             pedestrians.IsEnabled=!divider;
             if(divider)ToolTip.SetTip(pedestrians,"Traffic can not use dividers as lane");
             var access=Horizontal(vehicles,pedestrians);
-            var trams=AccessToggle("Trams","Trams only",lane.TramsOnly,value=>{if(!value)Model.ValidateBridgeLaneWidth(Model.TotalWidth-lane.Width+4.6);lane.SetTramsOnly(value);if(!value)Model.SetVehicles(lane,true);},"LaneTramsOnly"+index);
-            trams.IsEnabled=lane.Special=="tram";
+            string tramIcon=lane.Special==RoadLane.UnwiredTram?"SteamTrams":"Trams";
+            var trams=AccessToggle(tramIcon,"Trams only",lane.TramsOnly,value=>{if(!value)Model.ValidateBridgeLaneWidth(Model.TotalWidth-lane.Width+4.6);lane.SetTramsOnly(value);if(!value)Model.SetVehicles(lane,true);},"LaneTramsOnly"+index);
+            trams.IsEnabled=lane.IsTram;
             if(!trams.IsEnabled)ToolTip.SetTip(trams,divider?"Traffic can not use dividers as lane":"Choose a tram lane to enable tram-only access");
             access.Children.Add(trams);
             Cell(access,4,"Access");
@@ -854,8 +861,8 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
         ContentButton("Lights","LaneLights",hasLights||HasToken("LIGHTS","LIGHT_MODEL"),()=>Model.LaneObjectUnavailableReason,open:()=>_=ChooseLaneLight(lane));
         ContentButton("Trees","LaneTrees",HasToken("TREE","TREE_TYPE"),()=>Model.LaneTreeUnavailableReason(lane),open:()=>_=ChooseLaneTree(lane));
         ContentButton("Poles","LanePoles",Model.PoleFor(lane)!=null,
-            ()=>lane.Special is "tram" or "trolley"?null:"Poles are available only on tram or trolley lanes",
-            ()=>{if(lane.Special is "tram" or "trolley")_=ChoosePole(lane,lane.Special);});
+            ()=>lane.HasOverhead?null:"Poles are available only on wired tram or trolley lanes",
+            ()=>{if(lane.HasOverhead)_=ChoosePole(lane,lane.Special);});
         Cell(laneContent,6+crossingColumns,"Content");
 
         var actions=new StackPanel{Orientation=Orientation.Horizontal,Spacing=4};Cell(actions,7+crossingColumns,"Actions");
@@ -872,8 +879,8 @@ internal sealed class RoadLayoutEditor : Grid, IDisposable
             if(Model.BarrierFor(lane) is {} preset&&lane.Width<preset.Width)content.Children.Add(Button("Widen divider to fit · "+RoadText.Number(preset.Width)+" m",()=>Change(()=>Model.SetLaneWidth(lane,preset.Width),true)));
         }
         var card=new Border{Child=content,Padding=new(8,5),Name="LaneCard"+index,BorderThickness=new(2),CornerRadius=new(3),
-            BorderBrush=Brush.Parse(divider?"#BBC8AE":lane.Special=="tram"?"#B4C8D9":lane.Special=="trolley"?"#C6BBD5":lane.Pedestrians?(lane.VehicleLane?"#D7BD91":"#A9CDC4"):"#D0C7B1"),
-            Background=Brush.Parse(divider?"#EAF0E1":lane.Special=="tram"?"#E4EFF8":lane.Special=="trolley"?"#EEE7F5":lane.Pedestrians?(lane.VehicleLane?"#FFF0D9":"#E3F2ED"):"#FFFCF5")};rows.Children.Add(card);laneCards.Add((lane,card));
+            BorderBrush=Brush.Parse(divider?"#BBC8AE":lane.IsTram?"#B4C8D9":lane.Special=="trolley"?"#C6BBD5":lane.Pedestrians?(lane.VehicleLane?"#D7BD91":"#A9CDC4"):"#D0C7B1"),
+            Background=Brush.Parse(divider?"#EAF0E1":lane.IsTram?"#E4EFF8":lane.Special=="trolley"?"#EEE7F5":lane.Pedestrians?(lane.VehicleLane?"#FFF0D9":"#E3F2ED"):"#FFFCF5")};rows.Children.Add(card);laneCards.Add((lane,card));
     }
     private Button LaneSurfaceButton(RoadLane lane,int index)
     {

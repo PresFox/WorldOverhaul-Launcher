@@ -17,8 +17,8 @@ internal sealed class MatchingBridgeDialog : Window
         var panel=new Grid{Margin=new(20),RowDefinitions=new("Auto,*,Auto,Auto"),RowSpacing=12};Content=panel;
         var intro=new StackPanel{Spacing=7};intro.Children.Add(new TextBlock{Text="Create a matching bridge?",FontSize=24,FontWeight=FontWeight.SemiBold});
         intro.Children.Add(new TextBlock{Text="Choose a bridge to open its editor with your road's lanes. Trees are removed and crossings blocked. Review the bridge and enter its name and speeds before saving.",TextWrapping=TextWrapping.Wrap});
-        string electric=road.Lanes.Any(l=>l.Special is "tram" or "trolley")?" · Trams / trolleys":"";
-        intro.Children.Add(new TextBlock{Text=$"{road.Draft.Source.Name} · {road.TotalWidth:0.##} m combined lane width · {road.Draft.Get("MAX_DRIVING_SPEED")} km/h{electric}",TextWrapping=TextWrapping.Wrap,FontWeight=FontWeight.SemiBold});panel.Children.Add(intro);
+        string transit=road.Lanes.Any(l=>l.NeedsTramOrTrolleySupport)?" · Trams / trolleys":"";
+        intro.Children.Add(new TextBlock{Text=$"{road.Draft.Source.Name} · {road.TotalWidth:0.##} m combined lane width · {road.Draft.Get("MAX_DRIVING_SPEED")} km/h{transit}",TextWrapping=TextWrapping.Wrap,FontWeight=FontWeight.SemiBold});panel.Children.Add(intro);
         var list=new WrapPanel{Name="MatchingBridgeTypes",Orientation=Orientation.Horizontal};
         var scroll=new ScrollViewer{Content=list,HorizontalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility=Avalonia.Controls.Primitives.ScrollBarVisibility.Auto};Grid.SetRow(scroll,1);panel.Children.Add(scroll);

@@ -300,8 +300,101 @@ internal static partial class RoadLayoutTests
         Check(access.CanEditPedestrianCrossings&&!access.EffectivePedestrianCrossings,"removing shared access lost the prior crossing opt-out");
         Console.WriteLine("PASS: shared crossing controls respect inherent pedestrian access, default on only when absent, persist defaults on explicit Save, preserve other tokens, and save/reopen identically.");
     }
+    private static void RunUnwiredTrams(string folder)
+    {
+        string runtime=Fixture(Path.Combine(folder,"unwired-tram"));
+        SeedUiPoles(runtime);
+        var catalogue=new RoadCatalogue(runtime);
+        var pole=catalogue.Props.Single(p=>p.Type=="tram");
+        pole.Phases.Add(new("SOVIET_CONSTRUCTION_WIRE_LAYING","SEGMENT_LENGTH",4,"wire",new(){{"workers",11}}));
+        const string prop="$MESH\n$MODEL seat.nmf\n$MATERIAL seat.mtl\n$POSITION RIGHT\n$ROTATION 60\n$DISTANCE 8\n$START_SPACING 1\n$MESH_ADD\n";
+        string wired=Lane(5.25,true,false,"B_TO_A").Replace("$LANE\n","$LANE_SPECIAL_TRAM\n")
+            .Replace("$SUPPORTS ROAD_VEHICLES","$SUPPORTS TRAMS")
+            .Replace("$LANE_ADD","$POLE_MODEL "+pole.Id+"\n$POLE_MATERIAL legacy.mtl\n$WIRES_TEXTURE wire.dds\n"+
+                "$POSITION LEFT\n$ROTATION 90\n$DISTANCE 21\n$START_SPACING 3\n"+prop+"$LANE_ADD");
+        var draft=Draft(runtime,"roads",wired);
+        var layout=draft.Layout=new RoadLayoutDraft(draft,catalogue);
+        var lane=layout.Lanes.Single();
+        using var renderer=new RoadLayoutRenderer();
+        byte[] tracks=renderer.LanePreview(layout,0);
+        Check(lane.TramsOnly&&layout.PoleFor(lane)==pole&&layout.Recipe().Any(p=>p.Role=="wire"),"wired tram fixture lost its pole or wire cost");
+        lane.SetSpecial(RoadLane.UnwiredTram);layout.Apply();
+        Check(lane.TramsOnly&&lane.IsTram&&!lane.HasOverhead&&lane.Pole==""&&layout.PoleFor(lane)==null,"removing wires changed access or retained a pole");
+        Check(tracks.SequenceEqual(renderer.LanePreview(layout,0)),"unwired tram lost its rail overlay");
+        using var icon=SKBitmap.Decode(renderer.Icon(layout));
+        Check(icon.Pixels.Contains(SKColors.Red)&&!icon.Pixels.Contains(SKColors.Gold),"unwired road icon needs the tram badge only");
+        var recipe=layout.Recipe();
+        Check(recipe.Single(p=>p.Role=="rails").Cost["workers"]==3&&recipe.All(p=>p.Role!="wire"),"unwired recipe must charge one rail overlay without a pole or wire");
+        string saved=File.ReadAllText(draft.SaveReview());
+        Check(saved.Contains("$SUBCATEGORY_TRAM_UNWIRED\n")&&saved.Contains("$LANE_SPECIAL_TRAM_UNWIRED\n")&&
+            RoadText.Get(saved,"SUPPORTS")=="TRAMS"&&RoadText.Get(saved,"CROSSING")=="ROAD_VEHICLES","unwired tram classification or access was lost on export");
+        string block=saved.Split("$LANE_ADD")[0];
+        Check(block.Contains(prop)&&!RoadText.Tokens(block.Replace(prop,"")).Any(t=>t.Key is "POLE_MODEL" or "POLE_MATERIAL" or "WIRES_TEXTURE" or "POSITION" or "ROTATION" or "DISTANCE" or "START_SPACING"),
+            "unwiring left lane placement directives behind or removed a nested object's own placement");
+        Check(saved.Contains("$PHASE SOVIET_CONSTRUCTION_STEEL_LAYING")&&!saved.Contains("$PHASE SOVIET_CONSTRUCTION_WIRE_LAYING"),"saved recipe lost rails or retained wires");
+        Check(File.ReadAllText(draft.Source.Path)==draft.Source.Original,"tram review export changed the source");
+        var reopened=new DefinitionDraft(draft.Root,"roads",InfrastructureDefinitions.Parse(draft.Source.Path,saved,"roads")!);
+        var road=reopened.Layout=new RoadLayoutDraft(reopened,catalogue);
+        var first=road.Lanes.Single();
+        Check(!reopened.Dirty&&first.Special==RoadLane.UnwiredTram&&first.TramsOnly&&first.ExtensionLaneToken==null&&
+            first.Width==5.25&&first.Direction=="B_TO_A"&&first.Surface==lane.Surface,"unwired lane did not reopen intact");
+        var bridge=new RoadBridgePreset("bridge","Bridge",runtime,[],[],[],10,[],"");
+        Check(MatchingBridge.CompatibilityIssues(road,bridge).Count==1&&MatchingBridge.CompatibilityIssues(road,bridge with {CanCarryTramsAndTrolleys=true}).Count==0,
+            "unwired tracks bypassed the matching bridge tram capability check");
+        first.SetTramsOnly(false);road.Apply();
+        Check(RoadText.Get(reopened.Text,"SUPPORTS")=="ROAD_VEHICLES TRAMS"&&road.AutomaticSubcategory=="SUBCATEGORY_TRAM_UNWIRED","mixed road and tram access requires tracks without electrification");
+        var filters=InfrastructureFilters.Values(InfrastructureDefinitions.Parse(draft.Source.Path,reopened.Text,"roads")!,"roads");
+        Check(filters["Tram"]=="Supported"&&filters["Vehicle lanes"]=="1"&&filters["Direction"]=="One-way","mixed unwired lane missing from road filters");
+        var other=road.AddDefaultLane();road.SetVehicles(other,true);
+        foreach(string type in new[]{"tram","trolley"}) {
+            other.SetSpecial(type);road.SelectPole(other,catalogue.Props.Single(p=>p.Type==type).Id);road.Apply();
+            Check(road.AutomaticSubcategory=="SUBCATEGORY_ELECTRIC"&&reopened.Flag("SUBCATEGORY_")=="SUBCATEGORY_ELECTRIC","wired lane did not take priority over unwired tracks");
+        }
+        other.SetSpecial("none");road.Apply();
+        Check(reopened.Flag("SUBCATEGORY_")=="SUBCATEGORY_TRAM_UNWIRED","removing the last overhead line left the road electric");
+        Console.WriteLine("PASS: unwired tram conversion, review export and reopen, nested prop placement, rail costs, crossing, mixed access, classification and matching bridges.");
+    }
+
+    private static void RunUnwiredTramUi(string output)
+    {
+        string runtime=Fixture(Path.Combine(output,"unwired-tram-ui"));
+        SeedUiPoles(runtime);
+        var draft=Draft(runtime,"roads",Lane(4.6,true,false,"B_TO_A"));
+        var layout=draft.Layout=new RoadLayoutDraft(draft,new RoadCatalogue(runtime));
+        using var editor=new RoadLayoutEditor(layout,()=>{},()=>{},(_,_)=>Task.FromResult<string?>(null),externalPreview:true);
+        var window=new Window{Width=1280,Height=208,Content=editor,Background=Brushes.Beige};
+        window.Show();Dispatcher.UIThread.RunJobs();
+        try {
+            T Find<T>(string name) where T:Control=>editor.GetVisualDescendants().OfType<T>().Single(c=>c.Name==name);
+            void Type(int index){Find<ComboBox>("LaneType1").SelectedIndex=index;Dispatcher.UIThread.RunJobs();}
+            editor.GetVisualDescendants().OfType<Button>().Single(b=>b.Content?.ToString()=="+ Add lane").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Type(4);
+            var lane=layout.Lanes[1];
+            Check(!window.OwnedWindows.Any()&&lane.Special==RoadLane.UnwiredTram&&lane.Vehicles&&lane.Direction=="A_TO_B"&&
+                Find<CheckBox>("LaneTramsOnly1").IsEnabled&&!Find<Button>("LanePoles1").IsEnabled,"unwired selection requested poles or failed to enable tram access");
+            Find<CheckBox>("LaneTramsOnly1").IsChecked=true;Dispatcher.UIThread.RunJobs();
+            Check(lane.TramsOnly&&RoadAccessIcons.Allowed(lane).SequenceEqual(["Trams"]),"unwired trams-only control did not clear car access");
+            Type(1);AcceptPolePicker(window);
+            Check(lane.TramsOnly&&lane.HasOverhead&&layout.PoleFor(lane)!=null,"adding wires lost tram-only access or failed to select a pole");
+            Type(4);
+            Check(lane.TramsOnly&&!lane.HasOverhead&&Find<ComboBox>("LaneType1").SelectedIndex==4&&
+                draft.Text.Contains("$LANE_SPECIAL_TRAM_UNWIRED")&&!draft.Text.Contains("$POLE_MODEL"),"removing wires via the Type dropdown lost access or retained the pole");
+            Find<ComboBox>("LaneType0").SelectedIndex=1;Dispatcher.UIThread.RunJobs();AcceptPolePicker(window);
+            Check(Find<ComboBox>("LaneType0").SelectedItem as string=="Electrified tram lane"&&
+                Find<ComboBox>("LaneType1").SelectedItem as string=="Tram lane","tram lane labels are ambiguous");
+            PathIcon TramIcon(int index)=>Find<CheckBox>("LaneTramsOnly"+index).GetVisualDescendants().OfType<PathIcon>().Single();
+            Check(TramIcon(0).Bounds.Size==TramIcon(1).Bounds.Size&&TramIcon(0).Data!.Bounds!=TramIcon(1).Data!.Bounds,
+                "tram buttons should have the same size and distinct glyphs");
+            using var image=new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(1280,208),new Vector(96,96));
+            image.Render(window);image.Save(Path.Combine(output,"unwired-tram.png"));
+        } finally {window.Close();}
+        Console.WriteLine("PASS: compact lane table adds an unwired tram lane and keeps tram-only access while changing electrification.");
+    }
+
     internal static void Run(string folder)
     {
+        RunUnwiredTrams(folder);
         RainAndMarkingFlags(folder);
         RunLaneWidthTests(folder);
         RunCrossingSettingTests(folder);
@@ -366,6 +459,9 @@ internal static partial class RoadLayoutTests
             string output=Path.GetFullPath(Program.Argument(args,"--output")??throw new ArgumentException("--output required"));Directory.CreateDirectory(output);
             SelfTests.SuppressSteamRefresh=true;SelfTests.SuppressRemoteFeeds=true;
             Program.BuildApp().UseHeadless(new Avalonia.Headless.AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+            RunUnwiredTrams(output);
+            RunUnwiredTramUi(output);
+            if(args.Contains("--tram-unwired-only"))return 0;
             RunLaneWidthTests(output);
             RunCrossingSettingTests(output);
             PropCatalogueRoundtrip(output);

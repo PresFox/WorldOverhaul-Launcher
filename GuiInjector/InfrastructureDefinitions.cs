@@ -109,9 +109,9 @@ internal static class InfrastructureDefinitions
             else Add("MAX_DRIVING_SPEED","Speed"," km/h");
             int lanes=0; double width=0,laneWidth=0; bool inLane=false,vehicle=false;
             foreach(var d in directives) {
-                if(d.Key=="$LANE") {inLane=true;laneWidth=0;vehicle=false;}
+                if(d.Key=="$LANE"||d.Key.StartsWith("$LANE_SPECIAL_",StringComparison.Ordinal)) {inLane=true;laneWidth=0;vehicle=false;}
                 else if(inLane && d.Key=="$WIDTH") double.TryParse(d.Value,NumberStyles.Float,CultureInfo.InvariantCulture,out laneWidth);
-                else if(inLane && d.Key=="$SUPPORTS" && d.Value.Split(' ').Contains("ROAD_VEHICLES")) vehicle=true;
+                else if(inLane && d.Key=="$SUPPORTS") vehicle=d.Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Any(s=>s is "ROAD_VEHICLES" or "ALL" or "TRAMS" or "TROLLEYBUSES");
                 else if(inLane && d.Key=="$LANE_ADD") {width+=laneWidth;if(vehicle)lanes++;inLane=false;}
             }
             if(lanes>0) info.Add("Vehicle lanes: "+lanes);

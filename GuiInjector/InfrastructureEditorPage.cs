@@ -579,9 +579,9 @@ public sealed partial class MainWindow
             var categoryFields=new List<Control>();
             TextBox? automaticCategory=null,automaticSubcategory=null;
             void RefreshRoadClassification() {
-                if(!roadSettings||draft.Layout==null)return;
-                automaticCategory!.Text=DefinitionDraft.Label(draft.Layout.AutomaticCategory["CATEGORY_".Length..]);
-                automaticSubcategory!.Text=DefinitionDraft.Label(draft.Layout.AutomaticSubcategory["SUBCATEGORY_".Length..]);
+                if(draft.Layout==null)return;
+                if(automaticCategory!=null)automaticCategory.Text=DefinitionDraft.Label(draft.Layout.AutomaticCategory["CATEGORY_".Length..]);
+                if(automaticSubcategory!=null)automaticSubcategory.Text=DefinitionDraft.Label(draft.Layout.AutomaticSubcategory["SUBCATEGORY_".Length..]);
             }
             var definitions=InfrastructureDefinitions.Read(root,family);
             if(roadSettings) {
@@ -590,6 +590,11 @@ public sealed partial class MainWindow
                 categoryFields.Add(Field("Category",automaticCategory));
                 categoryFields.Add(Field("Subcategory",automaticSubcategory));
             }else foreach(string prefix in new[]{"CATEGORY_","SUBCATEGORY_"}) {
+                if(family=="road_tunnels"&&prefix=="SUBCATEGORY_") {
+                    automaticSubcategory=new TextBox {Name="Subcategory",IsReadOnly=true};
+                    categoryFields.Add(Field("Subcategory",automaticSubcategory));
+                    continue;
+                }
                 var options=definitions.SelectMany(d=>InfrastructureDefinitions.Directives(d.Original)).Where(d=>d.Key.StartsWith("$"+prefix)||d.Key=="$"+prefix.TrimEnd('_')).Select(d=>d.Key=="$"+prefix.TrimEnd('_')?prefix+d.Value.ToUpperInvariant():d.Key[1..]).Append(draft.Flag(prefix)).Where(s=>s.Length>0).Distinct().Order().ToArray();
                 string label=prefix=="CATEGORY_"?"Category":"Subcategory";
                 string Display(string flag)=>DefinitionDraft.Label(flag[prefix.Length..]);

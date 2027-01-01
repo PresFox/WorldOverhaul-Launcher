@@ -125,6 +125,7 @@ bool LowerCatalogueDefinition(ParsedFile& parsed, DefinitionDraft& draft,
     C3D_MATERIAL* previousSurface{};
     bool laneHasSurface{};
     const Directive* laneStart{};
+    const LaneKind* laneKind{};
     bool laneHasWireTexture{};
     bool lightBlock{};
     bool treeBlock{};
@@ -247,11 +248,12 @@ bool LowerCatalogueDefinition(ParsedFile& parsed, DefinitionDraft& draft,
                 L" is superseded by $BLUEPRINT_TEXTURE; ignored without loading its asset");
             continue;
         }
-        if (token == L"LANE" || token == L"LANE_SPECIAL_TRAM" || token == L"LANE_SPECIAL_TROLLEY" || token == L"LANE_SPECIAL_DIVIDER") {
+        if (const LaneKind* const kind = FindLaneKind(token)) {
             if (lane || repeated) return fail(directive, L"nested or unterminated lane/object block");
             lane = lanes++;
             laneHasSurface = false;
             laneStart = &directive;
+            laneKind = kind;
             laneHasWireTexture = false;
         }
         if (lane && !repeated && token == L"WIRES_TEXTURE") laneHasWireTexture = true;
@@ -268,12 +270,13 @@ bool LowerCatalogueDefinition(ParsedFile& parsed, DefinitionDraft& draft,
         }
         if (token == L"LANE_ADD") {
             if (repeated) return fail(directive, L"close the repeated-object block before $LANE_ADD");
-            if (lane && laneStart && (laneStart->token == L"LANE_SPECIAL_TRAM" ||
-                    (laneStart->token == L"LANE_SPECIAL_TROLLEY" && !laneHasWireTexture))) {
+            // Both tram kinds share the same track material and construction recipe.
+            if (lane && laneKind && (laneKind->rails || (laneKind->trolleybuses && !laneHasWireTexture))) {
+                const std::wstring_view overlayToken = laneKind->rails ? L"$LANE_SPECIAL_TRAM" : L"$LANE_SPECIAL_TROLLEY";
                 const CatalogueAssetRecord* overlay{};
                 for (const auto& candidate : catalogue.Records()) {
                     if (candidate.family != L"overlays" ||
-                        Upper(CatalogueString(candidate.metadata, L"lane_token")) != L"$" + laneStart->token) continue;
+                        Upper(CatalogueString(candidate.metadata, L"lane_token")) != overlayToken) continue;
                     if (overlay) return fail(*laneStart, L"multiple overlay entries declare this lane token");
                     overlay = &candidate;
                 }
@@ -281,14 +284,20 @@ bool LowerCatalogueDefinition(ParsedFile& parsed, DefinitionDraft& draft,
                     return fail(*laneStart, L"overlays -> missing or invalid catalogue lane overlay");
                 const auto& era = *overlay->ResolveAppearance();
                 const auto role = L"LANE_" + std::to_wstring(*lane) +
-                    (laneStart->token == L"LANE_SPECIAL_TRAM" ? L"_TRACKS_TEXTURE" : L"_WIRES_TEXTURE");
+                    (laneKind->rails ? L"_TRACKS_TEXTURE" : L"_WIRES_TEXTURE");
                 // Secondary is catalogue metadata/resources, not a second lane layer.
                 if (!bind(*laneStart, *overlay, era, L"primary", AssetKind::Material, role, {}) ||
                     !contribute(*laneStart, *overlay, era, role)) return false;
+                if (overlay->metadata.Find(L"width_m")) {
+                    const auto width = CatalogueNumber(overlay->metadata, L"width_m");
+                    if (!width || *width <= 0) return fail(*laneStart, L"overlays -> width_m must be a positive finite number");
+                    draft.catalogueOverlayWidths.emplace(role, *width);
+                }
             }
             if (!laneHasSurface) { previousSurface = nullptr; equalSurfaceRun = 0; }
             lane.reset();
             laneStart = nullptr;
+            laneKind = nullptr;
         }
         if (token == L"LIGHTS_ADD" || token == L"MESH_ADD" || token == L"TREE_ADD") {
             if (!repeated || token != (lightBlock ? L"LIGHTS_ADD" : treeBlock ? L"TREE_ADD" : L"MESH_ADD"))
@@ -349,9 +358,9 @@ bool LowerCatalogueDefinition(ParsedFile& parsed, DefinitionDraft& draft,
             return fail(directive, L"tree surrounds use a tree_holes catalogue $TREE_HOLE_MODEL, not local files");
         if (token == L"POLE_MODEL" && lane && !repeated) {
             const CatalogueAssetRecord* record{}; const CatalogueAssetEra* era{};
-            if (!laneStart || (laneStart->token != L"LANE_SPECIAL_TRAM" && laneStart->token != L"LANE_SPECIAL_TROLLEY"))
-                return fail(directive, L"pole selector requires a tram or trolley lane");
-            const bool tram = laneStart->token == L"LANE_SPECIAL_TRAM";
+            if (!laneKind || !laneKind->overheadWire)
+                return fail(directive, L"pole selector requires a tram or trolley lane with wire");
+            const bool tram = laneKind->rails;
             if (!select(directive, tram ? L"tram_poles" : L"trolley_poles", {}, record, era, tram ? L"tram" : L"trolley") ||
                 !mesh(directive, *record, *era, L"pole", L"LANE_" + std::to_wstring(*lane) + L"_POLE_MODEL", L"POLE_MODEL", L"POLE_MATERIAL") ||
                 !contribute(directive, *record, *era, L"LANE_" + std::to_wstring(*lane) + L"_POLE_MODEL")) return false;

@@ -43,9 +43,7 @@ internal static class MatchingBridge
         if(type.MaxSpeedKmh is double speedLimit&&double.TryParse(road.Draft.Get("MAX_DRIVING_SPEED"),
             System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var speed)&&speed>speedLimit)
             issues.Add(type.Name+" allows at most "+RoadText.Number(speedLimit)+" km/h; this road uses "+RoadText.Number(speed)+" km/h.");
-        bool electric=road.Lanes.Any(l=>l.Special is "tram" or "trolley"||
-            l.OtherSupports.Any(s=>s.Equals("TRAMS",StringComparison.OrdinalIgnoreCase)||s.Equals("TROLLEYBUSES",StringComparison.OrdinalIgnoreCase)));
-        if(electric&&!type.CanCarryTramsAndTrolleys)issues.Add(type.Name+" cannot carry this road's tram or trolley lanes.");
+        if(road.Lanes.Any(l=>l.NeedsTramOrTrolleySupport)&&!type.CanCarryTramsAndTrolleys)issues.Add(type.Name+" cannot carry this road's tram or trolley lanes.");
         return issues;
     }
 

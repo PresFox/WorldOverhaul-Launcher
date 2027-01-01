@@ -40,10 +40,11 @@ internal sealed class RoadLaneDialog : Window
         var surface=new ComboBox{Name="NewLaneSurface",ItemsSource=surfaces.Select(s=>s.Name).ToArray(),SelectedIndex=surfaceIndex<0?0:surfaceIndex,MinHeight=32,HorizontalAlignment=HorizontalAlignment.Stretch};
         var dimensions=new Grid{ColumnDefinitions=new("*,120"),ColumnSpacing=12};dimensions.Children.Add(Field("Surface",surface));
         var widthField=new StackPanel{Spacing=3,Children={widthLabel,width}};Grid.SetColumn(widthField,1);dimensions.Children.Add(widthField);panel.Children.Add(dimensions);
-        var travel=new Grid{ColumnDefinitions=new("*,*"),ColumnSpacing=12};
-        travel.Children.Add(Field("Direction",Options(horizontalPreview?["→ Forward","← Reverse"]:["↑ Forward","↓ Reverse"],0,i=>direction=i,"NewLaneDirection")));
-        var support=Field("Support",Options(["Tram","Trolley"],-1,i=>{special=i;tramsOnly.IsVisible=i==0;if(i!=0)tramsOnly.IsChecked=false;},"NewLaneSpecial",true));Grid.SetColumn(support,1);travel.Children.Add(support);
-        vehicleOptions.Children.Add(travel);vehicleOptions.Children.Add(tramsOnly);panel.Children.Add(vehicleOptions);panel.Children.Add(junctions);
+        vehicleOptions.Children.Add(Field("Direction",Options(horizontalPreview?["→ Forward","← Reverse"]:["↑ Forward","↓ Reverse"],0,i=>direction=i,"NewLaneDirection")));
+        vehicleOptions.Children.Add(Field("Support",Options([RoadLayoutEditor.ElectricTramLabel,"Trolley",RoadLayoutEditor.TramLabel],-1,i=>{
+            special=i;tramsOnly.IsVisible=i is 0 or 2;if(!tramsOnly.IsVisible)tramsOnly.IsChecked=false;
+        },"NewLaneSpecial",true)));
+        vehicleOptions.Children.Add(tramsOnly);panel.Children.Add(vehicleOptions);panel.Children.Add(junctions);
         int count=layout.Lanes.Count;
         string[] positions=Enumerable.Range(0,count+1).Select(i=>i==0?(horizontalPreview?"Far left · top in preview · before lane 1":"Far left · before lane 1"):i==count?(horizontalPreview?$"Far right · bottom in preview · after lane {count}":$"Far right · after lane {count}"):$"Between lanes {i} and {i+1}").ToArray();
         var position=new ComboBox{Name="NewLanePosition",ItemsSource=positions,SelectedIndex=count,MinHeight=32,HorizontalAlignment=HorizontalAlignment.Stretch};
@@ -55,8 +56,8 @@ internal sealed class RoadLaneDialog : Window
             if(!decimal.TryParse(width.Text,NumberStyles.Number,CultureInfo.CurrentCulture,out var value)||value<width.Minimum||value>1000){error.Text=kind==3?"Enter a width between 0.01 and 1000 metres.":"Enter a width between 1 and 1000 metres.";error.IsVisible=true;return;}
             if(surface.SelectedIndex<0||surface.SelectedIndex>=surfaces.Count||position.SelectedIndex<0||position.SelectedIndex>count){error.Text="Choose a surface and a position.";error.IsVisible=true;return;}
             if(layout.BridgeLaneWidthError(layout.TotalWidth+(kind<2?4.6:(double)value)) is string widthError){error.Text=widthError;error.IsVisible=true;return;}
-            var lane=new RoadLane{Width=kind<2?4.6:(double)value,Surface=surfaces[surface.SelectedIndex].Id,Vehicles=kind<2,Pedestrians=kind is 1 or 2,Direction=kind<2?(direction==0?"A_TO_B":"B_TO_A"):kind==2?"BOTH":"NONE",Special=kind<2&&special>=0?(special==0?"tram":"trolley"):"none",Junctions=!layout.Bridge&&kind==3&&junctions.IsChecked==true};
-            if(kind<2&&special==0&&tramsOnly.IsChecked==true)lane.SetTramsOnly(true);
+            var lane=new RoadLane{Width=kind<2?4.6:(double)value,Surface=surfaces[surface.SelectedIndex].Id,Vehicles=kind<2,Pedestrians=kind is 1 or 2,Direction=kind<2?(direction==0?"A_TO_B":"B_TO_A"):kind==2?"BOTH":"NONE",Special=kind<2&&special>=0?(special switch {0=>"tram",2=>RoadLane.UnwiredTram,_=>"trolley"}):"none",Junctions=!layout.Bridge&&kind==3&&junctions.IsChecked==true};
+            if(lane.IsTram&&tramsOnly.IsChecked==true)lane.SetTramsOnly(true);
             Close(new NewRoadLane(lane,position.SelectedIndex));
         },"saveAction");add.Name="ConfirmNewLane";add.IsDefault=true;actions.Children.Add(add);panel.Children.Add(actions);
     }

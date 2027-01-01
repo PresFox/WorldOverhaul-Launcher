@@ -201,6 +201,61 @@ void check_footpath_preview() {
         if(lamp.shader_profile!=native_viewer::ModelShaderProfile::Roadside)
             throw std::runtime_error("Footpath streetlights must use the roadside model shader.");
 }
+void check_unwired_tram_preview() {
+    using namespace native_viewer;
+    wo_infrastructure::registry::testing::RegistryFixture fixture;
+    const std::filesystem::path road="config/roads/custom/tram_test";
+    fixture.Assets(road);
+    fixture.Write("vfx/content/overlays/overlays.json",R"({"eraSupported":0,"overlays":[{
+        "id":1,"internal_name":"tram","asset_directory":"tram_1","lane_token":"$LANE_SPECIAL_TRAM",
+        "width_m":3.171,"textures":{"primary":"surface.dds","secondary":"surface.dds"},"blueprint_texture":"surface.dds"}]})");
+    fixture.Write("vfx/tram_tracks_blueprint.dds","track blueprint");
+    const std::string unwired="$LANE_SPECIAL_TRAM_UNWIRED\n$WIDTH 4.6\n$DIRECTION A_TO_B\n"
+        "$SURFACE fixture_surface_1\n$SUPPORTS TRAMS\n$RENDER_CHANNEL 2\n";
+    const std::string wired="$LANE_SPECIAL_TRAM\n$WIDTH 5.382\n$DIRECTION B_TO_A\n"
+        "$SURFACE fixture_surface_1\n$SUPPORTS TRAMS\n$POLE_MODEL tram_fixture_tram_1\n$WIRES_TEXTURE wires.dds\n$LANE_ADD\n";
+    const auto preview=[&](const std::string& extra, bool mixed=false) {
+        fixture.Write(road/"tram_test.ini",std::string("$INTERNAL_NAME tram_test\n$NAME_STR Tram\n$CATEGORY_ROAD_TWOWAY_SMALL\n")+
+            (mixed?"$SUBCATEGORY_TRAM\n":"$SUBCATEGORY_TRAM_UNWIRED\n")+
+            "$ICON icon.png\n$MAX_DRIVING_SPEED 60\n$MAX_WALKING_SPEED 80\n$FOUNDATION_SURFACE fixture_surface_1\n"
+            "$ROAD_LAYOUT_START\n"+unwired+extra+"$LANE_ADD\n"+(mixed?wired:"")+"$ROAD_LAYOUT_END\n$INSTANT_CONSTRUCTION\n");
+        return prepare_road_preview(fixture.root/"config",fixture.root/road/"tram_test.ini",
+            fixture.root/"vfx",fixture.root/"media",L"default",120);
+    };
+    const auto check=[&](const RoadPreviewData& data,bool mixed) {
+        unsigned tracks{},wires{},poles{};
+        for(const auto& layer:data.layers) {
+            if(layer.shader_profile==SurfaceShaderProfile::Wire)++wires;
+            if(layer.material_path!=fixture.root/"vfx/content/overlays/tram_1/surface.dds")continue;
+            if(layer.vertices.size()<4)throw std::runtime_error("Tram preview has no track geometry.");
+            const float a=layer.vertices[0].x,b=layer.vertices[1].x;
+            const float center=mixed?(tracks==0?-5.382f:4.6f)*.5f:0.f;
+            if(std::abs(std::abs(a-b)-3.171f)>.001f || std::abs((a+b)*.5f-center)>.001f)
+                throw std::runtime_error("Tram track lost its catalogue width or lane centre.");
+            ++tracks;
+        }
+        for(const auto& target:data.edit_targets)if(target.kind=="pole") {
+            if(target.lane_index!=1)throw std::runtime_error("Unwired tram lane acquired a pole.");
+            ++poles;
+        }
+        if(tracks!=(mixed?2:1)||wires!=(mixed?1:0)||(poles>0)!=mixed)
+            throw std::runtime_error("Tram preview has incorrect track, wire or pole counts.");
+    };
+    // Neither a wire material nor a fallback pole exists for the unwired case.
+    check(preview(""),false);
+    fixture.Write(road/"wires.dds","wire texture");
+    fixture.Write("vfx/wires_blueprint.dds","wire blueprint");
+    check(preview("",true),true);
+    for(const auto* equipment:{"$POLE_MODEL tram_fixture_tram_1","$POLE_MATERIAL mesh.mtl","$WIRES_TEXTURE wires.dds",
+                              "$POSITION RIGHT","$DISTANCE 20","$ROTATION 90","$START_SPACING 5"}) {
+        try {(void)preview(std::string(equipment)+"\n");}
+        catch(const std::runtime_error& error) {
+            if(std::string_view(error.what()).find("lane with wire")!=std::string_view::npos)continue;
+            throw;
+        }
+        throw std::runtime_error(std::string("Unwired tram lane accepted ")+equipment);
+    }
+}
 void check_traffic_preview() {
     if(native_viewer::parse_model_shader_profile("vehicle")!=native_viewer::ModelShaderProfile::Vehicle||
         std::string_view(native_viewer::shader_profile_name(native_viewer::ModelShaderProfile::Vehicle))!="vehicle")
@@ -598,6 +653,10 @@ void check_seasonal_accessories(const native_viewer::RoadPreviewData& result,con
 }
 }
 int wmain(int argc,wchar_t** argv) {
+    if(argc==2&&std::wstring_view(argv[1])==L"--tram-unwired") {
+        try {check_unwired_tram_preview();std::cout<<"PASS tram lanes with and without overhead wires.\n";return 0;}
+        catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+    }
     if(argc==2&&std::wstring_view(argv[1])==L"--surface-uv") {
         try {check_surface_uv_preview();std::cout<<"PASS direct and catalogue pavement UVs.\n";return 0;}
         catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
@@ -634,6 +693,7 @@ int wmain(int argc,wchar_t** argv) {
             throw std::runtime_error("Fixture geometry/spacing changed: layers="+std::to_string(result.layers.size())+
                 " accessories="+std::to_string(result.accessories.size())+" width="+std::to_string(result.width));
         if(fixture) {
+            check_unwired_tram_preview();
             check_surface_uv_preview();
             check_footpath_preview();
             check_tree_preview();

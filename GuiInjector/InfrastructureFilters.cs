@@ -15,8 +15,8 @@ internal static class InfrastructureFilters
         if(family is "roads" or "road_bridges") {
             int lanes=0;bool lane=false,vehicle=false;string direction="";var directions=new HashSet<string>();
             foreach(var d in directives) {
-                if(d.Key=="$LANE"){lane=true;vehicle=false;direction="";}
-                else if(lane && d.Key=="$SUPPORTS")vehicle=d.Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Contains("ROAD_VEHICLES");
+                if(d.Key=="$LANE"||d.Key.StartsWith("$LANE_SPECIAL_",StringComparison.Ordinal)){lane=true;vehicle=false;direction="";}
+                else if(lane && d.Key=="$SUPPORTS")vehicle=d.Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Any(s=>s is "ROAD_VEHICLES" or "ALL" or "TRAMS" or "TROLLEYBUSES");
                 else if(lane && d.Key=="$DIRECTION")direction=d.Value;
                 else if(lane && d.Key=="$LANE_ADD"){if(vehicle){lanes++;directions.Add(direction);}lane=false;}
             }
@@ -24,7 +24,7 @@ internal static class InfrastructureFilters
             if(directions.Contains("BOTH") || directions.Contains("A_TO_B") && directions.Contains("B_TO_A"))values["Direction"]="Two-way";
             else if(directions.Count==1 && (directions.Contains("A_TO_B") || directions.Contains("B_TO_A")))values["Direction"]="One-way";
             values["Pedestrians"]=Supports("PEDESTRIANS")?"Allowed":"No pedestrians";
-            values["Tram"]=Has("LANE_SPECIAL_TRAM") || Supports("TRAMS") || Get("POWER_MODE")=="TRAM"?"Supported":"Not supported";
+            values["Tram"]=Has("LANE_SPECIAL_TRAM") || Has(RoadLane.UnwiredToken) || Supports("TRAMS") || Get("POWER_MODE")=="TRAM"?"Supported":"Not supported";
             values["Trolley"]=Has("LANE_SPECIAL_TROLLEY") || Supports("TROLLEYBUSES") || Get("POWER_MODE")=="TROLLEY"?"Supported":"Not supported";
         }
         if(family is "rails" or "rail_bridges") {

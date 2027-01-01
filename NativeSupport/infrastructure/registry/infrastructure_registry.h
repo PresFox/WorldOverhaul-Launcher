@@ -148,6 +148,8 @@ struct LaneOverlayDefinition {
     float verticalOffsetMeters{};
     float longitudinalRepeatMeters{1.0f};
     CatalogueAssetReference catalogueReference;
+    // The overlay is centred within the lane and defaults to the lane width.
+    float widthMeters{};
 };
 
 struct LaneDefinition {

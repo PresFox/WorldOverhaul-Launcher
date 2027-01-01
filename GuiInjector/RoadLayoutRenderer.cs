@@ -38,7 +38,7 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
             using(var border=new SKPaint{Color=new SKColor(160,132,104),Style=SKPaintStyle.Stroke,StrokeWidth=3,IsAntialias=true})canvas.DrawRect(new SKRect(9.5f,9.5f,86.5f,86.5f),border);
             int right=88;
             if(layout.Lanes.Any(l=>l.Special=="trolley")){Badge(canvas,Path.Combine(layout.Catalogue.Runtime,"vfx/infrastructure/icon_overlays/electric.png"),new SKRect(right-25,63,right,88));right-=25;}
-            if(layout.Lanes.Any(l=>l.Special=="tram"))Badge(canvas,Path.Combine(layout.Catalogue.Runtime,"vfx/infrastructure/icon_overlays/tram.png"),new SKRect(right-25,63,right,88));
+            if(layout.Lanes.Any(l=>l.IsTram))Badge(canvas,Path.Combine(layout.Catalogue.Runtime,"vfx/infrastructure/icon_overlays/tram.png"),new SKRect(right-25,63,right,88));
             if(layout.Bridge&&layout.BridgeType?.IconStamp is {} stamp)Badge(canvas,stamp,new SKRect(0,0,96,96));
         }
         return Encode(bitmap);
@@ -109,7 +109,7 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
         using var paint=new SKPaint{IsAntialias=true,FilterQuality=SKFilterQuality.Medium};
         var surface=layout.Surface(lane);
         if(surface!=null&&Image(surface.Preview) is {} texture)Tile(canvas,texture,rect,paint);else{paint.Color=new SKColor(90,90,80);canvas.DrawRect(rect,paint);}
-        if(lane.Special!="none"&&layout.Catalogue.Specials.TryGetValue(lane.Special,out var special)&&Image(special.Preview) is {} overlay)Tile(canvas,overlay,rect,paint);
+        if(lane.Special!="none"&&layout.Catalogue.Specials.TryGetValue(lane.Overlay,out var special)&&Image(special.Preview) is {} overlay)Tile(canvas,overlay,rect,paint);
         if(arrows&&lane.VehicleLane) {
             if(lane.Direction=="BOTH") {
                 Arrow(canvas,layout,new SKRect(rect.Left,rect.Top,rect.MidX,rect.Bottom),false,paint);

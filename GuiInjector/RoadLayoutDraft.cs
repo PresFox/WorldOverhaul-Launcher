@@ -7,6 +7,18 @@ namespace WorldOverhaul.Injector;
 
 internal sealed class RoadLane
 {
+    internal const string UnwiredTram="tram_unwired";
+    internal const string UnwiredToken="LANE_SPECIAL_TRAM_UNWIRED";
+    internal static string SpecialFromToken(string token)=>token switch {
+        "LANE_SPECIAL_TRAM"=>"tram",UnwiredToken=>UnwiredTram,"LANE_SPECIAL_TROLLEY"=>"trolley",_=>"none"
+    };
+    internal bool IsTram=>Special is "tram" or UnwiredTram;
+    internal static bool UsesOverhead(string special)=>special is "tram" or "trolley";
+    internal bool HasOverhead=>UsesOverhead(Special);
+    // Both tram types use the same track artwork and per-metre rail recipe.
+    internal string Overlay=>IsTram?"tram":Special;
+    internal bool NeedsTramOrTrolleySupport=>IsTram||Special=="trolley"||
+        OtherSupports.Any(s=>s.Equals("TRAMS",StringComparison.OrdinalIgnoreCase)||s.Equals("TROLLEYBUSES",StringComparison.OrdinalIgnoreCase));
     internal double Width;
     internal int? RenderChannel;
     internal string Direction="BOTH",Special="none",Surface="",Barrier="",Pole="",PolePosition="LEFT";
@@ -47,10 +59,30 @@ internal sealed class RoadLane
     internal bool VehicleLane=>Vehicles||Special!="none"||OtherSupports.Contains("TRAMS");
     internal bool Divider=>IsDivider&&!VehicleLane&&!Pedestrians&&OtherSupports.Count==0;
     internal double MinimumWidth=>Divider ? .01 : 1;
-    internal bool TramsOnly=>Special=="tram"&&!Vehicles&&!Pedestrians&&OtherSupports.Count==0;
+    internal bool TramsOnly=>IsTram&&!Vehicles&&!Pedestrians&&OtherSupports.Count==0;
     internal List<string> OtherSupports=[],OtherCrossing=[],Extra=[];
-    internal void SetTramsOnly(bool enabled){if(Special!="tram")return;RoadLayoutDraft.ValidateLaneWidth(Width,false);Vehicles=!enabled;if(enabled){Pedestrians=false;OtherSupports.Clear();}}
-    internal void SetSpecial(string special){bool only=TramsOnly;if(Special!=special){Pole="";Extra.RemoveAll(t=>System.Text.RegularExpressions.Regex.IsMatch(t,@"^\$(POLE_MODEL|POLE_MATERIAL)\b"));}Special=special;if(special!="none")IsDivider=false;OtherSupports.RemoveAll(s=>s is "TRAMS" or "TROLLEYBUSES");if(only&&special!="tram")Vehicles=true;}
+    internal void SetTramsOnly(bool enabled){if(!IsTram)return;RoadLayoutDraft.ValidateLaneWidth(Width,false);Vehicles=!enabled;if(enabled){Pedestrians=false;OtherSupports.Clear();}}
+    // Extra holds each nested mesh or tree as one string. Only inspect the first
+    // directive so a prop's own placement survives removing the overhead line.
+    internal static bool IsOverheadLine(string line,bool includePlacement=true)=>Regex.IsMatch(line,@"^[ \t]*\$(POLE_MODEL|POLE_MATERIAL|WIRES_TEXTURE)\b")
+        ||includePlacement&&Regex.IsMatch(line,@"^[ \t]*\$(POSITION|ROTATION|DISTANCE|START_SPACING)\b");
+    internal void SetSpecial(string special)
+    {
+        bool only=TramsOnly;
+        if(Special!=special) {
+            Pole="";
+            Special=special;
+            if(!HasOverhead){PolePosition="LEFT";PoleRotation=0;}
+            for(int i=Extra.Count-1;i>=0;i--) {
+                if(!IsOverheadLine(Extra[i],includePlacement:!HasOverhead))continue;
+                string comment=RoadLight.PlacementComment(Extra[i]);
+                if(comment.Length==0)Extra.RemoveAt(i);else Extra[i]=comment;
+            }
+        }
+        if(special!="none")IsDivider=false;
+        OtherSupports.RemoveAll(s=>s is "TRAMS" or "TROLLEYBUSES");
+        if(only&&!IsTram)Vehicles=true;
+    }
     internal RoadLane Copy()=>new(){Width=Width,IsDivider=IsDivider,ExtensionLaneToken=ExtensionLaneToken,RenderChannel=RenderChannel,Direction=Direction,Special=Special,Surface=Surface,Barrier=Barrier,BarrierSpacing=BarrierSpacing,BarrierSpacingId=BarrierSpacingId,Pole=Pole,PolePosition=PolePosition,PoleRotation=PoleRotation,Vehicles=Vehicles,Pedestrians=Pedestrians,Junctions=Junctions,BridgePedestrianCrossing=BridgePedestrianCrossing,OtherSupports=[..OtherSupports],OtherCrossing=[..OtherCrossing],Extra=[..Extra]};
 }
 internal sealed class RoadLight
@@ -142,8 +174,8 @@ internal sealed partial class RoadLayoutDraft
     internal double BridgeWidth;
     internal bool AutoFitBridgeWidth;
     internal double TotalWidth=>Lanes.Sum(l=>l.Width);
-    internal string AutomaticCategory=>Bridge?AutomaticBridgeCategory():AutomaticClassification(Lanes.Select(l=>(l.Pedestrians,l.Special is "tram" or "trolley"||l.OtherSupports.Any(s=>s is "TRAMS" or "TROLLEYBUSES")))).Category;
-    internal string AutomaticSubcategory=>AutomaticClassification(Lanes.Select(l=>(l.Pedestrians,l.Special is "tram" or "trolley"||l.OtherSupports.Any(s=>s is "TRAMS" or "TROLLEYBUSES")))).Subcategory;
+    internal string AutomaticCategory=>Bridge?AutomaticBridgeCategory():AutomaticClassification(Lanes.Select(l=>(l.Pedestrians,l.Special))).Category;
+    internal string AutomaticSubcategory=>AutomaticClassification(Lanes.Select(l=>(l.Pedestrians,l.Special))).Subcategory;
     private string AutomaticBridgeCategory()
     {
         if(Lanes.Any(l=>l.Pedestrians))return "CATEGORY_ROAD_BRIDGE_RESIDENTIAL";
@@ -151,7 +183,20 @@ internal sealed partial class RoadLayoutDraft
         bool oneWay=traffic.Length>0&&traffic[0].Direction is "A_TO_B" or "B_TO_A"&&traffic.All(l=>l.Direction==traffic[0].Direction);
         return "CATEGORY_ROAD_BRIDGE_"+(oneWay?"ONEWAY":"TWOWAY")+"_"+(traffic.Length>2?"LARGE":"SMALL");
     }
-    internal string WithAutomaticBridgeClassification(string text)=>DefinitionDraft.WithFlag(DefinitionDraft.WithFlag(text,"CATEGORY_",AutomaticCategory),"SUBCATEGORY_",AutomaticSubcategory);
+    internal string WithAutomaticBridgeClassification(string text)
+    {
+        // Some native bridges carry a separate power flag. Do not leave TRAM
+        // behind when converting their last wired lane to a self-powered tram.
+        if(RoadText.Get(text,"POWER_MODE") is {} current) {
+            bool tram=Lanes.Any(l=>l.Special=="tram"),trolley=Lanes.Any(l=>l.Special=="trolley");
+            string mode=(tram,trolley) switch {
+                (true,true) when current=="TROLLEY"=>"TROLLEY",
+                (true,_)=>"TRAM",(_,true)=>"TROLLEY",_=>"NONE"
+            };
+            if(mode!=current)text=InfrastructureEdit.Set(text,"POWER_MODE",mode);
+        }
+        return DefinitionDraft.WithFlag(DefinitionDraft.WithFlag(text,"CATEGORY_",AutomaticCategory),"SUBCATEGORY_",AutomaticSubcategory);
+    }
     internal double? DrivingSpeedLimit(RoadBridgePreset? type=null)
     {
         double? limit=Bridge?(type??BridgeType)?.MaxSpeedKmh:null;
@@ -170,11 +215,16 @@ internal sealed partial class RoadLayoutDraft
     }
     internal void ValidateBridgeSpeed(string? value,RoadBridgePreset? type=null)=>ValidateDrivingSpeed(value,type);
     internal void ClampBridgeSpeed()=>ClampDrivingSpeed();
-    private static (string Category,string Subcategory) AutomaticClassification(IEnumerable<(bool Pedestrians,bool Electric)> lanes)
+    private static (string Category,string Subcategory) AutomaticClassification(IEnumerable<(bool Pedestrians,string Special)> lanes)
     {
-        bool pedestrians=false,electric=false;
-        foreach(var lane in lanes){pedestrians|=lane.Pedestrians;electric|=lane.Electric;}
-        return (pedestrians?"CATEGORY_RESIDENTIAL":"CATEGORY_HIGHWAY",electric?"SUBCATEGORY_ELECTRIC":"SUBCATEGORY_REGULAR");
+        bool pedestrians=false,electric=false,unwired=false;
+        foreach(var lane in lanes) {
+            pedestrians|=lane.Pedestrians;
+            electric|=RoadLane.UsesOverhead(lane.Special);
+            unwired|=lane.Special==RoadLane.UnwiredTram;
+        }
+        return (pedestrians?"CATEGORY_RESIDENTIAL":"CATEGORY_HIGHWAY",
+            electric?"SUBCATEGORY_ELECTRIC":unwired?"SUBCATEGORY_TRAM_UNWIRED":"SUBCATEGORY_REGULAR");
     }
     internal static string WithAutomaticRoadClassification(string text)
     {
@@ -183,7 +233,7 @@ internal sealed partial class RoadLayoutDraft
         var classification=AutomaticClassification(lanes.Select(lane=>{
             var tokens=RoadText.Tokens(RepeatedBlock.Replace(lane.Value,""));
             var supports=(tokens.FirstOrDefault(t=>t.Key=="SUPPORTS").Value??"").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
-            return (supports.Contains("PEDESTRIANS")||supports.Contains("ALL"),lane.Groups[1].Value is "LANE_SPECIAL_TRAM" or "LANE_SPECIAL_TROLLEY"||supports.Any(s=>s is "TRAMS" or "TROLLEYBUSES"));
+            return (supports.Contains("PEDESTRIANS")||supports.Contains("ALL"),RoadLane.SpecialFromToken(lane.Groups[1].Value));
         }));
         return DefinitionDraft.WithFlag(DefinitionDraft.WithFlag(text,"CATEGORY_",classification.Category),"SUBCATEGORY_",classification.Subcategory);
     }
@@ -262,16 +312,16 @@ internal sealed partial class RoadLayoutDraft
             string material=Value("SURFACE",Value("SURFACE_TEXTURE"));
             var surface=catalogue.MatchSurface(material,sourceText);
             string surfaceId=surface?.Id??material;
-            var lane=new RoadLane {IsDivider=m.Groups[1].Value=="LANE_SPECIAL_DIVIDER",Width=RoadText.Numeric(Value("WIDTH")),Direction=Value("DIRECTION","BOTH"),Surface=surfaceId,Special=m.Groups[1].Value switch {"LANE_SPECIAL_TRAM"=>"tram","LANE_SPECIAL_TROLLEY"=>"trolley",_=>"none"},Vehicles=supports.Contains("ROAD_VEHICLES")||supports.Contains("ALL"),Pedestrians=supports.Contains("PEDESTRIANS")||supports.Contains("ALL"),Junctions=crossing.Contains("ROAD_VEHICLES")||crossing.Contains("ALL"),OtherSupports=supports.Where(s=>s is not ("ROAD_VEHICLES" or "PEDESTRIANS" or "NONE" or "ALL")).ToList(),OtherCrossing=crossing.Where(s=>s is not ("ROAD_VEHICLES" or "PEDESTRIANS" or "NONE" or "ALL")).ToList()};
-            if(m.Groups[1].Value is not ("LANE" or "LANE_SPECIAL_DIVIDER" or "LANE_SPECIAL_TRAM" or "LANE_SPECIAL_TROLLEY"))lane.ExtensionLaneToken=m.Groups[1].Value;
+            var lane=new RoadLane {IsDivider=m.Groups[1].Value=="LANE_SPECIAL_DIVIDER",Width=RoadText.Numeric(Value("WIDTH")),Direction=Value("DIRECTION","BOTH"),Surface=surfaceId,Special=RoadLane.SpecialFromToken(m.Groups[1].Value),Vehicles=supports.Contains("ROAD_VEHICLES")||supports.Contains("ALL"),Pedestrians=supports.Contains("PEDESTRIANS")||supports.Contains("ALL"),Junctions=crossing.Contains("ROAD_VEHICLES")||crossing.Contains("ALL"),OtherSupports=supports.Where(s=>s is not ("ROAD_VEHICLES" or "PEDESTRIANS" or "NONE" or "ALL")).ToList(),OtherCrossing=crossing.Where(s=>s is not ("ROAD_VEHICLES" or "PEDESTRIANS" or "NONE" or "ALL")).ToList()};
+            if(lane.Special=="none"&&m.Groups[1].Value is not ("LANE" or "LANE_SPECIAL_DIVIDER"))lane.ExtensionLaneToken=m.Groups[1].Value;
             if(int.TryParse(Value("RENDER_CHANNEL"),out int channel))lane.RenderChannel=channel;
-            if(lane.Special=="tram")lane.OtherSupports.RemoveAll(s=>s=="TRAMS");
+            if(lane.IsTram)lane.OtherSupports.RemoveAll(s=>s=="TRAMS");
             if(lane.Special=="trolley")lane.OtherSupports.RemoveAll(s=>s=="TROLLEYBUSES");
             if(Footpath)lane.Pedestrians=true;
             lane.BridgePedestrianCrossing=crossing.Contains("PEDESTRIANS")||crossing.Contains("ALL");
             string[] managed=["WIDTH","DIRECTION","SURFACE","SURFACE_TEXTURE","RENDER_CHANNEL","SUPPORTS","CROSSING","LANE_ADD"];
             lane.Extra=PreservedLaneLines(m.Value,managed.Append(m.Groups[1].Value));
-            if(lane.Special is "tram" or "trolley"){_ = lane.PoleSpacingMeters;_ = lane.PoleStartSpacingMeters;lane.Pole=catalogue.MatchPole(lane.Special,Value("POLE_MODEL"),Value("POLE_MATERIAL"),sourceFolder)?.Id??"";lane.PolePosition=Value("POSITION","LEFT");lane.PoleRotation=RoadText.Numeric(Value("ROTATION","0"));lane.Extra.RemoveAll(t=>Regex.IsMatch(t,@"^\$(POSITION|ROTATION)\b"));}
+            if(lane.HasOverhead){_ = lane.PoleSpacingMeters;_ = lane.PoleStartSpacingMeters;lane.Pole=catalogue.MatchPole(lane.Special,Value("POLE_MODEL"),Value("POLE_MATERIAL"),sourceFolder)?.Id??"";lane.PolePosition=Value("POSITION","LEFT");lane.PoleRotation=RoadText.Numeric(Value("ROTATION","0"));lane.Extra.RemoveAll(t=>Regex.IsMatch(t,@"^\$(POSITION|ROTATION)\b"));}
             Lanes.Add(lane);
             if(!lane.Pedestrians&&(lane.Divider||lane.VehicleLane||lane.OtherSupports.Count>0)&&tokens.Any(t=>t.Key=="CROSSING")&&!lane.BridgePedestrianCrossing)PedestrianCrossings=false;
         }
@@ -403,7 +453,12 @@ internal sealed partial class RoadLayoutDraft
         if(enabled)ValidateBridgeLaneWidth(TotalWidth-lane.Width+4.6);
         if(!enabled)ValidateLaneWidth(lane.Width,lane.IsDivider&&!lane.Pedestrians&&lane.OtherSupports.Count==0);
         if(enabled)ClearLaneBarrier(lane);
-        lane.Vehicles=enabled;if(enabled){lane.IsDivider=false;lane.Width=4.6;if(lane.Direction is "NONE" or "BOTH")lane.Direction="A_TO_B";}else{lane.Special="none";lane.Direction=lane.Pedestrians?"BOTH":"NONE";}
+        lane.Vehicles=enabled;
+        if(enabled){lane.IsDivider=false;lane.Width=4.6;if(lane.Direction is "NONE" or "BOTH")lane.Direction="A_TO_B";}
+        else if(!lane.IsTram){
+            if(lane.HasOverhead)lane.SetSpecial("none");
+            lane.Direction=lane.Pedestrians?"BOTH":"NONE";
+        }
         ClampDrivingSpeed();
     }
     internal void SetLight(string position,bool enabled)
@@ -458,7 +513,7 @@ internal sealed partial class RoadLayoutDraft
     }
     internal RoadLightPreset? LightPreset(RoadLight light)=>Catalogue.Lights.FirstOrDefault(p=>p.Id==light.CatalogueId)??Catalogue.Lights.FirstOrDefault(p=>
         p.Positions.Contains(light.Position)&&Path.GetFileName(p.Model).Equals(Path.GetFileName(light.Model),StringComparison.OrdinalIgnoreCase));
-    internal RoadProp? PoleFor(RoadLane lane)=>Catalogue.Props.FirstOrDefault(p=>p.Id==lane.Pole&&p.Type==lane.Special);
+    internal RoadProp? PoleFor(RoadLane lane)=>lane.HasOverhead?Catalogue.Props.FirstOrDefault(p=>p.Id==lane.Pole&&p.Type==lane.Special):null;
     internal void SelectPole(RoadLane lane,string id)
     {
         if(!Catalogue.Props.Any(p=>p.Id==id&&p.Type==lane.Special))throw new IOException("Choose a pole for this lane's support type.");
@@ -498,10 +553,14 @@ internal sealed partial class RoadLayoutDraft
         if(Bridge)return "NONE";
         if(!lane.Divider&&!lane.VehicleLane&&!lane.Pedestrians&&lane.OtherSupports.Count==0)return "NONE";
         bool divider=!lane.VehicleLane&&!lane.Pedestrians;
-        bool pedestrians=lane.Pedestrians||(!Bridge&&PedestrianCrossings)||Bridge&&lane.BridgePedestrianCrossing;
+        // Tunnel crossings are authored per lane. Changing the tram supply
+        // must not open a road crossing through a tunnel.
+        bool tunnel=Draft.Family=="road_tunnels";
+        bool pedestrians=tunnel?lane.BridgePedestrianCrossing:lane.Pedestrians||PedestrianCrossings;
         if(divider)return (lane.Junctions,pedestrians) switch {(true,true)=>"ALL",(true,false)=>"ROAD_VEHICLES",(false,true)=>"PEDESTRIANS",_=>"NONE"};
         var categories=lane.OtherCrossing.Where(s=>s!="PEDESTRIANS").ToList();
-        if(lane.Vehicles||lane.Special=="tram"||lane.OtherSupports.Contains("TRAMS"))categories.Add("ROAD_VEHICLES");if(pedestrians)categories.Add("PEDESTRIANS");
+        if(tunnel?lane.Junctions:lane.Vehicles||lane.IsTram||lane.OtherSupports.Contains("TRAMS"))categories.Add("ROAD_VEHICLES");
+        if(pedestrians)categories.Add("PEDESTRIANS");
         return categories.Count>0?string.Join(' ',categories.Distinct()):"NONE";
     }
     internal List<RoadPhase> Recipe() => Recipe(Draft.Text);
@@ -541,10 +600,11 @@ internal sealed partial class RoadLayoutDraft
             foreach(var phase in Catalogue.Specials[preset.ConstructionKey].Phases)AddShared(phase);
         }
         foreach(var lane in Lanes.Where(l=>l.Special!="none")) {
-            var pole=PoleFor(lane);
             // Overlay construction is a non-era base contribution; era poles are
             // appended by the registry and must never enter the saved recipe.
-            foreach(var phase in Catalogue.Specials[lane.Special].Phases)Add(phase);
+            foreach(var phase in Catalogue.Specials[lane.Overlay].Phases)Add(phase);
+            if(!lane.HasOverhead)continue;
+            var pole=PoleFor(lane);
             if(pole==null&&lane.Extra.Any(line=>RoadText.Get(line,"POLE_MODEL")!=null||RoadText.Get(line,"POLE_MATERIAL")!=null))
                 throw new IOException("No catalogue construction recipe is available for a legacy pole.");
             if(pole is {EraSupported:false})foreach(var phase in pole.Phases)Add(phase);
@@ -650,10 +710,10 @@ internal sealed partial class RoadLayoutDraft
     private void ApplyCore()
     {
         if((Lanes.Count==0&&!Draft.NewDefinition)||Lanes.Count>128)throw new IOException("A layout supports 1–128 lanes.");
-        foreach(var lane in Lanes){ValidateLaneWidth(lane.Width,lane.Divider);if(lane.Special is "tram" or "trolley"){_ = lane.PoleSpacingMeters;_ = lane.PoleStartSpacingMeters;}}
+        foreach(var lane in Lanes){ValidateLaneWidth(lane.Width,lane.Divider);if(lane.HasOverhead){_ = lane.PoleSpacingMeters;_ = lane.PoleStartSpacingMeters;}}
         if(Footpath&&(Lanes.Count!=1||Lights.Count>1||Lights.Any(l=>l.Position=="CENTER")))throw new IOException("Footpaths use one lane and at most one left or right light row.");
-        if(Lanes.Any(l=>l.Special is not ("none" or "tram")&&!l.Vehicles))throw new IOException("Trolley support requires a vehicle lane.");
-        if(Lanes.Any(l=>l.Special!="none"&&(l.PolePosition is not ("LEFT" or "RIGHT")||!double.IsFinite(l.PoleRotation))))throw new IOException("Choose a valid pole placement.");
+        if(Lanes.Any(l=>l.Special=="trolley"&&!l.Vehicles))throw new IOException("Trolley support requires a vehicle lane.");
+        if(Lanes.Any(l=>l.HasOverhead&&(l.PolePosition is not ("LEFT" or "RIGHT")||!double.IsFinite(l.PoleRotation))))throw new IOException("Choose a valid pole placement.");
         ValidateBridgeLaneWidth(TotalWidth);
         ValidateBridgeSpeed(Draft.Get("MAX_DRIVING_SPEED"));
         if(Bridge&&AutoFitBridgeWidth&&Lanes.Count>0)BridgeWidth=RequiredBridgeWidth;
@@ -687,16 +747,25 @@ internal sealed partial class RoadLayoutDraft
         AppendGeneratedMarkings(layout,0,nl);
         for(int i=0;i<Lanes.Count;i++) {
             var lane=Lanes[i];var surface=Surface(lane)??throw new IOException("Unknown surface catalogue reference: "+lane.Surface);bool divider=lane.Divider;
-            layout.Append((lane.Special!="none"?Catalogue.Specials[lane.Special].Token:lane.ExtensionLaneToken!=null?"$"+lane.ExtensionLaneToken:divider?"$LANE_SPECIAL_DIVIDER":"$LANE")+nl);
+            string token=lane.Special switch {
+                RoadLane.UnwiredTram=>"$"+RoadLane.UnwiredToken,
+                "none"=>lane.ExtensionLaneToken!=null?"$"+lane.ExtensionLaneToken:divider?"$LANE_SPECIAL_DIVIDER":"$LANE",
+                _=>Catalogue.Specials[lane.Special].Token
+            };
+            layout.Append(token+nl);
             layout.Append("$WIDTH "+RoadText.Number(lane.Width)+nl+"$DIRECTION "+(lane.VehicleLane?lane.Direction:lane.Pedestrians?"BOTH":"NONE")+nl);
             layout.Append("$SURFACE "+surface.Id+nl);
             if((lane.RenderChannel??surface.Channel) is int renderChannel)layout.Append("$RENDER_CHANNEL "+renderChannel+nl);
-            var supports=lane.OtherSupports.Where(s=>s is not ("TRAMS" or "TROLLEYBUSES")).ToList();if(lane.Vehicles)supports.Add("ROAD_VEHICLES");if(lane.Pedestrians)supports.Add("PEDESTRIANS");if(lane.Special=="tram")supports.Add("TRAMS");if(lane.Special=="trolley")supports.Add("TROLLEYBUSES");
+            var supports=lane.OtherSupports.Where(s=>s is not ("TRAMS" or "TROLLEYBUSES")).ToList();if(lane.Vehicles)supports.Add("ROAD_VEHICLES");if(lane.Pedestrians)supports.Add("PEDESTRIANS");if(lane.IsTram)supports.Add("TRAMS");if(lane.Special=="trolley")supports.Add("TROLLEYBUSES");
             layout.Append("$SUPPORTS "+(IsGroundFootpath?footpathSupports:supports.Count==0?"NONE":string.Join(' ',supports.Distinct()))+nl+"$CROSSING "+Crossing(lane)+nl);
-            if(lane.Special is "tram" or "trolley")layout.Append("$POSITION "+lane.PolePosition+nl+"$ROTATION "+RoadText.Number(lane.PoleRotation)+nl);
+            if(lane.HasOverhead)layout.Append("$POSITION "+lane.PolePosition+nl+"$ROTATION "+RoadText.Number(lane.PoleRotation)+nl);
             var pole=PoleFor(lane);
             if(pole!=null)layout.Append("$POLE_MODEL "+pole.Id+nl);
-            foreach(string extra in lane.Extra)if((pole==null||!Regex.IsMatch(extra,@"^\$(POLE_MODEL|POLE_MATERIAL)\b"))&&(!NoMarkings||extra!="$NO_MARKINGS")&&(lane.Special!="none"||!Regex.IsMatch(extra,@"^\$(POLE_MODEL|POLE_MATERIAL|WIRES_TEXTURE)\b")))layout.Append(extra+nl);
+            foreach(string extra in lane.Extra) {
+                if(!lane.HasOverhead&&RoadLane.IsOverheadLine(extra,includePlacement:lane.IsTram))continue;
+                if(pole!=null&&Regex.IsMatch(extra,@"^\$(POLE_MODEL|POLE_MATERIAL)\b"))continue;
+                if(!NoMarkings||extra!="$NO_MARKINGS")layout.Append(extra+nl);
+            }
             if(NoMarkings)layout.Append("$NO_MARKINGS"+nl);
             AppendBarrier(layout,lane,nl);
             foreach(var light in Lights.Where(l=>ReferenceEquals(l.Lane??LightLane(l.Position),lane)))AppendLight(layout,light,nl);
@@ -731,6 +800,7 @@ internal sealed partial class RoadLayoutDraft
             }
         }
         if(Draft.Family=="roads")text=WithAutomaticRoadClassification(text);
+        if(Draft.Family=="road_tunnels")text=DefinitionDraft.WithFlag(text,"SUBCATEGORY_",AutomaticSubcategory);
         text=RepriceLayout(text);
         Draft.Text=text;lastWritten=text;
     }
@@ -742,7 +812,7 @@ internal sealed partial class RoadLayoutDraft
         if(Lanes.Count==0)throw new IOException("Add at least one lane before saving the road.");
         ValidateBridgeLaneWidth(TotalWidth);
         ValidateBridgeSpeed(Draft.Get("MAX_DRIVING_SPEED"));
-        foreach(var lane in Lanes){ValidateLaneWidth(lane.Width,lane.Divider);if(lane.Special is "tram" or "trolley"){_ = lane.PoleSpacingMeters;_ = lane.PoleStartSpacingMeters;}}
+        foreach(var lane in Lanes){ValidateLaneWidth(lane.Width,lane.Divider);if(lane.HasOverhead){_ = lane.PoleSpacingMeters;_ = lane.PoleStartSpacingMeters;}}
         foreach(var lane in Lanes)if(BarrierFor(lane) is {} barrier&&lane.Width+0.00001<barrier.Width)throw new IOException(BarrierWidthMessage(barrier.Width,barrier.Name));
         if(ControlValidation?.Invoke() is string invalid)throw new IOException(invalid);
         if(ValidationError!=null)throw new IOException(ValidationError);

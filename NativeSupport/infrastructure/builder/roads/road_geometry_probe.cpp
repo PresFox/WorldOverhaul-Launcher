@@ -483,7 +483,7 @@ bool BuildRoadGeometryProbeBatch(
                     RoadProbeLayerKind::LaneOverlay;
                 AppendLayer(samples, layerKind, source,
                     NormalMaterial(overlay.materials),
-                    OverlayBlueprint(overlay), center, lane.widthMeters,
+                    OverlayBlueprint(overlay), center, overlay.widthMeters,
                     overlay.verticalOffsetMeters,
                     overlay.longitudinalRepeatMeters,
                     batch.layers);

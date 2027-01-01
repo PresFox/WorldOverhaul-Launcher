@@ -68,6 +68,25 @@ struct ParsedFile {
     std::vector<Directive> directives;
 };
 
+// Keep lane recognition, catalogue selection and equipment validation in sync.
+struct LaneKind {
+    std::wstring_view token;
+    bool rails{};
+    bool trolleybuses{};
+    bool overheadWire{};
+};
+constexpr std::array<LaneKind, 5> LaneKinds{{
+    {L"LANE"},
+    {L"LANE_SPECIAL_TRAM", true, false, true},
+    {L"LANE_SPECIAL_TRAM_UNWIRED", true, false, false},
+    {L"LANE_SPECIAL_TROLLEY", false, true, true},
+    {L"LANE_SPECIAL_DIVIDER"},
+}};
+const LaneKind* FindLaneKind(const std::wstring_view token) noexcept {
+    const auto found = std::ranges::find(LaneKinds, token, &LaneKind::token);
+    return found == LaneKinds.end() ? nullptr : &*found;
+}
+
 struct DefinitionDraft {
     InfrastructureDomain domain{};
     DefinitionSource source{};
@@ -84,6 +103,7 @@ struct DefinitionDraft {
     std::unordered_map<std::wstring, float> catalogueVerticalOffsets;
     // Selected pole data, indexed before the lowered lane blocks are parsed.
     std::unordered_map<std::size_t, float> catalogueWireHeights;
+    std::unordered_map<std::wstring, float> catalogueOverlayWidths;
     // Catalogue lamps (colour and strength) for generated LAMP directives, keyed by
     // their selector's source line. Authored LAMP directives keep white, strength 1.
     std::unordered_map<std::size_t, std::vector<RepeatedObjectLightPoint>> catalogueLamps;
@@ -126,6 +146,7 @@ struct DefinitionDraft {
         std::size_t wiresTextureLine{};
         bool supportsTrams{};
         bool supportsTrolleybuses{};
+        bool overheadWire{};
         bool supportsRoadMarkings{true};
         bool widthSet{};
         bool directionSet{};
@@ -2672,10 +2693,7 @@ bool ParseDefinition(const ParsedFile& parsed, const RegistryBuildPaths& paths,
                 return false;
             }
         }
-        const bool laneStart = directive.token == L"LANE" ||
-            directive.token == L"LANE_SPECIAL_TRAM" ||
-            directive.token == L"LANE_SPECIAL_TROLLEY" ||
-            directive.token == L"LANE_SPECIAL_DIVIDER";
+        const LaneKind* const laneStart = FindLaneKind(directive.token);
         if (directive.token == L"ROAD_LAYOUT_START") {
             if (!supportsRoadLayout || !directive.arguments.empty() || roadLayoutSeen ||
                 roadLayoutOpen) {
@@ -2871,8 +2889,9 @@ bool ParseDefinition(const ParsedFile& parsed, const RegistryBuildPaths& paths,
             }
             output.lanes.push_back({directive.token});
             lane = &output.lanes.back();
-            lane->supportsTrams = directive.token == L"LANE_SPECIAL_TRAM";
-            lane->supportsTrolleybuses = directive.token == L"LANE_SPECIAL_TROLLEY";
+            lane->supportsTrams = laneStart->rails;
+            lane->supportsTrolleybuses = laneStart->trolleybuses;
+            lane->overheadWire = laneStart->overheadWire;
             phase = nullptr;
         } else if (directive.token == L"WIDTH" && lane) {
             if (directive.arguments.size() != 1 || lane->widthSet) {
@@ -2941,9 +2960,9 @@ bool ParseDefinition(const ParsedFile& parsed, const RegistryBuildPaths& paths,
             lane->noMarkingsSet = true;
         } else if ((directive.token == L"POSITION" || directive.token == L"ROTATION" ||
                     directive.token == L"DISTANCE" || directive.token == L"START_SPACING") && lane) {
-            if (!lane->supportsTrams && !lane->supportsTrolleybuses) {
+            if (!lane->overheadWire) {
                 Issue(issues, parsed.path, directive.line,
-                    L"$" + directive.token + L" is valid only inside a tram or trolley lane");
+                    L"$" + directive.token + L" is valid only inside a tram or trolley lane with wire");
                 return false;
             }
             if (directive.token == L"POSITION") {
@@ -2990,10 +3009,10 @@ bool ParseDefinition(const ParsedFile& parsed, const RegistryBuildPaths& paths,
         } else if ((directive.token == L"POLE_MODEL" ||
                     directive.token == L"POLE_MATERIAL" ||
                     directive.token == L"WIRES_TEXTURE") && lane) {
-            if (!lane->supportsTrams && !lane->supportsTrolleybuses) {
+            if (!lane->overheadWire) {
                 Issue(issues, parsed.path, directive.line,
                     L"$" + directive.token +
-                    L" is valid only inside a tram or trolley lane");
+                    L" is valid only inside a tram or trolley lane with wire");
                 return false;
             }
             if (directive.arguments.size() != 1 || directive.arguments.front().empty()) {
@@ -4386,9 +4405,7 @@ bool LoadAssets(const DefinitionDraft& definition, const RegistryBuildPaths& pat
             repeatedObjectBlock = false;
             continue;
         }
-        if (directive.token == L"LANE" || directive.token == L"LANE_SPECIAL_TRAM" ||
-            directive.token == L"LANE_SPECIAL_TROLLEY" ||
-            directive.token == L"LANE_SPECIAL_DIVIDER") {
+        if (FindLaneKind(directive.token)) {
             laneBlock = true;
             continue;
         }
@@ -4511,73 +4528,73 @@ bool LoadAssets(const DefinitionDraft& definition, const RegistryBuildPaths& pat
                 }
             }
         }
-        if (!lane.supportsTrams && !lane.supportsTrolleybuses) continue;
-
-        const auto poleRole = prefix + L"_POLE_MODEL";
-        if (definition.catalogueReferences.contains(poleRole)) {
-            if (!AppendAsset(definition, paths, poleRole, lane.poleModelName, output, issues, lane.poleModelLine)) return false;
-        } else {
-            std::optional<fs::path> poleMesh;
-            std::optional<fs::path> poleMaterial;
-            if (!lane.poleModelName.empty() && !lane.poleMaterialName.empty() &&
-                IsBareFilename(lane.poleModelName) && IsBareFilename(lane.poleMaterialName)) {
-                poleMesh = ResolveAsset(definition, paths, lane.poleModelName, false);
-                poleMaterial = ResolveAsset(definition, paths, lane.poleMaterialName, false);
-            }
-            std::wstring poleModelName = lane.poleModelName;
-            std::wstring poleMaterialName = lane.poleMaterialName;
-            if ((!lane.poleModelName.empty() || !lane.poleMaterialName.empty()) && (!poleMesh || !poleMaterial)) {
-                Issue(issues, definition.file, lane.poleModelLine,
-                    definition.internalName + L" -> " + prefix + L" -> explicit pole model/material is unavailable");
-                return false;
-            }
-            if (!poleMesh || !poleMaterial) {
-                poleModelName = L"pole.nmf";
-                poleMaterialName = L"pole.mtl";
-                poleMesh = resolveFallback(poleModelName);
-                poleMaterial = resolveFallback(poleMaterialName);
-            }
-            if (!poleMesh || !poleMaterial) {
-                Issue(issues, definition.file, 0,
-                    definition.internalName + L" -> " + prefix +
-                    L" -> fallback pole.nmf/pole.mtl is unavailable");
-                return false;
-            }
-            if (!appendResolvedWithDependencies(prefix + L"_POLE_MODEL",
-                    poleModelName, *poleMesh, lane.poleModelLine) ||
-                !appendResolvedWithDependencies(prefix + L"_POLE_MATERIAL",
-                    poleMaterialName, *poleMaterial, lane.poleMaterialLine)) {
-                return false;
-            }
-        }
-
-        const auto wiresRole = prefix + L"_WIRES_TEXTURE";
-        if (definition.catalogueReferences.contains(wiresRole)) {
-            if (!AppendAsset(definition, paths, wiresRole, {}, output, issues, lane.wiresTextureLine)) return false;
-        } else {
-            std::optional<fs::path> wires;
-            if (!lane.wiresTextureName.empty() &&
-                IsBareFilename(lane.wiresTextureName)) {
-                wires = ResolveAsset(definition, paths, lane.wiresTextureName, false);
-            }
-            std::wstring wiresName = lane.wiresTextureName;
-            if (!wiresName.empty() && !wires) {
-                Issue(issues, definition.file, lane.wiresTextureLine,
-                    definition.internalName + L" -> " + prefix + L" -> explicit wire texture is unavailable: " + wiresName);
-                return false;
-            }
-            if (!wires) {
-                wiresName = lane.supportsTrams ? L"tram_wires.dds" : L"road_wires.dds";
-                wires = resolveFallback(wiresName);
-            }
-            if (!wires || !appendResolvedWithDependencies(prefix + L"_WIRES_TEXTURE",
-                    wiresName, *wires, lane.wiresTextureLine)) {
-                if (!wires) {
+        if (lane.overheadWire) {
+            const auto poleRole = prefix + L"_POLE_MODEL";
+            if (definition.catalogueReferences.contains(poleRole)) {
+                if (!AppendAsset(definition, paths, poleRole, lane.poleModelName, output, issues, lane.poleModelLine)) return false;
+            } else {
+                std::optional<fs::path> poleMesh;
+                std::optional<fs::path> poleMaterial;
+                if (!lane.poleModelName.empty() && !lane.poleMaterialName.empty() &&
+                    IsBareFilename(lane.poleModelName) && IsBareFilename(lane.poleMaterialName)) {
+                    poleMesh = ResolveAsset(definition, paths, lane.poleModelName, false);
+                    poleMaterial = ResolveAsset(definition, paths, lane.poleMaterialName, false);
+                }
+                std::wstring poleModelName = lane.poleModelName;
+                std::wstring poleMaterialName = lane.poleMaterialName;
+                if ((!lane.poleModelName.empty() || !lane.poleMaterialName.empty()) && (!poleMesh || !poleMaterial)) {
+                    Issue(issues, definition.file, lane.poleModelLine,
+                        definition.internalName + L" -> " + prefix + L" -> explicit pole model/material is unavailable");
+                    return false;
+                }
+                if (!poleMesh || !poleMaterial) {
+                    poleModelName = L"pole.nmf";
+                    poleMaterialName = L"pole.mtl";
+                    poleMesh = resolveFallback(poleModelName);
+                    poleMaterial = resolveFallback(poleMaterialName);
+                }
+                if (!poleMesh || !poleMaterial) {
                     Issue(issues, definition.file, 0,
                         definition.internalName + L" -> " + prefix +
-                        L" -> fallback wire material is unavailable");
+                        L" -> fallback pole.nmf/pole.mtl is unavailable");
+                    return false;
                 }
-                return false;
+                if (!appendResolvedWithDependencies(prefix + L"_POLE_MODEL",
+                        poleModelName, *poleMesh, lane.poleModelLine) ||
+                    !appendResolvedWithDependencies(prefix + L"_POLE_MATERIAL",
+                        poleMaterialName, *poleMaterial, lane.poleMaterialLine)) {
+                    return false;
+                }
+            }
+
+            const auto wiresRole = prefix + L"_WIRES_TEXTURE";
+            if (definition.catalogueReferences.contains(wiresRole)) {
+                if (!AppendAsset(definition, paths, wiresRole, {}, output, issues, lane.wiresTextureLine)) return false;
+            } else {
+                std::optional<fs::path> wires;
+                if (!lane.wiresTextureName.empty() &&
+                    IsBareFilename(lane.wiresTextureName)) {
+                    wires = ResolveAsset(definition, paths, lane.wiresTextureName, false);
+                }
+                std::wstring wiresName = lane.wiresTextureName;
+                if (!wiresName.empty() && !wires) {
+                    Issue(issues, definition.file, lane.wiresTextureLine,
+                        definition.internalName + L" -> " + prefix + L" -> explicit wire texture is unavailable: " + wiresName);
+                    return false;
+                }
+                if (!wires) {
+                    wiresName = lane.supportsTrams ? L"tram_wires.dds" : L"road_wires.dds";
+                    wires = resolveFallback(wiresName);
+                }
+                if (!wires || !appendResolvedWithDependencies(prefix + L"_WIRES_TEXTURE",
+                        wiresName, *wires, lane.wiresTextureLine)) {
+                    if (!wires) {
+                        Issue(issues, definition.file, 0,
+                            definition.internalName + L" -> " + prefix +
+                            L" -> fallback wire material is unavailable");
+                    }
+                    return false;
+                }
             }
         }
         if (lane.supportsTrams) {
@@ -4773,32 +4790,28 @@ bool BindLayout(const DefinitionDraft& definition, std::vector<LoadedAsset>& ass
             return false;
         }
         lane.surfaceLongitudinalRepeatMeters = surfaceRepeat(prefix + L"_SURFACE_TEXTURE", lane.widthMeters);
+        const auto bindOverlay = [&](const std::wstring& role, const LaneOverlayKind kind, const float height) {
+            MaterialVariants materials{};
+            if (!BindRequiredMaterialVariants(definition, assets, role, materials, requireNative, issues)) return false;
+            const auto width = definition.catalogueOverlayWidths.find(role);
+            const float meters = width != definition.catalogueOverlayWidths.end() ? width->second : lane.widthMeters;
+            const float repeat = kind == LaneOverlayKind::Surface ? surfaceRepeat(role, meters) : 1.0f;
+            lane.overlays.push_back({kind, materials, height, repeat, {}, meters});
+            if (const auto found = definition.catalogueReferences.find(role);
+                found != definition.catalogueReferences.end()) lane.overlays.back().catalogueReference = found->second;
+            return true;
+        };
+        if (source.supportsTrams && !bindOverlay(prefix + L"_TRACKS_TEXTURE", LaneOverlayKind::Surface, 0.015f))
+            return false;
         C3D_MESH* pole{};
-        MaterialVariants wires{};
-        if (source.supportsTrams || source.supportsTrolleybuses) {
+        if (source.overheadWire) {
+            const auto wireHeight = definition.catalogueWireHeights.find(index);
             if (!BindRequiredNative(definition, assets, prefix + L"_POLE_MODEL", pole,
                     requireNative, issues) ||
-                !BindRequiredMaterialVariants(definition, assets,
-                    prefix + L"_WIRES_TEXTURE", wires, requireNative, issues)) {
+                !bindOverlay(prefix + L"_WIRES_TEXTURE", LaneOverlayKind::OverheadWire,
+                    wireHeight != definition.catalogueWireHeights.end() ? wireHeight->second : 5.0f)) {
                 return false;
             }
-            if (source.supportsTrams) {
-                MaterialVariants tracks{};
-                if (!BindRequiredMaterialVariants(definition, assets,
-                        prefix + L"_TRACKS_TEXTURE", tracks,
-                        requireNative, issues)) {
-                    return false;
-                }
-                lane.overlays.push_back({LaneOverlayKind::Surface, tracks,
-                    0.015f, 1.0f});
-                if (const auto found = definition.catalogueReferences.find(prefix + L"_TRACKS_TEXTURE");
-                    found != definition.catalogueReferences.end()) lane.overlays.back().catalogueReference = found->second;
-            }
-            const auto wireHeight = definition.catalogueWireHeights.find(index);
-            lane.overlays.push_back({LaneOverlayKind::OverheadWire, wires,
-                wireHeight != definition.catalogueWireHeights.end() ? wireHeight->second : 5.0f, 1.0f});
-            if (const auto found = definition.catalogueReferences.find(prefix + L"_WIRES_TEXTURE");
-                found != definition.catalogueReferences.end()) lane.overlays.back().catalogueReference = found->second;
         }
         lanePoles.push_back(pole);
         output.totalWidthMeters += lane.widthMeters;

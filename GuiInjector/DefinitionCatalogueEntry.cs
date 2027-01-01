@@ -294,7 +294,7 @@ internal sealed record DefinitionCatalogueEntry(
     private sealed record Lane(string Kind, double Width, string Direction, string Surface, string[] Supports)
     {
         internal bool IsVehicleLane => Allows("ROAD_VEHICLES") || Allows("TRAMS") || Allows("TROLLEYBUSES")
-            || Kind is "$LANE_SPECIAL_TRAM" or "$LANE_SPECIAL_TROLLEY";
+            || Kind is "$LANE_SPECIAL_TRAM" or "$LANE_SPECIAL_TRAM_UNWIRED" or "$LANE_SPECIAL_TROLLEY";
         internal bool Allows(string token) => Supports.Contains(token) ||
             (token is "PEDESTRIANS" or "ROAD_VEHICLES" && Supports.Contains("ALL"));
     }

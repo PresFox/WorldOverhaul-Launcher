@@ -1,3 +1,25 @@
+## Tram lanes in the road editor (1 January 2027)
+
+**Tram lane** saves `$LANE_SPECIAL_TRAM_UNWIRED`. **Electrified tram lane**
+saves `$LANE_SPECIAL_TRAM` and opens the pole picker. Switching between them
+keeps tram-only access, width and direction. Both use the same rail recipe.
+The steam tram glyph is confined to the access button. Existing overlay
+artwork stays in use.
+
+Roads, road bridges and road tunnels with unwired tracks use
+`$SUBCATEGORY_TRAM_UNWIRED` unless another lane has tram or trolley wires.
+The launcher validator and NativeViewer read the same lane types. The viewer
+centres the tracks at the catalogue width and omits overhead equipment on
+unwired lanes.
+
+The published and installed gameDev launcher passed `--road-layout-ui-test
+--tram-unwired-only --output <folder>`. The native preview test passed with
+`--tram-unwired` and on all three installed unwired roads. The validator
+accepted copies of all nine unwired definitions. On copies of the asphalt
+and panel tram roads, concrete tram bridge and tram tunnel, converting the
+lanes, saving through the validator and reopening preserved the tracks.
+These were offline checks. The game was not started.
+
 ## Installer settings for new installations (29 December 2026)
 
 The Windows and Linux installers share one MSI. Its builder now places the
