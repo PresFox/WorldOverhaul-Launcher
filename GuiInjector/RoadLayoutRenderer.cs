@@ -29,7 +29,8 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
         }return Encode(bitmap);
     }
     private static readonly SKRect IconFrame=new(8,8,88,88);
-    internal byte[] Icon(RoadLayoutDraft layout)
+    internal byte[] Icon(RoadLayoutDraft layout)=>RenderIcon(layout,layout.Bridge?layout.BridgeType?.IconStamp:null);
+    private byte[] RenderIcon(RoadLayoutDraft layout,string? bridgeStamp)
     {
         using var bitmap=new SKBitmap(new SKImageInfo(96,96,SKColorType.Rgba8888,SKAlphaType.Premul));
         using(var canvas=new SKCanvas(bitmap)) {
@@ -37,11 +38,13 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
             using(var ground=new SKPaint{Color=new SKColor(93,109,66)})canvas.DrawRect(IconFrame,ground);
             canvas.Translate(48,48);canvas.RotateDegrees(35);Draw(canvas,layout,new SKRect(-31,-90,31,90),-1,false);canvas.Restore();
             using(var border=new SKPaint{Color=new SKColor(160,132,104),Style=SKPaintStyle.Stroke,StrokeWidth=3,IsAntialias=true})canvas.DrawRect(new SKRect(9.5f,9.5f,86.5f,86.5f),border);
+            // The authored bridge frame spans the full canvas. Keep all three
+            // road overlay slots above its deck and piers.
+            if(bridgeStamp!=null)Badge(canvas,bridgeStamp,new SKRect(0,0,96,96));
             string overlays=Path.Combine(layout.Catalogue.Runtime,"vfx/infrastructure/icon_overlays");
             var electric=layout.Lanes.Any(l=>l.Special=="trolley")?BadgeImage(Path.Combine(overlays,"electric.png")):null;
             var tram=layout.Lanes.Any(l=>l.IsTram)?BadgeImage(Path.Combine(overlays,"tram.png")):null;
             DrawRoadOverlays(canvas,left:null,middle:electric!=null?tram:null,right:electric??tram);
-            if(layout.Bridge&&layout.BridgeType?.IconStamp is {} stamp)Badge(canvas,stamp,new SKRect(0,0,96,96));
         }
         return Encode(bitmap);
     }

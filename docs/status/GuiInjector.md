@@ -1,3 +1,17 @@
+## Bridge icon overlays (1 January 2027)
+
+The road bridge editor draws the Mid-era road, the full 96 × 96 bridge
+stamp, then the three road overlay slots. Each slot is 23 px wide and
+preserves the source proportions. A single badge stays on the right.
+With both badges, the tram sits in the middle and electricity on the right.
+The left slot remains available. The stamp only affects the icon.
+
+The published and installed gameDev launcher passed the offline checks for
+an opaque stamp, matching editor and exported icons, and unchanged top
+previews. Renders of concrete, prefab, stone and steel bridges showed the
+badges above the stamp. The wooden bridge stayed badge-free. No game run
+or rewrite of installed definition assets.
+
 ## Road icon slots (1 January 2027)
 
 Generated 96 × 96 road icons have three bottom-aligned overlay slots. Each

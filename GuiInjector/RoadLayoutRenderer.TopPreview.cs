@@ -22,19 +22,9 @@ internal sealed partial class RoadLayoutRenderer
         =>ExportBridgePreviews(draft,finalText,stamp)["icon.png"];
 
     internal static Dictionary<string,byte[]> ExportBridgePreviews(DefinitionDraft draft,string finalText,string? stamp)
-    {
-        // Use the exact Mid-era road export, then alpha-composite the authored
-        // bridge stamp over its full canvas without trimming or badge placement.
-        var artwork=ExportTopPreviews(draft,finalText,includeIcon:true);
-        if(stamp==null)return artwork;
-        using var renderer=new RoadLayoutRenderer();
-        using var bitmap=SKBitmap.Decode(artwork["icon.png"]);
-        using(var canvas=new SKCanvas(bitmap))renderer.Badge(canvas,stamp,new SKRect(0,0,96,96));
-        artwork["icon.png"]=Encode(bitmap);
-        return artwork;
-    }
+        =>ExportTopPreviews(draft,finalText,includeIcon:true,bridgeStamp:stamp);
 
-    internal static Dictionary<string, byte[]> ExportTopPreviews(DefinitionDraft draft, string finalText, bool includeIcon = false)
+    internal static Dictionary<string, byte[]> ExportTopPreviews(DefinitionDraft draft, string finalText, bool includeIcon = false, string? bridgeStamp = null)
     {
         string runtime = Directory.GetParent(draft.Root)!.Parent!.FullName;
         using var renderer = new RoadLayoutRenderer();
@@ -69,7 +59,7 @@ internal sealed partial class RoadLayoutRenderer
         int width = height * 2;
         var result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         result.Add("preview_top.png", renderer.RenderTopScene(scene, top, width, height));
-        if (includeIcon) result.Add("icon.png", renderer.Icon(layout));
+        if (includeIcon) result.Add("icon.png", renderer.RenderIcon(layout, bridgeStamp));
         return result;
     }
 

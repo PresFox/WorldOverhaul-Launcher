@@ -322,6 +322,30 @@ internal static partial class RoadLayoutTests
         Console.WriteLine("PASS: three road icon slots, proportional heights, gaps and bottom alignment.");
     }
 
+    private static void RunBridgeIconSlots(string folder)
+    {
+        string runtime=Fixture(Path.Combine(folder,"bridge-icon-slots"));
+        string stamp=Path.Combine(runtime,"opaque-stamp.png");
+        File.WriteAllBytes(stamp,Png(SKColors.Blue));
+        string tram=Lane(4.6,true,false,"A_TO_B").Replace("$LANE\n","$LANE_SPECIAL_TRAM_UNWIRED\n")
+            .Replace("$SUPPORTS ROAD_VEHICLES","$SUPPORTS ROAD_VEHICLES TRAMS");
+        string trolley=Lane(4.6,true,false,"B_TO_A").Replace("$LANE\n","$LANE_SPECIAL_TROLLEY\n")
+            .Replace("$SUPPORTS ROAD_VEHICLES","$SUPPORTS ROAD_VEHICLES TROLLEYBUSES");
+        var draft=Draft(runtime,"road_bridges",tram+trolley);
+        var artwork=RoadLayoutRenderer.ExportBridgePreviews(draft,draft.Text,stamp);
+        using var icon=SKBitmap.Decode(artwork["icon.png"]);
+        Check(icon.GetPixel(22,74)==SKColors.Blue&&icon.GetPixel(48,74)==SKColors.Red&&icon.GetPixel(74,74)==SKColors.Gold,
+            "bridge stamp obscured a badge or filled the wrong slot");
+        var plain=RoadLayoutRenderer.ExportBridgePreviews(draft,draft.Text,null);
+        Check(artwork["preview_top.png"].SequenceEqual(plain["preview_top.png"]),"bridge stamp changed the top preview");
+        var layout=new RoadLayoutDraft(draft,new RoadCatalogue(runtime)) {
+            BridgeType=new RoadBridgePreset("bridge","Bridge",runtime,[],[],[],10,[],""){IconStamp=stamp}
+        };
+        using var renderer=new RoadLayoutRenderer();
+        Check(renderer.Icon(layout).SequenceEqual(artwork["icon.png"]),"bridge editor and exported icon disagree on stamp order");
+        Console.WriteLine("PASS: bridge icon overlays remain visible above an opaque stamp in the editor and export.");
+    }
+
     private static void RunUnwiredTrams(string folder)
     {
         string runtime=Fixture(Path.Combine(folder,"unwired-tram"));
@@ -417,6 +441,7 @@ internal static partial class RoadLayoutTests
     internal static void Run(string folder)
     {
         RunRoadIconSlots();
+        RunBridgeIconSlots(folder);
         RunUnwiredTrams(folder);
         RainAndMarkingFlags(folder);
         RunLaneWidthTests(folder);
@@ -483,6 +508,7 @@ internal static partial class RoadLayoutTests
             SelfTests.SuppressSteamRefresh=true;SelfTests.SuppressRemoteFeeds=true;
             Program.BuildApp().UseHeadless(new Avalonia.Headless.AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
             RunRoadIconSlots();
+            RunBridgeIconSlots(output);
             RunUnwiredTrams(output);
             RunUnwiredTramUi(output);
             if(args.Contains("--tram-unwired-only"))return 0;
