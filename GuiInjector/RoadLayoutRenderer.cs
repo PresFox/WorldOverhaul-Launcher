@@ -28,22 +28,50 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
             DrawLane(canvas,layout,lane,new SKRect((150-width)/2,0,(150+width)/2,64),true);
         }return Encode(bitmap);
     }
+    private static readonly SKRect IconFrame=new(8,8,88,88);
     internal byte[] Icon(RoadLayoutDraft layout)
     {
         using var bitmap=new SKBitmap(new SKImageInfo(96,96,SKColorType.Rgba8888,SKAlphaType.Premul));
         using(var canvas=new SKCanvas(bitmap)) {
-            canvas.Clear(SKColors.Transparent);canvas.Save();canvas.ClipRect(new SKRect(8,8,88,88));
-            using(var ground=new SKPaint{Color=new SKColor(93,109,66)})canvas.DrawRect(new SKRect(8,8,88,88),ground);
+            canvas.Clear(SKColors.Transparent);canvas.Save();canvas.ClipRect(IconFrame);
+            using(var ground=new SKPaint{Color=new SKColor(93,109,66)})canvas.DrawRect(IconFrame,ground);
             canvas.Translate(48,48);canvas.RotateDegrees(35);Draw(canvas,layout,new SKRect(-31,-90,31,90),-1,false);canvas.Restore();
             using(var border=new SKPaint{Color=new SKColor(160,132,104),Style=SKPaintStyle.Stroke,StrokeWidth=3,IsAntialias=true})canvas.DrawRect(new SKRect(9.5f,9.5f,86.5f,86.5f),border);
-            int right=88;
-            if(layout.Lanes.Any(l=>l.Special=="trolley")){Badge(canvas,Path.Combine(layout.Catalogue.Runtime,"vfx/infrastructure/icon_overlays/electric.png"),new SKRect(right-25,63,right,88));right-=25;}
-            if(layout.Lanes.Any(l=>l.IsTram))Badge(canvas,Path.Combine(layout.Catalogue.Runtime,"vfx/infrastructure/icon_overlays/tram.png"),new SKRect(right-25,63,right,88));
+            string overlays=Path.Combine(layout.Catalogue.Runtime,"vfx/infrastructure/icon_overlays");
+            var electric=layout.Lanes.Any(l=>l.Special=="trolley")?BadgeImage(Path.Combine(overlays,"electric.png")):null;
+            var tram=layout.Lanes.Any(l=>l.IsTram)?BadgeImage(Path.Combine(overlays,"tram.png")):null;
+            DrawRoadOverlays(canvas,left:null,middle:electric!=null?tram:null,right:electric??tram);
             if(layout.Bridge&&layout.BridgeType?.IconStamp is {} stamp)Badge(canvas,stamp,new SKRect(0,0,96,96));
         }
         return Encode(bitmap);
     }
-    private void Badge(SKCanvas canvas,string path,SKRect rect){if(Image(path) is not { } image)throw new IOException("Missing icon overlay: "+Path.GetFileName(path));using var paint=new SKPaint{IsAntialias=true,FilterQuality=SKFilterQuality.High};canvas.DrawBitmap(image,rect,paint);}
+    private SKBitmap BadgeImage(string path)=>Image(path)??throw new IOException("Missing icon overlay: "+Path.GetFileName(path));
+    private void Badge(SKCanvas canvas,string path,SKRect rect)
+    {
+        using var paint=new SKPaint{IsAntialias=true,FilterQuality=SKFilterQuality.High};
+        canvas.DrawBitmap(BadgeImage(path),rect,paint);
+    }
+    internal static void DrawRoadOverlays(SKCanvas canvas,SKBitmap? left,SKBitmap? middle,SKBitmap? right)
+    {
+        if(left==null&&middle==null&&right==null)return;
+        // The three fixed slots span the artwork only: 2.5 + 23 + 3 + 23 + 3 + 23 + 2.5 = 80.
+        const float width=23,gap=3,inset=2.5f;
+        float bottom=IconFrame.Bottom-inset;
+        using var paint=new SKPaint{IsAntialias=true,FilterQuality=SKFilterQuality.High};
+        void DrawSlot(int index,SKBitmap? image)
+        {
+            if(image==null)return;
+            float x=IconFrame.Left+inset+index*(width+gap);
+            float height=width*image.Height/image.Width;
+            canvas.DrawBitmap(image,new SKRect(x,bottom-height,x+width,bottom),paint);
+        }
+        canvas.Save();
+        canvas.ClipRect(IconFrame);
+        DrawSlot(0,left);
+        DrawSlot(1,middle);
+        DrawSlot(2,right);
+        canvas.Restore();
+    }
     private void Draw(SKCanvas canvas,RoadLayoutDraft layout,SKRect area,int selected,bool guides)
     {
         if(layout.TotalWidth<=0)return;

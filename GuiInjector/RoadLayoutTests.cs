@@ -300,6 +300,28 @@ internal static partial class RoadLayoutTests
         Check(access.CanEditPedestrianCrossings&&!access.EffectivePedestrianCrossings,"removing shared access lost the prior crossing opt-out");
         Console.WriteLine("PASS: shared crossing controls respect inherent pedestrian access, default on only when absent, persist defaults on explicit Save, preserve other tokens, and save/reopen identically.");
     }
+    private static void RunRoadIconSlots()
+    {
+        using var icon=new SKBitmap(96,96);
+        using var canvas=new SKCanvas(icon);
+        using var wide=new SKBitmap(92,46);
+        using var square=new SKBitmap(46,46);
+        using var tall=new SKBitmap(46,92);
+        wide.Erase(SKColors.Red);square.Erase(SKColors.Green);tall.Erase(SKColors.Blue);
+        canvas.Clear(SKColors.Transparent);
+        RoadLayoutRenderer.DrawRoadOverlays(canvas,wide,square,tall);
+        // Check the solid interiors and the clear gaps, allowing for half-pixel antialiasing.
+        foreach(var (x,top,color) in new[]{(11,74,SKColors.Red),(37,63,SKColors.Green),(63,40,SKColors.Blue)}) {
+            Check(icon.GetPixel(x,top)==color&&icon.GetPixel(x+21,84)==color,"road icon slot lost its width, aspect ratio or baseline");
+            Check(icon.GetPixel(x-2,80).Alpha==0&&icon.GetPixel(x+23,80).Alpha==0&&
+                icon.GetPixel(x,top-2).Alpha==0&&icon.GetPixel(x,86).Alpha==0,"road icon overlay escaped its slot");
+        }
+        canvas.Clear(SKColors.Transparent);
+        RoadLayoutRenderer.DrawRoadOverlays(canvas,null,square,null);
+        Check(icon.GetPixel(48,80)==SKColors.Green&&icon.GetPixel(22,80).Alpha==0&&icon.GetPixel(74,80).Alpha==0,"empty slots moved the middle overlay");
+        Console.WriteLine("PASS: three road icon slots, proportional heights, gaps and bottom alignment.");
+    }
+
     private static void RunUnwiredTrams(string folder)
     {
         string runtime=Fixture(Path.Combine(folder,"unwired-tram"));
@@ -394,6 +416,7 @@ internal static partial class RoadLayoutTests
 
     internal static void Run(string folder)
     {
+        RunRoadIconSlots();
         RunUnwiredTrams(folder);
         RainAndMarkingFlags(folder);
         RunLaneWidthTests(folder);
@@ -459,6 +482,7 @@ internal static partial class RoadLayoutTests
             string output=Path.GetFullPath(Program.Argument(args,"--output")??throw new ArgumentException("--output required"));Directory.CreateDirectory(output);
             SelfTests.SuppressSteamRefresh=true;SelfTests.SuppressRemoteFeeds=true;
             Program.BuildApp().UseHeadless(new Avalonia.Headless.AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
+            RunRoadIconSlots();
             RunUnwiredTrams(output);
             RunUnwiredTramUi(output);
             if(args.Contains("--tram-unwired-only"))return 0;

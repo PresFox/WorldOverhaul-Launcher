@@ -1,3 +1,15 @@
+## Road icon slots (1 January 2027)
+
+Generated 96 × 96 road icons have three bottom-aligned overlay slots. Each
+is 23 px wide and follows the source PNG's aspect ratio. Left edges are
+10.5, 36.5 and 62.5 px. The shared bottom edge is 85.5 px. The 80 px frame
+therefore has 2.5 px side and bottom margins and 3 px gaps. Existing icons
+still fill from the right. The bridge stamp keeps its full canvas.
+
+The published and installed gameDev launcher passed the offline slot checks
+with wide, square and tall images. Sample road icons kept their transparent
+8 px perimeter. No installed definitions or icon artwork changed.
+
 ## Tram lanes in the road editor (1 January 2027)
 
 **Tram lane** saves `$LANE_SPECIAL_TRAM_UNWIRED`. **Electrified tram lane**
