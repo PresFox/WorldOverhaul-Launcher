@@ -36,8 +36,7 @@ internal readonly record struct RoadIconSigns(string? Left,string? Middle,string
     {
         bool forward=false,reverse=false;
         foreach(var lane in lanes) {
-            if(lane.IsDivider||!(lane.VehicleLane||lane.OtherSupports.Any(s=>s is
-                "VEHICLES" or "SERVICE_VEHICLES" or "EMERGENCY_VEHICLES" or "TROLLEYBUSES")))continue;
+            if(!lane.CarriesRoadTraffic)continue;
             forward|=lane.Direction is "A_TO_B" or "BOTH";
             reverse|=lane.Direction is "B_TO_A" or "BOTH";
         }

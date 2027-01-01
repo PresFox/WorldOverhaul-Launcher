@@ -38,7 +38,10 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
         using(var canvas=new SKCanvas(bitmap)) {
             canvas.Clear(SKColors.Transparent);canvas.Save();canvas.ClipRect(IconFrame);
             using(var ground=new SKPaint{Color=new SKColor(93,109,66)})canvas.DrawRect(IconFrame,ground);
-            canvas.Translate(48,48);canvas.RotateDegrees(35);Draw(canvas,layout,new SKRect(-31,-90,31,90),-1,false);canvas.Restore();
+            // Infrastructure's NormalizeAuthoredOneWay makes a one-way road follow the drag.
+            // Only the icon uses that travel direction. Editing still shows the authored lanes.
+            bool reverseOneWay=layout.Lanes.All(l=>!l.CarriesRoadTraffic||l.Direction=="B_TO_A");
+            canvas.Translate(48,48);canvas.RotateDegrees(35);Draw(canvas,layout,new SKRect(-31,-90,31,90),-1,false,reverseOneWay);canvas.Restore();
             using(var border=new SKPaint{Color=new SKColor(160,132,104),Style=SKPaintStyle.Stroke,StrokeWidth=3,IsAntialias=true})canvas.DrawRect(new SKRect(9.5f,9.5f,86.5f,86.5f),border);
             // The authored bridge frame spans the full canvas. Keep all three
             // road overlay slots above its deck and piers.
@@ -81,12 +84,13 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
         DrawSlot(2,right);
         canvas.Restore();
     }
-    private void Draw(SKCanvas canvas,RoadLayoutDraft layout,SKRect area,int selected,bool guides)
+    private void Draw(SKCanvas canvas,RoadLayoutDraft layout,SKRect area,int selected,bool guides,bool reverseOneWay=false)
     {
         if(layout.TotalWidth<=0)return;
         float x=area.Left,scale=area.Width/(float)layout.TotalWidth;var boundaries=new List<float>{x};
         for(int i=0;i<layout.Lanes.Count;i++) {
-            var lane=layout.Lanes[i];var rect=new SKRect(x,area.Top,x+(float)lane.Width*scale,area.Bottom);DrawLane(canvas,layout,lane,rect,true);
+            var lane=layout.Lanes[i];var rect=new SKRect(x,area.Top,x+(float)lane.Width*scale,area.Bottom);
+            DrawLane(canvas,layout,lane,rect,true,reverseOneWay&&lane.CarriesRoadTraffic);
             if(i==selected&&guides){using var selectedPaint=new SKPaint{Color=new SKColor(159,222,149,48),Style=SKPaintStyle.Fill};canvas.DrawRect(rect,selectedPaint);}
             if(guides){using var label=new SKPaint{Color=SKColors.White,TextSize=12,IsAntialias=true,TextAlign=SKTextAlign.Center};using var shadow=new SKPaint{Color=new SKColor(0,0,0,170)};string text=area.Width<400?(i+1).ToString():(i+1)+" · "+RoadText.Number(lane.Width);float half=area.Width<400?10:25;canvas.DrawRoundRect(new SKRect(rect.MidX-half,8,rect.MidX+half,28),4,4,shadow);canvas.DrawText(text,rect.MidX,23,label);}
             x=rect.Right;
@@ -140,7 +144,7 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
             left+=(float)lane.Width*scale;
         }
     }
-    private void DrawLane(SKCanvas canvas,RoadLayoutDraft layout,RoadLane lane,SKRect rect,bool arrows)
+    private void DrawLane(SKCanvas canvas,RoadLayoutDraft layout,RoadLane lane,SKRect rect,bool arrows,bool forceForward=false)
     {
         canvas.Save();canvas.ClipRect(rect);
         using var paint=new SKPaint{IsAntialias=true,FilterQuality=SKFilterQuality.Medium};
@@ -152,7 +156,7 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
                 Arrow(canvas,layout,new SKRect(rect.Left,rect.Top,rect.MidX,rect.Bottom),false,paint);
                 Arrow(canvas,layout,new SKRect(rect.MidX,rect.Top,rect.Right,rect.Bottom),true,paint);
             }
-            else if(lane.Direction is "A_TO_B" or "B_TO_A")Arrow(canvas,layout,rect,lane.Direction=="A_TO_B",paint);
+            else if(lane.Direction is "A_TO_B" or "B_TO_A")Arrow(canvas,layout,rect,forceForward||lane.Direction=="A_TO_B",paint);
         }
         canvas.Restore();
     }

@@ -368,6 +368,15 @@ internal static partial class RoadLayoutTests
         CheckSignSlots(renderer.Icon(highway),"crossings enabled",null,null,null);
         highway.PedestrianCrossings=false;
         Check(!highway.IconNeedsRefresh,"restoring the highway restriction left the icon stale");
+        var single=Verify("roads",reverse,"one_way","no_civilians",null);
+        Check(renderer.Icon(single).SequenceEqual(renderer.Icon(Verify("roads",cars,"one_way","no_civilians",null))),
+            "one-lane highway arrow must follow construction direction");
+        Check(single.Lanes[0].Direction=="B_TO_A","generating the icon rewrote the lane direction");
+        Check(renderer.Icon(highway).SequenceEqual(renderer.Icon(Verify("roads",reverse+reverse,"one_way","no_civilians",null))),
+            "all reversed lanes on a one-way road must follow construction direction");
+        var mixed=Verify("roads",cars+reverse,null,"no_civilians",null);
+        Check(!renderer.Icon(mixed).SequenceEqual(renderer.Icon(Verify("roads",reverse+cars,null,"no_civilians",null))),
+            "two-way icon lost the authored lane directions");
         Verify("roads",Cross(cars),null,null,null);
         Verify("road_bridges",Cross(cars),"one_way","no_civilians",null);
         Verify("road_tunnels",Cross(cars),null,null,null);
@@ -623,7 +632,7 @@ internal static partial class RoadLayoutTests
         model.Lanes[0].Direction="B_TO_A";
         using var down=SKBitmap.Decode(renderer.Preview(model,168,360));
         Check(down.GetPixel(60,250)==SKColors.Lime&&down.GetPixel(60,110)==SKColors.Gray,"reverse arrow PNG orientation");
-        Check(!upIcon.SequenceEqual(renderer.Icon(model)),"icon did not reverse direction");
+        Check(upIcon.SequenceEqual(renderer.Icon(model)),"one-way icon did not follow construction direction");
         model.Lanes[0].Direction="NONE";
         using var none=SKBitmap.Decode(renderer.Preview(model,168,360));Check(!HasColor(none,SKColors.Lime),"directionless lane has arrows");
         model.Lanes.Add(new RoadLane{Width=4.6,Vehicles=true,Direction="NONE",Surface=model.Lanes[0].Surface});

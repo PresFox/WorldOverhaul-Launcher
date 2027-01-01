@@ -1,5 +1,15 @@
 ## Road, bridge and tunnel signs (1 January 2027)
 
+Generated road and bridge icons follow Infrastructure's one-way rule.
+If every traffic lane runs B to A, the icon arrows still point from the
+start of the construction drag to its end. Two-way layouts keep their
+individual lane directions. Lane controls and editing previews continue
+to show the authored directions. The editor leaves the tokens intact.
+
+The published and installed gameDev launcher passed the focused offline
+checks. The one-lane highway icon matched the forward version and the
+installed PNG matched its reopened export. No game run.
+
 The editor reads the whole layout and draws three fixed 20 px signs last,
 above the road, bridge stamp or tunnel artwork. The left slot shows a
 one-way arrow only when pedestrians can neither walk along the route nor

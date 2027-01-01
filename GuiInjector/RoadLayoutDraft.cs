@@ -57,6 +57,8 @@ internal sealed class RoadLane
     internal bool IsDivider;
     internal bool BridgePedestrianCrossing;
     internal bool VehicleLane=>Vehicles||Special!="none"||OtherSupports.Contains("TRAMS");
+    internal bool CarriesRoadTraffic=>!IsDivider&&(VehicleLane||OtherSupports.Any(s=>s is
+        "VEHICLES" or "SERVICE_VEHICLES" or "EMERGENCY_VEHICLES" or "TROLLEYBUSES"));
     internal bool Divider=>IsDivider&&!VehicleLane&&!Pedestrians&&OtherSupports.Count==0;
     internal double MinimumWidth=>Divider ? .01 : 1;
     internal bool TramsOnly=>IsTram&&!Vehicles&&!Pedestrians&&OtherSupports.Count==0;
