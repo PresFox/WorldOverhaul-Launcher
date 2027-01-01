@@ -46,6 +46,14 @@ internal static partial class RoadLayoutTests
             AddFixtureProp(runtime,folder,new{id=type,name=type,type,source="Fixture",model="pole.nmf",material="pole.mtl",preview="preview.png",preview_top="preview.png",dimensions=new{width_m=1,length_m=1,height_m=8}});
         }
     }
+    // Solid, distinct overlays make each slot readable independently of the underlying artwork.
+    private static readonly Dictionary<string,SKColor> SignColours=new() {
+        ["one_way"]=SKColors.Orange,["no_cars"]=SKColors.Navy,
+        ["pedestrians_allowed"]=SKColors.Teal,["no_civilians"]=SKColors.Purple,
+        ["tram"]=SKColors.Red,["tram_unwired"]=SKColors.Tomato,["tram_both"]=SKColors.Maroon,
+        ["tram_only"]=SKColors.Indigo,["tram_unwired_only"]=SKColors.Orchid,["tram_both_only"]=SKColors.Coral,
+        ["electric"]=SKColors.Gold,["tram_trolley"]=SKColors.Turquoise
+    };
     private static string Fixture(string folder)
     {
         string runtime=Path.Combine(folder,"WorldOverhaul"),surfaces=Path.Combine(runtime,"vfx/infrastructure/surfaces");Directory.CreateDirectory(surfaces);
@@ -67,7 +75,8 @@ internal static partial class RoadLayoutTests
         Json("lights.json",new {lights=new[]{new{id="side",name="Side",asset_directory="assets",model="lamp.nmf",material="lamp.mtl",offset=.3,lamps=new[]{new{offset_x=3,offset_y=10.67,offset_z=0,radius=5}}},new{id="center",name="Center",asset_directory="assets",model="lamp.nmf",material="lamp.mtl",offset=0.0,lamps=new[]{new{offset_x=3,offset_y=10.67,offset_z=0,radius=5},new{offset_x=-3,offset_y=10.67,offset_z=0,radius=5}}}}});
         File.WriteAllBytes(Path.Combine(surfaces,"assets/bridge.nmf"),Mesh(10));File.WriteAllBytes(Path.Combine(surfaces,"assets/pillar.nmf"),Mesh(3));File.WriteAllBytes(Path.Combine(surfaces,"assets/bridge.png"),Png(SKColors.Brown));
         Json("bridges.json",new {bridges=new[]{new{id="bridge",name="Bridge",asset_directory="assets",base_width_m=10,models=new{primary=new{model="bridge.nmf",material="lamp.mtl"},secondary=new{model="bridge.nmf",material="lamp.mtl"},pillar=new{model="pillar.nmf",material="lamp.mtl"}},geometry_tokens=new Dictionary<string,object>{{"PILLAR_DISTANCE",40},{"FORM","BRIDGE"}},construction_phases=new[]{new {phase="SOVIET_CONSTRUCTION_STEEL_LAYING",amount_basis="BRIDGE_PILLAR_QUANTITY",cost=new Dictionary<string,double>{{"steel",2}}}},icon=new{type_badge="bridge.png"}}}});
-        string overlays=Path.Combine(runtime,"vfx/infrastructure/icon_overlays");Directory.CreateDirectory(overlays);File.WriteAllBytes(Path.Combine(overlays,"electric.png"),Png(SKColors.Gold));File.WriteAllBytes(Path.Combine(overlays,"tram.png"),Png(SKColors.Red));
+        string overlays=Path.Combine(runtime,"vfx/infrastructure/icon_overlays");Directory.CreateDirectory(overlays);
+        foreach(var (name,colour) in SignColours)File.WriteAllBytes(Path.Combine(overlays,name+".png"),Png(colour));
         MigrateFixtureCatalogues(runtime);
         return runtime;
     }
@@ -323,6 +332,64 @@ internal static partial class RoadLayoutTests
         Console.WriteLine("PASS: three 20 px road icon slots, proportional heights, 7.5 px gaps and bottom alignment.");
     }
 
+    private static void CheckSignSlots(byte[] image,string label,string? left,string? middle,string? right)
+    {
+        using var icon=SKBitmap.Decode(image);
+        foreach(var (x,expected) in new[]{(22,left),(48,middle),(74,right)}) {
+            var actual=SignColours.FirstOrDefault(pair=>pair.Value==icon.GetPixel(x,74)).Key;
+            Check(actual==expected,$"{label} at x={x} expected {expected??"empty"}, got {actual??"empty"}");
+        }
+    }
+
+    private static void RunRoadSigns(string folder)
+    {
+        string runtime=Fixture(Path.Combine(folder,"road-signs"));
+        var catalogue=new RoadCatalogue(runtime);
+        using var renderer=new RoadLayoutRenderer();
+        string cars=Lane(4.6,true,false,"A_TO_B"),reverse=Lane(4.6,true,false,"B_TO_A"),walk=Lane(1.8,false,true);
+        string tram=cars.Replace("$LANE\n","$LANE_SPECIAL_TRAM\n").Replace("$SUPPORTS ROAD_VEHICLES","$SUPPORTS TRAMS");
+        string steam=tram.Replace("$LANE_SPECIAL_TRAM\n","$LANE_SPECIAL_TRAM_UNWIRED\n");
+        string trolley=cars.Replace("$LANE\n","$LANE_SPECIAL_TROLLEY\n").Replace("$SUPPORTS ROAD_VEHICLES","$SUPPORTS ROAD_VEHICLES TROLLEYBUSES");
+        string Cross(string block)=>block.Replace("$CROSSING NONE","$CROSSING ALL");
+        RoadLayoutDraft Verify(string family,string lanes,string? left,string? middle,string? right) {
+            var draft=Draft(runtime,family,lanes);
+            var model=draft.Layout=new RoadLayoutDraft(draft,catalogue);
+            byte[] preview=renderer.Icon(model);
+            CheckSignSlots(preview,family,left,middle,right);
+            var exported=family=="road_bridges"?RoadLayoutRenderer.ExportBridgePreviews(draft,draft.Text,null)
+                :RoadLayoutRenderer.ExportTopPreviews(draft,draft.Text,includeIcon:true);
+            Check(preview.SequenceEqual(exported["icon.png"]),family+" preview and exported signs disagree");
+            return model;
+        }
+        var highway=Verify("roads",cars+cars,"one_way","no_civilians",null);
+        highway.GenerateIcon(renderer);
+        highway.PedestrianCrossings=true;
+        Check(highway.IconNeedsRefresh,"permitting crossings did not invalidate the highway signs");
+        CheckSignSlots(renderer.Icon(highway),"crossings enabled",null,null,null);
+        highway.PedestrianCrossings=false;
+        Check(!highway.IconNeedsRefresh,"restoring the highway restriction left the icon stale");
+        Verify("roads",Cross(cars),null,null,null);
+        Verify("road_bridges",Cross(cars),"one_way","no_civilians",null);
+        Verify("road_tunnels",Cross(cars),null,null,null);
+        Verify("road_tunnels",cars.Replace("$CROSSING NONE\n",""),"one_way","no_civilians",null);
+        Verify("roads",cars+Lane(4.6,true,false),null,"no_civilians",null);
+        Verify("roads",Cross(tram),null,null,"tram_only");
+        Verify("roads",Cross(steam),null,null,"tram_unwired_only");
+        Verify("roads",Cross(tram+steam+reverse),null,null,"tram_both");
+        Verify("roads",tram+steam,"one_way","no_civilians","tram_both_only");
+        Verify("roads",cars+walk,null,"pedestrians_allowed",null);
+        Verify("roads",tram+steam+trolley+walk,null,"pedestrians_allowed","tram_trolley");
+        foreach(string family in new[]{"roads","road_bridges","road_tunnels"}) {
+            Verify(family,cars+reverse,null,"no_civilians",null);
+            Verify(family,trolley,"one_way","no_civilians","electric");
+            Verify(family,tram+trolley,"one_way","no_civilians","tram_trolley");
+            Verify(family,steam+walk,"no_cars","pedestrians_allowed","tram_unwired");
+            Verify(family,steam+walk+cars,null,"pedestrians_allowed","tram_unwired");
+            Verify(family,tram+walk+cars,null,"pedestrians_allowed","tram");
+        }
+        Console.WriteLine("PASS: fixed road, bridge and tunnel signs, crossings, tram-only and shared access, mixed transit and icon freshness.");
+    }
+
     private static void RunBridgeIconSlots(string folder)
     {
         string runtime=Fixture(Path.Combine(folder,"bridge-icon-slots"));
@@ -335,8 +402,8 @@ internal static partial class RoadLayoutTests
         var draft=Draft(runtime,"road_bridges",tram+trolley);
         var artwork=RoadLayoutRenderer.ExportBridgePreviews(draft,draft.Text,stamp);
         using var icon=SKBitmap.Decode(artwork["icon.png"]);
-        Check(icon.GetPixel(22,74)==SKColors.Blue&&icon.GetPixel(48,74)==SKColors.Red&&icon.GetPixel(74,74)==SKColors.Gold,
-            "bridge stamp obscured a badge or filled the wrong slot");
+        Check(icon.GetPixel(22,74)==SKColors.Blue,"unused left slot obscured the bridge stamp");
+        CheckSignSlots(artwork["icon.png"],"opaque bridge stamp",null,"no_civilians","tram_trolley");
         var plain=RoadLayoutRenderer.ExportBridgePreviews(draft,draft.Text,null);
         Check(artwork["preview_top.png"].SequenceEqual(plain["preview_top.png"]),"bridge stamp changed the top preview");
         var layout=new RoadLayoutDraft(draft,new RoadCatalogue(runtime)) {
@@ -368,8 +435,7 @@ internal static partial class RoadLayoutTests
         lane.SetSpecial(RoadLane.UnwiredTram);layout.Apply();
         Check(lane.TramsOnly&&lane.IsTram&&!lane.HasOverhead&&lane.Pole==""&&layout.PoleFor(lane)==null,"removing wires changed access or retained a pole");
         Check(tracks.SequenceEqual(renderer.LanePreview(layout,0)),"unwired tram lost its rail overlay");
-        using var icon=SKBitmap.Decode(renderer.Icon(layout));
-        Check(icon.Pixels.Contains(SKColors.Red)&&!icon.Pixels.Contains(SKColors.Gold),"unwired road icon needs the tram badge only");
+        CheckSignSlots(renderer.Icon(layout),"unwired tram conversion","one_way","no_civilians","tram_unwired_only");
         var recipe=layout.Recipe();
         Check(recipe.Single(p=>p.Role=="rails").Cost["workers"]==3&&recipe.All(p=>p.Role!="wire"),"unwired recipe must charge one rail overlay without a pole or wire");
         string saved=File.ReadAllText(draft.SaveReview());
@@ -442,6 +508,7 @@ internal static partial class RoadLayoutTests
     internal static void Run(string folder)
     {
         RunRoadIconSlots();
+        RunRoadSigns(folder);
         RunBridgeIconSlots(folder);
         RunUnwiredTrams(folder);
         RainAndMarkingFlags(folder);
@@ -509,6 +576,7 @@ internal static partial class RoadLayoutTests
             SelfTests.SuppressSteamRefresh=true;SelfTests.SuppressRemoteFeeds=true;
             Program.BuildApp().UseHeadless(new Avalonia.Headless.AvaloniaHeadlessPlatformOptions{UseHeadlessDrawing=false}).SetupWithoutStarting();
             RunRoadIconSlots();
+            RunRoadSigns(output);
             RunBridgeIconSlots(output);
             RunUnwiredTrams(output);
             RunUnwiredTramUi(output);
@@ -692,8 +760,10 @@ internal static partial class RoadLayoutTests
                     bool pedestrians=lane.Pedestrians;Stale(()=>lane.Pedestrians=!pedestrians,()=>lane.Pedestrians=pedestrians,"travel access");
                     string lines=model.Outside;Stale(()=>model.Outside=lines=="white"?"yellow":"white",()=>model.Outside=lines,"markings");
                     string special=lane.Special;Stale(()=>lane.Special=special=="tram"?"trolley":"tram",()=>lane.Special=special,"tram/trolley support");
-                    draft.Set("NAME_STR","Renamed road");draft.Set("COST_BUILD_MODIFY","1.5");model.PedestrianCrossings=!model.PedestrianCrossings;
-                    Check(!model.IconNeedsRefresh,"name, cost or crossing-only edit marked icon outdated");
+                    draft.Set("NAME_STR","Renamed road");draft.Set("COST_BUILD_MODIFY","1.5");
+                    Check(!model.IconNeedsRefresh,"name or cost change marked icon outdated");
+                    model.PedestrianCrossings=!model.PedestrianCrossings;
+                    Check(model.IconNeedsRefresh==!model.Lanes.Any(l=>l.Pedestrians),"crossing edit must refresh the icon only when it changes the pedestrian sign");
                     Console.WriteLine("PASS icon freshness: current generation, later visual edits, reverted edits, and nonvisual exclusions.");
                 }
                 using var screenshot=new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(1000,850),new Vector(96,96));screenshot.Render(window);screenshot.Save(Path.Combine(output,"road-layout-"+family+".png"));

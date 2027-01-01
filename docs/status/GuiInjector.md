@@ -1,3 +1,24 @@
+## Road, bridge and tunnel signs (1 January 2027)
+
+The editor reads the whole layout and draws three fixed 20 px signs last,
+above the road, bridge stamp or tunnel artwork. The left slot shows a
+one-way arrow only when pedestrians can neither walk along the route nor
+cross it. A tram street with dedicated tracks, a sidewalk and no car lane
+uses the left slot for the no-cars sign. The middle shows walking access
+or a pedestrian ban and stays empty for crossing-only access.
+
+The right slot shows wired, unwired or paired trams, a trolleybus bolt,
+or a combined sign when trams and trolleybuses share the route. Only
+tram-exclusive layouts get a red tram border. Bridges and ramps disallow
+crossings. Tunnels and ramps keep their clean artwork in `icon_basic.png`
+so a later save removes obsolete signs. The editor recognises the three
+shipped tunnel images with baked-in signs by their exact file hashes.
+
+The published and installed gameDev launcher passed the offline sign,
+spacing and stamp checks. Preview and export bytes matched for 27 roads,
+38 road bridges including ramps and 7 road tunnels. Save and reopen checks
+on copies covered six families, including a second tunnel save. No game run.
+
 ## Bridge icon overlays (1 January 2027)
 
 The road bridge editor draws the Mid-era road, the full 96 × 96 bridge

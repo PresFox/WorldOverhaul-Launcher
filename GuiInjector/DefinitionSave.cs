@@ -16,7 +16,7 @@ internal sealed class DefinitionSave
         string root=draft.Root,source=draft.Source.Path,text=draft.PreviewText(),sourceFolder=draft.AssetFolder;
         var assets=new Dictionary<string,byte[]>(draft.LayoutAssets,StringComparer.OrdinalIgnoreCase);
         // Road layouts publish renderer-owned icons through their own path.
-        if(draft.Family!="roads"&&draft.Layout is not {Bridge:true})text=WithDraftIcon(draft,text,assets);
+        if(draft.Family!="roads"&&draft.Layout is not {Bridge:true}&&!draft.UsesRoadIconBase)text=WithDraftIcon(draft,text,assets);
         foreach(var model in draft.BridgeModels) {
             string name=draft.Get(model.Key)??throw new IOException("Missing bridge model filename: "+model.Key);
             if(assets.TryGetValue(name,out var existing)&&!existing.SequenceEqual(model.Value))throw new IOException("Conflicting assets named "+name);
@@ -67,7 +67,7 @@ internal sealed class DefinitionSave
     private bool Creating=>newDefinition||copySource!=null||librarySource!=null;
     private static readonly HashSet<string> AssetExtensions=new(StringComparer.OrdinalIgnoreCase){".png",".dds",".mtl",".nmf",".nmfdebug"};
     private DefinitionSave(DefinitionDraft draft,string text,Dictionary<string,byte[]> assets,InfrastructureDefinition? copySource,(string Id,string Path)? firstSaveRoad)
-    {root=draft.Root;family=draft.Family;source=firstSaveRoad?.Path??draft.Source.Path;firstSaveRoadIdentity=firstSaveRoad?.Id;original=draft.Source.Original;this.text=text;this.assets=assets;basicIcon=draft.Layout==null?draft.BasicIconName:null;this.copySource=copySource;librarySource=draft.LibrarySource;bridgeCatalogueSource=draft.BridgeCatalogueSource;newDefinition=draft.NewDefinition;}
+    {root=draft.Root;family=draft.Family;source=firstSaveRoad?.Path??draft.Source.Path;firstSaveRoadIdentity=firstSaveRoad?.Id;original=draft.Source.Original;this.text=text;this.assets=assets;basicIcon=draft.Layout==null||draft.UsesRoadIconBase?draft.BasicIconName:null;this.copySource=copySource;librarySource=draft.LibrarySource;bridgeCatalogueSource=draft.BridgeCatalogueSource;newDefinition=draft.NewDefinition;}
 
     internal static DefinitionSave Prepare(DefinitionDraft draft,InfrastructureDefinition? copySource=null)
     {
@@ -99,6 +99,12 @@ internal sealed class DefinitionSave
         }
         if(draft.Family=="roads") {
             foreach(var preview in RoadLayoutRenderer.ExportTopPreviews(draft,text,includeIcon:true))assets[preview.Key]=preview.Value;
+            text=InfrastructureEdit.Set(text,"ICON","icon.png");
+        }
+        else if(draft.UsesRoadIconBase) {
+            var artwork=RoadLayoutRenderer.RenderStructure(draft,text);
+            assets[draft.BasicIconName]=artwork.Base;
+            assets["icon.png"]=artwork.Icon;
             text=InfrastructureEdit.Set(text,"ICON","icon.png");
         }
         else if(draft.Layout is {Bridge:true} iconBridge) {

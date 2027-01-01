@@ -47,6 +47,8 @@ internal static class CurrentDefinitionSaveTests
         // isolated game root; never let the validator fall through to live media.
         string liveMedia=Path.Combine(Directory.GetParent(runtime)!.FullName,"media_soviet");
         Directory.CreateDirectory(Path.Combine(game,"media_soviet"));
+        Directory.CreateDirectory(Path.Combine(game,"media_soviet","editor"));
+        File.Copy(Path.Combine(liveMedia,"editor","tool_road_tunel.png"),Path.Combine(game,"media_soviet","editor","tool_road_tunel.png"));
         foreach(string material in Directory.EnumerateFiles(game,"*.mtl",SearchOption.AllDirectories).ToArray())
             foreach(Match match in Regex.Matches(File.ReadAllText(material),@"(?mi)^[ \t]*\$TEXTURE(?:_NOMIP)?[ \t]+\d+[ \t]+(\S+)")) {
                 string relative=match.Groups[1].Value,source=Configuration.Within(liveMedia,relative);
@@ -107,6 +109,14 @@ internal static class CurrentDefinitionSaveTests
             Check(reopened.Get("INTERNAL_NAME")==draft.Get("INTERNAL_NAME"),"Save changed definition identity.");
             if(sample.Family=="roads")
                 Check(File.Exists(Configuration.Within(reopened.AssetFolder,reopened.Get("ICON")!)),"Generated road icon missing.");
+            else if(sample.Family=="road_tunnels") {
+                var art=RoadLayoutRenderer.RenderStructure(draft,draft.Text);
+                Check(File.ReadAllBytes(Configuration.Within(reopened.AssetFolder,reopened.BasicIconName)).SequenceEqual(art.Base),
+                    "Tunnel did not retain the clean icon base.");
+                var savedIcon=File.ReadAllBytes(Configuration.Within(reopened.AssetFolder,reopened.Get("ICON")!));
+                Check(savedIcon.SequenceEqual(art.Icon)&&RoadLayoutRenderer.RenderStructure(reopened,reopened.Text).Icon.SequenceEqual(savedIcon),
+                    "Tunnel preview, saved icon and reopened icon differ.");
+            }
             else Check(Hash(Configuration.Within(reopened.AssetFolder,icon))==iconHash,"Required icon was removed/changed.");
             if(sample.Family is "roads" or "footpaths") {
                 var layout=new RoadLayoutDraft(reopened,active);

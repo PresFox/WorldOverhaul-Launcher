@@ -29,7 +29,9 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
         }return Encode(bitmap);
     }
     private static readonly SKRect IconFrame=new(8,8,88,88);
-    internal byte[] Icon(RoadLayoutDraft layout)=>RenderIcon(layout,layout.Bridge?layout.BridgeType?.IconStamp:null);
+    internal byte[] Icon(RoadLayoutDraft layout)=>layout.Draft.UsesRoadIconBase
+        ?StructureIcon(layout.Draft,layout.IconSigns).Icon
+        :RenderIcon(layout,layout.Bridge?layout.BridgeType?.IconStamp:null);
     private byte[] RenderIcon(RoadLayoutDraft layout,string? bridgeStamp)
     {
         using var bitmap=new SKBitmap(new SKImageInfo(96,96,SKColorType.Rgba8888,SKAlphaType.Premul));
@@ -41,12 +43,15 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
             // The authored bridge frame spans the full canvas. Keep all three
             // road overlay slots above its deck and piers.
             if(bridgeStamp!=null)Badge(canvas,bridgeStamp,new SKRect(0,0,96,96));
-            string overlays=Path.Combine(layout.Catalogue.Runtime,"vfx/infrastructure/icon_overlays");
-            var electric=layout.Lanes.Any(l=>l.Special=="trolley")?BadgeImage(Path.Combine(overlays,"electric.png")):null;
-            var tram=layout.Lanes.Any(l=>l.IsTram)?BadgeImage(Path.Combine(overlays,"tram.png")):null;
-            DrawRoadOverlays(canvas,left:null,middle:electric!=null?tram:null,right:electric??tram);
+            DrawRoadSigns(canvas,layout.Catalogue.Runtime,layout.IconSigns);
         }
         return Encode(bitmap);
+    }
+    private void DrawRoadSigns(SKCanvas canvas,string runtime,RoadIconSigns signs)
+    {
+        string folder=Path.Combine(runtime,"vfx/infrastructure/icon_overlays");
+        SKBitmap? Slot(string? name)=>name==null?null:BadgeImage(Path.Combine(folder,name+".png"));
+        DrawRoadOverlays(canvas,Slot(signs.Left),Slot(signs.Middle),Slot(signs.Right));
     }
     private SKBitmap BadgeImage(string path)=>Image(path)??throw new IOException("Missing icon overlay: "+Path.GetFileName(path));
     private void Badge(SKCanvas canvas,string path,SKRect rect)

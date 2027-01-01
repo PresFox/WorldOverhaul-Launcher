@@ -59,7 +59,14 @@ internal sealed partial class RoadLayoutRenderer
         int width = height * 2;
         var result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         result.Add("preview_top.png", renderer.RenderTopScene(scene, top, width, height));
-        if (includeIcon) result.Add("icon.png", renderer.RenderIcon(layout, bridgeStamp));
+        if (includeIcon) {
+            // The detached deck is drawn as a road, but bridges never allow
+            // crossings, even when an older lane still says $CROSSING ALL.
+            if (draft.Family == "road_bridges") layout.PedestrianCrossings = false;
+            result.Add("icon.png", draft.UsesRoadIconBase
+                ? renderer.StructureIcon(draft, RoadLayoutDraft.StructureSigns(finalText,draft.Family)).Icon
+                : renderer.RenderIcon(layout, bridgeStamp));
+        }
         return result;
     }
 

@@ -45,6 +45,7 @@ internal static class InfrastructureCreation
         void Classify(string category,string subcategory=""){Set("CATEGORY_"+category);if(subcategory.Length>0)Set("SUBCATEGORY_"+subcategory);}
         Set("INTERNAL_NAME",id);Set("ICON","icon.png");
         string icon=family switch {
+            "road_tunnels"=>"tool_road_tunel.png",
             "rails" or "rail_bridges"=>"bottomtab_railways.png", "electricity"=>"bottomtab_electric.png",
             "heating"=>"bottomtab_heatpipes.png", "pipes"=>"bottomtab_water.png", "industrial_pipes"=>"bottomtab_pipelines.png",
             "cableways"=>"bottomtab_cableways.png", "conveyors"=>"bottomtab_conveyors.png", "factory_connections"=>"bottomtab_factorycons.png",

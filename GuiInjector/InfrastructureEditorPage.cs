@@ -385,7 +385,22 @@ public sealed partial class MainWindow
             if(railEditor)icon.Name="RailDefinitionIcon";
             // Existing electricity artwork is already authored for the 96 px icon.
             // Show those bytes intact; import/generation prepares new artwork explicitly.
-            void Preview() {if(draft.IsEmptyNewLayout){icon.Source=null;return;}try {byte[] bare=draft.GeneratedLayoutIcon??(electricity?draft.LoadBare():draft.PrepareBareIcon());if(draft.GeneratedLayoutIcon==null&&draft.Get("POWER_MODE") is "OVERHEAD" or "INTEGRATED")bare=DefinitionIcon.Overlay(bare,File.ReadAllBytes(Path.Combine(RuntimeRoot,"vfx/infrastructure/icon_overlays/electric.png")));using var stream=new MemoryStream(bare);var bitmap=new Bitmap(stream);images.Add(bitmap);icon.Source=bitmap;}catch(Exception ex){error.Text=ex.Message;}}
+            void Preview() {
+                if(draft.IsEmptyNewLayout){icon.Source=null;return;}
+                try {
+                    byte[] bytes;
+                    if(draft.UsesRoadIconBase)bytes=RoadLayoutRenderer.RenderStructure(draft,draft.Text).Icon;
+                    else {
+                        bytes=draft.GeneratedLayoutIcon??(electricity?draft.LoadBare():draft.PrepareBareIcon());
+                        if(draft.GeneratedLayoutIcon==null&&draft.Get("POWER_MODE") is "OVERHEAD" or "INTEGRATED")
+                            bytes=DefinitionIcon.Overlay(bytes,File.ReadAllBytes(Path.Combine(RuntimeRoot,"vfx/infrastructure/icon_overlays/electric.png")));
+                    }
+                    using var stream=new MemoryStream(bytes);
+                    var bitmap=new Bitmap(stream);
+                    if(icon.Source is Bitmap previous&&images.Remove(previous))previous.Dispose();
+                    images.Add(bitmap);icon.Source=bitmap;
+                }catch(Exception ex){error.Text=ex.Message;}
+            }
             var iconPanel=new StackPanel {Spacing=5};
             if(!lineEditor)iconPanel.Children.Add(icon);
             async Task<IReadOnlyList<IStorageFile>> Browse(string title,string extension,bool multiple) => await editorHost.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions {Title=title,AllowMultiple=multiple,SuggestedStartLocation=await editorHost.StorageProvider.TryGetFolderFromPathAsync(draft.AssetFolder),FileTypeFilter=[new FilePickerFileType(extension.ToUpperInvariant()+" files"){Patterns=["*"+extension]}]});
@@ -1093,7 +1108,7 @@ public sealed partial class MainWindow
                     foreach(var refresh in refreshRoadDefaults)refresh();
                     if(compactRoad)draft.Layout.Catalogue.ViewEra("mid");
                     RefreshRoadClassification();
-                    layoutEditor=new RoadLayoutEditor(draft.Layout,()=>{RefreshRoadClassification();foreach(var refresh in refreshRoadDefaults)refresh();Costs();WalkingSpeedVisibility();nativePreview?.Refresh(force:roadBridge);topPreview?.Refresh();},Preview,async(title,extension)=> {
+                    layoutEditor=new RoadLayoutEditor(draft.Layout,()=>{RefreshRoadClassification();foreach(var refresh in refreshRoadDefaults)refresh();Costs();WalkingSpeedVisibility();nativePreview?.Refresh(force:roadBridge);topPreview?.Refresh();if(family=="road_tunnels")Preview();},Preview,async(title,extension)=> {
                         var files=await Browse("Choose lighting "+title,extension,false);
                         return files.Count==0?null:files[0].TryGetLocalPath()??throw new IOException("Choose a local file.");
                     },externalPreview:compactRoad);

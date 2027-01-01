@@ -271,10 +271,13 @@ internal sealed partial class RoadLayoutDraft
     internal void SetGeneratedIcon(byte[] bytes)
     {
         string state=IconState();
-        Draft.GeneratedLayoutIcon=bytes;Draft.BareIcon=null;generatedIconState=state;
+        Draft.GeneratedLayoutIcon=bytes;
+        if(!Draft.UsesRoadIconBase)Draft.BareIcon=null;
+        generatedIconState=state;
     }
     private string IconState()=>JsonSerializer.Serialize(new {
         bridge=BridgeType?.Id,bridgeStamp=BridgeType?.IconStamp,
+        signs=IconSigns,
         lanes=Lanes.Select(l=>new {l.Width,direction=l.VehicleLane?l.Direction:"BOTH",l.Special,l.Surface,l.Barrier,l.Vehicles,l.Pedestrians,supports=l.OtherSupports.Order(StringComparer.Ordinal)}),
         lights=Lights.Select(l=>new {l.Position,l.Offset,l.CatalogueId,l.Model,l.Material,l.Lamps}),Outside,LaneLines,OutsideStyle,LaneLineStyle,OutsideMarkingId,LaneMarkingId,
         markings=Enumerable.Range(0,Lanes.Count+1).Select(i=>MarkingsAtBoundary(i).Select(m=>m.Id).ToArray()).ToArray()
@@ -293,6 +296,35 @@ internal sealed partial class RoadLayoutDraft
     // Include unknown extension lines between a phase header and its last
     // recognized member, but never swallow trailing identity/layout directives.
     private static readonly Regex PhaseBlock=ConstructionResourceEdits.Phases;
+    internal RoadIconSigns IconSigns=>Footpath?default:RoadIconSigns.Select(Lanes,Draft.Family,EffectivePedestrianCrossings);
+
+    // Ramps use the basic editor. Read their access rules without loading a
+    // bridge catalogue or treating the ramp as a resizable bridge.
+    internal static RoadIconSigns StructureSigns(string text,string family)
+    {
+        var lanes=LaneBlock.Matches(text).Select(m=>ReadAccess(m.Groups[1].Value,
+            RoadText.Tokens(RepeatedBlock.Replace(m.Value,"")))).ToArray();
+        return RoadIconSigns.Select(lanes,family,false);
+    }
+
+    private static RoadLane ReadAccess(string token,List<(string Key,string Value)> tokens)
+    {
+        string Value(string key,string fallback="")=>tokens.FirstOrDefault(t=>t.Key==key).Value??fallback;
+        var supports=Value("SUPPORTS").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        var crossing=Value("CROSSING").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        var lane=new RoadLane {
+            IsDivider=token=="LANE_SPECIAL_DIVIDER",Direction=Value("DIRECTION","BOTH"),Special=RoadLane.SpecialFromToken(token),
+            Vehicles=supports.Contains("ROAD_VEHICLES")||supports.Contains("ALL"),
+            Pedestrians=supports.Contains("PEDESTRIANS")||supports.Contains("ALL"),
+            Junctions=crossing.Contains("ROAD_VEHICLES")||crossing.Contains("ALL"),
+            BridgePedestrianCrossing=crossing.Contains("PEDESTRIANS")||crossing.Contains("ALL"),
+            OtherSupports=supports.Where(s=>s is not ("ROAD_VEHICLES" or "PEDESTRIANS" or "NONE" or "ALL")).ToList(),
+            OtherCrossing=crossing.Where(s=>s is not ("ROAD_VEHICLES" or "PEDESTRIANS" or "NONE" or "ALL")).ToList()
+        };
+        if(lane.IsTram)lane.OtherSupports.RemoveAll(s=>s=="TRAMS");
+        if(lane.Special=="trolley")lane.OtherSupports.RemoveAll(s=>s=="TROLLEYBUSES");
+        return lane;
+    }
     internal RoadLayoutDraft(DefinitionDraft draft,RoadCatalogue catalogue)
     {
         Draft=draft;Catalogue=catalogue;Footpath=draft.Family is "footpaths" or "foot_bridges" or "foot_tunnels";Bridge=draft.Family=="road_bridges";
@@ -308,17 +340,14 @@ internal sealed partial class RoadLayoutDraft
         var sourceLanes=LaneBlock.Matches(editorText).Cast<Match>().ToList();
         foreach(Match m in sourceLanes) {
             var tokens=RoadText.Tokens(RepeatedBlock.Replace(m.Value,""));string Value(string k,string fallback="")=>tokens.FirstOrDefault(t=>t.Key==k).Value??fallback;
-            var supports=Value("SUPPORTS").Split(' ',StringSplitOptions.RemoveEmptyEntries);var crossing=Value("CROSSING").Split(' ',StringSplitOptions.RemoveEmptyEntries);
             string material=Value("SURFACE",Value("SURFACE_TEXTURE"));
             var surface=catalogue.MatchSurface(material,sourceText);
             string surfaceId=surface?.Id??material;
-            var lane=new RoadLane {IsDivider=m.Groups[1].Value=="LANE_SPECIAL_DIVIDER",Width=RoadText.Numeric(Value("WIDTH")),Direction=Value("DIRECTION","BOTH"),Surface=surfaceId,Special=RoadLane.SpecialFromToken(m.Groups[1].Value),Vehicles=supports.Contains("ROAD_VEHICLES")||supports.Contains("ALL"),Pedestrians=supports.Contains("PEDESTRIANS")||supports.Contains("ALL"),Junctions=crossing.Contains("ROAD_VEHICLES")||crossing.Contains("ALL"),OtherSupports=supports.Where(s=>s is not ("ROAD_VEHICLES" or "PEDESTRIANS" or "NONE" or "ALL")).ToList(),OtherCrossing=crossing.Where(s=>s is not ("ROAD_VEHICLES" or "PEDESTRIANS" or "NONE" or "ALL")).ToList()};
+            var lane=ReadAccess(m.Groups[1].Value,tokens);
+            lane.Width=RoadText.Numeric(Value("WIDTH"));lane.Surface=surfaceId;
             if(lane.Special=="none"&&m.Groups[1].Value is not ("LANE" or "LANE_SPECIAL_DIVIDER"))lane.ExtensionLaneToken=m.Groups[1].Value;
             if(int.TryParse(Value("RENDER_CHANNEL"),out int channel))lane.RenderChannel=channel;
-            if(lane.IsTram)lane.OtherSupports.RemoveAll(s=>s=="TRAMS");
-            if(lane.Special=="trolley")lane.OtherSupports.RemoveAll(s=>s=="TROLLEYBUSES");
             if(Footpath)lane.Pedestrians=true;
-            lane.BridgePedestrianCrossing=crossing.Contains("PEDESTRIANS")||crossing.Contains("ALL");
             string[] managed=["WIDTH","DIRECTION","SURFACE","SURFACE_TEXTURE","RENDER_CHANNEL","SUPPORTS","CROSSING","LANE_ADD"];
             lane.Extra=PreservedLaneLines(m.Value,managed.Append(m.Groups[1].Value));
             if(lane.HasOverhead){_ = lane.PoleSpacingMeters;_ = lane.PoleStartSpacingMeters;lane.Pole=catalogue.MatchPole(lane.Special,Value("POLE_MODEL"),Value("POLE_MATERIAL"),sourceFolder)?.Id??"";lane.PolePosition=Value("POSITION","LEFT");lane.PoleRotation=RoadText.Numeric(Value("ROTATION","0"));lane.Extra.RemoveAll(t=>Regex.IsMatch(t,@"^\$(POSITION|ROTATION)\b"));}
