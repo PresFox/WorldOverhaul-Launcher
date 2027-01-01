@@ -20,14 +20,15 @@ internal readonly record struct RoadIconSigns(string? Left,string? Middle,string
         bool trolley=lanes.Any(l=>l.Special=="trolley");
         bool hasTram=wired||unwired;
         bool dedicated=hasTram&&lanes.All(l=>l.TramsOnly||(!l.VehicleLane&&l.OtherSupports.Count==0));
+        string? middle=walks?"pedestrians_allowed":highway?"no_civilians":null;
         string? transit=null;
         if(trolley)transit=hasTram?"tram_trolley":"electric";
         else if(hasTram) {
             transit=wired&&unwired?"tram_both":wired?"tram":"tram_unwired";
-            if(dedicated&&!walks)transit+="_only";
+            if(dedicated&&!walks)middle=transit+"_only";
         }
         string? left=walks&&dedicated?"no_cars":highway&&OneWay(lanes)?"one_way":null;
-        return new(left,walks?"pedestrians_allowed":highway?"no_civilians":null,transit);
+        return new(left,middle,transit);
     }
 
     // Match the Infrastructure panel: a divider or directionless lane does

@@ -382,14 +382,17 @@ internal static partial class RoadLayoutTests
         Verify("road_tunnels",Cross(cars),null,null,null);
         Verify("road_tunnels",cars.Replace("$CROSSING NONE\n",""),"one_way","no_civilians",null);
         Verify("roads",cars+Lane(4.6,true,false),null,"no_civilians",null);
-        Verify("roads",Cross(tram),null,null,"tram_only");
-        Verify("roads",Cross(steam),null,null,"tram_unwired_only");
+        Verify("roads",Cross(tram),null,"tram_only","tram");
+        Verify("roads",Cross(steam),null,"tram_unwired_only","tram_unwired");
         Verify("roads",Cross(tram+steam+reverse),null,null,"tram_both");
-        Verify("roads",tram+steam,"one_way","no_civilians","tram_both_only");
+        Verify("roads",Cross(tram+steam),null,"tram_both_only","tram_both");
         Verify("roads",cars+walk,null,"pedestrians_allowed",null);
         Verify("roads",tram+steam+trolley+walk,null,"pedestrians_allowed","tram_trolley");
         foreach(string family in new[]{"roads","road_bridges","road_tunnels"}) {
             Verify(family,cars+reverse,null,"no_civilians",null);
+            Verify(family,tram,"one_way","tram_only","tram");
+            Verify(family,steam,"one_way","tram_unwired_only","tram_unwired");
+            Verify(family,tram+steam,"one_way","tram_both_only","tram_both");
             Verify(family,trolley,"one_way","no_civilians","electric");
             Verify(family,tram+trolley,"one_way","no_civilians","tram_trolley");
             Verify(family,steam+walk,"no_cars","pedestrians_allowed","tram_unwired");
@@ -460,7 +463,7 @@ internal static partial class RoadLayoutTests
         lane.SetSpecial(RoadLane.UnwiredTram);layout.Apply();
         Check(lane.TramsOnly&&lane.IsTram&&!lane.HasOverhead&&lane.Pole==""&&layout.PoleFor(lane)==null,"removing wires changed access or retained a pole");
         Check(tracks.SequenceEqual(renderer.LanePreview(layout,0)),"unwired tram lost its rail overlay");
-        CheckSignSlots(renderer.Icon(layout),"unwired tram conversion","one_way","no_civilians","tram_unwired_only");
+        CheckSignSlots(renderer.Icon(layout),"unwired tram conversion","one_way","tram_unwired_only","tram_unwired");
         var recipe=layout.Recipe();
         Check(recipe.Single(p=>p.Role=="rails").Cost["workers"]==3&&recipe.All(p=>p.Role!="wire"),"unwired recipe must charge one rail overlay without a pole or wire");
         string saved=File.ReadAllText(draft.SaveReview());

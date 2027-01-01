@@ -35,12 +35,16 @@ The editor reads the whole layout and draws three fixed 20 px signs last,
 above the road, bridge stamp or tunnel artwork. The left slot shows a
 one-way arrow only when pedestrians can neither walk along the route nor
 cross it. A tram street with dedicated tracks, a sidewalk and no car lane
-uses the left slot for the no-cars sign. The middle shows walking access
-or a pedestrian ban and stays empty for crossing-only access.
+uses the left slot for the no-cars sign. On tram-only routes, the centre
+shows the red-bordered tram-only sign, even when pedestrians can cross.
+Otherwise the centre shows walking access or a pedestrian ban and stays
+empty for crossing-only access.
 
 The right slot shows wired, unwired or paired trams, a trolleybus bolt,
-or a combined sign when trams and trolleybuses share the route. Only
-tram-exclusive layouts get a red tram border. Bridges disallow crossings.
+or a combined sign when trams and trolleybuses share the route. It keeps
+the regular tram symbol on tram-only routes. The two gameDev panel tram
+icons matched the installed editor after reopening. The other 70 road,
+bridge and tunnel definitions kept their icons. Bridges disallow crossings.
 Tunnels keep their clean artwork in `icon_basic.png` so a later save
 removes obsolete signs. The editor recognises the three shipped tunnel
 images with baked-in signs by their exact file hashes.
