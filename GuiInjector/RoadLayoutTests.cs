@@ -311,15 +311,16 @@ internal static partial class RoadLayoutTests
         canvas.Clear(SKColors.Transparent);
         RoadLayoutRenderer.DrawRoadOverlays(canvas,wide,square,tall);
         // Check the solid interiors and the clear gaps, allowing for half-pixel antialiasing.
-        foreach(var (x,top,color) in new[]{(11,74,SKColors.Red),(37,63,SKColors.Green),(63,40,SKColors.Blue)}) {
-            Check(icon.GetPixel(x,top)==color&&icon.GetPixel(x+21,84)==color,"road icon slot lost its width, aspect ratio or baseline");
-            Check(icon.GetPixel(x-2,80).Alpha==0&&icon.GetPixel(x+23,80).Alpha==0&&
+        foreach(var (left,right,top,color) in new[]{(10.5f,30.5f,76,SKColors.Red),(38f,58f,66,SKColors.Green),(65.5f,85.5f,46,SKColors.Blue)}) {
+            int x=(int)MathF.Ceiling(left);
+            Check(icon.GetPixel(x,top)==color&&icon.GetPixel((int)right-1,84)==color,"road icon slot lost its width, aspect ratio or baseline");
+            Check(icon.GetPixel((int)left-1,80).Alpha==0&&icon.GetPixel((int)MathF.Ceiling(right),80).Alpha==0&&
                 icon.GetPixel(x,top-2).Alpha==0&&icon.GetPixel(x,86).Alpha==0,"road icon overlay escaped its slot");
         }
         canvas.Clear(SKColors.Transparent);
         RoadLayoutRenderer.DrawRoadOverlays(canvas,null,square,null);
         Check(icon.GetPixel(48,80)==SKColors.Green&&icon.GetPixel(22,80).Alpha==0&&icon.GetPixel(74,80).Alpha==0,"empty slots moved the middle overlay");
-        Console.WriteLine("PASS: three road icon slots, proportional heights, gaps and bottom alignment.");
+        Console.WriteLine("PASS: three 20 px road icon slots, proportional heights, 7.5 px gaps and bottom alignment.");
     }
 
     private static void RunBridgeIconSlots(string folder)

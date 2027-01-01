@@ -57,14 +57,15 @@ internal sealed partial class RoadLayoutRenderer : IDisposable
     internal static void DrawRoadOverlays(SKCanvas canvas,SKBitmap? left,SKBitmap? middle,SKBitmap? right)
     {
         if(left==null&&middle==null&&right==null)return;
-        // The three fixed slots span the artwork only: 2.5 + 23 + 3 + 23 + 3 + 23 + 2.5 = 80.
-        const float width=23,gap=3,inset=2.5f;
+        const float width=20,inset=2.5f;
+        // Distribute the three slots evenly within the frame, leaving two 7.5 px gaps.
+        float step=(IconFrame.Width-2*inset-width)/2;
         float bottom=IconFrame.Bottom-inset;
         using var paint=new SKPaint{IsAntialias=true,FilterQuality=SKFilterQuality.High};
         void DrawSlot(int index,SKBitmap? image)
         {
             if(image==null)return;
-            float x=IconFrame.Left+inset+index*(width+gap);
+            float x=IconFrame.Left+inset+index*step;
             float height=width*image.Height/image.Width;
             canvas.DrawBitmap(image,new SKRect(x,bottom-height,x+width,bottom),paint);
         }

@@ -1,7 +1,7 @@
 ## Bridge icon overlays (1 January 2027)
 
 The road bridge editor draws the Mid-era road, the full 96 × 96 bridge
-stamp, then the three road overlay slots. Each slot is 23 px wide and
+stamp, then the three road overlay slots. Each slot is 20 px wide and
 preserves the source proportions. A single badge stays on the right.
 With both badges, the tram sits in the middle and electricity on the right.
 The left slot remains available. The stamp only affects the icon.
@@ -15,9 +15,9 @@ or rewrite of installed definition assets.
 ## Road icon slots (1 January 2027)
 
 Generated 96 × 96 road icons have three bottom-aligned overlay slots. Each
-is 23 px wide and follows the source PNG's aspect ratio. Left edges are
-10.5, 36.5 and 62.5 px. The shared bottom edge is 85.5 px. The 80 px frame
-therefore has 2.5 px side and bottom margins and 3 px gaps. Existing icons
+is 20 px wide and follows the source PNG's aspect ratio. Left edges are
+10.5, 38 and 65.5 px. The shared bottom edge is 85.5 px. The 80 px frame
+therefore has 2.5 px side and bottom margins and 7.5 px gaps. Existing icons
 still fill from the right. The bridge stamp keeps its full canvas.
 
 The published and installed gameDev launcher passed the offline slot checks
